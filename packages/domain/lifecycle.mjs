@@ -12,14 +12,30 @@ export function validateLifecycle(e,s){
   if(!trusted&&(!run.plan||p.planVersion!==run.plan.version))throw Error('Question must identify current plan version');
   if(p.blocking===true&&(!e.taskId||!run.plan?.tasks.some(t=>t.id===e.taskId)))throw Error('Blocking question requires planned task');
  }
- if(['question.answered','question.acknowledged','question.dismissed'].includes(type)){
+ if(['question.answered','question.acknowledged','question.dismissed','question.deferred','question.closed'].includes(type)){
   const q=s.questions.find(q=>q.questionId===p.questionId);
   if(!q||!same(q,e))throw Error('Question context mismatch');
   const run=s.runs.find(r=>r.sessionId===q.sessionId&&r.id===q.runId);
-  if(type!=='question.dismissed'&&(!run||['failed','reported_finished'].includes(run.state)||q.planVersion!==run.plan?.version))throw Error('Question is stale; re-evaluate');
-  if(type==='question.answered'&&(!trusted||q.state!=='open'||!hasText(p.answer)))throw Error('Requires user answer to an open question');
+  if(!['question.dismissed','question.closed'].includes(type)&&(!run||['failed','reported_finished'].includes(run.state)||q.planVersion!==run.plan?.version))throw Error('Question is stale; re-evaluate');
+  if(type==='question.answered'&&(!trusted||!['open','deferred'].includes(q.state)||!hasText(p.answer)))throw Error('Requires user answer to an open or deferred question');
+  if(type==='question.deferred'&&(!trusted||q.state!=='open'||!hasText(p.reason)))throw Error('Requires user defer decision and reason');
   if(type==='question.acknowledged'&&(e.source!=='agent'||q.state!=='awaiting_delivery'||p.answerEventId!==q.answerEventId))throw Error('Requires acknowledgement of current answer');
-  if(type==='question.dismissed'&&(!trusted||!['open','awaiting_delivery'].includes(q.state)||!hasText(p.reason)))throw Error('Requires user dismissal and reason');
+  if(type==='question.dismissed'&&(!trusted||!['open','deferred','awaiting_delivery'].includes(q.state)||!hasText(p.reason)))throw Error('Requires user dismissal and reason');
+  if(type==='question.closed'&&(!(trusted||(e.source==='agent'&&q.state==='acknowledged'))||!hasText(p.reason)))throw Error('Closing question requires acknowledged state or user decision with reason');
+ }
+ if(type.startsWith('help.')){
+  const hr=(s.helpRequests??[]).find(x=>x.helpId===p.helpId);
+  if(type==='help.requested'){
+   if(hr)throw Error('Help request already exists');
+   if(!hasText(p.problem)||!['opinion','review','implementation'].includes(p.requestType??'opinion'))throw Error('Help request requires problem and valid requestType');
+  }
+  if(type==='help.opinion_recorded'){
+   if(!hr||hr.state==='resolved'||hr.state==='rejected'||!hasText(p.recommendation))throw Error('Open help request and recommendation required');
+  }
+  if(type==='help.resolved'){
+   if(!hr||!hasText(p.decision)||!hasText(p.reason))throw Error('Help resolution requires decision and reason');
+   if(!trusted&&!['guild.archmage','abelha-rainha'].includes(e.agentDefinitionId))throw Error('Only user or coordinator can record final council resolution');
+  }
  }
  if(type.startsWith('candidate.')){
   const c=s.candidates.find(c=>c.candidateId===p.candidateId);
