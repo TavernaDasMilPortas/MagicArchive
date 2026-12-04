@@ -6,3 +6,5 @@
 5. Questions: user answer/dismissal, checkpoint polling and explicit acknowledgement, stale plan/finished run rejection. No unsolicited model calls or automatic host resume.
 6. Distribution: prior Windows bootstrap/rollback-safe config merge, shortcut, SQLite backup, bounded event export. Full release installer, automated restore, signed release, real agy install and pilot pending.
 No changes to Fragmentos itself. No extra executor or model API.
+
+Additional hardening: blocking questions expose affected task IDs only; stale answers are rejected; sensitive configuration filenames are excluded from knowledge indexing (not a universal secret detector). Dossier review writes versioned sidecar evidence with Git revision/diff hash; it does not automatically clear stale flags or modify imported definitions. Browser UI visual QA and host acceptance still pending.

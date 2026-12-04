@@ -26,7 +26,7 @@ export function validateLifecycle(e,s){
   const states={'candidate.proposed':['proposed',null],'candidate.trialed':['trialed','proposed'],'candidate.reviewed':['reviewed','trialed'],'candidate.approved':['approved','reviewed'],'candidate.installed':['installed','approved'],'candidate.activated':['activated','installed']};
   if(type==='candidate.proposed'&&(!hasText(p.title)||!hasText(p.reason)||!hasText(p.alternatives)))throw Error('Candidate requires title, reason and alternatives');
   if(states[type]&&(c?.state??null)!==states[type][1])throw Error('Invalid candidate transition');
-  if(type==='candidate.reviewed'&&(!hasText(p.reviewer)||!hasText(p.reason)))throw Error('Review needs named reviewer and reason');
+  if(type==='candidate.reviewed'&&(!hasText(p.reviewer)||p.reviewer!==e.agentDefinitionId||!hasText(p.reason)))throw Error('Review needs named reviewer and reason');
   if(['candidate.trialed','candidate.reviewed','candidate.approved','candidate.installed','candidate.activated'].includes(type)&&!refs(e))throw Error('Evidence references required');
   if(['candidate.approved','candidate.rejected','candidate.activated','candidate.retired'].includes(type)&&!trusted)throw Error('Requires explicit local user decision');
   if(type==='candidate.approved'&&c?.decision!=='recommend_approve')throw Error('Review must recommend approval');
