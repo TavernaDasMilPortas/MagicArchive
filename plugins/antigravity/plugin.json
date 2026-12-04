@@ -1,0 +1,16 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "magicarchive",
+  "displayName": "MagicArchive · Biblioteca de Magos",
+  "version": "0.1.0",
+  "description": "Observação local de missões, memória de projeto e verificações determinísticas.",
+  "suggestedPrompts": [
+    "Use o protocolo MagicArchive para registrar uma missão curta.",
+    "Busque os grimórios relevantes antes de alterar o código."
+  ],
+  "author": {
+    "name": "Taverna das Mil Portas"
+  },
+  "repository": "https://github.com/TavernaDasMilPortas/MagicArchive",
+  "logo": "assets/logo.svg"
+}

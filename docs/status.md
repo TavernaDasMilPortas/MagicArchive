@@ -10,3 +10,5 @@ M7–M9: expansion, not certified. Questions are observable only; no live resume
 Section 20: local bounded search, path-based stale detection, two deterministic checks, incident records and delegation contracts. Limits are advisory, not an executor security boundary. No external model. Full index persistence, review workflow, metrics and check selection remain open.
 
 Update: read-only Colmeia import and aliases, project credentials, user validation CLI, bounded knowledge panel, HTTP/MCP/SSE integration tests added. No claim of host acceptance or actual Windows installer run; see CI.
+
+Native plugin manifest, hook schema and mission skill added after checking official documentation; plugin validation via agy and real host test remain pending. Optional workspace merge / uninstall scripts preserve user config entries; actual PowerShell install/uninstall on Windows remains to be tested.

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$ProjectRoot,[int]$Port=47831)
+param([Parameter(Mandatory=$true)][string]$ProjectRoot,[int]$Port=47831,[switch]$MergeWorkspaceMcp,[switch]$InstallPlugin)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path $ProjectRoot).Path
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -30,3 +30,30 @@ Write-Host "Project config: $config"
 Write-Host "Review MCP fragment (no host settings changed): $fragment"
 Write-Host "Start service from repo: npm start"
 Write-Host "For diagnostics set MAGICARCHIVE_CONFIG to the project config and run npm run check."
+
+if ($MergeWorkspaceMcp) {
+ $agents=Join-Path $root '.agents'
+ if (!(Test-Path $agents)) {New-Item -ItemType Directory -Force $agents | Out-Null}
+ $target=Join-Path $agents 'mcp_config.json'
+ $existing=if(Test-Path $target){Get-Content -Raw $target | ConvertFrom-Json}else{[pscustomobject]@{}}
+ if (!$existing.mcpServers) {$existing | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{}) -Force}
+ $entry=(Get-Content -Raw $fragment | ConvertFrom-Json).mcpServers.magicarchive
+ if ($existing.mcpServers.PSObject.Properties.Name -contains 'magicarchive') {
+  $current=$existing.mcpServers.magicarchive | ConvertTo-Json -Depth 20 -Compress
+  if ($current -ne ($entry | ConvertTo-Json -Depth 20 -Compress)) {throw 'Existing magicarchive entry differs; inspect manually. No replacement performed.'}
+ } else {
+  if(Test-Path $target){Copy-Item $target ($target+'.magicarchive.bak') -Force}
+  $existing.mcpServers | Add-Member -NotePropertyName magicarchive -NotePropertyValue $entry
+  [IO.File]::WriteAllText($target,($existing|ConvertTo-Json -Depth 20),$utf8)
+ }
+ Write-Host "Workspace MCP: $target (inspect before committing; paths are machine-specific)."
+}
+if ($InstallPlugin) {
+ $agy=(Get-Command agy -ErrorAction Stop).Source
+ $plugin=Join-Path $repo 'plugins/antigravity'
+ & $agy plugin validate --strict $plugin
+ if($LASTEXITCODE -ne 0){throw 'Native plugin validation failed; no install attempted.'}
+ & $agy plugin install $plugin
+ if($LASTEXITCODE -ne 0){throw 'Native plugin install failed.'}
+ & $agy plugin list
+}

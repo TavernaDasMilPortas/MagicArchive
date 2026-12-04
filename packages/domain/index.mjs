@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-export const TYPES=new Set('session.started session.ended run.started run.finished run.failed task.planned task.assigned task.blocked task.completed tool.started tool.finished tool.failed checkpoint.reported candidate.proposed candidate.reviewed candidate.activated candidate.retired decree.changed question.opened question.answered connection.lost connection.restored plan.registered incident.reported checker.completed delegation.recorded dossier.reviewed'.split(' '));
+export const TYPES=new Set('session.started session.ended checkpoint.host_stopped run.started run.finished run.failed task.planned task.assigned task.blocked task.completed tool.started tool.finished tool.failed checkpoint.reported candidate.proposed candidate.reviewed candidate.activated candidate.retired decree.changed question.opened question.answered connection.lost connection.restored plan.registered incident.reported checker.completed delegation.recorded dossier.reviewed'.split(' '));
 export const idPattern=/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 export function id(x,label='id'){if(typeof x!=='string'||!idPattern.test(x))throw Error('Invalid '+label);return x}
 export function normalize(e,{demo=false}={}){
