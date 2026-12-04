@@ -14,3 +14,5 @@ Update: read-only Colmeia import and aliases, project credentials, user validati
 Native plugin manifest, hook schema and mission skill added after checking official documentation; plugin validation via agy and real host test remain pending. Optional workspace merge / uninstall scripts preserve user config entries; actual PowerShell install/uninstall on Windows remains to be tested.
 
 Historical replay, separate replay label, stable role sprites and Windows bootstrap smoke test added. See actions for actual pass/fail; no host installed on CI. Remaining tasks in docs/checklist.md.
+
+0.2.0: see docs/six-stages.md for scope and remaining acceptance. CI tests do not certify real Antigravity operation.
