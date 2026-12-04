@@ -1,0 +1,27 @@
+param([Parameter(Mandatory=$true)][string]$ProjectRoot,[int]$Port=47831)
+$ErrorActionPreference='Stop'
+$root=(Resolve-Path $ProjectRoot).Path
+$repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$node=(Get-Command node -ErrorAction Stop).Source
+$version=& $node -p 'process.versions.node'
+if ([version]$version -lt [version]'22.13.0') {throw 'Node.js 22.13+ required'}
+$data=Join-Path $env:LOCALAPPDATA 'MagicArchive'
+New-Item -ItemType Directory -Force $data | Out-Null
+$sha=[System.Security.Cryptography.SHA256]::Create()
+$bytes=$sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))
+$id='project-'+([BitConverter]::ToString($bytes).Replace('-','').Substring(0,16).ToLowerInvariant())
+$dir=Join-Path $data 'projects'
+New-Item -ItemType Directory -Force $dir | Out-Null
+$config=Join-Path $dir "$id.json"
+$fragment=Join-Path $dir "$id.mcp.json"
+$utf8=New-Object System.Text.UTF8Encoding($false)
+if (!(Test-Path $config)) {
+ [IO.File]::WriteAllText($config,(@{projectId=$id;root=$root;data=$data;port=$Port}|ConvertTo-Json -Depth 8),$utf8)
+}
+if (!(Test-Path $fragment)) {
+ [IO.File]::WriteAllText($fragment,(@{mcpServers=@{magicarchive=@{command=$node;args=@((Join-Path $repo 'packages/mcp-server/index.mjs'));env=@{MAGICARCHIVE_CONFIG=$config}}}}|ConvertTo-Json -Depth 8),$utf8)
+}
+Write-Host "Project config: $config"
+Write-Host "Review MCP fragment (no host settings changed): $fragment"
+Write-Host "Start service from repo: npm start"
+Write-Host "For diagnostics set MAGICARCHIVE_CONFIG to the project config and run npm run check."
