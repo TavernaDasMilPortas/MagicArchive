@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-04T00:00:00.000Z",
+  "environment": "unverified-local-build",
+  "capabilities": {
+    "antigravityCli": { "documented": true, "tested": false, "available": "unknown" },
+    "pluginManifest": { "documented": true, "tested": "schema-only", "available": "unknown" },
+    "hooks": {
+      "SessionStart": { "documented": true, "tested": "fixture-only", "available": "unknown" },
+      "PreToolUse": { "documented": true, "tested": "fixture-only", "available": "unknown" },
+      "PostToolUse": { "documented": true, "tested": "fixture-only", "available": "unknown" },
+      "Stop": { "documented": true, "tested": "fixture-only", "available": "unknown" }
+    },
+    "subagentCorrelation": { "documented": false, "tested": false, "available": false },
+    "mcpStdio": { "documented": true, "tested": "ci-local", "available": "unknown" },
+    "mcpApps": { "documented": "partial", "tested": false, "available": "unknown" },
+    "elicitation": { "documented": false, "tested": false, "available": false },
+    "automaticResume": { "documented": false, "tested": false, "available": false },
+    "unityEditorBatchmode": { "documented": true, "tested": "bridge-mock", "available": "unknown" },
+    "hostTokenCounters": { "documented": false, "tested": false, "available": false }
+  }
+}
