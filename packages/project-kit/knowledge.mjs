@@ -1,11 +1,539 @@
-import {readFileSync,readdirSync,statSync,realpathSync,existsSync,writeFileSync,mkdirSync} from 'node:fs';
-import {join,relative,resolve,sep} from 'node:path';import {spawnSync} from 'node:child_process';import {hash,id} from '../domain/index.mjs';
-export function safe(root,path){const r=realpathSync(root),p=realpathSync(resolve(r,path));if(p!==r&&!p.startsWith(r+sep))throw Error('Path outside project');return p}
-function walk(root,dir,max=1000){if(!existsSync(dir))return [];const out=[];const queue=[safe(root,relative(root,dir))];while(queue.length&&out.length<max){for(const d of readdirSync(queue.shift(),{withFileTypes:true})){if(d.isSymbolicLink()||['.git','node_modules','Library','Temp'].includes(d.name)||/^(?:\.env|mcp[_-]?config|credentials?|secrets?|tokens?)(?:[._-]|$)/i.test(d.name))continue;const p=join(d.parentPath??d.path,d.name);if(d.isDirectory())queue.push(p);else if(d.isFile()&&/\.(md|json)$/i.test(p))out.push(safe(root,p));if(out.length>=max)break}}return out.sort()}
-export function index(root){const items=[];let mapped=[];try{const p=join(root,'docs/colmeia/catalogo.json');if(existsSync(p))mapped=JSON.parse(readFileSync(safe(root,'docs/colmeia/catalogo.json'),'utf8')).agents??[]}catch{};for(const dir of ['.agents','.agent','docs/magicarchive','docs/colmeia','docs/gdd'])for(const path of walk(root,join(root,dir))){if(statSync(path).size>128000)continue;const content=readFileSync(path,'utf8');const rel=relative(root,path).split(sep).join('/');let meta={};if(path.endsWith('.json'))try{meta=JSON.parse(content)}catch{};const imported=mapped.find(a=>a.dossier===rel);if(imported)meta={...meta,type:'dossier',paths:imported.paths,reviewedCommit:imported.reviewed_commit,status:imported.status};const title=String(meta.title??content.match(/^#\s+(.+)$/m)?.[1]??rel);items.push({id:hash(rel).slice(0,20),type:meta.type??(rel.includes('incident')?'incident':rel.includes('dossier')?'dossier':rel.includes('skill')?'spell':'document'),title,path:rel,scope:'project',version:meta.version??hash(content).slice(0,12),hash:hash(content),status:meta.status??'unknown',reviewedCommit:meta.reviewedCommit??null,paths:Array.isArray(meta.paths)?meta.paths.filter(p=>typeof p==='string'):[],description:String(meta.description??content.slice(0,240)),content})}return items}
-export function search(root,query='',limit=8){const q=String(query).toLowerCase().split(/\s+/).filter(Boolean);return index(root).map(x=>{const hay=(x.title+' '+x.path+' '+x.description+' '+x.content).toLowerCase();return {...x,score:q.reduce((n,w)=>n+(hay.includes(w)?1:0)+(x.title.toLowerCase().includes(w)?2:0),0)}}).filter(x=>!q.length||x.score>0).sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path)).slice(0,Math.min(25,Math.max(1,Number(limit)||8))).map(({content,...x})=>x)}
-export function readKnowledge(root,key){const item=index(root).find(x=>x.id===key);if(!item)throw Error('Unknown knowledge ID');return {...item,content:item.content.slice(0,12000),truncated:item.content.length>12000}}
-export function gitChanges(root,base='HEAD'){if(!/^[a-zA-Z0-9._/~^-]{1,100}$/.test(base)||base.startsWith('-'))throw Error('Invalid revision');const args=['-C',root];const diff=spawnSync('git',[...args,'diff','--name-status','-z',base,'--'],{encoding:'utf8',timeout:10000,maxBuffer:2e6});const untracked=spawnSync('git',[...args,'ls-files','--others','--exclude-standard','-z'],{encoding:'utf8',timeout:10000,maxBuffer:2e6});if(diff.status!==0||untracked.status!==0)return {status:'unavailable',paths:[]};const fields=diff.stdout.split('\0');const paths=[];while(fields.length){const status=fields.shift();if(!status)break;paths.push(fields.shift());if(/^[RC]/.test(status))paths.push(fields.shift())}paths.push(...untracked.stdout.split('\0').filter(Boolean));return {status:'observed',paths:[...new Set(paths.filter(Boolean))]}}
-export function stale(root,base){const changes=gitChanges(root,base??'HEAD');return {...changes,dossiers:index(root).filter(x=>x.type==='dossier').map(({content,...x})=>{const observed=base||!x.reviewedCommit?changes:gitChanges(root,x.reviewedCommit);return {...x,needsReview:observed.status==='observed'?x.paths.some(p=>observed.paths.some(c=>c===p||c.startsWith(p.replace(/\/$/,'')+'/'))):null}})}}
-export function check(root,checkerId){const start=Date.now();const findings=[];let status='passed';if(checkerId==='knowledge-integrity'){for(const x of index(root)){if(x.path.endsWith('.json'))try{JSON.parse(x.content)}catch{findings.push({path:x.path,message:'Invalid JSON'})}}}else if(checkerId==='unity-duplicate-guid'){const assets=join(root,'Assets');if(!existsSync(assets)){status='not_executed'}else{const seen=new Map(),stack=[assets];while(stack.length){const dir=stack.pop();for(const d of readdirSync(dir,{withFileTypes:true})){const p=join(dir,d.name);if(d.isSymbolicLink())continue;if(d.isDirectory())stack.push(p);else if(d.name.endsWith('.meta')&&statSync(p).size<1000000){const guid=readFileSync(p,'utf8').match(/^guid:\s*([a-f0-9]{32})\s*$/m)?.[1];if(guid){if(seen.has(guid))findings.push({path:relative(root,p),message:'Duplicate GUID with '+seen.get(guid)});else seen.set(guid,relative(root,p))}}}}}}else if(checkerId==='unity-contract-json'){const p='ProjectSettings/ColmeiaRequiredReferences.json';if(!existsSync(join(root,p)))status='not_executed';else try{const obj=JSON.parse(readFileSync(safe(root,p),'utf8'));if(!obj||typeof obj!=='object')findings.push({path:p,message:'Invalid reference contract JSON'})}catch{findings.push({path:p,message:'Invalid or inaccessible reference contract JSON'})}}else throw Error('Unknown checker');if(findings.length)status='failed';return {checkerId,version:1,status,findings:findings.slice(0,100),totalFindings:findings.length,durationMs:Date.now()-start,limitations:['Static check only; does not prove Unity compilation or prefab integration.']}}
-export function incident(root,record){id(record.id);const allowed=['reported','investigating','cause_confirmed','fix_verified','prevention_reviewed','closed','not_reproduced'];if(!allowed.includes(record.status))throw Error('Unknown incident status');if(['cause_confirmed','fix_verified','prevention_reviewed','closed'].includes(record.status)&&!record.evidence?.length)throw Error('Evidence required');let dir=realpathSync(root);for(const part of ['docs','magicarchive','incidents']){const child=join(dir,part);if(!existsSync(child))mkdirSync(child);dir=safe(root,relative(root,child))}const p=join(dir,record.id+'.json');if(existsSync(p))safe(root,relative(root,p));const previous=existsSync(p)?JSON.parse(readFileSync(p,'utf8')):null;const order=['reported','investigating','cause_confirmed','fix_verified','prevention_reviewed','closed'];if(!previous&&record.status!=='reported')throw Error('New incident must begin as reported');if(previous&&record.status!==previous.status&&record.status!=='reported'&&record.status!=='not_reproduced'&&order.indexOf(record.status)!==order.indexOf(previous.status)+1)throw Error('Invalid incident transition');const next={...record,type:'incident',version:(previous?.version??0)+1,history:[...(previous?.history??[]),...(previous?[{status:previous.status,evidence:previous.evidence,at:previous.updatedAt}]:[])],updatedAt:new Date().toISOString()};writeFileSync(p,JSON.stringify(next,null,2)+'\n');return next}
+import { readFileSync, readdirSync, statSync, realpathSync, existsSync, writeFileSync, mkdirSync, lstatSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { hash, id } from '../domain/index.mjs';
+
+const SECRET_FILE_RE = /^(?:\.env|mcp[_-]?config|credentials?|secrets?|tokens?)(?:[._-]|$)|\.(?:pem|key|pfx|p12)$/i;
+const IGNORED_DIRS = new Set(['.git', 'node_modules', 'Library', 'Temp', 'obj', 'Logs', 'Build', 'Builds']);
+
+export function safe(root, path) {
+  const r = realpathSync(root);
+  const p = realpathSync(resolve(r, path));
+  if (p !== r && !p.startsWith(r + sep)) throw new Error('Path outside project');
+  return p;
+}
+
+function loadIgnoreRules(root) {
+  const f = join(root, '.magicarchiveignore');
+  if (!existsSync(f)) return [];
+  try {
+    return readFileSync(f, 'utf8')
+      .split(/\r?\n/)
+      .map(l => l.trim())
+      .filter(l => l && !l.startsWith('#'));
+  } catch {
+    return [];
+  }
+}
+
+export function isExcludedRelPath(relPath, extraExcludes = []) {
+  const clean = relPath.replaceAll('\\', '/');
+  const base = clean.split('/').pop() ?? '';
+  if (SECRET_FILE_RE.test(base)) return true;
+  for (const seg of clean.split('/')) {
+    if (IGNORED_DIRS.has(seg)) return true;
+  }
+  for (const rule of extraExcludes) {
+    const r = String(rule).replaceAll('\\', '/').replace(/\/+$/, '');
+    if (!r) continue;
+    if (clean === r || clean.startsWith(r + '/') || base === r) return true;
+  }
+  return false;
+}
+
+function walk(root, dir, max = 1000, extraExcludes = []) {
+  if (!existsSync(dir)) return [];
+  const out = [];
+  const queue = [safe(root, relative(root, dir))];
+  while (queue.length && out.length < max) {
+    const cur = queue.shift();
+    for (const d of readdirSync(cur, { withFileTypes: true })) {
+      if (d.isSymbolicLink() || IGNORED_DIRS.has(d.name) || SECRET_FILE_RE.test(d.name)) continue;
+      const p = join(d.parentPath ?? d.path, d.name);
+      const rel = relative(root, p).split(sep).join('/');
+      if (isExcludedRelPath(rel, extraExcludes)) continue;
+      if (d.isDirectory()) {
+        queue.push(p);
+      } else if (d.isFile() && /\.(md|json)$/i.test(p)) {
+        try {
+          out.push(safe(root, rel));
+        } catch {
+          // Ignore broken/escaping entries
+        }
+      }
+      if (out.length >= max) break;
+    }
+  }
+  return out.sort();
+}
+
+function extractSections(content, isJson) {
+  if (isJson) {
+    try {
+      const obj = JSON.parse(content);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        return Object.keys(obj).map(k => ({
+          title: k,
+          content: JSON.stringify(obj[k], null, 2)
+        }));
+      }
+    } catch {
+      return [];
+    }
+    return [];
+  }
+  const lines = content.split(/\r?\n/);
+  const sections = [];
+  let current = { title: 'overview', lines: [] };
+  for (const line of lines) {
+    const m = line.match(/^#{1,3}\s+(.+)$/);
+    if (m) {
+      if (current.lines.length) sections.push({ title: current.title, content: current.lines.join('\n') });
+      current = { title: m[1].trim(), lines: [line] };
+    } else {
+      current.lines.push(line);
+    }
+  }
+  if (current.lines.length) sections.push({ title: current.title, content: current.lines.join('\n') });
+  return sections;
+}
+
+export function fingerprintAssociatedPaths(root, paths = []) {
+  const rootReal = realpathSync(root);
+  const entries = [];
+  const seen = new Set();
+
+  function collectFile(absPath) {
+    try {
+      if (lstatSync(absPath).isSymbolicLink()) return;
+      const real = realpathSync(absPath);
+      if (real !== rootReal && !real.startsWith(rootReal + sep)) return;
+      const rel = relative(rootReal, real).split(sep).join('/');
+      if (isExcludedRelPath(rel) || seen.has(rel)) return;
+      seen.add(rel);
+      const st = statSync(real);
+      if (st.size > 512000) {
+        entries.push(`${rel}:size:${st.size}:${Math.floor(st.mtimeMs)}`);
+      } else {
+        entries.push(`${rel}:${hash(readFileSync(real))}`);
+      }
+    } catch {
+      // ignore missing/inaccessible
+    }
+  }
+
+  for (const raw of paths) {
+    if (typeof raw !== 'string' || !raw.trim() || raw.includes('..')) continue;
+    const candidate = resolve(rootReal, raw);
+    if (candidate !== rootReal && !candidate.startsWith(rootReal + sep)) continue;
+    if (!existsSync(candidate)) {
+      entries.push(`missing:${raw.replaceAll('\\', '/')}`);
+      continue;
+    }
+    try {
+      if (lstatSync(candidate).isSymbolicLink()) continue;
+      const st = statSync(candidate);
+      if (st.isFile()) {
+        collectFile(candidate);
+      } else if (st.isDirectory()) {
+        const stack = [candidate];
+        while (stack.length && seen.size < 500) {
+          const d = stack.pop();
+          for (const dirent of readdirSync(d, { withFileTypes: true })) {
+            if (dirent.isSymbolicLink() || IGNORED_DIRS.has(dirent.name) || SECRET_FILE_RE.test(dirent.name)) continue;
+            const child = join(d, dirent.name);
+            if (dirent.isDirectory()) stack.push(child);
+            else if (dirent.isFile()) collectFile(child);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  entries.sort();
+  return hash(entries.join('\n'));
+}
+
+export function index(root, opts = {}) {
+  const items = [];
+  const extraExcludes = [...loadIgnoreRules(root), ...(opts.exclude ?? [])];
+  let mapped = [];
+  try {
+    const p = join(root, 'docs/colmeia/catalogo.json');
+    if (existsSync(p)) mapped = JSON.parse(readFileSync(safe(root, 'docs/colmeia/catalogo.json'), 'utf8')).agents ?? [];
+  } catch {
+    // ignore malformed optional catalog
+  }
+
+  const defaultDirs = ['.agents', '.agent', 'docs/magicarchive', 'docs/colmeia', 'docs/gdd'];
+  const dirs = Array.isArray(opts.allowDirs) && opts.allowDirs.length ? opts.allowDirs : defaultDirs;
+
+  for (const dir of dirs) {
+    for (const path of walk(root, join(root, dir), 1000, extraExcludes)) {
+      const st = statSync(path);
+      if (st.size > 128000) continue;
+      const content = readFileSync(path, 'utf8');
+      const rel = relative(root, path).split(sep).join('/');
+      if (rel.startsWith('docs/magicarchive/dossier-reviews/')) continue;
+
+      let meta = {};
+      if (path.endsWith('.json')) {
+        try { meta = JSON.parse(content); } catch { /* leave empty */ }
+      }
+      const imported = mapped.find(a => a.dossier === rel);
+      if (imported) {
+        meta = {
+          ...meta,
+          type: 'dossier',
+          paths: imported.paths,
+          reviewedCommit: imported.reviewed_commit,
+          status: imported.status ?? meta.status
+        };
+      }
+      const title = String(meta.title ?? content.match(/^#\s+(.+)$/m)?.[1] ?? rel);
+      const inferredType = meta.type ?? (rel.includes('incident') ? 'incident' : rel.includes('dossier') ? 'dossier' : rel.includes('skill') ? 'spell' : 'document');
+      const sections = extractSections(content, path.endsWith('.json'));
+
+      items.push({
+        id: hash(rel).slice(0, 20),
+        stableId: meta.id ?? hash(rel).slice(0, 20),
+        type: inferredType,
+        title,
+        path: rel,
+        scope: meta.scope ?? 'project',
+        system: meta.system ?? null,
+        tags: Array.isArray(meta.tags) ? meta.tags.map(String) : [],
+        triggers: Array.isArray(meta.triggers) ? meta.triggers.map(String) : [],
+        dependsOn: Array.isArray(meta.dependsOn) ? meta.dependsOn.map(String) : [],
+        version: meta.version ?? hash(content).slice(0, 12),
+        hash: hash(content),
+        mtimeMs: Math.floor(st.mtimeMs),
+        origin: rel,
+        status: meta.status ?? 'unknown',
+        reviewedCommit: meta.reviewedCommit ?? null,
+        paths: Array.isArray(meta.paths) ? meta.paths.filter(p => typeof p === 'string') : [],
+        description: String(meta.description ?? content.slice(0, 240)),
+        sections: sections.map(s => s.title),
+        content
+      });
+    }
+  }
+  return items;
+}
+
+export function search(root, query = '', limit = 8) {
+  const q = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+  return index(root)
+    .map(x => {
+      const hay = (x.title + ' ' + x.path + ' ' + x.description + ' ' + x.content).toLowerCase();
+      return {
+        ...x,
+        score: q.reduce((n, w) => n + (hay.includes(w) ? 1 : 0) + (x.title.toLowerCase().includes(w) ? 2 : 0), 0)
+      };
+    })
+    .filter(x => !q.length || x.score > 0)
+    .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
+    .slice(0, Math.min(25, Math.max(1, Number(limit) || 8)))
+    .map(({ content, ...x }) => x);
+}
+
+export function readKnowledge(root, key, opts = {}) {
+  const item = index(root).find(x => x.id === key || x.stableId === key);
+  if (!item) throw new Error('Unknown knowledge ID');
+  const maxBytes = Math.min(12288, Math.max(256, Number(opts.maxBytes ?? 12000)));
+  let text = item.content;
+  let sectionMatched = null;
+  if (opts.section) {
+    const sections = extractSections(item.content, item.path.endsWith('.json'));
+    const sec = sections.find(s => s.title.toLowerCase().includes(String(opts.section).toLowerCase()));
+    if (sec) {
+      text = sec.content;
+      sectionMatched = sec.title;
+    }
+  }
+  const sliced = text.slice(0, maxBytes);
+  return {
+    ...item,
+    content: sliced,
+    bytesReturned: Buffer.byteLength(sliced, 'utf8'),
+    truncated: text.length > maxBytes,
+    sectionMatched
+  };
+}
+
+export function gitChanges(root, base = 'HEAD') {
+  if (!/^[a-zA-Z0-9._/~^-]{1,100}$/.test(base) || base.startsWith('-')) throw new Error('Invalid revision');
+  const args = ['-C', root];
+  const diff = spawnSync('git', [...args, 'diff', '--name-status', '-z', base, '--'], { encoding: 'utf8', timeout: 10000, maxBuffer: 2e6 });
+  const untracked = spawnSync('git', [...args, 'ls-files', '--others', '--exclude-standard', '-z'], { encoding: 'utf8', timeout: 10000, maxBuffer: 2e6 });
+  if (diff.status !== 0 || untracked.status !== 0) {
+    return { status: 'unavailable', paths: [], renamedPairs: [], deletedPaths: [] };
+  }
+  const fields = diff.stdout.split('\0');
+  const paths = [];
+  const renamedPairs = [];
+  const deletedPaths = [];
+  while (fields.length) {
+    const status = fields.shift();
+    if (!status) break;
+    const p1 = fields.shift();
+    if (p1) paths.push(p1);
+    if (status.startsWith('D') && p1) deletedPaths.push(p1);
+    if (/^[RC]/.test(status)) {
+      const p2 = fields.shift();
+      if (p2) {
+        paths.push(p2);
+        renamedPairs.push({ from: p1, to: p2 });
+      }
+    }
+  }
+  paths.push(...untracked.stdout.split('\0').filter(Boolean));
+  return {
+    status: 'observed',
+    paths: [...new Set(paths.filter(Boolean))],
+    renamedPairs,
+    deletedPaths
+  };
+}
+
+function readSidecarReview(root, dossierId) {
+  const p = join(root, 'docs', 'magicarchive', 'dossier-reviews', dossierId + '.json');
+  if (!existsSync(p)) return null;
+  try {
+    return JSON.parse(readFileSync(safe(root, relative(root, p)), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function stale(root, base) {
+  const changes = gitChanges(root, base ?? 'HEAD');
+  const dossiersRaw = index(root).filter(x => x.type === 'dossier');
+
+  const direct = dossiersRaw.map(({ content, ...x }) => {
+    const sidecar = readSidecarReview(root, x.id);
+    const reviewRev = base ?? sidecar?.revision ?? x.reviewedCommit ?? 'HEAD';
+    const observed = reviewRev === (base ?? 'HEAD') ? changes : gitChanges(root, reviewRev);
+
+    if (observed.status !== 'observed') {
+      return {
+        ...x,
+        needsReview: null,
+        reviewState: 'unknown',
+        reviewReason: 'Git baseline unavailable'
+      };
+    }
+
+    const pathMatch = p => observed.paths.some(c => c === p || c.startsWith(p.replace(/\/$/, '') + '/') || p.startsWith(c.replace(/\/$/, '') + '/'));
+    const directlyChanged = x.paths.some(pathMatch);
+    const fpNow = fingerprintAssociatedPaths(root, x.paths);
+    const reviewCoversDossier = sidecar && sidecar.dossierHash === x.hash;
+    const reviewCoversFiles = sidecar && (!sidecar.associatedFilesFingerprint || sidecar.associatedFilesFingerprint === fpNow);
+
+    let needsReview = directlyChanged;
+    let reviewReason = directlyChanged ? 'Associated paths changed since baseline' : 'No associated changes detected';
+
+    if (sidecar && !base) {
+      if (reviewCoversDossier && reviewCoversFiles && !directlyChanged) {
+        needsReview = false;
+        reviewReason = 'Matches reviewed baseline and file fingerprints';
+      } else if (!reviewCoversFiles) {
+        needsReview = true;
+        reviewReason = 'Associated files modified after dossier review';
+      } else if (!reviewCoversDossier) {
+        needsReview = true;
+        reviewReason = 'Dossier content changed after review';
+      }
+    }
+
+    return {
+      ...x,
+      needsReview,
+      reviewState: needsReview ? 'needs_review' : 'current',
+      reviewReason,
+      lastReviewedRevision: sidecar?.revision ?? x.reviewedCommit ?? null
+    };
+  });
+
+  // Dependency propagation (bounded depth, cycle-safe)
+  const byKey = new Map();
+  for (const d of direct) {
+    byKey.set(d.id, d);
+    byKey.set(d.path, d);
+    if (d.stableId) byKey.set(d.stableId, d);
+  }
+
+  function hasStaleDep(d, depth = 0, visited = new Set()) {
+    if (depth >= 5) return null;
+    for (const depRef of d.dependsOn ?? []) {
+      const target = byKey.get(depRef);
+      if (!target || visited.has(target.id)) continue;
+      visited.add(target.id);
+      if (target.needsReview === true) return target.title;
+      const nested = hasStaleDep(target, depth + 1, visited);
+      if (nested) return nested;
+    }
+    return null;
+  }
+
+  const dossiers = direct.map(d => {
+    if (d.needsReview === true || d.needsReview === null) return d;
+    const depTitle = hasStaleDep(d, 0, new Set([d.id]));
+    if (depTitle) {
+      return {
+        ...d,
+        needsReview: true,
+        reviewState: 'needs_review',
+        reviewReason: `Propagated from dependency dossier: ${depTitle}`
+      };
+    }
+    return d;
+  });
+
+  return { ...changes, dossiers };
+}
+
+export function check(root, checkerId) {
+  const start = Date.now();
+  const findings = [];
+  let status = 'passed';
+  if (checkerId === 'knowledge-integrity') {
+    for (const x of index(root)) {
+      if (x.path.endsWith('.json')) {
+        try { JSON.parse(x.content); } catch { findings.push({ path: x.path, message: 'Invalid JSON' }); }
+      }
+    }
+  } else if (checkerId === 'unity-duplicate-guid') {
+    const assets = join(root, 'Assets');
+    if (!existsSync(assets)) {
+      status = 'not_executed';
+    } else {
+      const seen = new Map();
+      const stack = [assets];
+      while (stack.length) {
+        const dir = stack.pop();
+        for (const d of readdirSync(dir, { withFileTypes: true })) {
+          const p = join(dir, d.name);
+          if (d.isSymbolicLink()) continue;
+          if (d.isDirectory()) stack.push(p);
+          else if (d.name.endsWith('.meta') && statSync(p).size < 1000000) {
+            const guid = readFileSync(p, 'utf8').match(/^guid:\s*([a-f0-9]{32})\s*$/m)?.[1];
+            if (guid) {
+              if (seen.has(guid)) findings.push({ path: relative(root, p), message: 'Duplicate GUID with ' + seen.get(guid) });
+              else seen.set(guid, relative(root, p));
+            }
+          }
+        }
+      }
+    }
+  } else if (checkerId === 'unity-contract-json') {
+    const p = 'ProjectSettings/ColmeiaRequiredReferences.json';
+    if (!existsSync(join(root, p))) status = 'not_executed';
+    else {
+      try {
+        const obj = JSON.parse(readFileSync(safe(root, p), 'utf8'));
+        if (!obj || typeof obj !== 'object') findings.push({ path: p, message: 'Invalid reference contract JSON' });
+      } catch {
+        findings.push({ path: p, message: 'Invalid or inaccessible reference contract JSON' });
+      }
+    }
+  } else {
+    throw new Error('Unknown checker');
+  }
+  if (findings.length) status = 'failed';
+  return {
+    checkerId,
+    version: 1,
+    status,
+    findings: findings.slice(0, 100),
+    totalFindings: findings.length,
+    durationMs: Date.now() - start,
+    limitations: ['Static check only; does not prove Unity compilation or prefab integration.']
+  };
+}
+
+export function incident(root, record) {
+  id(record.id);
+  const allowed = ['reported', 'investigating', 'cause_confirmed', 'fix_verified', 'prevention_reviewed', 'closed', 'not_reproduced'];
+  if (!allowed.includes(record.status)) throw new Error('Unknown incident status');
+  if (['cause_confirmed', 'fix_verified', 'prevention_reviewed', 'closed'].includes(record.status) && !record.evidence?.length) {
+    throw new Error('Evidence required');
+  }
+  let dir = realpathSync(root);
+  for (const part of ['docs', 'magicarchive', 'incidents']) {
+    const child = join(dir, part);
+    if (!existsSync(child)) mkdirSync(child);
+    dir = safe(root, relative(root, child));
+  }
+  const p = join(dir, record.id + '.json');
+  if (existsSync(p)) safe(root, relative(root, p));
+  const previous = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null;
+  const order = ['reported', 'investigating', 'cause_confirmed', 'fix_verified', 'prevention_reviewed', 'closed'];
+  if (!previous && record.status !== 'reported') throw new Error('New incident must begin as reported');
+  if (previous && record.status !== previous.status && record.status !== 'reported' && record.status !== 'not_reproduced' && order.indexOf(record.status) !== order.indexOf(previous.status) + 1) {
+    throw new Error('Invalid incident transition');
+  }
+
+  const occurrences = Array.isArray(previous?.occurrences) ? [...previous.occurrences] : [];
+  if (record.occurrence && typeof record.occurrence === 'object') {
+    const fp = String(record.occurrence.fingerprint ?? hash(JSON.stringify(record.occurrence)).slice(0, 16));
+    const occId = record.occurrence.occurrenceId ?? fp;
+    if (!occurrences.some(o => o.fingerprint === fp || o.occurrenceId === occId)) {
+      occurrences.push({
+        occurrenceId: occId,
+        fingerprint: fp,
+        steps: record.occurrence.steps ?? null,
+        expected: record.occurrence.expected ?? null,
+        observed: record.occurrence.observed ?? null,
+        environment: record.occurrence.environment ?? null,
+        revision: record.occurrence.revision ?? null,
+        at: new Date().toISOString()
+      });
+    }
+  }
+
+  const next = {
+    ...previous,
+    ...record,
+    type: 'incident',
+    version: (previous?.version ?? 0) + 1,
+    occurrences,
+    recurrenceCount: Math.max(occurrences.length, previous?.recurrenceCount ?? 0, record.status === 'reported' && previous ? (previous.recurrenceCount ?? 1) + (record.occurrence ? 0 : 1) : 1),
+    causeHypothesis: record.causeHypothesis ?? previous?.causeHypothesis ?? null,
+    causeConfirmed: record.causeConfirmed ?? previous?.causeConfirmed ?? null,
+    fix: record.fix ?? previous?.fix ?? null,
+    test: record.test ?? previous?.test ?? null,
+    prevention: record.prevention ?? previous?.prevention ?? null,
+    linkedDecrees: record.linkedDecrees ?? previous?.linkedDecrees ?? [],
+    linkedCheckers: record.linkedCheckers ?? previous?.linkedCheckers ?? [],
+    linkedDossiers: record.linkedDossiers ?? previous?.linkedDossiers ?? [],
+    history: [
+      ...(previous?.history ?? []),
+      ...(previous ? [{ status: previous.status, evidence: previous.evidence, at: previous.updatedAt }] : [])
+    ],
+    updatedAt: new Date().toISOString()
+  };
+  writeFileSync(p, JSON.stringify(next, null, 2) + '\n');
+  return next;
+}
+
+export function searchIncidents(root, query = '', filters = {}) {
+  const dir = join(root, 'docs', 'magicarchive', 'incidents');
+  if (!existsSync(dir)) return { items: [], provenFixes: [], hypotheses: [] };
+  const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+  const all = readdirSync(dir)
+    .filter(n => n.endsWith('.json'))
+    .map(n => JSON.parse(readFileSync(safe(root, join('docs/magicarchive/incidents', n)), 'utf8')))
+    .filter(x => (!filters.status || x.status === filters.status) && (!filters.dossier || (x.linkedDossiers ?? []).includes(filters.dossier)))
+    .filter(x => !words.length || words.every(w => JSON.stringify(x).toLowerCase().includes(w)));
+
+  const provenFixes = all
+    .filter(x => ['fix_verified', 'prevention_reviewed', 'closed'].includes(x.status) && x.evidence?.length && x.fix)
+    .map(x => ({ id: x.id, title: x.title, fix: x.fix, test: x.test, version: x.version, evidence: x.evidence, verified: true }));
+  const hypotheses = all
+    .filter(x => x.causeHypothesis && !provenFixes.some(p => p.id === x.id))
+    .map(x => ({ id: x.id, title: x.title, hypothesis: x.causeHypothesis, verified: false, label: 'Unverified hypothesis' }));
+
+  return { items: all, provenFixes, hypotheses };
+}
