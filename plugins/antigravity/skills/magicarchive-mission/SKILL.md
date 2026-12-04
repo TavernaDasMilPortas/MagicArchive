@@ -15,3 +15,6 @@ description: Registre missões de programação, procure contexto local, acompan
 8. Se o MCP estiver indisponível, continue conforme permissões do host e declare perda de cobertura. Não instale serviços, mude permissões ou leia credenciais.
 
 Não use nenhum executor externo. Não registre prompts completos, segredos ou código integral. O plugin observa; o Antigravity continua responsável por inferência e autorização.
+
+## Correspondência e academia
+Inclua planVersion na pergunta e taskId quando bloqueante. Consulte list_answers no próximo checkpoint e acknowledge_answer com questionId e answerEventId antes de retomar a tarefa. Se não houver canal de retomada, não alegue entrega. Propostas de agentes/feitiços exigem alternativas, ensaio e revisão separada; aprovação e ativação confirmada são decisões do usuário, nunca da mesma execução.

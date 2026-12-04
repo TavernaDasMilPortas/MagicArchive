@@ -1,0 +1,52 @@
+// Pure policy: authoritative transitions, not a host permission boundary.
+const hasText=v=>typeof v==='string'&&v.trim().length>0&&v.length<=4000;
+const refs=e=>e.evidenceRefs?.length>0;
+const same=(q,e)=>q.sessionId===e.sessionId&&q.runId===e.runId&&q.taskId===e.taskId;
+export function validateLifecycle(e,s){
+ const p=e.payload, type=e.eventType, trusted=e.source==='user'||e.source==='demo';
+ if(type==='question.opened'){
+  if(s.questions.some(q=>q.questionId===p.questionId))throw Error('Question already exists');
+  if(!hasText(p.context)||e.runId==='unattributed')throw Error('Question requires context and run');
+  const run=s.runs.find(r=>r.sessionId===e.sessionId&&r.id===e.runId);
+  if(!run||['failed','reported_finished'].includes(run.state))throw Error('Run is not active');
+  if(!trusted&&(!run.plan||p.planVersion!==run.plan.version))throw Error('Question must identify current plan version');
+  if(p.blocking===true&&(!e.taskId||!run.plan?.tasks.some(t=>t.id===e.taskId)))throw Error('Blocking question requires planned task');
+ }
+ if(['question.answered','question.acknowledged','question.dismissed'].includes(type)){
+  const q=s.questions.find(q=>q.questionId===p.questionId);
+  if(!q||!same(q,e))throw Error('Question context mismatch');
+  const run=s.runs.find(r=>r.sessionId===q.sessionId&&r.id===q.runId);
+  if(type!=='question.dismissed'&&(!run||['failed','reported_finished'].includes(run.state)||q.planVersion!==run.plan?.version))throw Error('Question is stale; re-evaluate');
+  if(type==='question.answered'&&(!trusted||q.state!=='open'||!hasText(p.answer)))throw Error('Requires user answer to an open question');
+  if(type==='question.acknowledged'&&(e.source!=='agent'||q.state!=='awaiting_delivery'||p.answerEventId!==q.answerEventId))throw Error('Requires acknowledgement of current answer');
+  if(type==='question.dismissed'&&(!trusted||!['open','awaiting_delivery'].includes(q.state)||!hasText(p.reason)))throw Error('Requires user dismissal and reason');
+ }
+ if(type.startsWith('candidate.')){
+  const c=s.candidates.find(c=>c.candidateId===p.candidateId);
+  const states={'candidate.proposed':['proposed',null],'candidate.trialed':['trialed','proposed'],'candidate.reviewed':['reviewed','trialed'],'candidate.approved':['approved','reviewed'],'candidate.installed':['installed','approved'],'candidate.activated':['activated','installed']};
+  if(type==='candidate.proposed'&&(!hasText(p.title)||!hasText(p.reason)||!hasText(p.alternatives)))throw Error('Candidate requires title, reason and alternatives');
+  if(states[type]&&(c?.state??null)!==states[type][1])throw Error('Invalid candidate transition');
+  if(type==='candidate.reviewed'&&(!hasText(p.reviewer)||p.reviewer!==e.agentDefinitionId||!hasText(p.reason)))throw Error('Review needs named reviewer and reason');
+  if(['candidate.trialed','candidate.reviewed','candidate.approved','candidate.installed','candidate.activated'].includes(type)&&!refs(e))throw Error('Evidence references required');
+  if(['candidate.approved','candidate.rejected','candidate.activated','candidate.retired'].includes(type)&&!trusted)throw Error('Requires explicit local user decision');
+  if(type==='candidate.approved'&&c?.decision!=='recommend_approve')throw Error('Review must recommend approval');
+  if(type==='candidate.rejected'&&(!c||!['proposed','trialed','reviewed','approved','installed'].includes(c.state)))throw Error('Candidate cannot be rejected from current state');
+  if(type==='candidate.retired'&&c?.state!=='activated')throw Error('Only active candidate can retire');
+  if(['candidate.approved','candidate.rejected','candidate.retired','candidate.activated'].includes(type)&&!hasText(p.reason))throw Error('Decision requires reason');
+  if(type==='candidate.reviewed'&&(!['recommend_approve','recommend_reject'].includes(p.decision)||p.reviewer===c?.proposer))throw Error('Independent reviewer declaration required');
+  if(type==='candidate.activated'&&!hasText(p.hostDefinitionId))throw Error('Record discovered host definition ID');
+ }
+ if(type==='decree.changed'){
+  const d=s.decrees.find(x=>x.id===p.id);
+  if(!Number.isInteger(p.version)||p.version!==(d?.version??0)+1||!hasText(p.reason)||!hasText(p.title))throw Error('Decree requires next version, title and reason');
+  if(!['draft','review','active','superseded','retired'].includes(p.status))throw Error('Invalid decree state');
+  const allowed={draft:['draft','review'],review:['draft','review','active'],active:['review','superseded','retired'],superseded:['review','retired'],retired:['review']};
+  if(d?!allowed[d.status]?.includes(p.status):p.status!=='draft')throw Error('Invalid decree transition');
+  if(['active','superseded','retired'].includes(p.status)&&(!trusted||!refs(e)))throw Error('User evidence required');
+ }
+ if(type==='delegation.recorded'){
+  if(!hasText(p.reason)||!hasText(p.goal)||!hasText(p.acceptance)||!Array.isArray(p.paths)||p.paths.some(x=>!hasText(x)))throw Error('Incomplete delegation contract');
+  if(p.depth!==undefined&&p.depth!==1)throw Error('One delegation layer only');
+  if(p.corrections!==undefined&&(!Number.isInteger(p.corrections)||p.corrections<0||p.corrections>2))throw Error('Replan after two corrections');
+ }
+}
