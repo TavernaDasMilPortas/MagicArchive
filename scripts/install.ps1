@@ -15,16 +15,26 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 $config=Join-Path $dir "$id.json"
 $fragment=Join-Path $dir "$id.mcp.json"
 $utf8=New-Object System.Text.UTF8Encoding($false)
-$settings=if(Test-Path $config){Get-Content -Raw $config | ConvertFrom-Json}else{$null}
+$settings=if(Test-Path $config){[IO.File]::ReadAllText($config,$utf8) | ConvertFrom-Json}else{$null}
 if (!$settings -or !$settings.token) {
  if(Test-Path $config){Copy-Item $config ($config+'.bak') -Force}
  $random=New-Object byte[] 32
  $rng=[System.Security.Cryptography.RandomNumberGenerator]::Create();$rng.GetBytes($random);$rng.Dispose()
  $token=[BitConverter]::ToString($random).Replace('-','').ToLowerInvariant()
  [IO.File]::WriteAllText($config,(@{projectId=$id;root=$root;data=$data;port=$Port;token=$token}|ConvertTo-Json -Depth 8),$utf8)
+ try {
+  $user=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+  & icacls $config /inheritance:r /grant:r "${user}:(F)" | Out-Null
+ } catch { }
 }
 if (!(Test-Path $fragment)) {
  [IO.File]::WriteAllText($fragment,(@{mcpServers=@{magicarchive=@{command=$node;args=@((Join-Path $repo 'packages/mcp-server/index.mjs'));env=@{MAGICARCHIVE_CONFIG=$config}}}}|ConvertTo-Json -Depth 8),$utf8)
+}
+try {
+ $listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,$Port)
+ $listener.Start(); $listener.Stop()
+} catch {
+ Write-Warning "Port $Port is currently occupied; another MagicArchive instance or process is listening. Do not kill foreign processes; pass -Port to choose another port if needed."
 }
 Write-Host "Project config: $config"
 Write-Host "Review MCP fragment (no host settings changed): $fragment"
@@ -35,9 +45,9 @@ if ($MergeWorkspaceMcp) {
  $agents=Join-Path $root '.agents'
  if (!(Test-Path $agents)) {New-Item -ItemType Directory -Force $agents | Out-Null}
  $target=Join-Path $agents 'mcp_config.json'
- $existing=if(Test-Path $target){Get-Content -Raw $target | ConvertFrom-Json}else{[pscustomobject]@{}}
+ $existing=if(Test-Path $target){[IO.File]::ReadAllText($target,$utf8) | ConvertFrom-Json}else{[pscustomobject]@{}}
  if (!$existing.mcpServers) {$existing | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{}) -Force}
- $entry=(Get-Content -Raw $fragment | ConvertFrom-Json).mcpServers.magicarchive
+ $entry=([IO.File]::ReadAllText($fragment,$utf8) | ConvertFrom-Json).mcpServers.magicarchive
  if ($existing.mcpServers.PSObject.Properties.Name -contains 'magicarchive') {
   $current=$existing.mcpServers.magicarchive | ConvertTo-Json -Depth 20 -Compress
   if ($current -ne ($entry | ConvertTo-Json -Depth 20 -Compress)) {throw 'Existing magicarchive entry differs; inspect manually. No replacement performed.'}

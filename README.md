@@ -1,39 +1,40 @@
 # MagicArchive · Biblioteca de Magos
 
-MVP em desenvolvimento, local-first. A biblioteca acompanha tarefas reais quando o executor registra eventos; não executa modelos nem observa pensamentos. Sem dependências npm externas nesta primeira fatia.
+Camada local de organização, memória, qualidade determinística e representação para o **Antigravity** (único executor de IA). Sem executores externos, modelos próprios, APIs de inferência ou banco vetorial remoto.
 
-## Requisitos e demonstração
+## Requisitos e Execução Rápida
 
-Node.js 22.16+ (SQLite nativo) e Git. No terminal dentro do repositório:
+- **Node.js >= 22.18** (ou >= 22.13 com SQLite nativo; CI em 22.18.0) e **Git**.
+- Rodar testes:
+  ```powershell
+  npm.cmd test
+  ```
+- Modo demonstração isolado (dados sintéticos, banco e porta separados):
+  ```powershell
+  npm.cmd run demo
+  ```
+- Serviço real:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/launch.ps1
+  ```
+Abra o endereço completo impresso no terminal (incluindo o fragmento `#token`).
 
-    npm test
-    npm run demo
+## Instalação Windows e Assistente Gráfico
 
-Abra o endereço completo mostrado pelo terminal, incluindo o fragmento de autenticação. DEMO é isolada e não representa uma sessão real. Para o serviço real: npm start. Os dois serviços usam portas diferentes e bancos separados.
+- **Assistente GUI:** `powershell -ExecutionPolicy Bypass -File scripts/install-wizard.ps1`
+- **Bootstrap CLI:**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -ProjectRoot "C:\Projetos\fragmentos-tcc" -MergeWorkspaceMcp
+  ```
+  Adicione `-InstallPlugin` apenas quando o CLI `agy` estiver disponível no PATH. Sem switches, o instalador gera apenas as credenciais locais (`%LOCALAPPDATA%\MagicArchive`) e o fragmento MCP para revisão.
 
-## Windows e Antigravity
+## Visão Geral (v0.6.0-rc.1 · Etapas 7–12)
 
-    powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -ProjectRoot "C:\Projetos\fragmentos-tcc"
+- **Etapa 7 (Evolução do Arquimago):** catálogo normalizado com precedência e conflitos, gerador determinístico de templates, staging com hash, instalação transacional + rollback, seletor de especialistas e leases cooperativos (`max 2 trabalhadores`, `1 camada`, `<=2 correções`).
+- **Etapa 8 (Conhecimento & Métricas):** watcher com debounce e reconciliação, índice incremental SQLite (+ FTS5 opcional), leitura por seção/orçamento, dossiês vivos com fingerprint/dependências, incidentes com ocorrências deduplicadas, métricas mecânicas opt-in e kit A/B para o Fragmentos.
+- **Etapa 9 (Guardiões & Unity):** registro allowlisted de verificadores determinísticos (`knowledge-integrity`, `unity-duplicate-guid`, `unity-contract-json`, `unity-asmdef-dependencies`, sinais de serialização/ciclo de vida, `regression-incidents`), vinculação autenticada de checkpoints e pacote Editor UPM isolado (`integrations/unity/com.taverna.magicarchive.editor`) com bridge que reporta `not_executed` quando Unity não está disponível.
+- **Etapa 10 (Interface React/TS + Mundo Modular):** dashboard compilado sem CDN, 8 câmaras navegáveis, atlas CC0 verificado (`packages/pixel-assets/verify-atlas.mjs`), replay histórico e painéis completos.
+- **Etapa 11 (Comunicação Avançada):** adiamento/fechamento de perguntas, pedidos de ajuda e pareceres do Conselho, fallback copiar mensagem e recurso compacto `magicarchive://ui/compact`.
+- **Etapa 12 (Produto e Operação):** migrações SQLite transacionais, backup com `manifest.json` SHA-256, restore verificado (`scripts/restore.mjs`), retenção segura (`scripts/retention.mjs`), atualizador com rollback (`scripts/update.mjs`) e release portátil (`scripts/release/build-release.mjs`).
 
-O script gera uma configuração local e um fragmento MCP para revisar. Para instalação opcional do plugin nativo e entrada MCP por workspace, adicione os switches -InstallPlugin e -MergeWorkspaceMcp (o primeiro exige CLI agy; o segundo preserva as outras entradas e cria backup). Sem switches, nenhum arquivo do host é alterado. A compatibilidade da versão instalada ainda precisa de ensaio. Inicie npm start antes de iniciar o MCP. Use npm run check com MAGICARCHIVE_CONFIG apontando para o arquivo gerado.
-
-No Antigravity, confirme que get_catalog e get_mission aparecem; peça uma missão curta, start_run, register_plan e report_checkpoint. O catálogo importa docs/colmeia/catalogo.json quando disponível, preservando IDs; não altera arquivos de agentes. Confira a sessão no navegador. O diagnóstico real exige confirmar os eventos recebidos e a versão do host. Veja docs/host-validation.md.
-
-## Escopo atual
-Veja docs/status.md. M0 e M6 não estão certificados. Interface inicial em Canvas/JS; migração para React/TS e refinamento de arte ainda pendentes. M7–M9 não são parte do MVP. Não confundir porcentagem declarada com a validada. Não forneça prompts, segredos ou código integral em eventos.
-
-Dados: LOCALAPPDATA/MagicArchive (Windows), ou ~/MagicArchive. Não versionar dados, tokens ou logs. A licença do código ainda não foi definida; não distribuir publicamente. Sprites Kenney CC0, ver packages/pixel-assets/credits.md.
-
-## Validação explícita
-Em um terminal do usuário com MAGICARCHIVE_CONFIG configurado, use `node scripts/validate-checkpoint.mjs SESSION RUN TASK VERSION MILESTONE EVIDENCE` após conferir o teste. A credencial do projeto não autoriza esse endpoint. Isso é separação de papéis da API local, não sandbox do sistema operacional. Não passe credenciais para agentes. `npm run demo` em um banco novo mostra o exemplo sintético de 50%.
-
-### Instalação nativa (opcional, somente se agy estiver disponível)
-
-    powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -ProjectRoot "C:\Projetos\fragmentos-tcc" -MergeWorkspaceMcp -InstallPlugin
-
-O plugin inclui a skill `/magicarchive-mission`. O observer usa o formato documentado dos hooks e mantém eventos de ferramenta sem atribuição de mago quando não houver correlação. A opção de merge escreve configuração específica desta máquina: não publique caminhos locais. Para remover o registro e apenas a entrada MCP correspondente, execute `scripts/uninstall.ps1 -ProjectRoot ... -RemoveWorkspaceMcp`; desative/remova o plugin nativo pelo Antigravity. Histórico preservado.
-
-Para consultar o histórico, clique em “Reproduzir até este evento”; a faixa de reprodução diferencia a vista histórica do estado ao vivo. Consulte docs/checklist.md para os limites de aceite.
-
-## 0.2.0 — seis frentes
-Use o diagnóstico no painel para distinguir hooks observados, declarações e IDs de sessão compartilhados. Responda correspondências no painel; o agente consulta `list_answers` e confirma com `acknowledge_answer`. A Academia exige ensaio, revisão declarada, aprovação explícita, instalação e confirmação de descoberta. O índice SQLite reconcilia arquivos sob demanda com cache de três segundos. Câmaras: Conselho, Oficinas, Grimórios, Academia; navegação, fichas e redução de movimento. `npm run backup` cria uma cópia SQLite consistente; exportação JSON no painel. `scripts/shortcut.ps1` cria atalho opcional. Não é um instalador MSI nem certificação do host. Não foi adicionada outra IA.
+Consulte `docs/manual.md`, `docs/compatibility.md`, `docs/architecture.md` e `docs/pilot-fragmentos.md` para detalhes e validação em host real pendente.

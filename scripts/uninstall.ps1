@@ -7,8 +7,9 @@ $dir=Join-Path $env:LOCALAPPDATA 'MagicArchive/projects'
 $fragment=Join-Path $dir "$id.mcp.json"
 $target=Join-Path $root '.agents/mcp_config.json'
 if($RemoveWorkspaceMcp -and (Test-Path $target) -and (Test-Path $fragment)){
- $existing=Get-Content -Raw $target|ConvertFrom-Json
- $entry=(Get-Content -Raw $fragment|ConvertFrom-Json).mcpServers.magicarchive
+ $utf8=New-Object Text.UTF8Encoding($false)
+ $existing=[IO.File]::ReadAllText($target,$utf8)|ConvertFrom-Json
+ $entry=([IO.File]::ReadAllText($fragment,$utf8)|ConvertFrom-Json).mcpServers.magicarchive
  if($existing.mcpServers.magicarchive){
   if(($existing.mcpServers.magicarchive|ConvertTo-Json -Depth 20 -Compress) -ne ($entry|ConvertTo-Json -Depth 20 -Compress)){throw 'Entry changed; remove manually.'}
   Copy-Item $target ($target+'.magicarchive-uninstall.bak') -Force
