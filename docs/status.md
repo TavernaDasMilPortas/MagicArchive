@@ -8,3 +8,5 @@ M5: browser library pilot; visual stack is vanilla JS/Canvas instead of final Re
 M6: local Windows bootstrap; no real install/rollback/Fragmentos acceptance yet.
 M7–M9: expansion, not certified. Questions are observable only; no live resume.
 Section 20: local bounded search, path-based stale detection, two deterministic checks, incident records and delegation contracts. Limits are advisory, not an executor security boundary. No external model. Full index persistence, review workflow, metrics and check selection remain open.
+
+Update: read-only Colmeia import and aliases, project credentials, user validation CLI, bounded knowledge panel, HTTP/MCP/SSE integration tests added. No claim of host acceptance or actual Windows installer run; see CI.

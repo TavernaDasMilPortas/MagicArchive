@@ -8,5 +8,6 @@ export function openStore(file,{demo=false}={}){
  function list(p,c=0,limit=1000){return all.all(id(p),c,limit).map(r=>({cursor:r.cursor,...JSON.parse(r.body)}))}
  function replay(p){const events=[];let cursor=0;for(;;){const batch=list(p,cursor);if(!batch.length)break;events.push(...batch);cursor=batch.at(-1).cursor}return {cursor,...project(events)}}
  return {append(input){const e=normalize(input,{demo});const old=row.get(e.eventId);if(old){if(old.project!==e.projectId)throw Error('Event ID collision');return {duplicate:true,cursor:old.cursor}}if(e.eventType==='plan.registered'){const prior=replay(e.projectId).runs.find(r=>r.id===e.runId&&r.sessionId===e.sessionId)?.plan;if(prior&&e.payload.version<=prior.version)throw Error('Plan version must increase')}
+ if(e.eventType==='checkpoint.reported'){const r=replay(e.projectId).runs.find(x=>x.id===e.runId&&x.sessionId===e.sessionId);const task=r?.plan?.tasks.find(x=>x.id===e.taskId);if(!r?.plan||r.plan.version!==e.payload.planVersion||!task?.milestones.some(x=>x.id===e.payload.milestoneId))throw Error('Checkpoint does not match current plan');}
  const r=insert.run(e.projectId,e.eventId,JSON.stringify(e));return {duplicate:false,cursor:Number(r.lastInsertRowid),event:e}},list,replay,projects:()=>projects.all().map(x=>x.project),close:()=>db.close()}
 }

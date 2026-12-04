@@ -15,8 +15,13 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 $config=Join-Path $dir "$id.json"
 $fragment=Join-Path $dir "$id.mcp.json"
 $utf8=New-Object System.Text.UTF8Encoding($false)
-if (!(Test-Path $config)) {
- [IO.File]::WriteAllText($config,(@{projectId=$id;root=$root;data=$data;port=$Port}|ConvertTo-Json -Depth 8),$utf8)
+$settings=if(Test-Path $config){Get-Content -Raw $config | ConvertFrom-Json}else{$null}
+if (!$settings -or !$settings.token) {
+ if(Test-Path $config){Copy-Item $config ($config+'.bak') -Force}
+ $random=New-Object byte[] 32
+ $rng=[System.Security.Cryptography.RandomNumberGenerator]::Create();$rng.GetBytes($random);$rng.Dispose()
+ $token=[BitConverter]::ToString($random).Replace('-','').ToLowerInvariant()
+ [IO.File]::WriteAllText($config,(@{projectId=$id;root=$root;data=$data;port=$Port;token=$token}|ConvertTo-Json -Depth 8),$utf8)
 }
 if (!(Test-Path $fragment)) {
  [IO.File]::WriteAllText($fragment,(@{mcpServers=@{magicarchive=@{command=$node;args=@((Join-Path $repo 'packages/mcp-server/index.mjs'));env=@{MAGICARCHIVE_CONFIG=$config}}}}|ConvertTo-Json -Depth 8),$utf8)

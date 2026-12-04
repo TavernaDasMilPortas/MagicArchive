@@ -1,0 +1,5 @@
+import {readFileSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';
+const [sessionId,runId,taskId,version,milestoneId,evidence,status='completed']=process.argv.slice(2);
+if(!process.env.MAGICARCHIVE_CONFIG||!sessionId||!runId||!taskId||!version||!milestoneId||!evidence)throw Error('Usage (local user): node scripts/validate-checkpoint.mjs SESSION RUN TASK VERSION MILESTONE EVIDENCE [completed|reopened]');
+const c=JSON.parse(readFileSync(process.env.MAGICARCHIVE_CONFIG,'utf8'));const token=readFileSync(join(c.data,'token'),'utf8').trim();
+const result=await fetch('http://127.0.0.1:'+(c.port??47831)+'/api/validate',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({eventId:randomUUID(),projectId:c.projectId,sessionId,runId,taskId,payload:{planVersion:Number(version),milestoneId,status},evidenceRefs:[evidence]}),signal:AbortSignal.timeout(5000)});console.log(await result.text());if(!result.ok)process.exitCode=1;

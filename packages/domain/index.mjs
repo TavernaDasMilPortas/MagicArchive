@@ -13,6 +13,9 @@ export function normalize(e,{demo=false}={}){
  for(const k of ['taskId','parentRunId'])if(e[k]!=null)out[k]=id(e[k],k);
  if(e.sequence!=null){if(!Number.isSafeInteger(e.sequence)||e.sequence<0)throw Error('Invalid sequence');out.sequence=e.sequence}
  if(out.eventType==='plan.registered')validatePlan(payload);
+ if(out.eventType==='checkpoint.reported'){id(payload.milestoneId,'milestoneId');if(!Number.isInteger(payload.planVersion)||payload.planVersion<1||!['completed','reopened'].includes(payload.status)||!out.taskId||out.runId==='unattributed')throw Error('Invalid checkpoint');}
+ for(const [prefix,key] of [['candidate.','candidateId'],['question.','questionId']])if(out.eventType.startsWith(prefix))id(payload[key],key);
+ if(out.eventType==='incident.reported'||out.eventType==='decree.changed')id(payload.id);
  return out
 }
 export function validatePlan(p){if(!p||!Number.isInteger(p.version)||p.version<1||!Array.isArray(p.tasks)||!p.tasks.length||p.tasks.length>500)throw Error('Invalid plan');
@@ -23,9 +26,9 @@ export function validatePlan(p){if(!p||!Number.isInteger(p.version)||p.version<1
 export function progress(plan,events=[]){if(!plan)return {percent:null,coverage:null,leaves:[]};validatePlan(plan);
  const parents=new Set(plan.tasks.map(t=>t.parentId).filter(Boolean));const leaves=plan.tasks.filter(t=>!parents.has(t.id));let total=0,done=0,reported=0;
  const details=leaves.map(t=>{const states=new Map();for(const e of events){const p=e.payload??{};if(e.taskId===t.id&&p.planVersion===plan.version&&e.eventType==='checkpoint.reported')states.set(p.milestoneId,e)}
- let valid=0,claimed=0;for(const m of t.milestones){const e=states.get(m.id);if(e?.payload.status==='completed'){claimed+=m.fraction;if(['checker','user'].includes(e.source)&&e.evidenceRefs?.length)valid+=m.fraction}}
+ let valid=0,claimed=0;for(const m of t.milestones){const e=states.get(m.id);if(e?.payload.status==='completed'){claimed+=m.fraction;if((['checker','user'].includes(e.source)||(e.source==='demo'&&e.payload.demoValidated===true))&&e.evidenceRefs?.length)valid+=m.fraction}}
  total+=t.weight;done+=t.weight*valid;reported+=t.weight*claimed;return {...t,validated:valid,reported:claimed}});return {percent:Math.round(100*done/total),coverage:Math.round(100*reported/total),leaves:details}}
-export function project(events){const runs={},questions={},candidates={},decrees={},incidents={},tools={};for(const e of events){const p=e.payload??{};const key=e.sessionId+':'+e.runId;
+export function project(events){const runs=Object.create(null),questions=Object.create(null),candidates=Object.create(null),decrees=Object.create(null),incidents=Object.create(null),tools=Object.create(null);for(const e of events){const p=e.payload??{};const key=JSON.stringify([e.sessionId,e.runId]);
  if(e.runId!=='unattributed'){const r=runs[key]??={id:e.runId,sessionId:e.sessionId,agent:e.agentDefinitionId,state:'unknown',events:[],plan:null};r.events.push(e);r.last=e.receivedAt;if(e.eventType==='run.started')r.state='working';if(e.eventType==='run.finished')r.state='reported_finished';if(e.eventType==='run.failed')r.state='failed';if(e.eventType==='task.blocked')r.state='blocked';if(e.eventType==='plan.registered'&&(!r.plan||p.version>r.plan.version))r.plan=p}
  if(e.eventType.startsWith('tool.'))tools[e.eventId]={type:e.eventType,source:e.source,runId:e.runId};
  if(e.eventType.startsWith('question.')&&p.questionId)questions[p.questionId]={...questions[p.questionId],...p,state:e.eventType==='question.answered'?'awaiting_delivery':'open'};
