@@ -5,9 +5,17 @@ import { randomUUID } from 'node:crypto';
 import { index, safe, fingerprintAssociatedPaths } from '../knowledge.mjs';
 import { loadCatalog } from '../importer.mjs';
 import { getChecker } from './registry.mjs';
+import { registerUnityBridgeCheckers } from './unity-bridge.mjs';
 
 const BUILTIN_GUID_PREFIXES = ['0000000000000000', 'f000000000000000', 'e000000000000000'];
 const EXTERNAL_RUNNERS = new Map();
+let bridgeRegistered = false;
+function ensureBridge() {
+  if (!bridgeRegistered) {
+    bridgeRegistered = true;
+    registerUnityBridgeCheckers();
+  }
+}
 
 export function registerExternalRunner(runnerKey, fn) {
   EXTERNAL_RUNNERS.set(runnerKey, fn);
@@ -319,6 +327,7 @@ function runRegressionIncidents(root) {
 }
 
 export async function runChecker(root, checkerId, opts = {}) {
+  ensureBridge();
   const def = getChecker(checkerId);
   const start = Date.now();
   const executionId = 'chk-' + randomUUID().slice(0, 12);

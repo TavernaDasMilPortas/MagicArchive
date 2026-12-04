@@ -1,0 +1,11 @@
+{
+  "name": "com.taverna.magicarchive.editor",
+  "version": "0.1.0",
+  "displayName": "MagicArchive Editor Guardians",
+  "description": "Read-only Unity Editor contract, reference and Missing Script inspection bridge for MagicArchive.",
+  "unity": "2021.3",
+  "keywords": ["magicarchive", "guardian", "validation", "editor"],
+  "author": {
+    "name": "Taverna das Mil Portas"
+  }
+}
