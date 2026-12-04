@@ -32,3 +32,5 @@ Em um terminal do usuário com MAGICARCHIVE_CONFIG configurado, use `node script
     powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -ProjectRoot "C:\Projetos\fragmentos-tcc" -MergeWorkspaceMcp -InstallPlugin
 
 O plugin inclui a skill `/magicarchive-mission`. O observer usa o formato documentado dos hooks e mantém eventos de ferramenta sem atribuição de mago quando não houver correlação. A opção de merge escreve configuração específica desta máquina: não publique caminhos locais. Para remover o registro e apenas a entrada MCP correspondente, execute `scripts/uninstall.ps1 -ProjectRoot ... -RemoveWorkspaceMcp`; desative/remova o plugin nativo pelo Antigravity. Histórico preservado.
+
+Para consultar o histórico, clique em “Reproduzir até este evento”; a faixa de reprodução diferencia a vista histórica do estado ao vivo. Consulte docs/checklist.md para os limites de aceite.

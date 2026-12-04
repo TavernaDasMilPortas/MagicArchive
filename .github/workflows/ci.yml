@@ -12,3 +12,7 @@ jobs:
         with:
           node-version: '22.16.0'
       - run: npm test
+      - name: Windows installer smoke test (no host)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/install-smoke.ps1

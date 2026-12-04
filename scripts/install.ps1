@@ -28,7 +28,7 @@ if (!(Test-Path $fragment)) {
 }
 Write-Host "Project config: $config"
 Write-Host "Review MCP fragment (no host settings changed): $fragment"
-Write-Host "Start service from repo: npm start"
+Write-Host "Start service from repo: set MAGICARCHIVE_PORT to $Port if using a custom port, then npm start"
 Write-Host "For diagnostics set MAGICARCHIVE_CONFIG to the project config and run npm run check."
 
 if ($MergeWorkspaceMcp) {
