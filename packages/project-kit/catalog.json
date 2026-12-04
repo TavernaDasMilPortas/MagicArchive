@@ -1,0 +1,38 @@
+[
+  {
+    "id": "guild.archmage",
+    "title": "Arquimago",
+    "role": "coordinator",
+    "description": "Plano, seleção de contexto, delegação e fechamento."
+  },
+  {
+    "id": "guild.council",
+    "title": "Conselho de Magos",
+    "role": "discipline"
+  },
+  {
+    "id": "guild.artificer",
+    "title": "Artífice",
+    "role": "builder"
+  },
+  {
+    "id": "guild.guardian",
+    "title": "Guardião",
+    "role": "checker"
+  },
+  {
+    "id": "guild.herald",
+    "title": "Arauto",
+    "role": "reporter"
+  },
+  {
+    "id": "guild.chronicler",
+    "title": "Cronista",
+    "role": "walkthrough"
+  },
+  {
+    "id": "guild.cartographer",
+    "title": "Cartógrafa",
+    "role": "gdd"
+  }
+]

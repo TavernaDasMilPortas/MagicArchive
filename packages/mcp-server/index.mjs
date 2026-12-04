@@ -1,0 +1,28 @@
+import {createInterface} from 'node:readline';import {readFileSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';import {search,readKnowledge,stale,check,incident} from '../project-kit/knowledge.mjs';
+const config=JSON.parse(readFileSync(process.env.MAGICARCHIVE_CONFIG,'utf8'));const token=readFileSync(join(config.data,'token'),'utf8').trim();const base='http://127.0.0.1:'+(config.port??47831);
+const catalog=JSON.parse(readFileSync(new URL('../project-kit/catalog.json',import.meta.url),'utf8'));
+const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});const str={type:'string'},obj={type:'object'},num={type:'number'};
+const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};const defs={
+ get_catalog:[object({}),'Generic mage definitions'],
+ get_mission:[object({}),'Project mission projection'],
+ register_plan:[object({...context,plan:obj},['sessionId','runId','plan']),'Register versioned weighted plan'],
+ report_checkpoint:[object({...context,checkpoint:obj,evidenceRefs:{type:'array',items:str}},['sessionId','runId','taskId','checkpoint']),'Report checkpoint; not independent validation'],
+ report_incident:[object({...context,incident:obj},['incident']),'Record versioned incident with evidence'],
+ propose_candidate:[object({...context,candidate:obj},['candidate']),'Propose candidate, not activation'],
+ record_review:[object({...context,review:obj},['review']),'Record review declaration'],
+ list_open_questions:[object({}),'List pending decisions'],
+ open_question:[object({...context,question:obj},['question']),'Register question without waiting'],
+ buscar_conhecimento:[object({query:str,limit:num},['query']),'Search bounded local knowledge'],
+ ler_conhecimento:[object({id:str},['id']),'Read bounded knowledge by ID'],
+ listar_resumos_desatualizados:[object({base:str}),'Compare changed paths to dossiers'],
+ executar_verificador:[object({id:str},['id']),'Run known read-only checker'],
+ record_delegation:[object({...context,delegation:obj},['delegation']),'Record delegation contract, not execution']
+};
+async function api(path,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(10000)});const j=await r.json();if(!r.ok)throw Error(j.error??r.status);return j}
+const snapshot=()=>api('/api/snapshot?project='+encodeURIComponent(config.projectId));
+const emit=(type,a,payload,evidenceRefs=[])=>api('/api/events',{eventId:randomUUID(),eventType:type,projectId:config.projectId,sessionId:a.sessionId,runId:a.runId,taskId:a.taskId,agentDefinitionId:a.agentDefinitionId,source:'agent',payload,evidenceRefs});
+async function call(n,a){if(!Object.hasOwn(defs,n))throw Error('Unknown tool');const schema=defs[n][0];for(const k of schema.required)if(a[k]===undefined)throw Error('Missing '+k);for(const k of Object.keys(a))if(!Object.hasOwn(schema.properties,k))throw Error('Unknown parameter '+k);
+switch(n){case 'get_catalog':return catalog;case 'get_mission':return snapshot();case 'register_plan':return emit('plan.registered',a,a.plan);case 'report_checkpoint':return emit('checkpoint.reported',a,a.checkpoint,a.evidenceRefs);case 'report_incident':{const x=incident(config.root,a.incident);return emit('incident.reported',a,x)}case 'propose_candidate':return emit('candidate.proposed',a,a.candidate);case 'record_review':return emit('candidate.reviewed',a,a.review);case 'list_open_questions':return (await snapshot()).questions.filter(q=>q.state==='open');case 'open_question':return emit('question.opened',a,a.question);case 'buscar_conhecimento':return search(config.root,a.query,a.limit);case 'ler_conhecimento':return readKnowledge(config.root,a.id);case 'listar_resumos_desatualizados':return stale(config.root,a.base);case 'executar_verificador':{const result=check(config.root,a.id);await emit('checker.completed',a,result);return result}case 'record_delegation':{const d=a.delegation;if(!d.reason||!d.goal||!d.acceptance||!Array.isArray(d.paths))throw Error('Delegation contract required');return emit('delegation.recorded',a,d)}}}
+const send=x=>process.stdout.write(JSON.stringify(x)+'\n');
+async function dispatch(m){if(m.id===undefined)return;let result;try{switch(m.method){case 'initialize':result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{},resources:{}},serverInfo:{name:'magicarchive',version:'0.1.0'}};break;case 'ping':result={};break;case 'tools/list':result={tools:Object.entries(defs).map(([name,[inputSchema,description]])=>({name,inputSchema,description}))};break;case 'tools/call':try{result={content:[{type:'text',text:JSON.stringify(await call(m.params.name,m.params.arguments??{}))}]}}catch(e){result={isError:true,content:[{type:'text',text:e.message}]}}break;case 'resources/list':result={resources:[{uri:'magicarchive://catalog',name:'Catalog',mimeType:'application/json'}]};break;case 'resources/read':if(m.params.uri!=='magicarchive://catalog')throw Error('Unknown resource');result={contents:[{uri:m.params.uri,mimeType:'application/json',text:JSON.stringify(catalog)}]};break;default:return send({jsonrpc:'2.0',id:m.id,error:{code:-32601,message:'Method not found'}})}send({jsonrpc:'2.0',id:m.id,result})}catch(e){send({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:e.message}})}}
+const rl=createInterface({input:process.stdin,crlfDelay:Infinity});for await(const line of rl){try{await dispatch(JSON.parse(line))}catch{send({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}})}}

@@ -1,0 +1,2 @@
+# MagicArchive
+No external executor, inference API or vector database. Keep project-specific rules outside the core. Never infer agent activity from heartbeat or tool completion. Tests use temporary data; demos must be explicitly marked and isolated. Do not claim host compatibility without real evidence. Keep secrets and full prompts out of events. Prefer direct execution for small changes; at most two delegated workers, one layer, two correction rounds before replanning.

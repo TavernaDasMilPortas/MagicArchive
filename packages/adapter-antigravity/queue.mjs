@@ -1,0 +1,3 @@
+import {mkdirSync,writeFileSync,renameSync,readdirSync,readFileSync,unlinkSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';
+export function enqueue(dir,event){mkdirSync(dir,{recursive:true});const name=randomUUID();const temp=join(dir,name+'.tmp');writeFileSync(temp,JSON.stringify(event),{flag:'wx'});renameSync(temp,join(dir,name+'.json'))}
+export function drain(dir,accept){mkdirSync(dir,{recursive:true});let accepted=0,failed=0;for(const name of readdirSync(dir).filter(x=>x.endsWith('.json')).slice(0,200)){const file=join(dir,name);try{accept(JSON.parse(readFileSync(file,'utf8')));unlinkSync(file);accepted++}catch{failed++;renameSync(file,file+'.failed')}}return {accepted,failed}}
