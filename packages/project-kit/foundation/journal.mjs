@@ -58,6 +58,7 @@ export function createFoundationJournal(dataDir, projectId, projectRoot, { plann
     status: 'in_progress',
     snapDir,
     files,
+    plannedAcademyOps: [],
     academyOps: [],
     conflicts: [],
     createdAt: new Date().toISOString(),
@@ -72,6 +73,22 @@ export function markJournalFileApplied(dataDir, projectId, operationId, relative
   const record = JSON.parse(readFileSync(f, 'utf8'));
   const entry = record.files.find(x => x.relativePath === relativePath);
   if (entry) entry.applied = true;
+  record.updatedAt = new Date().toISOString();
+  writeJsonAtomic(f, record);
+  return record;
+}
+
+export function recordJournalPlannedAcademyOp(dataDir, projectId, operationId, spec) {
+  const f = journalFile(dataDir, projectId, operationId);
+  const record = JSON.parse(readFileSync(f, 'utf8'));
+  if (!Array.isArray(record.plannedAcademyOps)) record.plannedAcademyOps = [];
+  record.plannedAcademyOps.push({
+    candidateId: spec.candidateId,
+    version: spec.version,
+    packageHash: spec.packageHash,
+    targetKind: spec.targetKind ?? 'skill',
+    at: new Date().toISOString()
+  });
   record.updatedAt = new Date().toISOString();
   writeJsonAtomic(f, record);
   return record;
@@ -126,7 +143,15 @@ export function rollbackFoundationJournal(dataDir, projectId, projectRoot, opera
   const revertedFiles = [];
   const revertedAcademyOps = [];
 
-  for (const aop of [...(record.academyOps ?? [])].reverse()) {
+  const seenAcadOps = new Set();
+  const combinedAcadOps = [];
+  for (const op of [...(record.academyOps ?? []), ...(typeof opts.findOrphanAcademyOps === 'function' ? opts.findOrphanAcademyOps(record) : [])]) {
+    if (!op?.operationId || seenAcadOps.has(op.operationId)) continue;
+    seenAcadOps.add(op.operationId);
+    combinedAcadOps.push(op);
+  }
+
+  for (const aop of combinedAcadOps.reverse()) {
     try {
       if (typeof opts.rollbackAcademyOp === 'function') {
         opts.rollbackAcademyOp(aop.operationId);
@@ -142,22 +167,31 @@ export function rollbackFoundationJournal(dataDir, projectId, projectRoot, opera
     }
   }
 
+  // Evaluate every planned file by base/target content hash to close the write-to-mark crash window
   for (const entry of [...(record.files ?? [])].reverse()) {
-    if (!entry.applied) continue;
     try {
       const { fullPath } = resolveSafeProjectPath(projectRoot, entry.relativePath, {
         allowedPrefixes: ['docs/magicarchive/', '.agents/']
       });
       const currentHash = existsSync(fullPath) ? hash(readFileSync(fullPath)) : null;
+
+      // Matches original state before materialization (missing or unchanged original) -> no revert needed
+      if (currentHash === entry.priorHash && opts.force !== true) {
+        continue;
+      }
+
+      // Neither original nor planned destination -> preserve external customization and report incomplete rollback
       if (currentHash !== entry.targetHash && opts.force !== true) {
         conflicts.push({
-          kind: 'file_modified_after_write',
+          kind: 'file_modified_externally',
           relativePath: entry.relativePath,
+          priorHash: entry.priorHash ?? null,
           expectedHash: entry.targetHash,
           currentHash
         });
         continue;
       }
+
       if (entry.priorExisted) {
         const snapFile = join(record.snapDir, entry.relativePath);
         if (!existsSync(snapFile)) {

@@ -768,3 +768,141 @@ test('Stage G1: synthetic Fragmentos E2E pipeline preserves Colmeia and gameplay
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+import {
+  createFoundationJournal,
+  rollbackFoundationJournal
+} from '../packages/project-kit/foundation/journal.mjs';
+
+test('Post-audit Fix 1: selective approvedDossierIds supports partial selection, empty list and invalid IDs', () => {
+  const root = makeTmpDir('sel-dos');
+  const dataDir = makeTmpDir('sel-dos-data');
+  writeFiles(root, {
+    'package.json': JSON.stringify({ name: 'sel-dos' }),
+    'src/core/Clock.ts': 'export class Clock {}\n',
+    'src/core/Bus.ts': 'export class Bus {}\n',
+    'src/audio/Mixer.ts': 'export class Mixer {}\n',
+    'src/audio/Sfx.ts': 'export class Sfx {}\n'
+  });
+  const db = openTestDb(dataDir);
+  try {
+    startOrResumeFoundation(db, dataDir, 'proj-seldos', root);
+
+    // 1. Empty array -> approves zero dossiers, materializes cleanly without writing dossier files
+    const appEmpty = approveFoundationProposal(db, 'proj-seldos', { approvedDossierIds: [] });
+    assert.deepEqual(appEmpty.approval.approvedDossiers, []);
+    materializeFoundation(db, dataDir, 'proj-seldos', root);
+    assert.equal(existsSync(join(root, 'docs/magicarchive/dossiers/core.md')), false);
+    assert.equal(existsSync(join(root, 'docs/magicarchive/dossiers/audio.md')), false);
+
+    // 2. Partial selection + invalid IDs ignored -> approves ONLY 'core'
+    startOrResumeFoundation(db, dataDir, 'proj-seldos', root, { forceRediscover: true });
+    const appPartial = approveFoundationProposal(db, 'proj-seldos', {
+      approvedDossierIds: ['core', 'nonexistent-system', 'invalid-id']
+    });
+    assert.deepEqual(appPartial.approval.approvedDossiers, ['core']);
+    materializeFoundation(db, dataDir, 'proj-seldos', root);
+    assert.equal(existsSync(join(root, 'docs/magicarchive/dossiers/core.md')), true);
+    assert.equal(existsSync(join(root, 'docs/magicarchive/dossiers/audio.md')), false);
+
+    // 3. Only invalid IDs -> behaves cleanly as empty selection without throwing
+    startOrResumeFoundation(db, dataDir, 'proj-seldos', root, { forceRediscover: true });
+    const appOnlyInvalid = approveFoundationProposal(db, 'proj-seldos', { approvedDossierIds: ['fake-1', 42] });
+    assert.deepEqual(appOnlyInvalid.approval.approvedDossiers, []);
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Post-audit Fix 2a: journal rollback reverts unmarked targetHash files, skips priorHash unchanged files, and conflicts on external edits', () => {
+  const root = makeTmpDir('jwin-file');
+  const dataDir = makeTmpDir('jwin-file-data');
+  writeFiles(root, {
+    'docs/magicarchive/existing.md': '# Original Untouched\n'
+  });
+
+  // Case 1: file written on disk (matching targetHash) without calling markJournalFileApplied + untouched existing file
+  const j1 = createFoundationJournal(dataDir, 'proj-jw1', root, {
+    proposalVersion: 1,
+    proposalHash: 'h1',
+    plannedWrites: [
+      { relativePath: 'docs/magicarchive/existing.md', content: '# Updated Unmarked\n' },
+      { relativePath: 'docs/magicarchive/new-unmarked.md', content: '# Created Before Mark\n' }
+    ]
+  });
+  // Write ONLY new-unmarked.md without calling markJournalFileApplied (reproducing exact crash window); leave existing.md equal to priorHash
+  writeFileSync(join(root, 'docs/magicarchive/new-unmarked.md'), '# Created Before Mark\n', 'utf8');
+
+  const rb1 = rollbackFoundationJournal(dataDir, 'proj-jw1', root, j1.operationId);
+  assert.equal(rb1.completed, true);
+  assert.equal(rb1.status, 'rolled_back');
+  assert.equal(existsSync(join(root, 'docs/magicarchive/new-unmarked.md')), false, 'Unmarked destination file must be removed');
+  assert.equal(rb1.revertedFiles.includes('docs/magicarchive/existing.md'), false, 'Untouched priorHash file needs no revert');
+  assert.equal(readFileSync(join(root, 'docs/magicarchive/existing.md'), 'utf8'), '# Original Untouched\n');
+
+  // Case 2: unmarked file content differs from BOTH priorHash and targetHash (external edit) -> must conflict & preserve
+  const j2 = createFoundationJournal(dataDir, 'proj-jw2', root, {
+    proposalVersion: 1,
+    proposalHash: 'h2',
+    plannedWrites: [
+      { relativePath: 'docs/magicarchive/edited.md', content: '# Target Content\n' }
+    ]
+  });
+  writeFileSync(join(root, 'docs/magicarchive/edited.md'), '# User Custom Content\n', 'utf8');
+  const rb2 = rollbackFoundationJournal(dataDir, 'proj-jw2', root, j2.operationId);
+  assert.equal(rb2.completed, false);
+  assert.equal(rb2.status, 'rollback_incomplete');
+  assert.ok(rb2.conflicts.some(c => c.kind === 'file_modified_externally' && c.relativePath === 'docs/magicarchive/edited.md'));
+  assert.equal(readFileSync(join(root, 'docs/magicarchive/edited.md'), 'utf8'), '# User Custom Content\n');
+
+  rmSync(root, { recursive: true, force: true });
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+test('Post-audit Fix 2b: crash between installCandidate and recordJournalAcademyOp leaves zero orphan Academy installs after recovery', () => {
+  const root = makeTmpDir('jwin-acad');
+  const dataDir = makeTmpDir('jwin-acad-data');
+  writeFiles(root, {
+    'package.json': JSON.stringify({ name: 'acad-win' }),
+    'src/combat/Attack.ts': 'export class Attack {}\n',
+    'src/combat/Hitbox.ts': 'export class Hitbox {}\n'
+  });
+
+  // Kill child process RIGHT AFTER installCandidate writes skill, BEFORE recordJournalAcademyOp runs
+  const crashScript = `
+    import { mkdirSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { DatabaseSync } from 'node:sqlite';
+    import { applyMigrations } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'apps/local-service/migrations.mjs')).href)};
+    import { startOrResumeFoundation, approveFoundationProposal, materializeFoundation } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'packages/project-kit/foundation/ritual.mjs')).href)};
+    const root = ${JSON.stringify(root)};
+    const dataDir = ${JSON.stringify(dataDir)};
+    mkdirSync(dataDir, { recursive: true });
+    const db = new DatabaseSync(join(dataDir, 'events.sqlite'));
+    applyMigrations(db);
+    startOrResumeFoundation(db, dataDir, 'proj-acwin', root);
+    approveFoundationProposal(db, 'proj-acwin');
+    materializeFoundation(db, dataDir, 'proj-acwin', root, {
+      _afterAcademyInstall() {
+        process.exit(88);
+      }
+    });
+  `;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', crashScript], { encoding: 'utf8' });
+  assert.equal(child.status, 88, child.stderr || 'Expected crash exit code 88 after installCandidate');
+  assert.equal(existsSync(join(root, '.agents/skills/artifice-combat/SKILL.md')), true, 'Skill was installed before crash');
+
+  const db = openTestDb(dataDir);
+  try {
+    const st = getFoundationStatus(db, 'proj-acwin', { dataDir, root });
+    assert.equal(st.stage, 'rolled_back');
+    assert.equal(existsSync(join(root, '.agents/skills/artifice-combat/SKILL.md')), false, 'Orphan Academy skill must be reverted on crash recovery');
+    assert.equal(existsSync(join(root, 'docs/magicarchive/architecture-map.json')), false, 'Foundation docs must also be reverted cleanly');
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

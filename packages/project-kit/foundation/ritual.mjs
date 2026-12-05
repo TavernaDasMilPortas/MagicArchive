@@ -6,7 +6,8 @@ import {
   prepareCandidate,
   installCandidate,
   rollbackCandidate,
-  recoverPendingAcademyJournal
+  recoverPendingAcademyJournal,
+  listAcademyJournal
 } from '../academy/staging.mjs';
 import { loadCatalog } from '../importer.mjs';
 import { fingerprintAssociatedPaths } from '../knowledge.mjs';
@@ -18,6 +19,7 @@ import {
   finalizeFoundationJournal,
   listPendingFoundationJournals,
   markJournalFileApplied,
+  recordJournalPlannedAcademyOp,
   recordJournalAcademyOp,
   rollbackFoundationJournal
 } from './journal.mjs';
@@ -336,6 +338,21 @@ export function buildFoundationPreview(root, session, selection = {}) {
   };
 }
 
+function findOrphanAcademyOpsForFoundation(dataDir, projectId, record) {
+  const academyJournal = listAcademyJournal(dataDir, projectId);
+  const rolledBackIds = new Set(
+    academyJournal.filter(x => x.type === 'rollback' || x.type === 'install_reverted' || x.type === 'install_recovered').map(x => x.targetOperationId)
+  );
+  const planned = Array.isArray(record.plannedAcademyOps) ? record.plannedAcademyOps : [];
+  return academyJournal.filter(x => {
+    if (x.type !== 'install' || rolledBackIds.has(x.operationId)) return false;
+    if (x.foundationOperationId && x.foundationOperationId === record.operationId) return true;
+    return planned.some(
+      p => p.candidateId === x.candidateId && p.version === x.version && p.packageHash === x.packageHash && String(x.at) >= String(record.createdAt)
+    );
+  });
+}
+
 export function recoverPendingFoundationJournals(db, dataDir, projectId, root) {
   if (!dataDir || !root || !existsSync(root)) return { recoveredFoundation: [], recoveredAcademy: [], conflicts: [] };
   const absRoot = realpathSync(resolve(root));
@@ -349,6 +366,7 @@ export function recoverPendingFoundationJournals(db, dataDir, projectId, root) {
   const allConflicts = [];
   for (const j of pending) {
     const rb = rollbackFoundationJournal(dataDir, projectId, absRoot, j.operationId, {
+      findOrphanAcademyOps: rec => findOrphanAcademyOpsForFoundation(dataDir, projectId, rec),
       rollbackAcademyOp: opId => rollbackCandidate(dataDir, projectId, absRoot, opId, { reason: 'Recovering interrupted foundation journal', force: false })
     });
     recoveredFoundation.push(rb);
@@ -679,13 +697,13 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
   const allDecreeIds = session.proposal.proposedDecrees.map(d => d.id);
 
   const approvedSpecialists = Array.isArray(opts.approvedSpecialistIds)
-    ? opts.approvedSpecialistIds.filter(x => allSpecIds.includes(x))
+    ? opts.approvedSpecialistIds.filter(x => typeof x === 'string' && allSpecIds.includes(x))
     : allSpecIds;
   const approvedDossiers = Array.isArray(opts.approvedDossierIds)
-    ? opts.approvedDossiers.filter(x => allDossierIds.includes(x))
+    ? opts.approvedDossierIds.filter(x => typeof x === 'string' && allDossierIds.includes(x))
     : allDossierIds;
   const approvedDecrees = Array.isArray(opts.approvedDecreeIds)
-    ? opts.approvedDecreeIds.filter(x => allDecreeIds.includes(x))
+    ? opts.approvedDecreeIds.filter(x => typeof x === 'string' && allDecreeIds.includes(x))
     : allDecreeIds;
 
   const targetRoot = opts.projectRoot ?? session.projectRoot;
@@ -831,11 +849,21 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
         if (typeof opts._beforeAcademyInstall === 'function') {
           opts._beforeAcademyInstall(spec.id, 'skill', journal.operationId);
         }
+        recordJournalPlannedAcademyOp(dataDir, projectId, journal.operationId, {
+          candidateId: spec.id,
+          version: prep.manifest.version,
+          packageHash: prep.manifest.packageHash,
+          targetKind: 'skill'
+        });
         const op = installCandidate(dataDir, projectId, absRoot, spec.id, {
           version: prep.manifest.version,
           expectedHash: prep.manifest.packageHash,
+          foundationOperationId: journal.operationId,
           actor: session.approval.actor
         });
+        if (typeof opts._afterAcademyInstall === 'function') {
+          opts._afterAcademyInstall(spec.id, 'skill', op, journal.operationId);
+        }
         recordJournalAcademyOp(dataDir, projectId, journal.operationId, op);
         academyOps.push(op.operationId);
         matVersion = prep.manifest.version;
@@ -873,11 +901,21 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       if (typeof opts._beforeAcademyInstall === 'function') {
         opts._beforeAcademyInstall(dec.id, 'rule', journal.operationId);
       }
+      recordJournalPlannedAcademyOp(dataDir, projectId, journal.operationId, {
+        candidateId: dec.id,
+        version: prep.manifest.version,
+        packageHash: prep.manifest.packageHash,
+        targetKind: 'rule'
+      });
       const op = installCandidate(dataDir, projectId, absRoot, dec.id, {
         version: prep.manifest.version,
         expectedHash: prep.manifest.packageHash,
+        foundationOperationId: journal.operationId,
         actor: session.approval.actor
       });
+      if (typeof opts._afterAcademyInstall === 'function') {
+        opts._afterAcademyInstall(dec.id, 'rule', op, journal.operationId);
+      }
       recordJournalAcademyOp(dataDir, projectId, journal.operationId, op);
       academyOps.push(op.operationId);
       nextManagedHashes[ruleRel] = hash(readFileSync(ruleTarget, 'utf8'));
@@ -962,6 +1000,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     });
   } catch (err) {
     const rb = rollbackFoundationJournal(dataDir, projectId, absRoot, journal.operationId, {
+      findOrphanAcademyOps: rec => findOrphanAcademyOpsForFoundation(dataDir, projectId, rec),
       rollbackAcademyOp: opId =>
         rollbackCandidate(dataDir, projectId, absRoot, opId, {
           reason: 'Foundation materialization rollback',
