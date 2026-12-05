@@ -36,3 +36,6 @@ Abra o endereço completo impresso no terminal (incluindo o fragmento `#token`).
 - **Base Contínua (v0.6.0–v0.7.2):** Catálogo com precedência e conflitos, staging/instalação transacional + rollback, leases cooperativos (`max 2 trabalhadores`, `1 camada`, `<=2 correções`), UI Biblioteca Arcana em React/TS/Canvas, backups/restore/release e compatibilidade Antigravity sem executores externos.
 
 Consulte `docs/manual.md`, `docs/compatibility.md`, `docs/architecture.md`, `docs/foundation-ritual.md` e `docs/magicarchive-v0.8.0-semantic-foundation-report.md` para detalhes e validação em host real pendente.
+
+## Instalação rápida e atualização revisada
+No Windows, abra `Install-MagicArchive.cmd` e selecione a pasta do projeto. Requer Node >=22.13 e bundle compilado; o plugin nativo é opcional (`scripts/quick-install.ps1 -InstallPlugin`). Execute `/magicarchive-bootstrap` no Antigravity. Para atualizar a distribuição portátil, abra `Update-MagicArchive.cmd` para inspecionar ZIP, SHA-256 e versão; depois feche o serviço e execute `Update-MagicArchive.cmd -Apply` (selecione o mesmo ZIP). Use um SHA-256 obtido de fonte confiável; o hash não é assinatura. Não aplique ZIP sobre checkout Git de desenvolvimento. Na Fundação, escolha Planejar Regeneração, revise cada arquivo e aplique a seleção. Consulte [evolução da Academia](docs/agent-evolution.md).

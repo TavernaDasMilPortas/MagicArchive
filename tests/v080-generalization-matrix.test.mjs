@@ -303,7 +303,7 @@ public class PLayer : PlayerCore {
 
 const FRAGMENTOS_REPO = process.env.MAGICARCHIVE_FRAGMENTOS_REPO || '';
 test('S8 Real Case Study (isolated read-only export of Fragmentos migracao-magicarchive): controlled regeneration & v0.7.2 vs v0.8.0 comparison', {
-  skip: !existsSync(join(FRAGMENTOS_REPO, '.git'))
+  skip: !FRAGMENTOS_REPO || !existsSync(join(FRAGMENTOS_REPO, '.git'))
 }, () => {
   const root = makeTmpDir('frag-real');
   const dataDir = makeTmpDir('frag-real-data');

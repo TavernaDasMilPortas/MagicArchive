@@ -298,11 +298,13 @@ export function analyzeProjectEvidence(root, ctx) {
       // Case B: C# / JS symbol lookup in symbol table
       const matches = symbolByName.get(ref.target) ?? [];
       const externalMatches = matches.filter(m => m.systemId && m.systemId !== fromSys);
+      // A local homonym can shadow an external symbol; never label this as resolved.
+      const localMatch = matches.some(m => m.systemId === fromSys);
       if (externalMatches.length === 0) continue;
 
       // Distinguish unique semantic resolution vs ambiguous homonymous matches across multiple systems
       const distinctSystems = [...new Set(externalMatches.map(m => m.systemId))];
-      if (distinctSystems.length === 1) {
+      if (distinctSystems.length === 1 && !localMatch) {
         const targetSym = externalMatches[0];
         const evId = makeEvidenceId('edge', relPath, `${ref.symbolFrom ?? ''}->${targetSym.qualifiedName}:${ref.line}`);
         evidences.push({
@@ -314,7 +316,7 @@ export function analyzeProjectEvidence(root, ctx) {
           inspectedRevision,
           fingerprint: info.fingerprint,
           discoveryMethod: ref.method,
-          confidence: 'confirmed_semantic',
+          confidence: 'observed_structural',
           summary: `${ref.symbolFrom ?? relPath} referencia ${targetSym.qualifiedName} (${targetSym.path}) via ${ref.kind}`,
           details: { from: fromSys, to: targetSym.systemId, kind: ref.kind, targetPath: targetSym.path }
         });
@@ -322,7 +324,7 @@ export function analyzeProjectEvidence(root, ctx) {
           from: fromSys,
           to: targetSym.systemId,
           kind: ref.kind,
-          confidence: 'confirmed_semantic',
+          confidence: 'observed_structural',
           discoveryMethod: ref.method,
           symbolFrom: ref.symbolFrom ?? relPath,
           symbolTo: targetSym.qualifiedName,

@@ -333,6 +333,19 @@ export async function applyUpdate({
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   const getArg = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+  if (args.includes('--preview')) {
+    const zipPath = args[0];
+    const verifiedHash = verifyPackageHash(zipPath, getArg('--sha256'));
+    const stage = join(tmpdir(), 'ma-preview-' + randomUUID());
+    try {
+      extractZipSafe(zipPath, stage);
+      verifyExtractedManifest(stage);
+      const pkg = JSON.parse(readFileSync(join(stage,'package.json'),'utf8'));
+      const target = getArg('--target') ?? process.cwd();
+      const installed = JSON.parse(readFileSync(join(target,'package.json'),'utf8'));
+      console.log(JSON.stringify({preview:true,currentVersion:installed.version,newVersion:pkg.version,sha256:verifiedHash,files:listRelativeFiles(stage).length,releaseNotes:readFileSync(join(stage,'RELEASE_NOTES.md'),'utf8')},null,2));
+    } finally { rmSync(stage,{recursive:true,force:true}); }
+  } else {
   const res = await applyUpdate({
     zipPath: args.find(a => !a.startsWith('--')),
     expectedSha256: getArg('--sha256'),
@@ -341,4 +354,5 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
   });
   console.log(JSON.stringify(res, null, 2));
   if (!res.updated) process.exitCode = 1;
+  }
 }

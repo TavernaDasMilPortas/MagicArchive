@@ -276,6 +276,7 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
   const unresolvedDocs = plan.conflicts.filter(c => c.entityKind === 'document_or_config' && !c.relativePath.startsWith('docs/magicarchive/dossiers/') && resolutions[c.relativePath] !== 'upgrade');
   if (unresolvedDocs.length) throw Error('Review document conflicts individually: ' + unresolvedDocs.map(c=>c.relativePath).join(', '));
   db.prepare('INSERT INTO foundation_sessions(project_id,stage,body,updated_at) VALUES(?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET stage=excluded.stage,body=excluded.body,updated_at=excluded.updated_at').run(projectId,session.stage,JSON.stringify(session),session.updatedAt);
+  try {
   approveFoundationProposal(db, projectId, {
     approvedSpecialistIds: opts.approvedSpecialists,
     approvedDossierIds: approvedDossiers,
@@ -301,4 +302,15 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
     conflictsKept: plan.conflicts.filter(c => resolutions[c.relativePath] !== 'upgrade').map(c => c.relativePath),
     session: materialized
   };
+  } catch (error) {
+    // Materializer owns recovery of any interrupted writes. Restore the prior active session only when no recovery is pending.
+    const failed = getFoundationStatus(db, projectId);
+    if (failed.stage !== 'rollback_incomplete') {
+      if (statusBefore.session) {
+        const prior = statusBefore.session;
+        db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=?').run(prior.stage,JSON.stringify(prior),prior.updatedAt,projectId);
+      } else db.prepare('DELETE FROM foundation_sessions WHERE project_id=?').run(projectId);
+    }
+    throw error;
+  }
 }

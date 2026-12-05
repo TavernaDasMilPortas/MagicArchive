@@ -773,6 +773,14 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
   };
   const { plannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
   const preview = buildFoundationPreview(absRoot, session, selection);
+  if (session.stage === 'approval' && session.approval.baseHashes) {
+    for (const file of preview.files) {
+      if (!Object.hasOwn(session.approval.baseHashes,file.relativePath) || session.approval.baseHashes[file.relativePath] !== file.baseHash) {
+        const err = new Error('File changed since approval: ' + file.relativePath);
+        err.code = 'FOUNDATION_BASE_CHANGED'; throw err;
+      }
+    }
+  }
 
   const unauthorizedConflicts = preview.conflicts.filter(c => opts.approvedDocConflicts
     ? !Object.hasOwn(opts.approvedDocConflicts, c.relativePath) || opts.approvedDocConflicts[c.relativePath] !== c.baseHash

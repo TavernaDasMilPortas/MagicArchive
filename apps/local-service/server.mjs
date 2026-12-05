@@ -817,7 +817,7 @@ const server = createServer(async (req, res) => {
         if (st.session) {
           const evMap = new Map((snap.entityEvidence ?? []).map(e => [e.entityId, { ...e }]));
           const ensure = (entityId, ver, h, mode) => {
-            if (!evMap.has(entityId)) {
+            if (!evMap.has(entityId) || (h && evMap.get(entityId).entityHash !== h) || (ver != null && evMap.get(entityId).entityVersion !== ver)) {
               evMap.set(entityId, {
                 entityId,
                 entityVersion: ver ?? 1,
@@ -835,7 +835,8 @@ const server = createServer(async (req, res) => {
             return evMap.get(entityId);
           };
           for (const sp of st.session.proposal?.proposedSpecialists ?? []) {
-            const ee = ensure(sp.id, st.session.proposal?.proposalVersion, st.session.proposal?.proposalHash, sp.executionMode);
+            const installed = st.session.materialization?.materializedDefinitions?.find(d => d.id === sp.id);
+            const ee = ensure(sp.id, installed?.version ?? st.session.proposal?.proposalVersion, installed?.packageHash ?? st.session.proposal?.proposalHash, sp.executionMode);
             ee.proposed = true;
             if ((st.session.approval?.approvedSpecialists ?? []).includes(sp.id)) ee.approved = true;
           }
