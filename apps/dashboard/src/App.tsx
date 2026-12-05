@@ -431,8 +431,8 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      {!demo && replayCursor===null && <UpdateCenter token={token}/>}
       <Header
+        updateControl={!demo && replayCursor===null ? <UpdateCenter token={token}/> : null}
         projects={projects}
         project={project}
         onProjectChange={handleProjectChange}

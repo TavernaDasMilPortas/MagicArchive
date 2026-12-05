@@ -14,7 +14,8 @@ import {
 import { evaluateFoundationQuality } from '../packages/project-kit/foundation/quality-gates.mjs';
 import {
   applyFoundationRegeneration,
-  planFoundationRegeneration
+  planFoundationRegeneration,
+  reviewRegenerationLearning
 } from '../packages/project-kit/foundation/regeneration.mjs';
 import { readKnowledge, search, stale } from '../packages/project-kit/knowledge.mjs';
 import { runChecker } from '../packages/project-kit/checkers/runner.mjs';
@@ -203,7 +204,8 @@ public class BaseUnit : MonoBehaviour {
       postAction: (db, dataDir, root) => {
         const plan = planFoundationRegeneration(db, dataDir, 'proj-scen', root);
         assert.ok(plan.entityPlan.some(e => e.relativePath === '.agents/skills/artifice-craft/SKILL.md' && e.action === 'conflict_customized'));
-        applyFoundationRegeneration(db, dataDir, 'proj-scen', root, { plan, conflictResolutions:Object.fromEntries(plan.conflicts.map(c=>[c.relativePath,'upgrade'])) });
+        const reviewed=reviewFixture(db,'proj-scen',root,plan);
+        applyFoundationRegeneration(db, dataDir, 'proj-scen', root, { plan:reviewed, conflictResolutions:Object.fromEntries(plan.conflicts.map(c=>[c.relativePath,'upgrade'])) });
         const upgraded = readFileSync(join(root, '.agents/skills/artifice-craft/SKILL.md'), 'utf8');
         assert.match(upgraded, /generatorVersion:\s*0\.8\.0/);
       }
@@ -339,3 +341,5 @@ test('S8 Real Case Study (isolated read-only export of Fragmentos migracao-magic
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+function reviewFixture(db,projectId,root,plan,paths=plan.conflicts.map(c=>c.relativePath)){return reviewRegenerationLearning(db,projectId,root,{planId:plan.planId,reviews:plan.conflicts.filter(c=>paths.includes(c.relativePath)&&c.baseHash!==c.nextHash).map(c=>({path:c.relativePath,baseHash:c.baseHash,nextHash:c.nextHash,disposition:'integrated',summary:'Synthetic fixture: inspected prior artifact and candidate',consulted:[{path:c.relativePath,hash:c.baseHash}]}))});}

@@ -1,6 +1,6 @@
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
-import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync,statSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync,statSync,realpathSync} from 'node:fs';
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {isProcessAlive,readLiveServiceLock,assertServiceStopped} from './service-lock.mjs';
@@ -33,7 +33,7 @@ export function updateEligibility(target,data,{demo=false,platform=process.platf
  if(demo)return 'Modo demonstração';
  if(platform!=='win32')return 'Atualização gráfica disponível para pacote Windows portátil';
  if(existsSync(join(target,'.git'))||!existsSync(join(target,'SHA256SUMS.txt')))return 'Checkout de desenvolvimento: use Git ou instale o ZIP portátil';
- const rel=relative(resolve(target),resolve(data));if(rel===''||(!rel.startsWith('..')&&!isAbsolute(rel)))return 'Diretório de dados deve estar fora da instalação';
+ const rel=relative(realpathSync(target),realpathSync(data));if(rel===''||(!rel.startsWith('..')&&!isAbsolute(rel)))return 'Diretório de dados deve estar fora da instalação';
  return null;
 }
 export async function checkUpdates(target,data,channel='stable',opts={}){
@@ -50,6 +50,7 @@ export function updateStatus(data){try{return JSON.parse(readFileSync(statusPath
 export function setUpdateStatus(data,job,phase,extra={}){const next={...job,...extra,phase,updatedAt:new Date().toISOString()};writeAtomic(statusPath(data),next);return next;}
 export async function beginUpdate({target,data,port,channel,expectedTag,activeMissions=()=>false}){
  const reason=updateEligibility(target,data);if(reason)throw Error(reason);
+ verifyExtractedManifest(target); // Never overwrite modified or untracked portable files.
  if(activeMissions())throw Error('Encerre as missões ativas antes de atualizar.');
  if(readLiveServiceLock(data,{demo:true}))throw Error('Encerre o serviço de demonstração antes de atualizar.');
  mkdirSync(updateDir(data),{recursive:true});
@@ -87,13 +88,14 @@ async function startService(target,data,port,version,jobId){
   return child;
  }catch(e){if(child.pid&&isProcessAlive(child.pid)){child.kill();await waitFor(()=>!isProcessAlive(child.pid),10000);}throw e;}
 }
-async function worker(configPath){
+export async function runUpdateWorker(configPath,{download=null}={}){
  const {target,data,port,parentPid,job,release}=JSON.parse(readFileSync(configPath,'utf8'));
  const dir=resolve(configPath,'..');let stopped=false,backup=null,unsafe=false;
- let state=job;const mark=(phase,extra={})=>{state=setUpdateStatus(data,state,phase,extra);};
+ let state={...job,workerPid:process.pid};const mark=(phase,extra={})=>{state=setUpdateStatus(data,state,phase,extra);};
  try{
   if(updateStatus(data)?.id!==job.id)throw Error('Atualização substituída');
-  await gh(['release','download',release.tag,'--repo',REPO,'--pattern',release.zipName,'--pattern','SHA256SUMS.txt','--dir',dir],{timeout:180000});
+  mark('downloading');
+  if(download)await download(release,dir);else await gh(['release','download',release.tag,'--repo',REPO,'--pattern',release.zipName,'--pattern','SHA256SUMS.txt','--dir',dir],{timeout:180000});
   mark('verifying');
   const zip=join(dir,release.zipName);
   if(statSync(zip).size!==release.size)throw Error('Tamanho do pacote divergente');
@@ -107,9 +109,10 @@ async function worker(configPath){
   await waitFor(()=>{const cur=updateStatus(data);if(cur?.id!==job.id||cur.phase==='cancelled')throw Error('Atualização cancelada');return cur.phase==='stopping';},60000);
   await waitFor(()=>!isProcessAlive(parentPid),60000);stopped=true;
   assertServiceStopped(data,'automatic update');
+  verifyExtractedManifest(target);
   mark('backing_up');backup=createBackup({dataDir:data,targetDir:join(dir,'data-backup')}).target;
   mark('installing');
-  const result=await applyUpdate({zipPath:zip,expectedSha256:checksum,targetDir:target,dataDir:data,healthCheck:async()=>{
+  const result=await applyUpdate({zipPath:zip,expectedSha256:checksum,targetDir:target,dataDir:data,pruneManaged:true,healthCheck:async()=>{
     await runLiveServiceHealthCheck(target);
     mark('restarting');
     try{await startService(target,data,port,job.to,job.id);}
@@ -125,4 +128,4 @@ async function worker(configPath){
   mark(unsafe?'recovery_required':phase==='cancelled'?'cancelled':'failed',{message:String(e.message??e).slice(0,240),backupAvailable:!!backup});
  }finally{if(!unsafe)rmSync(lockPath(data),{force:true});}
 }
-if(process.argv[2]==='--worker'&&process.argv[3])await worker(process.argv[3]);
+if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))&&process.argv[2]==='--worker'&&process.argv[3])await runUpdateWorker(process.argv[3]);

@@ -132,6 +132,7 @@ function listRelativeFiles(rootDir) {
 }
 
 export function verifyExtractedManifest(stagingDir) {
+  const stack=[stagingDir];while(stack.length){const dir=stack.pop();for(const e of readdirSync(dir,{withFileTypes:true})){const p=join(dir,e.name);if(lstatSync(p).isSymbolicLink())throw Error('Symlink forbidden in portable package: '+e.name);if(e.isDirectory())stack.push(p);}}
   for (const reqRel of REQUIRED_RELEASE_FILES) {
     if (!existsSync(join(stagingDir, reqRel))) {
       throw new Error(`Extracted package missing required file: ${reqRel}`);
@@ -269,7 +270,8 @@ export async function applyUpdate({
   expectedSha256 = null,
   targetDir,
   dataDir = null,
-  healthCheck = null
+  healthCheck = null,
+  pruneManaged = false
 }) {
   if (!zipPath || !existsSync(zipPath)) throw new Error('Release package not found');
   if (!targetDir || !existsSync(targetDir)) throw new Error('Target installation directory not found');
@@ -297,6 +299,7 @@ export async function applyUpdate({
       dataBackupDir = createBackup({ dataDir }).target;
     }
 
+    if(pruneManaged)verifyExtractedManifest(absTarget);
     const prevFiles = listRelativeFiles(absTarget);
     const stagedFiles = listRelativeFiles(staging);
     const prevFileSet = new Set(prevFiles);
@@ -315,10 +318,12 @@ export async function applyUpdate({
 
     try {
       copyDirSafe(staging, absTarget);
+      if(pruneManaged){const incoming=new Set(stagedFiles);for(const rel of prevFiles)if(!incoming.has(rel))rmSync(join(absTarget,rel),{force:true});verifyExtractedManifest(absTarget);}
       const checkFn = healthCheck ?? runLiveServiceHealthCheck;
       await checkFn(absTarget);
       return { updated: true, rolledBack: false, sha256: verifiedHash, dataBackupDir, releaseNotes };
     } catch (err) {
+      try {
       // Remove all files newly introduced by the failed update before restoring previous files
       for (const rel of addedFiles) {
         rmSync(join(absTarget, rel), { force: true });
@@ -330,8 +335,8 @@ export async function applyUpdate({
           rmSync(join(absTarget, rel), { force: true });
         }
       }
-      try {copyDirSafe(prevBackup, absTarget);}
-      catch (restoreError) { preserveRecovery=true; throw Error('Rollback incomplete; keep recovery at '+prevBackup+' / '+journalPath+': '+restoreError.message); }
+      copyDirSafe(prevBackup, absTarget);
+      } catch (restoreError) { preserveRecovery=true; throw Error('Rollback incomplete; keep recovery at '+prevBackup+' / '+journalPath+': '+restoreError.message); }
       return { updated: false, rolledBack: true, error: err.message, sha256: verifiedHash, dataBackupDir };
     }
   } finally {

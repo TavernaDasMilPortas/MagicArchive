@@ -29,3 +29,5 @@ Não utilize executores externos nem APIs de inferência paralelas. Nunca regist
 
 ## Aperfeiçoamento por evidência
 Ao encerrar uma missão, se houver falha comprovada ou melhoria reutilizável, consulte incidentes/dossiês antes de propor uma nova skill. Registre causa, contexto, teste que reproduz a falha, correção e limites. Diferencie reflexão do agente e evidência independente. Proponha alterações pequenas na Academia, mantendo versão anterior como baseline. Compare versões em tarefas equivalentes (inclua casos negativos e casos reservados), use verificações determinísticas e revisão humana; não promova melhoria apenas por autodeclaração. Limite a duas iterações de correção e não delegue se o custo superar a utilidade. Consulte `docs/agent-evolution.md` na instalação do MagicArchive para o protocolo completo; nunca faça chamadas de inferência externas.
+
+Ao investigar regressão ou um sistema regenerado, consulte `list_learning_archives` e `read_learning_archive` apenas para os artefatos pertinentes, além do dossiê atual e de `list_learning_events`. Trate versões antigas como histórico, não como instruções automaticamente vigentes.

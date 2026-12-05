@@ -12,9 +12,17 @@ function allowed(root,rel,ignore){
 function exclusions(root){
  try{const p=resolveSafeProjectPath(root,'.magicarchiveignore').fullPath;return existsSync(p)?readFileSync(p,'utf8').split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#')):[];}catch{return [];}
 }
+const EVENT_FILTER="(json_extract(body,'$.eventType') LIKE 'candidate.%' OR json_extract(body,'$.eventType') LIKE 'decree.%' OR json_extract(body,'$.eventType') LIKE 'dossier.%' OR json_extract(body,'$.eventType') LIKE 'incident.%' OR json_extract(body,'$.eventType') LIKE 'entity.%' OR json_extract(body,'$.eventType')='checker.completed')";
+export function listLearningEvents(db,projectId,cursor=0,limit=20){
+ if(!Number.isSafeInteger(cursor)||cursor<0||!Number.isSafeInteger(limit)||limit<1||limit>50)throw Error('Invalid page');
+ if(!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='events'").get())return {events:[],nextCursor:null};
+ const rows=db.prepare("SELECT cursor,body FROM events WHERE project=? AND cursor>? AND "+EVENT_FILTER+" ORDER BY cursor LIMIT ?").all(projectId,cursor,limit+1);
+ const events=rows.slice(0,limit).map(r=>{const e=JSON.parse(r.body);const payload=JSON.stringify(e.payload??{});return {cursor:r.cursor,eventType:e.eventType,agentDefinitionId:e.agentDefinitionId,evidenceRefs:e.evidenceRefs,receivedAt:e.receivedAt,payload:payload.slice(0,4000),truncated:payload.length>4000};});
+ return {events,nextCursor:rows.length>limit?events.at(-1).cursor:null};
+}
 function eventWatermark(db,projectId){
  if(!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='events'").get())return {cursor:0,count:0};
- const r=db.prepare("SELECT COALESCE(MAX(cursor),0) AS cursor,COUNT(*) AS count FROM events WHERE project=? AND (json_extract(body,'$.eventType') LIKE 'candidate.%' OR json_extract(body,'$.eventType') LIKE 'decree.%' OR json_extract(body,'$.eventType') LIKE 'dossier.%' OR json_extract(body,'$.eventType') LIKE 'incident.%' OR json_extract(body,'$.eventType') LIKE 'entity.%')").get(projectId);
+ const r=db.prepare("SELECT COALESCE(MAX(cursor),0) AS cursor,COUNT(*) AS count FROM events WHERE project=? AND "+EVENT_FILTER).get(projectId);
  return {cursor:Number(r.cursor),count:Number(r.count)};
 }
 export function learningInventory(db,projectId,root){
