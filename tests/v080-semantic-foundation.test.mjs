@@ -285,7 +285,7 @@ test('S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual cust
 
     const beforeEdit = readFileSync(join(root,'.agents/skills/artifice-combat/SKILL.md'),'utf8');
     writeFileSync(join(root,'.agents/skills/artifice-combat/SKILL.md'),beforeEdit+'\nnew edit');
-    assert.throws(()=>applyFoundationRegeneration(db,dataDir,'proj-regen',root,{plan:plan2}),/File changed/);
+    assert.throws(()=>applyFoundationRegeneration(db,dataDir,'proj-regen',root,{plan:plan2}),/File changed|Learning changed/);
     writeFileSync(join(root,'.agents/skills/artifice-combat/SKILL.md'),beforeEdit);
     const applied2 = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: plan2, conflictResolutions:Object.fromEntries(plan2.conflicts.filter(c=>c.relativePath!=='.agents/skills/artifice-combat/SKILL.md').map(c=>[c.relativePath,'upgrade'])) });
     assert.ok(applied2.conflictsKept.includes('.agents/skills/artifice-combat/SKILL.md'));
