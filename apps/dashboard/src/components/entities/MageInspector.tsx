@@ -1,10 +1,11 @@
 import React from 'react';
-import type { CatalogAgent, KnowledgeEntry, RunProjection } from '../../types';
+import type { CatalogAgent, EntityEvidenceProjection, KnowledgeEntry, RunProjection } from '../../types';
 import type { AgentAvatar } from '../../world/model';
 
 interface MageInspectorProps {
   avatar: AgentAvatar;
   catalogEntry: CatalogAgent | undefined;
+  entityEvidence?: EntityEvidenceProjection;
   runs: RunProjection[];
   knowledge: KnowledgeEntry[];
   incidents: Array<Record<string, unknown>>;
@@ -14,6 +15,7 @@ interface MageInspectorProps {
 export const MageInspector: React.FC<MageInspectorProps> = ({
   avatar,
   catalogEntry,
+  entityEvidence,
   runs,
   knowledge,
   incidents,
@@ -63,9 +65,28 @@ export const MageInspector: React.FC<MageInspectorProps> = ({
       <div className="folio-card">
         <strong>Competências &amp; Escopo</strong>
         <p className="meta">Escopo: {catalogEntry?.scope ?? 'geral'} · Versão: {String(catalogEntry?.version ?? 1)}</p>
+        <p className="meta">Modo: {catalogEntry?.executionMode ?? 'specialist_definition'} · Disponibilidade host: {catalogEntry?.hostAvailability ?? 'registered_not_confirmed_in_host'}</p>
         <p className="meta">Competências: {competencies.length ? competencies.join(', ') : 'n/d'}</p>
         <p className="meta">Caminhos: {paths.length ? paths.join(', ') : 'n/d'}</p>
       </div>
+
+      {entityEvidence && (
+        <div className="folio-card">
+          <strong>Ciclo de Evidências (v{entityEvidence.entityVersion ?? 1})</strong>
+          {entityEvidence.entityHash && (
+            <p className="meta">Hash: <code>{entityEvidence.entityHash.slice(0, 12)}…</code></p>
+          )}
+          <p className="meta">
+            Proposta: {entityEvidence.proposed ? 'sim' : 'não'} · Aprovada: {entityEvidence.approved ? 'sim' : 'não'} · Materializada: {entityEvidence.materialized ? 'sim' : 'não'}
+          </p>
+          <p className="meta">
+            Host: {entityEvidence.hostDiscovered?.confirmed ? (entityEvidence.hostDiscovered.primaryAgentConfirmed ? 'papel principal' : entityEvidence.hostDiscovered.subagentConfirmed ? 'subagente' : 'skill descoberta') : 'não confirmado'} · Usos: {entityEvidence.usedInMission?.count ?? 0}
+          </p>
+          <p className="meta">
+            Relatos: {entityEvidence.outcomeReported?.count ?? 0} · Validação independente: {entityEvidence.independentlyValidated?.count ?? 0}
+          </p>
+        </div>
+      )}
 
       <div className="folio-card">
         <strong>Execuções Declaradas ({agentRuns.length})</strong>

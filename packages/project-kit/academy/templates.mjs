@@ -68,8 +68,75 @@ function validateRelativeSafePath(p) {
   return p.trim();
 }
 
-function listField(arr) {
-  return Array.isArray(arr) && arr.length ? arr.map(x => `- ${String(x)}`).join('\n') : '- (nenhum declarado)';
+function listField(arr, emptyFallback = '- (nenhum declarado; requer revisão com evidências)') {
+  return Array.isArray(arr) && arr.length ? arr.map(x => `- ${String(x)}`).join('\n') : emptyFallback;
+}
+
+function numberedField(arr, emptyFallback = '1. (procedimento ainda não especificado; consultar dossiê do sistema antes de agir)') {
+  return Array.isArray(arr) && arr.length
+    ? arr.map((x, idx) => `${idx + 1}. ${String(x)}`).join('\n')
+    : emptyFallback;
+}
+
+function formatConcreteScenarios(spec) {
+  if (Array.isArray(spec.concreteScenarios) && spec.concreteScenarios.length) {
+    return spec.concreteScenarios
+      .map((sc, i) => {
+        if (typeof sc === 'string') return `- ${sc}`;
+        return [
+          `### Cenário ${i + 1}: ${sc.situation ?? 'Situação de escopo'}`,
+          `- **Ação válida:** ${sc.validAction ?? '(não especificada)'}`,
+          `- **Ação inválida / risco:** ${sc.invalidAction ?? '(não especificada)'}`
+        ].join('\n');
+      })
+      .join('\n\n');
+  }
+  if (spec.validExample || spec.invalidExample) {
+    return [
+      `- **Conforme:** ${spec.validExample ?? '(não informado)'}`,
+      `- **Violação:** ${spec.invalidExample ?? '(não informado)'}`
+    ].join('\n');
+  }
+  return '- (nenhuma situação concreta vinculada a símbolos/evidências; preencher via revisão semântica)';
+}
+
+function formatKnowledgeRefs(spec) {
+  const refs = Array.isArray(spec.knowledgeToConsult) ? spec.knowledgeToConsult : [];
+  const docRefs = refs.map(r => {
+    if (typeof r === 'string') return `- \`${r}\` (ler via MCP \`ler_conhecimento\` ou \`get_system_context\`)`;
+    return `- \`${r.id ?? r.path}\` (\`${r.path ?? r.id}\`) — ${r.hint ?? 'consultar seletivamente via MCP'}`;
+  });
+  if (!docRefs.length && spec.dossier) {
+    docRefs.push(`- \`${spec.dossier}\` (recuperar apenas seções pertinentes via MCP \`ler_conhecimento\` / \`get_system_context\`, sem duplicar conteúdo aqui)`);
+  }
+  return docRefs.length ? docRefs.join('\n') : '- (nenhum dossiê vinculado; usar `buscar_conhecimento` sob demanda)';
+}
+
+function resolveDecreeFrontmatter(spec, candidateId, description, paths) {
+  const hostCaps = spec.hostCapabilities ?? {};
+  const supportedTriggers = Array.isArray(hostCaps.supportedRuleTriggers)
+    ? new Set(hostCaps.supportedRuleTriggers)
+    : new Set(['always_on', 'glob', 'model_decision', 'manual']);
+
+  let trigger = String(spec.hostTriggerMode ?? spec.trigger ?? (paths.length ? 'glob' : 'always_on'));
+  if (!supportedTriggers.has(trigger)) {
+    trigger = supportedTriggers.has('always_on') ? 'always_on' : 'manual';
+  }
+
+  const lines = ['---', `trigger: ${trigger}`];
+  if (trigger === 'glob') {
+    const globs = Array.isArray(spec.globs) && spec.globs.length
+      ? spec.globs
+      : paths.map(p => (p.includes('*') || p.includes('.')) ? p : `${p.replace(/\/$/, '')}/**/*`);
+    if (globs.length) {
+      lines.push('globs:');
+      for (const g of globs) lines.push(`  - ${JSON.stringify(String(g))}`);
+    }
+  }
+  lines.push(`description: ${JSON.stringify(description.replace(/\r?\n/g, ' '))}`);
+  lines.push(`id: ${candidateId}`);
+  lines.push('---');
+  return lines.join('\n');
 }
 
 export function renderTemplate(spec) {
@@ -85,16 +152,35 @@ export function renderTemplate(spec) {
   const title = String(spec.title ?? roleMeta.title).trim();
   if (!title) throw new Error('Template title required');
 
-  const description = String(spec.description ?? spec.reason ?? roleMeta.description).trim();
+  const description = String(spec.description ?? spec.objective ?? spec.reason ?? roleMeta.description).trim();
   const scope = spec.scope === 'general' ? 'general' : 'project';
   const paths = (Array.isArray(spec.paths) ? spec.paths : []).map(validateRelativeSafePath);
   const competencies = Array.isArray(spec.competencies) ? spec.competencies.map(String) : [];
   const triggers = Array.isArray(spec.triggers) ? spec.triggers.map(String) : [];
+  const whenToUse = Array.isArray(spec.whenToUse) && spec.whenToUse.length ? spec.whenToUse.map(String) : triggers;
+  const whenNotToUse = Array.isArray(spec.whenNotToUse) ? spec.whenNotToUse.map(String) : [];
   const exclusions = Array.isArray(spec.exclusions) ? spec.exclusions.map(String) : [];
-  const acceptance = Array.isArray(spec.acceptance) ? spec.acceptance.map(String) : [String(spec.acceptance ?? 'Verificação determinística e revisão humana')];
+  const systems = Array.isArray(spec.systems) ? spec.systems.map(String) : [];
+  const keySymbols = Array.isArray(spec.keySymbols) ? spec.keySymbols.map(String) : [];
+  const preconditions = Array.isArray(spec.preconditions) ? spec.preconditions.map(String) : [];
+  const procedure = Array.isArray(spec.procedure) ? spec.procedure.map(String) : [];
+  const contractsToPreserve = Array.isArray(spec.contractsToPreserve) ? spec.contractsToPreserve.map(String) : [];
+  const requiredVerifications = Array.isArray(spec.requiredVerifications)
+    ? spec.requiredVerifications.map(String)
+    : Array.isArray(spec.mandatoryCheckers)
+    ? spec.mandatoryCheckers.map(String)
+    : [];
+  const acceptance = Array.isArray(spec.acceptanceCriteria)
+    ? spec.acceptanceCriteria.map(String)
+    : Array.isArray(spec.acceptance)
+    ? spec.acceptance.map(String)
+    : spec.acceptance
+    ? [String(spec.acceptance)]
+    : [];
+  const limitationsAndEscalation = Array.isArray(spec.limitationsAndEscalation) ? spec.limitationsAndEscalation.map(String) : [];
+  const evidenceIds = Array.isArray(spec.evidenceIds) ? spec.evidenceIds.map(String) : [];
   const rollbackPlan = String(spec.rollbackPlan ?? 'Reverter operação registrada no journal da Academia sem alterar arquivos alheios.').trim();
-  const validExample = String(spec.validExample ?? 'Contrato completo com evidências independentes.');
-  const invalidExample = String(spec.invalidExample ?? 'Referência ausente ou alteração fora do escopo.');
+  const generatorVersion = String(spec.generatorVersion ?? '0.8.0');
 
   const files = [];
   const portableNote = targetKind === 'agent'
@@ -102,10 +188,16 @@ export function renderTemplate(spec) {
     : 'Materialização compatível com estrutura local `.agents/` (discovery no host depende de validação real).';
 
   if (targetKind === 'skill') {
+    const allowedScopeLines = [
+      ...paths.map(p => `- Caminho: \`${p}\``),
+      ...(systems.length ? [`- Sistemas: ${systems.map(s => `\`${s}\``).join(', ')}`] : []),
+      ...(keySymbols.length ? [`- Símbolos principais: ${keySymbols.map(s => `\`${s}\``).join(', ')}`] : [])
+    ];
     const skillMd = [
       '---',
       `name: ${candidateId}`,
-      `description: ${description.replace(/\r?\n/g, ' ')}`,
+      `description: ${JSON.stringify(description.replace(/\r?\n/g, ' '))}`,
+      `generatorVersion: ${generatorVersion}`,
       '---',
       '',
       `# ${title} (${roleMeta.title})`,
@@ -114,24 +206,45 @@ export function renderTemplate(spec) {
       `- **Escopo:** \`${scope}\``,
       `- **Família / Papel:** \`${roleMeta.family}\` / \`${roleMeta.role}\``,
       '',
+      '## Objetivo',
+      description,
+      '',
+      '## Quando utilizar',
+      listField(whenToUse, '- (gatilhos de uso não especificados; validar aplicabilidade antes de acionar)'),
+      '',
+      '## Quando não utilizar',
+      listField([...whenNotToUse, ...exclusions], '- (nenhuma exclusão explícita registrada)'),
+      '',
+      '## Escopo permitido',
+      allowedScopeLines.length ? allowedScopeLines.join('\n') : '- (nenhum caminho ou símbolo vinculado)',
+      '',
       '## Competências',
       listField(competencies),
       '',
-      '## Gatilhos',
-      listField(triggers),
+      '## Conhecimentos que devem ser consultados',
+      formatKnowledgeRefs(spec),
       '',
-      '## Exclusões explícitas',
-      listField(exclusions),
+      '## Pré-condições',
+      listField(preconditions, '- Consultar contexto mínimo do sistema via MCP antes de editar.'),
       '',
-      '## Caminhos associados',
-      listField(paths),
+      '## Procedimento acionável',
+      numberedField(procedure),
       '',
-      '## Exemplos',
-      `- **Válido:** ${validExample}`,
-      `- **Defeituoso:** ${invalidExample}`,
+      '## Situações concretas',
+      formatConcreteScenarios(spec),
+      '',
+      '## Contratos que devem ser preservados',
+      listField(contractsToPreserve, '- (nenhum contrato específico registrado; verificar dossiê do sistema)'),
+      '',
+      '## Verificações necessárias',
+      listField(requiredVerifications, '- `knowledge-integrity` (verificação determinística mínima)'),
       '',
       '## Critérios de aceite',
-      listField(acceptance),
+      listField(acceptance, '- (critérios de aceite não especificados)'),
+      '',
+      '## Limitações e condições de escalonamento',
+      listField(limitationsAndEscalation, '- Escalar ao coordenador caso o impacto ultrapasse o escopo permitido.'),
+      ...(evidenceIds.length ? ['', '## Evidências vinculadas', listField(evidenceIds.map(e => `\`${e}\``))] : []),
       '',
       '## Plano de reversão',
       rollbackPlan,
@@ -142,22 +255,54 @@ export function renderTemplate(spec) {
       content: skillMd
     });
   } else if (targetKind === 'rule' || targetKind === 'decree') {
+    const rationale = String(spec.rationale ?? description).trim();
+    const expectedBehavior = Array.isArray(spec.expectedBehavior) ? spec.expectedBehavior.map(String) : [];
+    const violations = Array.isArray(spec.violations) ? spec.violations.map(String) : [];
+    const exceptions = Array.isArray(spec.exceptions) ? spec.exceptions.map(String) : [];
+    const verification = String(spec.verification ?? 'Executar verificadores determinísticos aplicáveis e registrar evidências.').trim();
+    const concrete = spec.concreteExamples ?? null;
+    const exampleLines = concrete
+      ? [
+          `- **Conforme:** ${concrete.valid ?? '(não informado)'}`,
+          `- **Violação:** ${concrete.invalid ?? '(não informado)'}`
+        ]
+      : spec.validExample || spec.invalidExample
+      ? [
+          `- **Conforme:** ${spec.validExample ?? '(não informado)'}`,
+          `- **Violação:** ${spec.invalidExample ?? '(não informado)'}`
+        ]
+      : ['- (nenhum exemplo concreto registrado)'];
+
     const ruleMd = [
+      resolveDecreeFrontmatter(spec, candidateId, description, paths),
+      '',
       `# ${title}`,
       '',
       `- **ID:** \`${candidateId}\``,
       `- **Tipo:** \`${targetKind}\``,
-      `- **Escopo:** \`${scope}\``,
+      `- **Escopo:** ${spec.scopeText ?? `\`${scope}\` (${paths.join(', ') || 'repositório'})`}`,
       '',
-      '## Regra / Motivação',
-      description,
+      '## Justificativa',
+      rationale,
       '',
-      '## Gatilhos e caminhos',
-      listField([...triggers, ...paths]),
+      '## Gatilho de aplicação e escopo',
+      listField([...triggers, ...paths.map(p => `Caminho: \`${p}\``)]),
       '',
-      '## Exemplos',
-      `- **Conforme:** ${validExample}`,
-      `- **Violação:** ${invalidExample}`,
+      '## Comportamento esperado',
+      listField(expectedBehavior, `- ${description}`),
+      '',
+      '## Violações',
+      listField(violations, '- (nenhuma violação típica listada)'),
+      '',
+      '## Exceções',
+      listField(exceptions, '- (nenhuma exceção automática; alterações fora do padrão exigem decisão explícita)'),
+      '',
+      '## Exemplos pertinentes',
+      ...exampleLines,
+      '',
+      '## Forma de verificação',
+      verification,
+      ...(evidenceIds.length ? ['', '## Evidências vinculadas', listField(evidenceIds.map(e => `\`${e}\``))] : []),
       '',
       '## Reversão',
       rollbackPlan,
@@ -170,13 +315,13 @@ export function renderTemplate(spec) {
   } else if (targetKind === 'workflow') {
     const wfMd = [
       '---',
-      `description: ${description.replace(/\r?\n/g, ' ')}`,
+      `description: ${JSON.stringify(description.replace(/\r?\n/g, ' '))}`,
       '---',
       '',
       `# ${title}`,
       '',
       '## Passos obrigatórios',
-      listField(acceptance),
+      numberedField(procedure.length ? procedure : acceptance),
       '',
       '## Escopo de caminhos',
       listField(paths),
@@ -188,17 +333,27 @@ export function renderTemplate(spec) {
     });
   } else if (targetKind === 'agent') {
     const defJson = JSON.stringify({
+      schemaVersion: 2,
       id: candidateId,
       role: roleMeta.role,
       family: roleMeta.family,
       title,
       scope,
       description,
-      competencies,
-      triggers,
+      responsibilities: spec.responsibilities ?? [],
       exclusions,
+      competencies,
+      systems,
+      symbols: keySymbols,
+      dependencies: spec.dependencies ?? [],
+      triggers,
+      risks: spec.risks ?? [],
+      relatedKnowledge: spec.relatedKnowledge ?? (spec.dossier ? [spec.dossier] : []),
+      delegationCriteria: spec.delegationCriteria ?? null,
+      mandatoryCheckers: requiredVerifications,
       paths,
       acceptance,
+      evidenceIds,
       rollbackPlan,
       note: portableNote
     }, null, 2) + '\n';
@@ -208,7 +363,25 @@ export function renderTemplate(spec) {
     });
     files.push({
       relativePath: `docs/magicarchive/agents/${candidateId}.md`,
-      content: `# ${title}\n\n${portableNote}\n\n- ID: \`${candidateId}\`\n- Papel: \`${roleMeta.role}\`\n\n${description}\n`
+      content: [
+        `# ${title}`,
+        '',
+        portableNote,
+        '',
+        `- **ID:** \`${candidateId}\``,
+        `- **Papel:** \`${roleMeta.role}\``,
+        `- **Sistemas:** ${systems.join(', ') || '(nenhum)'}`,
+        `- **Símbolos:** ${keySymbols.join(', ') || '(nenhum)'}`,
+        '',
+        description,
+        '',
+        '## Responsabilidades',
+        listField(spec.responsibilities ?? []),
+        '',
+        '## Exclusões',
+        listField(exclusions),
+        ''
+      ].join('\n')
     });
   }
 

@@ -188,10 +188,16 @@ export const dashboardApi = {
   foundationActivate: (project: string, token: string, payload: Record<string, unknown>) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/activate?project=${encodeURIComponent(project)}`, token, payload),
   foundationArchitectureMap: (project: string, token: string) =>
-    apiFetch<{ available: boolean; reviewedCommit?: string; nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }>(
+    apiFetch<{ available: boolean; reviewedCommit?: string; investigationState?: string; nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }>(
       `/api/foundation/architecture-map?project=${encodeURIComponent(project)}`,
       token
     ),
+  foundationQuality: (project: string, token: string) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/quality?project=${encodeURIComponent(project)}`, token),
+  foundationRegeneratePlan: (project: string, token: string) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/regenerate/plan?project=${encodeURIComponent(project)}`, token, {}),
+  foundationRegenerateApply: (project: string, token: string, payload: Record<string, unknown>) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/regenerate/apply?project=${encodeURIComponent(project)}`, token, payload),
   foundationReconnaissance: (project: string, token: string) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/reconnaissance?project=${encodeURIComponent(project)}`, token, {})
 };

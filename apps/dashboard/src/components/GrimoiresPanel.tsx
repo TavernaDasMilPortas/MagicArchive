@@ -41,7 +41,13 @@ export const GrimoiresPanel: React.FC<GrimoiresPanelProps> = ({
               {d.needsReview === true ? 'Precisa revisão' : d.needsReview === false ? 'Atual' : 'Desconhecido'}
             </span>
           </div>
-          <p className="meta">{d.path} · {d.reviewReason ?? 'Status de revisão Git'}</p>
+          <p className="meta">
+            {d.path} · {d.reviewReason ?? 'Status de revisão Git'}
+            {d.stalenessKind && d.stalenessKind !== 'current' ? ` [${d.stalenessKind}]` : ''}
+          </p>
+          {d.propagationNote && d.needsReview === true && (
+            <p className="meta">{d.propagationNote}</p>
+          )}
         </div>
       ))}
       {results.filter(match).map(r => (

@@ -189,6 +189,7 @@ export async function runUnityBatchBridge(root, opts = {}) {
   ];
   if (opts.testFilter) args.push('-maTestFilter', String(opts.testFilter));
   if (opts.testMode) args.push('-maTestMode', String(opts.testMode));
+  if (opts.includeClosedScenes === true) args.push('-maIncludeClosedScenes', 'true');
 
   let proc;
   try {
@@ -255,6 +256,7 @@ export async function runUnityBatchBridge(root, opts = {}) {
     status: parsed.status,
     findings: Array.isArray(parsed.findings) ? parsed.findings : [],
     limitations: Array.isArray(parsed.limitations) ? parsed.limitations : [],
+    ...(parsed.coverage ? { coverage: parsed.coverage } : {}),
     meta: {
       nonce: parsed.nonce,
       unityVersion: parsed.unityVersion ?? env.projectVersion,

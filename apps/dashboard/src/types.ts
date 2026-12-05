@@ -21,6 +21,41 @@ export interface CatalogAgent {
   triggers?: string[];
   paths?: string[];
   state?: string;
+  entityKind?: string;
+  executionMode?: string;
+  skillPath?: string | null;
+  hostAvailability?: string;
+}
+
+export interface EntityEvidenceProjection {
+  entityId: string;
+  entityVersion?: number;
+  entityHash?: string | null;
+  executionMode?: string | null;
+  proposed: boolean;
+  approved: boolean;
+  materialized: boolean;
+  hostDiscovered: {
+    confirmed: boolean;
+    skillConfirmedInHost?: boolean;
+    subagentConfirmed?: boolean;
+    primaryAgentConfirmed?: boolean;
+    hostDefinitionId?: string | null;
+  };
+  usedInMission: {
+    count: number;
+    runIds?: string[];
+    lastUsedAt?: string | null;
+  };
+  outcomeReported: {
+    count: number;
+    lastReportedAt?: string | null;
+  };
+  independentlyValidated: {
+    count: number;
+    evidenceRefs?: string[];
+    lastValidatedAt?: string | null;
+  };
 }
 
 export interface PlanLeafProgress {
@@ -124,6 +159,7 @@ export interface SnapshotState {
   decrees: Array<Record<string, unknown>>;
   incidents: Array<Record<string, unknown>>;
   tools: Array<{ type: string; source: string; runId: string; sessionId: string; toolName?: string; toolId?: string }>;
+  entityEvidence?: EntityEvidenceProjection[];
   correlation?: { hookEvents: number; declaredRuns: number; sharedSessionIds: string[] };
   unattributed?: number;
   lastEvent?: string | null;
@@ -140,6 +176,8 @@ export interface KnowledgeEntry {
   needsReview?: boolean | null;
   reviewState?: string;
   reviewReason?: string;
+  stalenessKind?: string;
+  propagationNote?: string;
   matchReason?: string;
   snippet?: string;
   description?: string;

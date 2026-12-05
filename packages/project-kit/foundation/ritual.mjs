@@ -14,6 +14,8 @@ import { fingerprintAssociatedPaths } from '../knowledge.mjs';
 import { resolveSafeProjectPath, writeAtomicSafe } from '../safe-path.mjs';
 import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
+import { applyModelRevision, projectProposalFromModel } from './knowledge-model.mjs';
+import { evaluateFoundationQuality } from './quality-gates.mjs';
 import {
   createFoundationJournal,
   finalizeFoundationJournal,
@@ -77,6 +79,23 @@ function formatDossierMarkdown(draft, absRoot = null) {
   const depIds = (draft.dependencies?.outgoing ?? []).map(dep => `dossier-${slugForDossierId(dep)}`);
   const yamlPaths = (draft.paths ?? []).length ? draft.paths.map(p => `  - ${p}`) : ['  - .'];
   const yamlDeps = depIds.length ? depIds.map(d => `  - ${d}`) : [];
+  const investigationState = draft.investigationState ?? draft.dependencies?.investigationState ?? 'not_analyzed';
+
+  const typedOut = draft.dependencies?.typedOutgoing ?? [];
+  const typedIn = draft.dependencies?.typedIncoming ?? [];
+  const unconfirmed = draft.dependencies?.unconfirmed ?? [];
+  const keySymbols = draft.keySymbols ?? [];
+  const responsibilities = draft.responsibilities ?? [];
+  const flows = draft.flowsAndLifecycle ?? [];
+  const designDecisions = draft.designDecisions ?? [];
+  const risks = draft.risks ?? [];
+  const tests = draft.tests ?? [];
+  const contracts = draft.invariantsAndContracts ?? [];
+  const evidenceIds = draft.evidenceIds ?? [];
+  const openQuestions = draft.openQuestions ?? [];
+
+  const fmtTypedRel = (r, dir) =>
+    `- **${dir} \`${dir === 'Depende de' ? r.to : r.from}\`** (\`${r.kind}\`, confiança: \`${r.confidence}\`)${r.symbolFrom || r.symbolTo ? ` — \`${r.symbolFrom ?? '?'}\` -> \`${r.symbolTo ?? '?'}\`` : ''}${r.evidence ? ` (${r.evidence})` : ''}`;
 
   return [
     '---',
@@ -85,6 +104,8 @@ function formatDossierMarkdown(draft, absRoot = null) {
     `system: ${draft.systemId}`,
     `title: ${JSON.stringify(draft.title)}`,
     `reviewedCommit: ${draft.reviewedCommit ?? 'nogit'}`,
+    `investigationState: ${investigationState}`,
+    'generatorVersion: "0.8.0"',
     ...(fp ? [`associatedFilesFingerprint: ${fp}`] : []),
     'paths:',
     ...yamlPaths,
@@ -95,7 +116,29 @@ function formatDossierMarkdown(draft, absRoot = null) {
     '',
     `- **Sistema:** \`${draft.systemId}\``,
     `- **Revisão Git inspecionada:** \`${draft.reviewedCommit}\``,
+    `- **Estado da investigação:** \`${investigationState}\``,
     `- **Caminhos associados:** ${draft.paths.map(p => `\`${p}\``).join(', ')}`,
+    '',
+    '## Responsabilidades',
+    ...(responsibilities.length ? responsibilities.map(x => `- ${x}`) : [`- Módulo responsável por \`${draft.systemId}\` em ${(draft.paths ?? []).join(', ')}.`]),
+    '',
+    '## Símbolos Principais',
+    ...(keySymbols.length
+      ? keySymbols.map(s => `- \`${s.name}\` (\`${s.kind}\`) em \`${s.path}${s.range?.startLine ? `:${s.range.startLine}` : ''}\`${s.baseTypes?.length || s.interfaces?.length ? ` : ${[...(s.baseTypes ?? []), ...(s.interfaces ?? [])].join(', ')}` : ''}`)
+      : ['- (nenhum símbolo estrutural extraído no escopo analisado)']),
+    '',
+    '## Fluxos e Ciclo de Vida',
+    ...(flows.length ? flows.map(x => `- ${x}`) : ['- (nenhum fluxo de ciclo de vida identificado)']),
+    '',
+    '## Integrações e Dependências',
+    ...(typedOut.length ? typedOut.map(r => fmtTypedRel(r, 'Depende de')) : [`- **Depende de:** ${draft.dependencies?.outgoing?.length ? draft.dependencies.outgoing.join(', ') : `nenhuma relação confirmada (estado: ${investigationState})`}`]),
+    ...(typedIn.length ? typedIn.map(r => fmtTypedRel(r, 'Consumido por')) : [`- **Consumido por:** ${draft.dependencies?.incoming?.length ? draft.dependencies.incoming.join(', ') : 'nenhum consumidor observado no escopo'}`]),
+    ...(unconfirmed.length ? ['', '### Pistas Não Confirmadas (Heurística / Ambíguas)', ...unconfirmed.map(r => `- \`${r.from}\` -> \`${r.to}\` via \`${r.symbolTo ?? r.evidence}\` (\`${r.confidence}\`)`)] : []),
+    '',
+    '## Contratos e Invariantes Observáveis',
+    ...(contracts.length
+      ? contracts.map(c => `- \`${c.component}.${c.property}\` [\`${c.kind}\`, \`${c.bindingMode}\`]: ${c.reason} (${c.path})`)
+      : ['- (nenhum invariante serializado automático proposto para este escopo)']),
     '',
     '## Fatos Observados',
     ...(draft.observedFacts.length ? draft.observedFacts.map(x => `- ${x}`) : ['- (nenhum fato adicional)']),
@@ -103,12 +146,19 @@ function formatDossierMarkdown(draft, absRoot = null) {
     '## Intenções Documentadas',
     ...(draft.documentedIntentions.length ? draft.documentedIntentions.map(x => `- ${x}`) : ['- Nenhuma referência documental prévia identificada.']),
     '',
-    '## Dependências e Contratos',
-    `- **Depende de:** ${draft.dependencies.outgoing.length ? draft.dependencies.outgoing.join(', ') : 'nenhum declarado'}`,
-    `- **Consumido por:** ${draft.dependencies.incoming.length ? draft.dependencies.incoming.join(', ') : 'nenhum observado'}`,
+    '## Decisões de Design',
+    ...(designDecisions.length ? designDecisions.map(x => `- ${x}`) : ['- (nenhuma decisão arquitetônica registrada ainda)']),
+    '',
+    '## Riscos e Testes',
+    ...(risks.length ? risks.map(x => `- **Risco:** ${x}`) : ['- Sem riscos estruturais imediatos detectados.']),
+    ...(tests.length ? tests.map(t => `- **Teste:** \`${t.path}\`${t.symbol ? ` (\`${t.symbol}\`)` : ''}`) : ['- **Testes:** Nenhum teste automatizado detectado neste escopo.']),
+    '',
+    '## Evidências Vinculadas',
+    ...(evidenceIds.length ? evidenceIds.map(e => `- \`${e}\``) : ['- (sem IDs de evidência vinculados)']),
     '',
     '## Hipóteses e Lacunas de Conhecimento',
-    ...(draft.hypotheses.length ? draft.hypotheses.map(x => `- ${x}`) : ['- Nenhuma lacuna imediata registrada.']),
+    ...(draft.hypotheses.length ? draft.hypotheses.map(x => `- **Hipótese:** ${x}`) : ['- Nenhuma lacuna imediata registrada.']),
+    ...(openQuestions.length ? ['', '### Questões em Aberto', ...openQuestions.map(q => `- ${q}`)] : []),
     '',
     '## Amostra de Arquivos Associados',
     ...(draft.sampleFiles.length ? draft.sampleFiles.map(f => `- \`${f}\``) : ['- (nenhum arquivo de código amostrado)']),
@@ -127,11 +177,22 @@ function serializeAgentForCatalog(d) {
     executionMode: d.executionMode ?? (d.id === 'guild.archmage' ? 'primary_agent_role' : 'specialist_definition'),
     skillPath: d.skillPath ?? (d.scope === 'general' ? null : `.agents/skills/${d.id}/SKILL.md`),
     description: d.objective,
-    competencies: d.competencies,
-    paths: d.paths,
-    dependencies: d.dependencies,
-    tests: d.mandatoryCheckers,
-    dossier: d.dossier,
+    responsibilities: d.responsibilities ?? [],
+    exclusions: d.boundaries ?? [],
+    competencies: d.competencies ?? [],
+    triggers: d.triggers ?? [],
+    systems: d.systems ?? [],
+    symbols: d.symbols ?? [],
+    paths: d.paths ?? [],
+    dependencies: d.dependencies ?? [],
+    risks: d.risks ?? [],
+    relatedSkills: d.relatedSkills ?? [],
+    relatedDecrees: d.relatedDecrees ?? [],
+    relatedKnowledge: d.relatedKnowledge ?? [],
+    delegationCriteria: d.delegationCriteria ?? null,
+    tests: d.mandatoryCheckers ?? [],
+    dossier: d.dossier ?? null,
+    evidenceIds: d.evidenceIds ?? [],
     hostAvailability: d.hostAvailability ?? (d.id === 'guild.archmage' ? 'primary_agent_role' : 'registered_not_confirmed_in_host')
   };
 }
@@ -216,6 +277,19 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
         }, null, 2) + '\n'
       });
     }
+  }
+
+  const proposedContracts = (proposal.proposedContracts ?? []).filter(c => c.status !== 'rejected');
+  if (proposedContracts.length > 0) {
+    plannedWrites.push({
+      relativePath: ensureSafeFoundationRelPath(absRoot, 'docs/magicarchive/proposed-contracts.json'),
+      content: JSON.stringify({
+        schemaVersion: 2,
+        generatedBy: 'magicarchive-foundation',
+        note: 'Propostas de contrato derivadas de invariantes observáveis. Requerem revisão antes de ativação em ProjectSettings/MagicArchiveRequiredReferences.json.',
+        contracts: proposedContracts
+      }, null, 2) + '\n'
+    });
   }
 
   return { plannedWrites, selectedSpecialists, selectedDossiers, selectedDecrees };
@@ -440,9 +514,10 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     revisions: existing?.proposal?.revisions ?? []
   };
   proposal.proposalHash = computeProposalHash(proposal);
+  const qualityReport = evaluateFoundationQuality(absRoot, { discovery, proposal });
 
   const session = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     sessionId: existing?.sessionId ?? ('fnd-' + randomUUID().slice(0, 12)),
     projectId,
     projectRoot: absRoot,
@@ -454,6 +529,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     ],
     discovery,
     proposal,
+    qualityReport,
     approval: null,
     materialization: existing?.materialization ?? null,
     activation: existing?.activation ?? null,
@@ -503,167 +579,87 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
     throw new Error('Semantic revision requires at least one evidenceRef');
   }
 
-  const nextProposal = JSON.parse(JSON.stringify(session.proposal));
-  const author = String(input.author ?? (nextProposal.colmeiaPreserved ? 'colmeia.rainha' : 'guild.archmage'));
+  const author = String(input.author ?? (session.proposal.colmeiaPreserved ? 'colmeia.rainha' : 'guild.archmage'));
+  let nextProposal;
 
-  // 1. System groupings/merges/ignores
-  for (const ref of Array.isArray(input.systemRefinements) ? input.systemRefinements : []) {
-    const sysId = String(ref.systemId ?? '');
-    if (!sysId) continue;
-    if (ref.action === 'ignore') {
-      nextProposal.architectureMap.nodes = nextProposal.architectureMap.nodes.filter(n => n.id !== sysId);
-      nextProposal.architectureMap.edges = nextProposal.architectureMap.edges.filter(e => e.from !== sysId && e.to !== sysId);
-      nextProposal.systemDossiers = nextProposal.systemDossiers.filter(d => d.systemId !== sysId);
-      nextProposal.proposedSpecialists = nextProposal.proposedSpecialists.filter(
-        s => !((s.systems ?? []).includes(sysId) && s.id === `artifice-${sysId}`)
-      );
-    } else if (ref.action === 'merge' && ref.targetSystemId) {
-      const targetId = String(ref.targetSystemId);
-      const sourceDos = nextProposal.systemDossiers.find(d => d.systemId === sysId);
-      const targetDos = nextProposal.systemDossiers.find(d => d.systemId === targetId);
-      if (sourceDos && targetDos) {
-        targetDos.paths = [...new Set([...(targetDos.paths ?? []), ...(sourceDos.paths ?? [])])];
-        targetDos.sampleFiles = [...new Set([...(targetDos.sampleFiles ?? []), ...(sourceDos.sampleFiles ?? [])])].slice(0, 12);
-        targetDos.observedFacts = [...new Set([...(targetDos.observedFacts ?? []), ...(sourceDos.observedFacts ?? []), `Fundido por análise do Arquimago com "${sysId}"`])];
-      }
-      const targetSpec = nextProposal.proposedSpecialists.find(s => s.id === `artifice-${targetId}` || (s.systems ?? []).includes(targetId));
-      if (targetSpec && sourceDos) {
-        targetSpec.paths = [...new Set([...(targetSpec.paths ?? []), ...(sourceDos.paths ?? [])])];
-        targetSpec.systems = [...new Set([...(targetSpec.systems ?? []), sysId])];
-      }
-      nextProposal.architectureMap.nodes = nextProposal.architectureMap.nodes.filter(n => n.id !== sysId);
-      nextProposal.architectureMap.edges = nextProposal.architectureMap.edges
-        .map(e => ({
-          ...e,
-          from: e.from === sysId ? targetId : e.from,
-          to: e.to === sysId ? targetId : e.to
-        }))
-        .filter(e => e.from !== e.to);
-      nextProposal.systemDossiers = nextProposal.systemDossiers.filter(d => d.systemId !== sysId);
-      nextProposal.proposedSpecialists = nextProposal.proposedSpecialists.filter(s => s.id !== `artifice-${sysId}`);
-    } else if (ref.action === 'update') {
-      const node = nextProposal.architectureMap.nodes.find(n => n.id === sysId);
-      if (node && ref.name) node.label = String(ref.name);
-      const dos = nextProposal.systemDossiers.find(d => d.systemId === sysId);
-      if (dos) {
-        if (Array.isArray(ref.paths)) dos.paths = ref.paths.map(String);
-        if (Array.isArray(ref.dependencies)) dos.dependencies.outgoing = ref.dependencies.map(String);
-      }
-    }
-  }
-
-  // 2. Specialist overrides (reuse, update, add, remove)
-  for (const ov of Array.isArray(input.specialistOverrides) ? input.specialistOverrides : []) {
-    const specId = String(ov.id ?? '').trim();
-    const action = String(ov.action ?? 'update');
-    if (!specId) continue;
-
-    if (action === 'remove' || action === 'reuse') {
-      nextProposal.proposedSpecialists = nextProposal.proposedSpecialists.filter(s => s.id !== specId);
-      if (action === 'reuse' && ov.reuseExistingId) {
-        const reused = nextProposal.reusedDefinitions.find(r => r.id === ov.reuseExistingId);
-        if (reused && Array.isArray(ov.paths)) {
-          reused.paths = [...new Set([...(reused.paths ?? []), ...ov.paths.map(String)])];
+  if (session.proposal.knowledgeModel) {
+    const nextModel = applyModelRevision(session.proposal.knowledgeModel, input);
+    const projected = projectProposalFromModel(nextModel);
+    nextProposal = {
+      ...session.proposal,
+      ...projected,
+      proposalVersion: currentVersion + 1,
+      revisions: [
+        ...(session.proposal.revisions ?? []),
+        {
+          version: currentVersion + 1,
+          baseProposalVersion: currentVersion,
+          baseProposalHash: currentHash,
+          author,
+          summary,
+          evidenceRefs,
+          at: new Date().toISOString()
         }
+      ]
+    };
+  } else {
+    nextProposal = JSON.parse(JSON.stringify(session.proposal));
+    for (const ref of Array.isArray(input.systemRefinements) ? input.systemRefinements : []) {
+      const sysId = String(ref.systemId ?? '');
+      if (!sysId) continue;
+      if (ref.action === 'ignore') {
+        nextProposal.architectureMap.nodes = nextProposal.architectureMap.nodes.filter(n => n.id !== sysId);
+        nextProposal.architectureMap.edges = nextProposal.architectureMap.edges.filter(e => e.from !== sysId && e.to !== sysId);
+        nextProposal.systemDossiers = nextProposal.systemDossiers.filter(d => d.systemId !== sysId);
+        nextProposal.proposedSpecialists = nextProposal.proposedSpecialists.filter(
+          s => !((s.systems ?? []).includes(sysId) && s.id === `artifice-${sysId}`)
+        );
+      } else if (ref.action === 'merge' && ref.targetSystemId) {
+        const targetId = String(ref.targetSystemId);
+        const sourceDos = nextProposal.systemDossiers.find(d => d.systemId === sysId);
+        const targetDos = nextProposal.systemDossiers.find(d => d.systemId === targetId);
+        if (sourceDos && targetDos) {
+          targetDos.paths = [...new Set([...(targetDos.paths ?? []), ...(sourceDos.paths ?? [])])];
+          targetDos.sampleFiles = [...new Set([...(targetDos.sampleFiles ?? []), ...(sourceDos.sampleFiles ?? [])])].slice(0, 12);
+          targetDos.observedFacts = [...new Set([...(targetDos.observedFacts ?? []), ...(sourceDos.observedFacts ?? []), `Fundido por análise do Arquimago com "${sysId}"`])];
+        }
+        const targetSpec = nextProposal.proposedSpecialists.find(s => s.id === `artifice-${targetId}` || (s.systems ?? []).includes(targetId));
+        if (targetSpec && sourceDos) {
+          targetSpec.paths = [...new Set([...(targetSpec.paths ?? []), ...(sourceDos.paths ?? [])])];
+          targetSpec.systems = [...new Set([...(targetSpec.systems ?? []), sysId])];
+        }
+        nextProposal.architectureMap.nodes = nextProposal.architectureMap.nodes.filter(n => n.id !== sysId);
+        nextProposal.architectureMap.edges = nextProposal.architectureMap.edges
+          .map(e => ({ ...e, from: e.from === sysId ? targetId : e.from, to: e.to === sysId ? targetId : e.to }))
+          .filter(e => e.from !== e.to);
+        nextProposal.systemDossiers = nextProposal.systemDossiers.filter(d => d.systemId !== sysId);
+        nextProposal.proposedSpecialists = nextProposal.proposedSpecialists.filter(s => s.id !== `artifice-${sysId}`);
       }
-      continue;
     }
-
-    const justification = String(ov.justification ?? '').trim();
-    const ev = Array.isArray(ov.evidence) ? ov.evidence.map(String).filter(Boolean) : [];
-    if (!justification || !ev.length) {
-      throw new Error(`Specialist revision for "${specId}" requires justification and evidence`);
-    }
-
-    if (action === 'add') {
-      if (ov.role === 'coordinator') {
-        const err = new Error('Cannot add a second coordinator via foundation revision');
-        err.code = 'DUPLICATE_COORDINATOR_BLOCKED';
-        throw err;
+    nextProposal.proposalVersion = currentVersion + 1;
+    nextProposal.revisions = [
+      ...(nextProposal.revisions ?? []),
+      {
+        version: nextProposal.proposalVersion,
+        baseProposalVersion: currentVersion,
+        baseProposalHash: currentHash,
+        author,
+        summary,
+        evidenceRefs,
+        at: new Date().toISOString()
       }
-      if ((ov.role === 'narrative' || /narrat/i.test(specId)) && ov.allowNarrative !== true) {
-        const err = new Error('Narrative specialist blocked by default unless explicitly justified and allowed');
-        err.code = 'NARRATIVE_SPECIALIST_BLOCKED';
-        throw err;
-      }
-      if (!nextProposal.proposedSpecialists.some(s => s.id === specId)) {
-        nextProposal.proposedSpecialists.push({
-          id: specId,
-          family: String(ov.family ?? 'artifice'),
-          role: String(ov.role ?? 'builder'),
-          title: String(ov.title ?? `Artífice · ${specId}`),
-          scope: 'project',
-          origin: 'archmage-revision',
-          entityKind: 'agent_definition',
-          executionMode: 'specialist_definition',
-          skillPath: `.agents/skills/${specId}/SKILL.md`,
-          objective: justification,
-          responsibilities: Array.isArray(ov.responsibilities) ? ov.responsibilities.map(String) : [justification],
-          boundaries: Array.isArray(ov.boundaries) ? ov.boundaries.map(String) : ['Atuar exclusivamente nos caminhos aprovados.'],
-          competencies: Array.isArray(ov.competencies) ? ov.competencies.map(String) : [specId],
-          systems: Array.isArray(ov.systems) ? ov.systems.map(String) : [],
-          paths: Array.isArray(ov.paths) ? ov.paths.map(String) : [],
-          dependencies: Array.isArray(ov.dependencies) ? ov.dependencies.map(String) : [],
-          relatedSkills: [specId],
-          relatedDecrees: [],
-          delegationCriteria: String(ov.delegationCriteria ?? 'Delegar quando escopo envolver arquivos do sistema.'),
-          mandatoryCheckers: Array.isArray(ov.mandatoryCheckers) ? ov.mandatoryCheckers.map(String) : ['knowledge-integrity'],
-          acceptanceCriteria: Array.isArray(ov.acceptanceCriteria) ? ov.acceptanceCriteria.map(String) : ['Verificadores aplicáveis executados após edição.'],
-          dossier: ov.dossier ?? `docs/magicarchive/dossiers/${slugForDossierId(specId)}.md`,
-          evidence: ev,
-          hostAvailability: 'registered_not_confirmed_in_host',
-          reusedFromExisting: false
-        });
-      }
-    } else if (action === 'update') {
-      const target = nextProposal.proposedSpecialists.find(s => s.id === specId);
-      if (!target) throw new Error(`Unknown specialist in proposal: ${specId}`);
-      if (ov.title) target.title = String(ov.title);
-      if (ov.objective) target.objective = String(ov.objective);
-      else target.objective = justification;
-      if (Array.isArray(ov.responsibilities)) target.responsibilities = ov.responsibilities.map(String);
-      if (Array.isArray(ov.boundaries)) target.boundaries = ov.boundaries.map(String);
-      if (Array.isArray(ov.dependencies)) target.dependencies = ov.dependencies.map(String);
-      if (Array.isArray(ov.paths)) target.paths = ov.paths.map(String);
-      if (Array.isArray(ov.competencies)) target.competencies = ov.competencies.map(String);
-      target.evidence = [...new Set([...(target.evidence ?? []), ...ev])];
-      target.revisionJustification = justification;
-    }
+    ];
   }
-
-  // 3. Dossier semantic refinements
-  for (const dr of Array.isArray(input.dossierRefinements) ? input.dossierRefinements : []) {
-    const dos = nextProposal.systemDossiers.find(d => d.systemId === dr.systemId);
-    if (!dos) continue;
-    if (Array.isArray(dr.observedFacts)) dos.observedFacts = dr.observedFacts.map(String);
-    if (Array.isArray(dr.documentedIntentions)) dos.documentedIntentions = dr.documentedIntentions.map(String);
-    if (Array.isArray(dr.hypotheses)) dos.hypotheses = dr.hypotheses.map(String);
-    if (dr.dependencies && typeof dr.dependencies === 'object') {
-      if (Array.isArray(dr.dependencies.outgoing)) dos.dependencies.outgoing = dr.dependencies.outgoing.map(String);
-      if (Array.isArray(dr.dependencies.incoming)) dos.dependencies.incoming = dr.dependencies.incoming.map(String);
-    }
-  }
-
-  nextProposal.proposalVersion = currentVersion + 1;
-  nextProposal.revisions = [
-    ...(nextProposal.revisions ?? []),
-    {
-      version: nextProposal.proposalVersion,
-      baseProposalVersion: currentVersion,
-      baseProposalHash: currentHash,
-      author,
-      summary,
-      evidenceRefs,
-      at: new Date().toISOString()
-    }
-  ];
   nextProposal.proposalHash = computeProposalHash(nextProposal);
+  const absRoot = root ? realpathSync(resolve(root)) : session.projectRoot;
+  const qualityReport = evaluateFoundationQuality(absRoot, { discovery: session.discovery, proposal: nextProposal });
 
   return saveSession(db, {
     ...session,
-    projectRoot: root ? realpathSync(resolve(root)) : session.projectRoot,
+    projectRoot: absRoot,
     stage: 'composition',
     proposal: nextProposal,
+    qualityReport,
     approval: null,
     stagesHistory: [
       ...session.stagesHistory,
@@ -788,6 +784,20 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     throw err;
   }
 
+  const qualityReport = evaluateFoundationQuality(absRoot, session);
+  if (qualityReport.deterministicValidation.blockingCount > 0 && opts.bypassQualityGates !== true) {
+    const err = new Error(
+      'Foundation quality gate blocked materialization: ' +
+        qualityReport.deterministicValidation.findings
+          .filter(f => f.classification === 'blocking')
+          .map(f => `[${f.code}] ${f.message}`)
+          .join('; ')
+    );
+    err.code = 'QUALITY_GATE_BLOCKED';
+    err.qualityReport = qualityReport;
+    throw err;
+  }
+
   const journal = createFoundationJournal(dataDir, projectId, absRoot, {
     plannedWrites,
     proposalVersion,
@@ -820,6 +830,9 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       }
     }
 
+    const upgradeSkillSet = new Set(Array.isArray(opts.upgradeSkillIds) ? opts.upgradeSkillIds : []);
+    const upgradeRuleSet = new Set(Array.isArray(opts.upgradeRuleIds) ? opts.upgradeRuleIds : []);
+
     const existingCatalog = loadCatalog(absRoot);
     const materializedDefinitions = [];
     for (const spec of selectedSpecialists) {
@@ -827,9 +840,10 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       const { fullPath: skillTarget } = resolveSafeProjectPath(absRoot, skillRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
       let matVersion = 1;
       let matHash = null;
-      if (existsSync(skillTarget)) {
+      if (existsSync(skillTarget) && !upgradeSkillSet.has(spec.id)) {
         matHash = hash(readFileSync(skillTarget, 'utf8'));
       } else {
+        const skillContract = (session.proposal.proposedSkills ?? []).find(sk => sk.id === spec.id) ?? null;
         const prep = prepareCandidate(
           dataDir,
           projectId,
@@ -839,10 +853,27 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
             role: spec.role,
             targetKind: 'skill',
             title: spec.title,
-            description: spec.objective,
+            description: skillContract?.objective ?? spec.objective,
             competencies: spec.competencies,
+            triggers: spec.triggers,
+            whenToUse: skillContract?.whenToUse ?? spec.triggers,
+            whenNotToUse: skillContract?.whenNotToUse ?? [],
+            exclusions: spec.boundaries,
+            systems: spec.systems,
+            keySymbols: skillContract?.allowedScope?.keySymbols ?? spec.symbols,
+            knowledgeToConsult: skillContract?.knowledgeToConsult ?? (spec.dossier ? [spec.dossier] : []),
+            preconditions: skillContract?.preconditions ?? [],
+            procedure: skillContract?.procedure ?? [],
+            concreteScenarios: skillContract?.concreteScenarios ?? [],
+            contractsToPreserve: skillContract?.contractsToPreserve ?? [],
+            requiredVerifications: skillContract?.requiredVerifications ?? spec.mandatoryCheckers,
+            limitationsAndEscalation: skillContract?.limitationsAndEscalation ?? [],
+            evidenceIds: skillContract?.evidenceIds ?? spec.evidenceIds ?? [],
+            dossier: spec.dossier,
             paths: spec.paths,
-            acceptance: spec.acceptanceCriteria
+            acceptanceCriteria: skillContract?.acceptanceCriteria ?? spec.acceptanceCriteria,
+            acceptance: skillContract?.acceptanceCriteria ?? spec.acceptanceCriteria,
+            rollbackPlan: skillContract?.rollbackPlan
           },
           existingCatalog.agents
         );
@@ -859,7 +890,8 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
           version: prep.manifest.version,
           expectedHash: prep.manifest.packageHash,
           foundationOperationId: journal.operationId,
-          actor: session.approval.actor
+          actor: session.approval.actor,
+          overwriteConflicts: upgradeSkillSet.has(spec.id)
         });
         if (typeof opts._afterAcademyInstall === 'function') {
           opts._afterAcademyInstall(spec.id, 'skill', op, journal.operationId);
@@ -883,7 +915,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     for (const dec of selectedDecrees) {
       const ruleRel = ensureSafeFoundationRelPath(absRoot, `.agents/rules/${dec.id}.md`);
       const { fullPath: ruleTarget } = resolveSafeProjectPath(absRoot, ruleRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
-      if (existsSync(ruleTarget)) continue;
+      if (existsSync(ruleTarget) && !upgradeRuleSet.has(dec.id)) continue;
       const prep = prepareCandidate(
         dataDir,
         projectId,
@@ -894,7 +926,19 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
           targetKind: 'rule',
           title: dec.title,
           description: dec.reason,
-          paths: dec.paths
+          rationale: dec.rationale ?? dec.reason,
+          trigger: dec.trigger,
+          hostTriggerMode: dec.hostTriggerMode ?? dec.trigger,
+          globs: dec.globs,
+          scopeText: dec.scope,
+          paths: dec.paths,
+          expectedBehavior: dec.expectedBehavior,
+          violations: dec.violations,
+          exceptions: dec.exceptions,
+          concreteExamples: dec.concreteExamples,
+          verification: dec.verification,
+          evidenceIds: dec.evidenceIds,
+          rollbackPlan: dec.rollbackPlan
         },
         existingCatalog.agents
       );
@@ -911,7 +955,8 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
         version: prep.manifest.version,
         expectedHash: prep.manifest.packageHash,
         foundationOperationId: journal.operationId,
-        actor: session.approval.actor
+        actor: session.approval.actor,
+        overwriteConflicts: upgradeRuleSet.has(dec.id)
       });
       if (typeof opts._afterAcademyInstall === 'function') {
         opts._afterAcademyInstall(dec.id, 'rule', op, journal.operationId);

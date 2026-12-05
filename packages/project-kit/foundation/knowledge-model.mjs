@@ -1,0 +1,1268 @@
+import { hash } from '../../domain/index.mjs';
+import { findSimilarSpecialists } from '../academy/staging.mjs';
+import { listCheckers, suggestCheckersWithReasons } from '../checkers/registry.mjs';
+
+export const RELATION_KINDS = new Set([
+  'static_code_dependency',
+  'inheritance',
+  'composition',
+  'interface_consumption',
+  'serialized_dependency',
+  'runtime_integration',
+  'documented_dependency',
+  'inferred_unconfirmed'
+]);
+
+export const INVESTIGATION_STATES = new Set([
+  'complete',
+  'partial',
+  'not_analyzed',
+  'no_relations_in_scope'
+]);
+
+function slugifyId(text) {
+  return String(text ?? 'sistema').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'sistema';
+}
+
+function makeRelationId(from, to, kind, symbolTo = '') {
+  return 'rel:' + hash(`${from}->${to}:${kind}:${symbolTo}`).slice(0, 14);
+}
+
+function normalizeRelationKind(kind) {
+  if (RELATION_KINDS.has(kind)) return kind;
+  if (kind === 'asmdef_reference' || kind === 'source_import') return 'static_code_dependency';
+  return 'inferred_unconfirmed';
+}
+
+function buildContextualSkillContract(spec, sys, modelContext) {
+  const { systemsById, typedRelations, contractsBySys, docs, isUnity } = modelContext;
+  const sysName = sys?.name ?? spec.title;
+  const sysRoot = sys?.rootPath ?? spec.paths?.[0] ?? '.';
+  const keySymbols = (sys?.keySymbols ?? []).map(k => k.qualifiedName ?? k.name);
+  const sampleFiles = sys?.sampleFiles ?? [];
+  const outgoingRels = typedRelations.filter(r => r.from === sys?.id && r.kind !== 'inferred_unconfirmed');
+  const incomingRels = typedRelations.filter(r => r.to === sys?.id && r.kind !== 'inferred_unconfirmed');
+  const sysContracts = contractsBySys.get(sys?.id) ?? [];
+  const relatedDocs = [
+    ...(spec.dossier ? [{ id: `dossier-${slugifyId(sys?.id ?? spec.id)}`, path: spec.dossier, hint: 'Ler seções relevantes via MCP ler_conhecimento ou get_system_context.' }] : []),
+    ...docs.filter(d => !d.path.startsWith('docs/magicarchive/dossiers/')).slice(0, 2).map(d => ({
+      id: d.path,
+      path: d.path,
+      hint: `Referência documental: ${d.title}`
+    }))
+  ];
+
+  const firstSymbol = keySymbols[0] ?? null;
+  const firstFile = sampleFiles[0] ?? sysRoot;
+  const firstContract = sysContracts[0] ?? null;
+  const firstOutTarget = outgoingRels[0] ? (systemsById.get(outgoingRels[0].to)?.name ?? outgoingRels[0].to) : null;
+
+  const whenToUse = [
+    `Alterações em arquivos dentro de ${sysRoot}${keySymbols.length ? ` ou nos símbolos ${keySymbols.slice(0, 4).join(', ')}` : ''}.`,
+    ...(incomingRels.length ? [`Mudanças de API/contrato em ${sysName} que impactam consumidores (${[...new Set(incomingRels.map(r => r.from))].join(', ')}).`] : [])
+  ];
+
+  const whenNotToUse = [
+    `Tarefas restritas a sistemas alheios fora de ${sysRoot} sem impacto em ${sysName}.`,
+    'Coordenação global da Guilda ou aprovação de políticas (papel do coordenador/usuário).'
+  ];
+
+  const preconditions = [
+    `Consultar contexto mínimo de ${sysName} via get_system_context ou ler_conhecimento antes de editar.`,
+    ...(sysContracts.length ? [`Inspecionar contratos vinculados em ${sysContracts.map(c => `${c.component}.${c.property}`).slice(0, 3).join(', ')}.`] : []),
+    ...(isUnity ? ['Verificar arquivos .meta correspondentes antes de mover ou renomear scripts em Assets/.'] : [])
+  ];
+
+  const procedure = [
+    `Localizar os módulos afetados em ${sysRoot} (priorizando ${sampleFiles.slice(0, 3).join(', ') || sysRoot}).`,
+    ...(firstSymbol
+      ? [`Mapear herança, interfaces e dependências de ${firstSymbol} (${outgoingRels.length} relação(ões) de saída, ${incomingRels.length} de entrada).`]
+      : [`Mapear dependências declaradas e pontos de entrada em ${sysRoot}.`]),
+    ...(sysContracts.some(c => c.bindingMode === 'inspector_required')
+      ? ['Preservar campos obrigatórios no Inspector e evitar promover campos inicializados em runtime para obrigatórios sem evidência.']
+      : ['Preservar assinaturas públicas, campos serializados e inicialização de ciclo de vida existentes.']),
+    `Executar os verificadores aplicáveis (${(spec.mandatoryCheckers ?? ['knowledge-integrity']).join(', ')}) após a edição e registrar evidências reais.`
+  ];
+
+  const concreteScenarios = [];
+  if (firstContract) {
+    concreteScenarios.push({
+      situation: `Alteração em ${firstContract.component} (${firstContract.path}) envolvendo ${firstContract.property}`,
+      validAction: `Preservar invariante "${firstContract.kind}" (${firstContract.bindingMode}): ${firstContract.reason}`,
+      invalidAction: `Quebrar ou ignorar ${firstContract.component}.${firstContract.property} sem atualizar contrato e verificação.`
+    });
+  } else if (firstSymbol && firstOutTarget) {
+    concreteScenarios.push({
+      situation: `Alteração em ${firstSymbol} (${firstFile}) com dependência sobre ${firstOutTarget}`,
+      validAction: `Atualizar ${firstSymbol} mantendo o contrato com ${firstOutTarget} e verificar consumidores (${incomingRels.map(r => r.from).join(', ') || 'nenhum externo'}).`,
+      invalidAction: `Modificar ${firstSymbol} alterando comportamento esperado por ${firstOutTarget} sem revisar dossiê nem rodar verificador.`
+    });
+  } else {
+    concreteScenarios.push({
+      situation: `Edição modular em ${firstFile}`,
+      validAction: `Aplicar mudança escopada em ${sysRoot}, atualizar ${spec.dossier ?? 'dossiê do sistema'} se contratos mudarem e rodar ${(spec.mandatoryCheckers ?? ['knowledge-integrity'])[0]}.`,
+      invalidAction: `Editar arquivos fora de ${sysRoot} ou encerrar missão sem evidência de verificador.`
+    });
+  }
+
+  const contractsToPreserve = sysContracts.length
+    ? sysContracts.map(c => `${c.component}.${c.property} [${c.kind}, ${c.bindingMode}]: ${c.reason}`)
+    : [`Contratos e fronteiras de ${sysRoot} registrados em ${spec.dossier ?? 'docs/magicarchive/'}`];
+
+  const acceptanceCriteria = [
+    `Verificadores executados com resultado real (${(spec.mandatoryCheckers ?? ['knowledge-integrity']).join(', ')}), sem forjar validação quando ambiente estiver ausente.`,
+    ...(sysContracts.length ? [`Invariantes preservados para ${sysContracts.slice(0, 3).map(c => `${c.component}.${c.property}`).join(', ')}.`] : []),
+    `Sinalizar atualização em ${spec.dossier ?? `docs/magicarchive/dossiers/${slugifyId(sys?.id ?? spec.id)}.md`} se símbolos ou dependências mudarem.`
+  ];
+
+  const limitationsAndEscalation = [
+    ...(sys?.investigationState && sys.investigationState !== 'complete'
+      ? [`Estado de investigação do sistema: ${sys.investigationState}; inspecionar arquivos adicionais antes de assumir ausência de dependências.`]
+      : []),
+    ...(isUnity ? ['Análise estática não comprova compilação nem cena/prefab no Unity Editor; escalar para verificação autorizada no Editor quando necessário.'] : []),
+    'Escalar ao coordenador (Arquimago/Rainha) se a mudança exigir alteração em sistema externo ou quebra de contrato entre domínios.'
+  ];
+
+  return {
+    id: spec.id,
+    skillPath: spec.skillPath ?? `.agents/skills/${spec.id}/SKILL.md`,
+    role: spec.role,
+    title: spec.title,
+    scope: spec.scope ?? 'project',
+    systemId: sys?.id ?? null,
+    whenToUse,
+    whenNotToUse,
+    objective: spec.objective,
+    allowedScope: {
+      systems: spec.systems ?? [],
+      paths: spec.paths ?? [],
+      keySymbols: keySymbols.slice(0, 12)
+    },
+    knowledgeToConsult: relatedDocs,
+    preconditions,
+    procedure,
+    concreteScenarios,
+    contractsToPreserve,
+    requiredVerifications: spec.mandatoryCheckers ?? ['knowledge-integrity'],
+    acceptanceCriteria,
+    exclusions: spec.boundaries ?? [],
+    limitationsAndEscalation,
+    evidenceIds: spec.evidenceIds ?? [],
+    evidence: spec.evidence ?? [],
+    rollbackPlan: 'Reverter operação registrada no journal da Academia sem alterar arquivos alheios.'
+  };
+}
+
+function buildRichDossier(sys, modelContext) {
+  const { typedRelations, contractsBySys, evidencesByPath, docs, reviewedCommit, testFiles } = modelContext;
+  const slug = slugifyId(sys.id ?? sys.name);
+  const incomingRels = typedRelations.filter(r => r.to === sys.id && r.kind !== 'inferred_unconfirmed');
+  const outgoingRels = typedRelations.filter(r => r.from === sys.id && r.kind !== 'inferred_unconfirmed');
+  const unconfirmedRels = typedRelations.filter(r => (r.from === sys.id || r.to === sys.id) && r.kind === 'inferred_unconfirmed');
+  const sysContracts = contractsBySys.get(sys.id) ?? [];
+  const sysEvidences = sys.files.flatMap(f => evidencesByPath.get(f) ?? []);
+  const sysTestCases = sysEvidences.filter(e => e.type === 'test_case');
+  const keySymbols = (sys.keySymbols ?? []).map(k => ({
+    name: k.qualifiedName ?? k.name,
+    kind: k.kind,
+    path: k.path,
+    range: k.range,
+    baseTypes: k.baseTypes ?? [],
+    interfaces: k.interfaces ?? []
+  }));
+
+  const responsibilities = [
+    `Implementar e encapsular a lógica do módulo ${sys.name} em ${sys.rootPath}.`,
+    ...(keySymbols.length ? [`Expor e manter os símbolos principais: ${keySymbols.slice(0, 5).map(k => k.name).join(', ')}.`] : [])
+  ];
+
+  const flowsAndLifecycle = [
+    ...((sys.lifecycleHooks ?? []).length
+      ? [`Hooks de ciclo de vida observados: ${sys.lifecycleHooks.join(', ')}.`]
+      : ['Nenhum hook explícito de ciclo de vida Unity detectado na amostra analisada.']),
+    ...((sys.runtimeInits ?? []).slice(0, 6).map(r => `Inicialização/evento em runtime: ${r.summary} (${r.path}).`))
+  ];
+
+  const observedFacts = [
+    `Diretório raiz observado: ${sys.rootPath} (${sys.fileCount} arquivo(s) de código).`,
+    ...(sys.asmdef ? [`Assembly Definition identificado: ${sys.asmdef}.`] : []),
+    ...(sys.entryPoints?.length ? [`Pontos de entrada observados: ${sys.entryPoints.join(', ')}.`] : ['Nenhum ponto de entrada padrão identificado por nome.']),
+    ...(keySymbols.filter(k => k.baseTypes.length || k.interfaces.length).map(
+      k => `Herança/interface em ${k.name}: ${[...k.baseTypes, ...k.interfaces].join(', ')} (${k.path}).`
+    )),
+    ...((sys.serializedFields ?? []).slice(0, 5).map(
+      f => `Campo serializado observado: ${f.component}.${f.name} (${f.type}) em ${f.path}:${f.line}.`
+    )),
+    `Testes detectados neste escopo: ${(sys.testFiles?.length ?? 0) + sysTestCases.length}.`,
+    `Estado de investigação neste escopo: ${sys.investigationState ?? 'not_analyzed'}.`
+  ];
+
+  const documentedIntentions = docs
+    .filter(d => !d.path.startsWith('docs/magicarchive/dossiers/'))
+    .filter(d => (d.mentionedSystems ?? []).includes(sys.id) || d.kind === 'gdd' || d.kind === 'readme')
+    .slice(0, 4)
+    .map(d => `Referência documental existente: ${d.title} (${d.path}).`);
+
+  const risks = [];
+  if ((sys.testFiles?.length ?? 0) === 0 && sysTestCases.length === 0) {
+    risks.push('Ausência de testes automatizados locais para o sistema.');
+  }
+  if (sysContracts.some(c => c.bindingMode === 'inspector_required')) {
+    risks.push('Presença de referências ou coleções obrigatórias no Inspector sujeitas a NullReference/IndexOutOfRange se não vinculadas em prefab/cena.');
+  }
+  if (unconfirmedRels.length > 0) {
+    risks.push(`Existem ${unconfirmedRels.length} relação(ões) ambígua(s) ou heurística(s) aguardando confirmação.`);
+  }
+
+  const hypotheses = [];
+  if ((sys.testFiles?.length ?? 0) === 0 && sysTestCases.length === 0) {
+    hypotheses.push('Hipótese de risco: ausência de testes locais aumenta chance de regressão silenciosa.');
+  }
+  if (outgoingRels.length > 0) {
+    hypotheses.push(`Acoplamento observado com: ${[...new Set(outgoingRels.map(r => r.to))].join(', ')}.`);
+  }
+  if (sys.investigationState === 'partial' || sys.investigationState === 'not_analyzed') {
+    hypotheses.push(`Lacuna de cobertura: investigação está em estado "${sys.investigationState}"; pode haver dependências não amostradas.`);
+  }
+
+  const openQuestions = [];
+  if (unconfirmedRels.length > 0) {
+    openQuestions.push(`Confirmar alvo real das referências ambíguas: ${unconfirmedRels.map(r => `${r.symbolFrom} -> ${r.symbolTo}`).slice(0, 3).join('; ')}.`);
+  }
+  if (!documentedIntentions.length) {
+    openQuestions.push(`Documentar intenções arquitetônicas de ${sys.name} (nenhum GDD/README específico referenciou este módulo).`);
+  }
+
+  return {
+    id: `dossier-${slug}`,
+    systemId: sys.id,
+    slug,
+    title: `Dossiê · ${sys.name}`,
+    dossierPath: `docs/magicarchive/dossiers/${slug}.md`,
+    reviewedCommit,
+    investigationState: sys.investigationState ?? 'not_analyzed',
+    responsibilities,
+    keySymbols,
+    flowsAndLifecycle,
+    observedFacts,
+    documentedIntentions,
+    designDecisions: [],
+    risks,
+    tests: [
+      ...(sys.testFiles ?? []).map(t => ({ path: t, kind: 'test_file' })),
+      ...sysTestCases.map(t => ({ path: t.path, symbol: t.symbol, kind: 'test_case' }))
+    ],
+    invariantsAndContracts: sysContracts,
+    hypotheses,
+    openQuestions,
+    dependencies: {
+      incoming: [...new Set(incomingRels.map(r => r.from))],
+      outgoing: [...new Set(outgoingRels.map(r => r.to))],
+      typedIncoming: incomingRels,
+      typedOutgoing: outgoingRels,
+      unconfirmed: unconfirmedRels,
+      investigationState: sys.investigationState ?? 'not_analyzed'
+    },
+    evidenceIds: [...new Set(sysEvidences.slice(0, 25).map(e => e.id))],
+    paths: [sys.rootPath],
+    sampleFiles: sys.sampleFiles ?? []
+  };
+}
+
+export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}) {
+  const existingAgents = Array.isArray(existingCatalog?.agents) ? existingCatalog.agents : [];
+  const projectAgents = existingAgents.filter(
+    a => a.scope === 'project' || a.origin?.includes('colmeia') || a.origin === 'docs/magicarchive/guild-catalog.json'
+  );
+  const colmeiaPresent = Boolean(discovery.existingAgents?.colmeiaPresent);
+  const isUnity = discovery.stack.engines.some(e => e.name === 'unity');
+  const reviewedCommit = discovery.git?.headCommit ?? 'nogit';
+
+  const affectedPaths = [
+    ...discovery.systems.flatMap(s => (s.sampleFiles ?? []).slice(0, 3)),
+    ...discovery.configs.slice(0, 5)
+  ];
+  const rawGuardians = suggestCheckersWithReasons(
+    affectedPaths.length ? affectedPaths : ['docs/'],
+    { closing: false }
+  );
+  const registeredIds = new Set(listCheckers().map(c => c.checkerId));
+  const selectedGuardians = (isUnity
+    ? rawGuardians
+    : rawGuardians.filter(g => !g.checkerId.startsWith('unity-'))
+  ).filter(g => registeredIds.has(g.checkerId));
+
+  if (!selectedGuardians.some(g => g.checkerId === 'regression-incidents') && !discovery.isEmptyProject) {
+    selectedGuardians.push({
+      checkerId: 'regression-incidents',
+      category: 'regression',
+      priority: 2,
+      reason: 'Verificação de regressões e incidentes conhecidos no fechamento'
+    });
+  }
+
+  // Systems & typed relations derived once as single source of truth
+  const systems = (discovery.systems ?? []).map(s => ({
+    id: s.id,
+    persistentId: `sys:${s.id}`,
+    name: s.name,
+    rootPath: s.rootPath,
+    fileCount: s.fileCount,
+    files: s.files ?? [],
+    sampleFiles: s.sampleFiles ?? [],
+    entryPoints: s.entryPoints ?? [],
+    asmdef: s.asmdef ?? null,
+    testFiles: s.testFiles ?? [],
+    keySymbols: s.keySymbols ?? [],
+    lifecycleHooks: s.lifecycleHooks ?? [],
+    serializedFields: s.serializedFields ?? [],
+    runtimeInits: s.runtimeInits ?? [],
+    invariants: s.invariants ?? [],
+    investigationState: s.investigationState ?? discovery.evidenceIndex?.systemInvestigationStates?.[s.id] ?? 'not_analyzed'
+  }));
+  const systemsById = new Map(systems.map(s => [s.id, s]));
+
+  const evidences = discovery.evidenceIndex?.evidences ?? [];
+  const evidencesByPath = new Map();
+  for (const ev of evidences) {
+    if (!evidencesByPath.has(ev.path)) evidencesByPath.set(ev.path, []);
+    evidencesByPath.get(ev.path).push(ev);
+  }
+
+  const typedRelations = [];
+  const seenRel = new Set();
+  for (const e of discovery.dependencyGraph?.edges ?? []) {
+    const kind = normalizeRelationKind(e.kind);
+    const rid = makeRelationId(e.from, e.to, kind, e.symbolTo ?? '');
+    if (seenRel.has(rid)) continue;
+    seenRel.add(rid);
+    typedRelations.push({
+      id: rid,
+      from: e.from,
+      to: e.to,
+      kind,
+      confidence: e.confidence ?? (kind === 'inferred_unconfirmed' ? 'heuristic_unconfirmed' : 'observed_structural'),
+      symbolFrom: e.symbolFrom ?? null,
+      symbolTo: e.symbolTo ?? null,
+      evidence: e.evidence ?? null,
+      evidenceIds: Array.isArray(e.evidenceIds) ? e.evidenceIds : [],
+      discoveryMethod: e.discoveryMethod ?? 'structural_discovery'
+    });
+  }
+
+  const contracts = (discovery.evidenceIndex?.contractCandidates ?? []).map(c => ({ ...c }));
+  const contractsBySys = new Map();
+  for (const c of contracts) {
+    if (!contractsBySys.has(c.systemId)) contractsBySys.set(c.systemId, []);
+    contractsBySys.get(c.systemId).push(c);
+  }
+
+  const modelContext = {
+    systemsById,
+    typedRelations,
+    contractsBySys,
+    evidencesByPath,
+    docs: discovery.docs ?? [],
+    reviewedCommit,
+    isUnity,
+    testFiles: discovery.testsAndTools?.sampleTests ?? []
+  };
+
+  // Reused project agents & pre-existing skills
+  const isRegeneration = opts.isRegeneration === true;
+  const reusedDefinitions = [];
+  for (const a of projectAgents) {
+    if (
+      isRegeneration &&
+      a.origin === 'docs/magicarchive/guild-catalog.json' &&
+      (String(a.id).startsWith('artifice-') || a.id === 'guardiao-unity-contratos' || String(a.id).startsWith('guild.'))
+    ) {
+      continue;
+    }
+    reusedDefinitions.push({
+      id: a.id,
+      family: a.family ?? a.role,
+      role: a.role,
+      title: a.title,
+      scope: a.scope,
+      origin: a.origin,
+      entityKind: a.entityKind ?? 'agent_definition',
+      executionMode: a.executionMode ?? (a.role === 'coordinator' ? 'colmeia_coordinator' : 'specialist_definition'),
+      skillPath: a.skillPath ?? null,
+      hostAvailability: a.hostAvailability ?? 'registered_not_confirmed_in_host',
+      objective: a.description || `Preservar especialista existente "${a.title}" do projeto.`,
+      responsibilities: Array.isArray(a.responsibilities) && a.responsibilities.length ? a.responsibilities : [`Atuar em ${(a.paths ?? []).join(', ') || 'escopo declarado no catálogo do projeto'}`],
+      boundaries: Array.isArray(a.exclusions) && a.exclusions.length ? a.exclusions : ['Não alterar sistemas fora dos caminhos declarados.'],
+      competencies: a.competencies ?? [],
+      triggers: a.triggers ?? [],
+      systems: Array.isArray(a.systems) && a.origin === 'docs/magicarchive/guild-catalog.json' ? a.systems : (a.systems?.length ? a.systems : (a.paths ?? [])),
+      symbols: a.symbols ?? [],
+      paths: a.paths ?? [],
+      dependencies: a.dependencies ?? [],
+      relatedSkills: Array.isArray(a.relatedSkills) && a.origin === 'docs/magicarchive/guild-catalog.json' ? a.relatedSkills : (a.relatedSkills?.length ? a.relatedSkills : (a.skillPath ? [a.id] : [])),
+      relatedDecrees: a.relatedDecrees ?? [],
+      relatedKnowledge: a.relatedKnowledge ?? [],
+      risks: a.risks ?? [],
+      delegationCriteria: a.delegationCriteria ?? 'Delegar respeitando escopo declarado no catálogo existente e limite de 2 trabalhadores.',
+      mandatoryCheckers: a.tests?.length ? a.tests : ['knowledge-integrity'],
+      acceptanceCriteria: ['Alterações verificadas por guardiões aplicáveis.'],
+      dossier: a.dossier ?? null,
+      evidence: [`Importado de ${a.origin}`],
+      evidenceIds: a.evidenceIds ?? [],
+      reusedFromExisting: true
+    });
+  }
+
+  for (const skillPath of discovery.existingAgents?.installedSkills ?? []) {
+    const skillId = skillPath.split('/').slice(-2, -1)[0];
+    if (!skillId || reusedDefinitions.some(d => d.id === skillId)) continue;
+    if (isRegeneration && (skillId.startsWith('artifice-') || skillId === 'guardiao-unity-contratos')) continue;
+    reusedDefinitions.push({
+      id: skillId,
+      family: 'skill',
+      role: 'skill',
+      entityKind: 'skill_only',
+      executionMode: 'skill_reference_only',
+      skillPath,
+      title: `Skill · ${skillId}`,
+      scope: 'project',
+      origin: skillPath,
+      hostAvailability: 'registered_not_confirmed_in_host',
+      objective: `Preservar skill pré-instalada em ${skillPath} (não convertida automaticamente em mago executável).`,
+      responsibilities: [`Executar protocolo definido em ${skillPath} quando referenciada explicitamente`],
+      boundaries: ['Não sobrescrever skill existente durante a fundação; não registrar como subagente executável sem definição explícita.'],
+      competencies: [skillId],
+      triggers: [`Referência explícita à skill ${skillId}`],
+      systems: [],
+      symbols: [],
+      paths: [skillPath],
+      dependencies: [],
+      relatedSkills: [skillId],
+      relatedDecrees: [],
+      risks: [],
+      delegationCriteria: 'Skill de referência apenas; não delegável como subagente nativo.',
+      mandatoryCheckers: ['knowledge-integrity'],
+      acceptanceCriteria: [`Protocolo em ${skillPath} seguido.`],
+      dossier: null,
+      evidence: [`Descoberto em ${skillPath}`],
+      evidenceIds: [],
+      reusedFromExisting: true
+    });
+  }
+
+  // Universal core roles
+  const hasCoordinator = colmeiaPresent || reusedDefinitions.some(d => d.role === 'coordinator' || d.id === 'abelha-rainha' || d.id === 'guild.archmage');
+  const universalSpecs = [
+    {
+      id: 'guild.archmage',
+      role: 'coordinator',
+      family: 'arquimago',
+      title: 'Arquimago',
+      executionMode: 'primary_agent_role',
+      hostAvailability: 'primary_agent_role',
+      skipIf: hasCoordinator,
+      objective: 'Atuar como papel do agente principal no Antigravity coordenando a Biblioteca Arcana, análise semântica e delegação cooperativa sem sobreposição.',
+      responsibilities: ['Consultar inventário e contexto mínimo', 'Registrar revisão semântica da fundação', 'Decompor planos e delegar apenas quando justificável'],
+      boundaries: ['Papel do agente principal no host (ou definição instalada se explícita); nunca criar 2º coordenador quando houver Colmeia'],
+      competencies: ['planejamento', 'arquitetura', 'delegacao'],
+      triggers: ['Início de missão arquitetônica, revisão da fundação ou coordenação multi-sistema'],
+      mandatoryCheckers: ['knowledge-integrity'],
+      evidence: ['Papel universal obrigatório de coordenação']
+    },
+    {
+      id: 'guild.herald',
+      role: 'reporter',
+      family: 'arauto',
+      title: 'Relatora',
+      skipIf: reusedDefinitions.some(d => d.role === 'reporter' || d.id === 'abelha-relatora'),
+      objective: 'Consolidar pareceres, riscos residuais e critérios de aceite ao encerrar missões.',
+      responsibilities: ['Verificar evidências independentes', 'Emitir parecer proporcional'],
+      boundaries: ['Não validar código sem execução real do guardião'],
+      competencies: ['parecer', 'evidencia', 'fechamento'],
+      triggers: ['Fechamento de missão ou consolidação de critérios pendentes'],
+      mandatoryCheckers: ['regression-incidents'],
+      evidence: ['Papel universal de fechamento']
+    },
+    {
+      id: 'guild.chronicler',
+      role: 'walkthrough',
+      family: 'escriva',
+      title: 'Cronista',
+      skipIf: reusedDefinitions.some(d => d.role === 'walkthrough' || d.id === 'escriva-cronista'),
+      objective: 'Manter walkthroughs e registro histórico coerentes com alterações observadas.',
+      responsibilities: ['Atualizar dossiês após mudanças verificadas'],
+      boundaries: ['Não inventar comportamento não observado'],
+      competencies: ['documentacao', 'changelog', 'walkthrough'],
+      triggers: ['Conclusão de tarefa verificada com necessidade de atualizar crônica/dossiê'],
+      mandatoryCheckers: ['knowledge-integrity'],
+      evidence: ['Papel universal de crônica']
+    },
+    {
+      id: 'guild.cartographer',
+      role: 'gdd',
+      family: 'escriva',
+      title: 'Cartógrafa',
+      skipIf: reusedDefinitions.some(d => d.role === 'gdd' || d.id === 'escriva-cartografa'),
+      objective: 'Manter o mapa de fronteiras entre sistemas, dependências e documentos de design.',
+      responsibilities: ['Atualizar mapa arquitetônico e impactos entre sistemas'],
+      boundaries: ['Não alterar mecânicas ou design sem decisão explícita'],
+      competencies: ['cartografia', 'dependencias', 'dossies'],
+      triggers: ['Mudança de fronteiras entre sistemas, novas dependências ou atualização de GDD'],
+      mandatoryCheckers: ['knowledge-integrity'],
+      evidence: ['Papel universal de cartografia']
+    },
+    {
+      id: 'guild.guardian',
+      role: 'checker',
+      family: 'guardiao',
+      title: 'Guardião',
+      skipIf: reusedDefinitions.some(d => d.role === 'checker' || d.id === 'guardiao-referencias'),
+      objective: 'Executar verificadores determinísticos e registrar limitações honestas de ambiente.',
+      responsibilities: ['Rodar guardiões allowlisted', 'Reportar falhas com arquivo e evidência'],
+      boundaries: ['Nunca forjar status passed quando o ambiente estiver indisponível'],
+      competencies: ['verificacao', 'contratos', 'regressao'],
+      triggers: ['Validação antes de encerrar tarefa ou após alteração em ativos/contratos'],
+      mandatoryCheckers: selectedGuardians.slice(0, 3).map(g => g.checkerId),
+      evidence: ['Papel universal de verificação determinística']
+    }
+  ];
+
+  const universalCore = [];
+  for (const u of universalSpecs) {
+    if (u.skipIf) continue;
+    universalCore.push({
+      id: u.id,
+      family: u.family,
+      role: u.role,
+      title: u.title,
+      scope: 'general',
+      origin: 'universal-foundation',
+      entityKind: 'agent_definition',
+      executionMode: u.executionMode ?? 'specialist_definition',
+      skillPath: null,
+      hostAvailability: u.hostAvailability ?? 'registered_not_confirmed_in_host',
+      objective: u.objective,
+      responsibilities: u.responsibilities,
+      boundaries: u.boundaries,
+      competencies: u.competencies,
+      triggers: u.triggers,
+      systems: [],
+      symbols: [],
+      paths: discovery.systems.slice(0, 3).map(s => s.rootPath),
+      dependencies: [],
+      relatedSkills: [],
+      relatedDecrees: [],
+      risks: [],
+      delegationCriteria: 'Papel universal de apoio da Guilda.',
+      mandatoryCheckers: u.mandatoryCheckers,
+      acceptanceCriteria: ['Evidência independente registrada.'],
+      dossier: null,
+      evidence: u.evidence,
+      evidenceIds: [],
+      reusedFromExisting: false
+    });
+  }
+
+  // Adaptive specialists justified by real discovered systems
+  const significantSystems = systems.filter(s => s.fileCount >= 2 || Boolean(s.asmdef));
+  const maxSpecialists = Math.min(64, Math.max(1, Number(opts.maxSpecialists ?? 24) || 24));
+  const mergedCatalogForSimilarity = [...reusedDefinitions, ...universalCore];
+  const proposedSpecialists = [];
+  const proposedSkills = [];
+  const omittedSystems = [];
+
+  for (const sys of significantSystems) {
+    const slug = slugifyId(sys.id ?? sys.name);
+    const candidateId = `artifice-${slug}`;
+    if (reusedDefinitions.some(d => d.id === candidateId || (d.paths ?? []).some(p => p.toLowerCase() === sys.rootPath.toLowerCase()))) {
+      continue;
+    }
+    const similar = findSimilarSpecialists(mergedCatalogForSimilarity, {
+      role: 'builder',
+      title: `Artífice · ${sys.name}`,
+      competencies: [slug, ...(isUnity ? ['unity'] : [])],
+      paths: [sys.rootPath]
+    });
+    if (similar.some(m => m.score >= 6)) continue;
+
+    if (proposedSpecialists.length >= maxSpecialists) {
+      omittedSystems.push({ id: sys.id, name: sys.name, rootPath: sys.rootPath, reason: `Limite maxSpecialists (${maxSpecialists}) atingido` });
+      continue;
+    }
+
+    const sysCheckers = suggestCheckersWithReasons(sys.sampleFiles, { closing: false })
+      .map(c => c.checkerId)
+      .filter(cid => registeredIds.has(cid));
+    const sysDeps = [...new Set(typedRelations.filter(r => r.from === sys.id && r.kind !== 'inferred_unconfirmed').map(r => r.to))];
+    const sysSymbols = (sys.keySymbols ?? []).map(k => k.qualifiedName ?? k.name);
+    const sysContracts = contractsBySys.get(sys.id) ?? [];
+    const sysEvIds = [...new Set(sys.files.flatMap(f => (evidencesByPath.get(f) ?? []).map(e => e.id)))].slice(0, 20);
+
+    const spec = {
+      id: candidateId,
+      family: 'artifice',
+      role: 'builder',
+      title: `Artífice · ${sys.name}`,
+      scope: 'project',
+      origin: 'foundation-proposal',
+      entityKind: 'agent_definition',
+      executionMode: 'specialist_definition',
+      skillPath: `.agents/skills/${candidateId}/SKILL.md`,
+      hostAvailability: 'registered_not_confirmed_in_host',
+      objective: `Manter e evoluir o sistema ${sys.name} (${sys.rootPath}) preservando símbolos, invariantes e contratos com ${sysDeps.join(', ') || 'módulos adjacentes'}.`,
+      responsibilities: [
+        `Implementar e corrigir módulos em ${sys.rootPath}`,
+        ...(sysSymbols.length ? [`Manter coesão de ${sysSymbols.slice(0, 5).join(', ')}`] : []),
+        `Preservar contratos com ${sysDeps.join(', ') || 'sistemas vizinhos'}`
+      ],
+      boundaries: [
+        `Não modificar diretamente código fora de ${sys.rootPath} sem coordenação.`,
+        'Não alterar arquivos .meta manualmente sem preservar GUIDs.'
+      ],
+      competencies: [slug, ...discovery.stack.languages, ...(sys.lifecycleHooks?.length ? ['unity-lifecycle'] : [])],
+      triggers: [
+        `Tarefa altera arquivos em ${sys.rootPath}`,
+        ...(sysSymbols.length ? [`Tarefa referencia ${sysSymbols.slice(0, 4).join(', ')}`] : [])
+      ],
+      systems: [sys.id],
+      symbols: sysSymbols.slice(0, 15),
+      paths: [sys.rootPath],
+      dependencies: sysDeps,
+      relatedSkills: [candidateId],
+      relatedDecrees: isUnity ? ['decree-unity-meta-integrity', 'decree-verify-before-close'] : ['decree-verify-before-close'],
+      relatedKnowledge: [`dossier-${slug}`],
+      risks: [
+        ...(sysContracts.length ? [`${sysContracts.length} invariante(s) de contrato observado(s) em ${sys.name}.`] : []),
+        ...((sys.testFiles?.length ?? 0) === 0 ? ['Sem cobertura de testes automatizados locais.'] : [])
+      ],
+      delegationCriteria: `Delegar quando o escopo afetar ${sys.rootPath}${sysSymbols.length ? ` (${sysSymbols.slice(0, 3).join(', ')})` : ''}, respeitando limite máximo de 2 trabalhadores.`,
+      mandatoryCheckers: sysCheckers.length ? sysCheckers : ['knowledge-integrity'],
+      acceptanceCriteria: [
+        `Verificadores aplicáveis (${(sysCheckers.length ? sysCheckers : ['knowledge-integrity']).join(', ')}) executados após mudança.`,
+        `Dossiê docs/magicarchive/dossiers/${slug}.md revisado quando símbolos ou contratos mudarem.`
+      ],
+      dossier: `docs/magicarchive/dossiers/${slug}.md`,
+      evidence: [
+        `Sistema detectado com ${sys.fileCount} arquivos em ${sys.rootPath}`,
+        ...(sys.asmdef ? [`Assembly Definition: ${sys.asmdef}`] : []),
+        ...(sysSymbols.length ? [`Símbolos principais: ${sysSymbols.slice(0, 4).join(', ')}`] : []),
+        ...(sys.entryPoints.length ? [`Pontos de entrada: ${sys.entryPoints.slice(0, 3).join(', ')}`] : [])
+      ],
+      evidenceIds: sysEvIds,
+      reusedFromExisting: false
+    };
+    proposedSpecialists.push(spec);
+    proposedSkills.push(buildContextualSkillContract(spec, sys, modelContext));
+  }
+
+  // Specialized Unity Guardian when Unity multi-system is confirmed
+  if (isUnity && significantSystems.length >= 2 && !reusedDefinitions.some(d => d.id.includes('guardiao-unity'))) {
+    const guardianSpec = {
+      id: 'guardiao-unity-contratos',
+      family: 'guardiao',
+      role: 'checker',
+      title: 'Guardião · Contratos Unity',
+      scope: 'project',
+      origin: 'foundation-proposal',
+      entityKind: 'agent_definition',
+      executionMode: 'specialist_definition',
+      skillPath: '.agents/skills/guardiao-unity-contratos/SKILL.md',
+      hostAvailability: 'registered_not_confirmed_in_host',
+      objective: 'Proteger GUIDs .meta, dependências .asmdef, referências serializadas no Inspector e execução EditMode/PlayMode autorizada.',
+      responsibilities: [
+        'Verificar duplicidade de GUIDs em Assets/',
+        'Detectar ciclos ou ausências em .asmdef',
+        'Validar contratos em ProjectSettings/*RequiredReferences.json respeitando herança e inicialização em runtime'
+      ],
+      boundaries: [
+        'Nunca executar Unity batchmode sem autorização explícita persistida no projeto',
+        'Não alterar código de gameplay diretamente'
+      ],
+      competencies: ['unity', 'guid', 'asmdef', 'serialized-references'],
+      triggers: [
+        'Alterações em Assets/, prefabs, cenas ou ProjectSettings/*RequiredReferences.json',
+        'Adição ou remoção de scripts .cs e arquivos .meta'
+      ],
+      systems: significantSystems.map(s => s.id),
+      symbols: contracts.map(c => `${c.component}.${c.property}`).slice(0, 12),
+      paths: ['Assets', 'ProjectSettings'],
+      dependencies: [],
+      relatedSkills: ['guardiao-unity-contratos'],
+      relatedDecrees: ['decree-unity-meta-integrity'],
+      relatedKnowledge: ['docs/magicarchive/architecture-map.json'],
+      risks: contracts.length ? [`${contracts.length} contrato(s) candidato(s) identificado(s) estaticamente.`] : [],
+      delegationCriteria: 'Delegar para inspeção estática ou verificação autorizada de contratos Unity antes de encerrar missões em Assets/.',
+      mandatoryCheckers: ['unity-duplicate-guid', 'unity-asmdef-dependencies', 'unity-contract-json'],
+      acceptanceCriteria: ['Checkers estáticos aprovados e limitações de cobertura do Unity Editor registradas honestamente.'],
+      dossier: 'docs/magicarchive/architecture-map.json',
+      evidence: [`Projeto Unity detectado (versão ${discovery.stack.engines.find(e => e.name === 'unity')?.version ?? 'desconhecida'}) com ${significantSystems.length} sistemas`],
+      evidenceIds: contracts.flatMap(c => c.evidenceIds).slice(0, 20),
+      reusedFromExisting: false
+    };
+    proposedSpecialists.push(guardianSpec);
+    proposedSkills.push(buildContextualSkillContract(guardianSpec, {
+      id: 'unity-contracts',
+      name: 'Contratos Unity',
+      rootPath: 'Assets',
+      sampleFiles: ['ProjectSettings/MagicArchiveRequiredReferences.json', ...significantSystems.flatMap(s => s.sampleFiles).slice(0, 4)],
+      keySymbols: contracts.map(c => ({ qualifiedName: `${c.component}.${c.property}` })),
+      investigationState: discovery.evidenceIndex?.investigationState ?? 'partial'
+    }, modelContext));
+  }
+
+  // Rich decrees
+  const proposedDecrees = [];
+  if (isUnity) {
+    proposedDecrees.push({
+      id: 'decree-unity-meta-integrity',
+      title: 'Preservar GUIDs .meta e Contratos Serializados Unity',
+      rationale: 'Evitar quebra silenciosa de referências em prefabs e cenas durante edições, renomeações ou movimentações em Assets/.',
+      reason: 'Evitar quebra de referências em prefabs e cenas durante edições em Assets/.',
+      trigger: 'glob',
+      hostTriggerMode: 'glob',
+      globs: ['Assets/**/*.cs', 'Assets/**/*.meta', 'ProjectSettings/*RequiredReferences.json'],
+      scope: 'Assets/ e ProjectSettings/',
+      paths: ['Assets', 'ProjectSettings'],
+      expectedBehavior: [
+        'Preservar arquivos .meta ao mover ou renomear scripts e prefabs.',
+        'Usar [FormerlySerializedAs] ao renomear campos [SerializeField] já vinculados em cenas/prefabs.',
+        'Distinguir referências obrigatórias no Inspector de campos inicializados em runtime (Awake/Start).'
+      ],
+      violations: [
+        'Deletar ou recriar .meta alterando o GUID de um script referenciado.',
+        'Renomear campo [SerializeField] sem migração ou marcação.'
+      ],
+      exceptions: [
+        'Scripts novos ainda não vinculados a nenhum prefab ou cena.'
+      ],
+      concreteExamples: {
+        valid: 'Mover script acompanhado de seu .meta e executar unity-duplicate-guid + unity-contract-json.',
+        invalid: 'Renomear campo [SerializeField] em MonoBehaviour sem [FormerlySerializedAs] nem verificação de prefabs.'
+      },
+      verification: 'Executar unity-duplicate-guid, unity-asmdef-dependencies e unity-contract-json.',
+      evidenceIds: evidences.filter(e => e.type === 'contract_invariant').slice(0, 6).map(e => e.id),
+      rollbackPlan: 'Reverter arquivo de regra via journal da Academia sem alterar ativos em Assets/.'
+    });
+  }
+  proposedDecrees.push({
+    id: 'decree-verify-before-close',
+    title: 'Encerramento Proporcional com Evidência Independente',
+    rationale: 'Garantir que conclusões de tarefas e atualizações de documentação distingam relatos de agentes de verificações determinísticas reais.',
+    reason: 'Separar marcos relatados pelo agente de validações executadas por guardiões ou usuário.',
+    trigger: 'always_on',
+    hostTriggerMode: 'always_on',
+    globs: [],
+    scope: 'Todo o repositório (docs/, código e verificadores)',
+    paths: ['docs/'],
+    expectedBehavior: [
+      'Executar ao menos um verificador aplicável antes de declarar tarefa validada.',
+      'Registrar explicitamente limitações quando Editor, runtime ou testes não forem executados.'
+    ],
+    violations: [
+      'Declarar build, Unity Editor ou teste como aprovado sem saída real observada.'
+    ],
+    exceptions: [
+      'Consultas puramente exploratórias sem alteração de arquivos.'
+    ],
+    concreteExamples: {
+      valid: 'Reportar checkpoint com evidenceRefs apontando para saída real do checker executado.',
+      invalid: 'Marcar marco como validado com base apenas em inspeção visual de código.'
+    },
+    verification: 'Executar knowledge-integrity e regression-incidents no fechamento.',
+    evidenceIds: [],
+    rollbackPlan: 'Reverter arquivo de regra via journal da Academia.'
+  });
+
+  // Rich system dossiers
+  const systemDossiers = significantSystems.map(sys => buildRichDossier(sys, modelContext));
+
+  // Total visible agents & library profile
+  const totalVisibleAgents = reusedDefinitions.length + universalCore.length + proposedSpecialists.length;
+  const libraryProfile = discovery.isEmptyProject || totalVisibleAgents <= 4
+    ? 'compact'
+    : totalVisibleAgents <= 9
+    ? 'standard'
+    : 'expanded';
+
+  return {
+    schemaVersion: 2,
+    generatedAt: new Date().toISOString(),
+    reviewedCommit,
+    colmeiaPreserved: colmeiaPresent,
+    libraryProfile,
+    investigationState: discovery.evidenceIndex?.investigationState ?? (discovery.isEmptyProject ? 'not_analyzed' : 'partial'),
+    systemInvestigationStates: discovery.evidenceIndex?.systemInvestigationStates ?? {},
+    stack: discovery.stack,
+    systems,
+    symbols: discovery.evidenceIndex?.symbols ?? [],
+    dependencies: typedRelations,
+    evidences,
+    contracts,
+    verifiers: selectedGuardians,
+    universalCore,
+    reusedDefinitions,
+    specialists: proposedSpecialists,
+    skills: proposedSkills,
+    dossiers: systemDossiers,
+    decrees: proposedDecrees,
+    omittedSystems,
+    completeness: discovery.completeness,
+    risks: discovery.risksAndGaps ?? [],
+    gaps: (discovery.risksAndGaps ?? []).filter(g => String(g.id).startsWith('gap:')),
+    designDecisions: []
+  };
+}
+
+export function projectArchitectureMap(model) {
+  const sysById = new Map((model.systems ?? []).map(s => [s.id, s]));
+  const nodes = (model.systems ?? []).map(s => ({
+    id: s.id,
+    persistentId: s.persistentId ?? `sys:${s.id}`,
+    label: s.name,
+    rootPath: s.rootPath,
+    fileCount: s.fileCount,
+    investigationState: model.systemInvestigationStates?.[s.id] ?? s.investigationState ?? 'not_analyzed',
+    keySymbols: (s.keySymbols ?? []).slice(0, 8).map(k => k.qualifiedName ?? k.name)
+  }));
+  const edges = (model.dependencies ?? [])
+    .filter(e => !e.from || !e.to || sysById.has(e.from) || model.systems.length === 0 || true)
+    .map(e => ({ ...e }));
+
+  return {
+    schemaVersion: 2,
+    reviewedCommit: model.reviewedCommit ?? 'nogit',
+    investigationState: model.investigationState ?? 'not_analyzed',
+    stack: model.stack ?? { languages: [], engines: [], frameworks: [], dependencies: [] },
+    nodes,
+    edges
+  };
+}
+
+export function projectSystemDossiers(model) {
+  return (model.dossiers ?? []).map(d => {
+    const outgoing = (model.dependencies ?? []).filter(r => r.from === d.systemId && r.kind !== 'inferred_unconfirmed');
+    const incoming = (model.dependencies ?? []).filter(r => r.to === d.systemId && r.kind !== 'inferred_unconfirmed');
+    const unconfirmed = (model.dependencies ?? []).filter(r => (r.from === d.systemId || r.to === d.systemId) && r.kind === 'inferred_unconfirmed');
+    return {
+      ...d,
+      dependencies: {
+        incoming: [...new Set(incoming.map(r => r.from))],
+        outgoing: [...new Set(outgoing.map(r => r.to))],
+        typedIncoming: incoming,
+        typedOutgoing: outgoing,
+        unconfirmed,
+        investigationState: model.systemInvestigationStates?.[d.systemId] ?? d.investigationState ?? 'not_analyzed'
+      }
+    };
+  });
+}
+
+export function projectProposalFromModel(model) {
+  return {
+    schemaVersion: 2,
+    generatedAt: model.generatedAt,
+    colmeiaPreserved: model.colmeiaPreserved,
+    libraryProfile: model.libraryProfile,
+    universalCore: model.universalCore,
+    reusedDefinitions: model.reusedDefinitions,
+    proposedSpecialists: model.specialists,
+    proposedSkills: model.skills,
+    selectedGuardians: model.verifiers,
+    proposedDecrees: model.decrees,
+    proposedContracts: model.contracts,
+    systemDossiers: projectSystemDossiers(model),
+    omittedSystems: model.omittedSystems ?? [],
+    completeness: model.completeness,
+    architectureMap: projectArchitectureMap(model),
+    risksAndGaps: model.risks ?? [],
+    designDecisions: model.designDecisions ?? [],
+    knowledgeModel: model
+  };
+}
+
+export function applyModelRevision(model, input = {}) {
+  const next = JSON.parse(JSON.stringify(model));
+  const registeredCheckerIds = new Set(listCheckers().map(c => c.checkerId));
+
+  // 1. System refinements (ignore, merge, update)
+  for (const ref of Array.isArray(input.systemRefinements) ? input.systemRefinements : []) {
+    const sysId = String(ref.systemId ?? '');
+    if (!sysId) continue;
+    if (ref.action === 'ignore') {
+      next.systems = next.systems.filter(s => s.id !== sysId);
+      next.dependencies = next.dependencies.filter(e => e.from !== sysId && e.to !== sysId);
+      next.dossiers = next.dossiers.filter(d => d.systemId !== sysId);
+      next.specialists = next.specialists.filter(
+        s => !((s.systems ?? []).includes(sysId) && s.id === `artifice-${sysId}`)
+      );
+      next.skills = (next.skills ?? []).filter(sk => sk.id !== `artifice-${sysId}`);
+    } else if (ref.action === 'merge' && ref.targetSystemId) {
+      const targetId = String(ref.targetSystemId);
+      const sourceSys = next.systems.find(s => s.id === sysId);
+      const targetSys = next.systems.find(s => s.id === targetId);
+      if (sourceSys && targetSys) {
+        targetSys.files = [...new Set([...(targetSys.files ?? []), ...(sourceSys.files ?? [])])];
+        targetSys.fileCount = targetSys.files.length;
+        targetSys.sampleFiles = [...new Set([...(targetSys.sampleFiles ?? []), ...(sourceSys.sampleFiles ?? [])])].slice(0, 12);
+        targetSys.keySymbols = [...(targetSys.keySymbols ?? []), ...(sourceSys.keySymbols ?? [])].slice(0, 25);
+      }
+      const sourceDos = next.dossiers.find(d => d.systemId === sysId);
+      const targetDos = next.dossiers.find(d => d.systemId === targetId);
+      if (sourceDos && targetDos) {
+        targetDos.paths = [...new Set([...(targetDos.paths ?? []), ...(sourceDos.paths ?? [])])];
+        targetDos.sampleFiles = [...new Set([...(targetDos.sampleFiles ?? []), ...(sourceDos.sampleFiles ?? [])])].slice(0, 12);
+        targetDos.observedFacts = [...new Set([...(targetDos.observedFacts ?? []), ...(sourceDos.observedFacts ?? []), `Fundido por análise do Arquimago com "${sysId}"`])];
+        targetDos.keySymbols = [...(targetDos.keySymbols ?? []), ...(sourceDos.keySymbols ?? [])].slice(0, 20);
+      }
+      const targetSpec = next.specialists.find(s => s.id === `artifice-${targetId}` || (s.systems ?? []).includes(targetId));
+      if (targetSpec && sourceDos) {
+        targetSpec.paths = [...new Set([...(targetSpec.paths ?? []), ...(sourceDos.paths ?? [])])];
+        targetSpec.systems = [...new Set([...(targetSpec.systems ?? []), sysId])];
+      }
+      const targetSkill = (next.skills ?? []).find(sk => sk.id === (targetSpec?.id ?? `artifice-${targetId}`));
+      if (targetSkill && sourceDos) {
+        targetSkill.allowedScope.paths = [...new Set([...(targetSkill.allowedScope?.paths ?? []), ...(sourceDos.paths ?? [])])];
+        targetSkill.allowedScope.systems = [...new Set([...(targetSkill.allowedScope?.systems ?? []), sysId])];
+      }
+      next.systems = next.systems.filter(s => s.id !== sysId);
+      next.dependencies = next.dependencies
+        .map(e => ({ ...e, from: e.from === sysId ? targetId : e.from, to: e.to === sysId ? targetId : e.to }))
+        .filter(e => e.from !== e.to);
+      next.dossiers = next.dossiers.filter(d => d.systemId !== sysId);
+      next.specialists = next.specialists.filter(s => s.id !== `artifice-${sysId}`);
+      next.skills = (next.skills ?? []).filter(sk => sk.id !== `artifice-${sysId}`);
+    } else if (ref.action === 'update') {
+      const sys = next.systems.find(s => s.id === sysId);
+      if (sys && ref.name) sys.name = String(ref.name);
+      const dos = next.dossiers.find(d => d.systemId === sysId);
+      if (dos) {
+        if (Array.isArray(ref.paths)) dos.paths = ref.paths.map(String);
+        if (Array.isArray(ref.dependencies)) {
+          for (const depTarget of ref.dependencies.map(String)) {
+            if (!next.dependencies.some(e => e.from === sysId && e.to === depTarget)) {
+              next.dependencies.push({
+                id: makeRelationId(sysId, depTarget, 'static_code_dependency'),
+                from: sysId,
+                to: depTarget,
+                kind: 'static_code_dependency',
+                confidence: 'confirmed_semantic',
+                evidence: 'archmage-revision',
+                evidenceIds: input.evidenceRefs ?? []
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Specialist overrides
+  for (const ov of Array.isArray(input.specialistOverrides) ? input.specialistOverrides : []) {
+    const specId = String(ov.id ?? '').trim();
+    const action = String(ov.action ?? 'update');
+    if (!specId) continue;
+
+    if (action === 'remove' || action === 'reuse') {
+      next.specialists = next.specialists.filter(s => s.id !== specId);
+      next.skills = (next.skills ?? []).filter(sk => sk.id !== specId);
+      if (action === 'reuse' && ov.reuseExistingId) {
+        const reused = next.reusedDefinitions.find(r => r.id === ov.reuseExistingId);
+        if (reused && Array.isArray(ov.paths)) {
+          reused.paths = [...new Set([...(reused.paths ?? []), ...ov.paths.map(String)])];
+        }
+      }
+      continue;
+    }
+
+    const justification = String(ov.justification ?? '').trim();
+    const ev = Array.isArray(ov.evidence) ? ov.evidence.map(String).filter(Boolean) : [];
+    if (!justification || !ev.length) {
+      throw new Error(`Specialist revision for "${specId}" requires justification and evidence`);
+    }
+
+    if (action === 'add') {
+      if (ov.role === 'coordinator') {
+        const err = new Error('Cannot add a second coordinator via foundation revision');
+        err.code = 'DUPLICATE_COORDINATOR_BLOCKED';
+        throw err;
+      }
+      if ((ov.role === 'narrative' || /narrat/i.test(specId)) && ov.allowNarrative !== true) {
+        const err = new Error('Narrative specialist blocked by default unless explicitly justified and allowed');
+        err.code = 'NARRATIVE_SPECIALIST_BLOCKED';
+        throw err;
+      }
+      if (!next.specialists.some(s => s.id === specId)) {
+        const newSpec = {
+          id: specId,
+          family: String(ov.family ?? 'artifice'),
+          role: String(ov.role ?? 'builder'),
+          title: String(ov.title ?? `Artífice · ${specId}`),
+          scope: 'project',
+          origin: 'archmage-revision',
+          entityKind: 'agent_definition',
+          executionMode: 'specialist_definition',
+          skillPath: `.agents/skills/${specId}/SKILL.md`,
+          objective: justification,
+          responsibilities: Array.isArray(ov.responsibilities) ? ov.responsibilities.map(String) : [justification],
+          boundaries: Array.isArray(ov.boundaries) ? ov.boundaries.map(String) : ['Atuar exclusivamente nos caminhos aprovados.'],
+          competencies: Array.isArray(ov.competencies) ? ov.competencies.map(String) : [specId],
+          triggers: Array.isArray(ov.triggers) ? ov.triggers.map(String) : [`Tarefa envolve ${(ov.paths ?? [specId]).join(', ')}`],
+          systems: Array.isArray(ov.systems) ? ov.systems.map(String) : [],
+          symbols: Array.isArray(ov.symbols) ? ov.symbols.map(String) : [],
+          paths: Array.isArray(ov.paths) ? ov.paths.map(String) : [],
+          dependencies: Array.isArray(ov.dependencies) ? ov.dependencies.map(String) : [],
+          relatedSkills: [specId],
+          relatedDecrees: Array.isArray(ov.relatedDecrees) ? ov.relatedDecrees.map(String) : [],
+          risks: Array.isArray(ov.risks) ? ov.risks.map(String) : [],
+          delegationCriteria: String(ov.delegationCriteria ?? 'Delegar quando escopo envolver arquivos do sistema.'),
+          mandatoryCheckers: Array.isArray(ov.mandatoryCheckers) ? ov.mandatoryCheckers.map(String) : ['knowledge-integrity'],
+          acceptanceCriteria: Array.isArray(ov.acceptanceCriteria) ? ov.acceptanceCriteria.map(String) : ['Verificadores aplicáveis executados após edição.'],
+          dossier: ov.dossier ?? `docs/magicarchive/dossiers/${slugifyId(specId)}.md`,
+          evidence: ev,
+          evidenceIds: Array.isArray(ov.evidenceIds) ? ov.evidenceIds.map(String) : [],
+          hostAvailability: 'registered_not_confirmed_in_host',
+          reusedFromExisting: false
+        };
+        next.specialists.push(newSpec);
+        next.skills = next.skills ?? [];
+        next.skills.push(buildContextualSkillContract(newSpec, next.systems.find(s => newSpec.systems.includes(s.id)) ?? null, {
+          systemsById: new Map(next.systems.map(s => [s.id, s])),
+          typedRelations: next.dependencies,
+          contractsBySys: new Map(),
+          docs: [],
+          isUnity: next.stack?.engines?.some(e => e.name === 'unity')
+        }));
+      }
+    } else if (action === 'update') {
+      const target = next.specialists.find(s => s.id === specId);
+      if (!target) throw new Error(`Unknown specialist in proposal: ${specId}`);
+      if (ov.title) target.title = String(ov.title);
+      target.objective = ov.objective ? String(ov.objective) : justification;
+      if (Array.isArray(ov.responsibilities)) target.responsibilities = ov.responsibilities.map(String);
+      if (Array.isArray(ov.boundaries)) target.boundaries = ov.boundaries.map(String);
+      if (Array.isArray(ov.dependencies)) target.dependencies = ov.dependencies.map(String);
+      if (Array.isArray(ov.paths)) target.paths = ov.paths.map(String);
+      if (Array.isArray(ov.competencies)) target.competencies = ov.competencies.map(String);
+      if (Array.isArray(ov.triggers)) target.triggers = ov.triggers.map(String);
+      if (Array.isArray(ov.symbols)) target.symbols = ov.symbols.map(String);
+      if (Array.isArray(ov.mandatoryCheckers)) target.mandatoryCheckers = ov.mandatoryCheckers.map(String);
+      if (Array.isArray(ov.acceptanceCriteria)) target.acceptanceCriteria = ov.acceptanceCriteria.map(String);
+      target.evidence = [...new Set([...(target.evidence ?? []), ...ev])];
+      target.revisionJustification = justification;
+
+      const targetSkill = (next.skills ?? []).find(sk => sk.id === specId);
+      if (targetSkill) {
+        targetSkill.title = target.title;
+        targetSkill.objective = target.objective;
+        if (Array.isArray(ov.paths)) targetSkill.allowedScope.paths = target.paths;
+        if (Array.isArray(ov.boundaries)) targetSkill.exclusions = target.boundaries;
+        if (Array.isArray(ov.mandatoryCheckers)) targetSkill.requiredVerifications = target.mandatoryCheckers;
+        if (Array.isArray(ov.acceptanceCriteria)) targetSkill.acceptanceCriteria = target.acceptanceCriteria;
+      }
+    }
+  }
+
+  // 3. Dossier refinements
+  for (const dr of Array.isArray(input.dossierRefinements) ? input.dossierRefinements : []) {
+    const dos = next.dossiers.find(d => d.systemId === dr.systemId);
+    if (!dos) continue;
+    if (Array.isArray(dr.responsibilities)) dos.responsibilities = dr.responsibilities.map(String);
+    if (Array.isArray(dr.observedFacts)) dos.observedFacts = dr.observedFacts.map(String);
+    if (Array.isArray(dr.documentedIntentions)) dos.documentedIntentions = dr.documentedIntentions.map(String);
+    if (Array.isArray(dr.designDecisions)) dos.designDecisions = dr.designDecisions.map(String);
+    if (Array.isArray(dr.risks)) dos.risks = dr.risks.map(String);
+    if (Array.isArray(dr.hypotheses)) dos.hypotheses = dr.hypotheses.map(String);
+    if (Array.isArray(dr.openQuestions)) dos.openQuestions = dr.openQuestions.map(String);
+    if (dr.dependencies && typeof dr.dependencies === 'object') {
+      if (Array.isArray(dr.dependencies.outgoing)) {
+        for (const depTarget of dr.dependencies.outgoing.map(String)) {
+          if (!next.dependencies.some(e => e.from === dr.systemId && e.to === depTarget)) {
+            next.dependencies.push({
+              id: makeRelationId(dr.systemId, depTarget, 'static_code_dependency'),
+              from: dr.systemId,
+              to: depTarget,
+              kind: 'static_code_dependency',
+              confidence: 'confirmed_semantic',
+              evidence: 'dossier-revision',
+              evidenceIds: input.evidenceRefs ?? []
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Relation refinements (typed dependencies)
+  for (const rr of Array.isArray(input.relationRefinements) ? input.relationRefinements : []) {
+    const action = String(rr.action ?? 'add');
+    const from = String(rr.from ?? '');
+    const to = String(rr.to ?? '');
+    const kind = normalizeRelationKind(rr.kind);
+    if (action === 'remove') {
+      next.dependencies = next.dependencies.filter(
+        e => !(e.id === rr.id || (from && to && e.from === from && e.to === to && (!rr.kind || e.kind === kind)))
+      );
+      continue;
+    }
+    const evIds = Array.isArray(rr.evidenceIds) ? rr.evidenceIds.map(String).filter(Boolean) : (input.evidenceRefs ?? []);
+    if (!evIds.length) throw new Error('Relation revision requires evidenceIds or evidenceRefs');
+    if (action === 'add' && from && to) {
+      const id = makeRelationId(from, to, kind, rr.symbolTo ?? '');
+      if (!next.dependencies.some(e => e.id === id)) {
+        next.dependencies.push({
+          id,
+          from,
+          to,
+          kind,
+          confidence: rr.confidence ?? (kind === 'inferred_unconfirmed' ? 'heuristic_unconfirmed' : 'confirmed_semantic'),
+          symbolFrom: rr.symbolFrom ?? null,
+          symbolTo: rr.symbolTo ?? null,
+          evidence: rr.evidence ?? 'archmage-revision',
+          evidenceIds: evIds,
+          discoveryMethod: 'archmage_semantic_review'
+        });
+      }
+    } else if (action === 'reclassify' || action === 'confirm') {
+      const target = next.dependencies.find(e => e.id === rr.id || (from && to && e.from === from && e.to === to));
+      if (target) {
+        if (rr.kind) target.kind = kind;
+        target.confidence = action === 'confirm' ? 'confirmed_semantic' : (rr.confidence ?? target.confidence);
+        target.evidenceIds = [...new Set([...(target.evidenceIds ?? []), ...evIds])];
+      }
+    }
+  }
+
+  // 5. Skill refinements
+  for (const sr of Array.isArray(input.skillRefinements) ? input.skillRefinements : []) {
+    const skillId = String(sr.id ?? '').trim();
+    const sk = (next.skills ?? []).find(x => x.id === skillId);
+    if (!sk) continue;
+    if (Array.isArray(sr.whenToUse)) sk.whenToUse = sr.whenToUse.map(String);
+    if (Array.isArray(sr.whenNotToUse)) sk.whenNotToUse = sr.whenNotToUse.map(String);
+    if (sr.objective) sk.objective = String(sr.objective);
+    if (Array.isArray(sr.preconditions)) sk.preconditions = sr.preconditions.map(String);
+    if (Array.isArray(sr.procedure)) sk.procedure = sr.procedure.map(String);
+    if (Array.isArray(sr.concreteScenarios)) sk.concreteScenarios = sr.concreteScenarios;
+    if (Array.isArray(sr.contractsToPreserve)) sk.contractsToPreserve = sr.contractsToPreserve.map(String);
+    if (Array.isArray(sr.requiredVerifications)) sk.requiredVerifications = sr.requiredVerifications.map(String);
+    if (Array.isArray(sr.acceptanceCriteria)) sk.acceptanceCriteria = sr.acceptanceCriteria.map(String);
+    if (Array.isArray(sr.limitationsAndEscalation)) sk.limitationsAndEscalation = sr.limitationsAndEscalation.map(String);
+  }
+
+  // 6. Contract refinements (must carry evidence)
+  for (const cr of Array.isArray(input.contractRefinements) ? input.contractRefinements : []) {
+    const action = String(cr.action ?? 'update');
+    const evIds = Array.isArray(cr.evidenceIds) ? cr.evidenceIds.map(String).filter(Boolean) : [];
+    if (action === 'add') {
+      if (!evIds.length) throw new Error('Adding contract via revision requires evidenceIds');
+      next.contracts = next.contracts ?? [];
+      next.contracts.push({
+        id: cr.id ?? ('contract:' + hash(`${cr.component}:${cr.property}:${cr.kind}`).slice(0, 12)),
+        systemId: cr.systemId ?? null,
+        path: cr.path ?? null,
+        component: String(cr.component),
+        qualifiedComponent: String(cr.qualifiedComponent ?? cr.component),
+        property: String(cr.property),
+        kind: String(cr.kind ?? 'required_reference'),
+        bindingMode: String(cr.bindingMode ?? 'inspector_required'),
+        minLength: cr.minLength ?? null,
+        alsoChecksNullElements: Boolean(cr.alsoChecksNullElements),
+        reason: String(cr.reason),
+        evidenceIds: evIds,
+        status: 'reviewed_proposal'
+      });
+    } else {
+      const target = (next.contracts ?? []).find(c => c.id === cr.id || (c.component === cr.component && c.property === cr.property));
+      if (target) {
+        if (cr.bindingMode) target.bindingMode = String(cr.bindingMode);
+        if (cr.kind) target.kind = String(cr.kind);
+        if (cr.reason) target.reason = String(cr.reason);
+        if (action === 'approve_proposal') target.status = 'reviewed_proposal';
+        if (action === 'reject_proposal') target.status = 'rejected';
+        if (action === 'mark_runtime') target.bindingMode = 'runtime_initialized';
+        if (action === 'mark_optional') target.bindingMode = 'optional';
+        if (evIds.length) target.evidenceIds = [...new Set([...(target.evidenceIds ?? []), ...evIds])];
+      }
+    }
+  }
+
+  // 7. Verifier refinements
+  for (const vr of Array.isArray(input.verifierRefinements) ? input.verifierRefinements : []) {
+    const cid = String(vr.checkerId ?? '').trim();
+    if (!cid || !registeredCheckerIds.has(cid)) {
+      throw new Error(`Cannot bind unregistered checker in foundation revision: ${cid}`);
+    }
+    if (vr.action === 'remove') {
+      next.verifiers = next.verifiers.filter(v => v.checkerId !== cid);
+    } else if (!next.verifiers.some(v => v.checkerId === cid)) {
+      next.verifiers.push({
+        checkerId: cid,
+        category: String(vr.category ?? 'custom'),
+        priority: Number(vr.priority ?? 2),
+        reason: String(vr.reason ?? 'Adicionado por revisão semântica do Arquimago')
+      });
+    }
+  }
+
+  // 8. Decree refinements
+  for (const decr of Array.isArray(input.decreeRefinements) ? input.decreeRefinements : []) {
+    const decId = String(decr.id ?? '').trim();
+    if (!decId) continue;
+    if (decr.action === 'remove') {
+      next.decrees = next.decrees.filter(d => d.id !== decId);
+      continue;
+    }
+    const existing = next.decrees.find(d => d.id === decId);
+    if (existing) {
+      if (decr.title) existing.title = String(decr.title);
+      if (decr.rationale) existing.rationale = String(decr.rationale);
+      if (decr.reason) existing.reason = String(decr.reason);
+      if (Array.isArray(decr.paths)) existing.paths = decr.paths.map(String);
+      if (Array.isArray(decr.expectedBehavior)) existing.expectedBehavior = decr.expectedBehavior.map(String);
+      if (Array.isArray(decr.violations)) existing.violations = decr.violations.map(String);
+      if (Array.isArray(decr.exceptions)) existing.exceptions = decr.exceptions.map(String);
+      if (decr.verification) existing.verification = String(decr.verification);
+    } else {
+      next.decrees.push({
+        id: decId,
+        title: String(decr.title ?? decId),
+        rationale: String(decr.rationale ?? decr.reason ?? ''),
+        reason: String(decr.reason ?? decr.rationale ?? ''),
+        trigger: String(decr.trigger ?? (decr.paths?.length ? 'glob' : 'always_on')),
+        hostTriggerMode: String(decr.hostTriggerMode ?? decr.trigger ?? (decr.paths?.length ? 'glob' : 'always_on')),
+        globs: Array.isArray(decr.globs) ? decr.globs.map(String) : [],
+        scope: String(decr.scope ?? ((decr.paths ?? []).join(', ') || 'Projeto')),
+        paths: Array.isArray(decr.paths) ? decr.paths.map(String) : [],
+        expectedBehavior: Array.isArray(decr.expectedBehavior) ? decr.expectedBehavior.map(String) : [],
+        violations: Array.isArray(decr.violations) ? decr.violations.map(String) : [],
+        exceptions: Array.isArray(decr.exceptions) ? decr.exceptions.map(String) : [],
+        concreteExamples: decr.concreteExamples ?? { valid: 'Seguir regra documentada.', invalid: 'Desrespeitar regra aprovada.' },
+        verification: String(decr.verification ?? 'knowledge-integrity'),
+        evidenceIds: Array.isArray(decr.evidenceIds) ? decr.evidenceIds.map(String) : (input.evidenceRefs ?? []),
+        rollbackPlan: 'Reverter arquivo de regra via journal da Academia.'
+      });
+    }
+  }
+
+  // 9. Design decisions
+  for (const dd of Array.isArray(input.designDecisions) ? input.designDecisions : []) {
+    if (!dd?.summary) continue;
+    next.designDecisions = next.designDecisions ?? [];
+    next.designDecisions.push({
+      id: dd.id ?? ('dec:' + hash(String(dd.summary)).slice(0, 10)),
+      systemId: dd.systemId ?? null,
+      summary: String(dd.summary),
+      rationale: String(dd.rationale ?? ''),
+      evidenceIds: Array.isArray(dd.evidenceIds) ? dd.evidenceIds.map(String) : (input.evidenceRefs ?? []),
+      at: new Date().toISOString()
+    });
+    if (dd.systemId) {
+      const dos = next.dossiers.find(d => d.systemId === dd.systemId);
+      if (dos) {
+        dos.designDecisions = [...(dos.designDecisions ?? []), `${dd.summary}${dd.rationale ? ` — ${dd.rationale}` : ''}`];
+      }
+    }
+  }
+
+  return next;
+}

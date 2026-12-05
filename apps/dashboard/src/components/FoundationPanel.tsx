@@ -21,6 +21,8 @@ interface ArchitectureNode {
 interface ArchitectureEdge {
   from: string;
   to: string;
+  kind?: string;
+  confidence?: string;
   evidence?: string;
 }
 
@@ -80,8 +82,22 @@ interface FoundationSessionView {
     systemDossiers?: Array<{ systemId: string; title?: string; dossierPath?: string; observedFacts?: string[] }>;
     architectureMap?: {
       reviewedCommit?: string;
+      investigationState?: string;
       nodes?: ArchitectureNode[];
       edges?: ArchitectureEdge[];
+    };
+  };
+  qualityReport?: {
+    deterministicValidation?: {
+      passed?: boolean;
+      blockingCount?: number;
+      warningCount?: number;
+      acceptableGapCount?: number;
+    };
+    semanticReview?: {
+      status?: string;
+      certifiesIntellectualQuality?: boolean;
+      revisionCount?: number;
     };
   };
   materialization?: {
@@ -153,8 +169,9 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
 }) => {
   const [statusData, setStatusData] = useState<{ exists: boolean; stage: string; session: FoundationSessionView | null } | null>(null);
   const [previewData, setPreviewData] = useState<{ proposalVersion?: number; proposalHash?: string; hasConflicts?: boolean; files: PreviewFile[] } | null>(null);
-  const [archMap, setArchMap] = useState<{ available: boolean; reviewedCommit?: string; nodes: ArchitectureNode[]; edges: ArchitectureEdge[] } | null>(null);
+  const [archMap, setArchMap] = useState<{ available: boolean; reviewedCommit?: string; investigationState?: string; nodes: ArchitectureNode[]; edges: ArchitectureEdge[] } | null>(null);
   const [recon, setRecon] = useState<ReconnaissanceResult | null>(null);
+  const [regenPlan, setRegenPlan] = useState<{ hasConflicts?: boolean; entityPlan?: Array<{ relativePath: string; action: string; reason: string }> } | null>(null);
   const [selectedConfirmIds, setSelectedConfirmIds] = useState<string[]>([]);
   const [confirmEvidence, setConfirmEvidence] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -179,6 +196,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
       setArchMap({
         available: Boolean(map.available),
         reviewedCommit: map.reviewedCommit,
+        investigationState: map.investigationState,
         nodes: (map.nodes ?? []) as unknown as ArchitectureNode[],
         edges: (map.edges ?? []) as unknown as ArchitectureEdge[]
       });
@@ -345,6 +363,21 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           >
             {busy === 'recon' ? 'Reconhecendo…' : 'Ritual de Reconhecimento'}
           </button>
+
+          {session && (
+            <button
+              type="button"
+              disabled={readOnly || Boolean(busy)}
+              onClick={() =>
+                runAction('regen-plan', async () => {
+                  const res = await dashboardApi.foundationRegeneratePlan(project, token);
+                  setRegenPlan(res as { hasConflicts?: boolean; entityPlan?: Array<{ relativePath: string; action: string; reason: string }> });
+                })
+              }
+            >
+              {busy === 'regen-plan' ? 'Comparando…' : 'Planejar Regeneração'}
+            </button>
+          )}
 
           <button type="button" onClick={copyCommand}>
             {copiedCmd ? 'Copiado: /magicarchive-bootstrap' : 'Copiar /magicarchive-bootstrap'}
@@ -520,13 +553,34 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               Decretos propostos: {proposal.proposedDecrees?.map(d => d.title ?? d.id).join('; ')}
             </p>
           )}
+          {session?.qualityReport?.deterministicValidation && (
+            <p className="meta" style={{ marginTop: 6 }}>
+              Quality Gates: {session.qualityReport.deterministicValidation.passed ? 'aprovado' : 'bloqueado'} · bloqueios: {session.qualityReport.deterministicValidation.blockingCount ?? 0} · avisos: {session.qualityReport.deterministicValidation.warningCount ?? 0} · lacunas: {session.qualityReport.deterministicValidation.acceptableGapCount ?? 0} · revisão semântica: {session.qualityReport.semanticReview?.status ?? 'pendente'}
+            </p>
+          )}
+        </div>
+      )}
+
+      {regenPlan && (
+        <div className="entry">
+          <div className="entry-head">
+            <strong>Plano de Regeneração Controlada</strong>
+            <span className="badge">{regenPlan.hasConflicts ? 'conflitos preservados' : 'pronto'}</span>
+          </div>
+          {(regenPlan.entityPlan ?? []).slice(0, 10).map((ep, idx) => (
+            <p key={idx} className="meta">
+              <span className="badge">{ep.action}</span> <code>{ep.relativePath}</code> — {ep.reason}
+            </p>
+          ))}
         </div>
       )}
 
       <div className="entry">
         <div className="entry-head">
           <strong>Mapa Arquitetônico & Dependências</strong>
-          <span className="badge">{nodes.length} nós · {edges.length} arestas</span>
+          <span className="badge">
+            {nodes.length} nós · {edges.length} arestas · {proposal?.architectureMap?.investigationState ?? archMap?.investigationState ?? 'n/d'}
+          </span>
         </div>
         {nodes.length === 0 ? (
           <p className="meta">Nenhum mapa arquitetônico gerado ainda. Inicie a Fundação para mapear os sistemas.</p>
@@ -578,7 +632,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
               {edges.slice(0, 8).map((e, i) => (
                 <p key={i} className="meta">
-                  <code>{e.from}</code> → <code>{e.to}</code> ({e.evidence ?? 'dependência observada'})
+                  <code>{e.from}</code> → <code>{e.to}</code> [{e.kind ?? 'rel'}] ({e.evidence ?? 'dependência observada'})
                 </p>
               ))}
             </div>

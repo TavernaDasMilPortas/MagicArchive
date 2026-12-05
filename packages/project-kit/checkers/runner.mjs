@@ -6,6 +6,11 @@ import { index, safe, fingerprintAssociatedPaths } from '../knowledge.mjs';
 import { loadCatalog } from '../importer.mjs';
 import { getChecker } from './registry.mjs';
 import { registerUnityBridgeCheckers } from './unity-bridge.mjs';
+import {
+  CONTRACT_CANDIDATE_PATHS,
+  evaluateStaticCSharpContractSignals,
+  loadAndNormalizeContracts
+} from './contract-schema.mjs';
 
 const BUILTIN_GUID_PREFIXES = ['0000000000000000', 'f000000000000000', 'e000000000000000'];
 const EXTERNAL_RUNNERS = new Map();
@@ -151,80 +156,58 @@ function runUnityDuplicateGuid(root, deadline) {
   };
 }
 
-function runUnityContractJson(root) {
-  const candidates = [
-    'ProjectSettings/MagicArchiveRequiredReferences.json',
-    'ProjectSettings/ColmeiaRequiredReferences.json'
-  ];
-  const rel = candidates.find(c => existsSync(join(root, c)));
-  if (!rel) {
+function runUnityContractJson(root, deadline) {
+  const loaded = loadAndNormalizeContracts(root);
+  if (!loaded.exists) {
     return {
       status: 'not_executed',
       findings: [],
-      limitations: [`Contract file not present (${candidates.join(' or ')})`]
+      limitations: [`Contract file not present (${CONTRACT_CANDIDATE_PATHS.join(' or ')})`],
+      coverage: {
+        analysisMode: 'static_csharp_and_schema',
+        examinedAssets: [],
+        examinedPrefabs: [],
+        openScenesExamined: [],
+        closedScenesExamined: [],
+        evaluatedComponents: [],
+        evaluatedProperties: [],
+        appliedContracts: [],
+        ignoredFiles: [],
+        unexecutedChecks: ['Contract validation (no contract file present)'],
+        isCompleteProjectValidation: false
+      }
     };
   }
-  const findings = [];
-  try {
-    const obj = JSON.parse(readFileSync(safe(root, rel), 'utf8'));
-    if (!obj || typeof obj !== 'object') {
-      findings.push({ code: 'CONTRACT_INVALID', severity: 'error', path: rel, expected: 'JSON object', observed: typeof obj, suggestion: 'Provide contract object' });
-    } else {
-      if (Array.isArray(obj.contracts)) {
-        for (const [idx, c] of obj.contracts.entries()) {
-          if (!c || typeof c !== 'object' || !c.component || (!c.assetPath && !c.guid && !c.scene)) {
-            findings.push({
-              code: 'CONTRACT_ENTRY_INCOMPLETE',
-              severity: 'error',
-              path: rel,
-              location: `contracts[${idx}]`,
-              expected: 'component and target (assetPath/guid/scene)',
-              observed: JSON.stringify(c),
-              suggestion: 'Specify component and asset target'
-            });
-          }
-        }
-      }
-      if (Array.isArray(obj.rules)) {
-        for (const [idx, r] of obj.rules.entries()) {
-          if (!r || typeof r !== 'object' || !r.type || !r.property || !r.reason) {
-            findings.push({
-              code: 'CONTRACT_ENTRY_INCOMPLETE',
-              severity: 'error',
-              path: rel,
-              location: `rules[${idx}]`,
-              expected: 'type, property and reason',
-              observed: JSON.stringify(r),
-              suggestion: 'Specify type, property and reason for each reference rule'
-            });
-          }
-        }
-      }
-      if (!Array.isArray(obj.contracts) && !Array.isArray(obj.rules)) {
-        findings.push({
-          code: 'CONTRACT_INVALID',
-          severity: 'error',
-          path: rel,
-          expected: 'contracts or rules array',
-          observed: Object.keys(obj).join(', ') || 'empty object',
-          suggestion: `Define rules[] or contracts[] in ${rel}`
-        });
-      }
-    }
-  } catch (err) {
-    findings.push({
-      code: 'CONTRACT_PARSE_ERROR',
-      severity: 'error',
-      path: rel,
-      expected: 'Valid JSON',
-      observed: err.message,
-      suggestion: `Repair ${rel}`
-    });
+  const findings = [...loaded.validationFindings];
+  let coverage = {
+    analysisMode: 'static_csharp_and_schema',
+    examinedAssets: [loaded.rel],
+    examinedPrefabs: [],
+    openScenesExamined: [],
+    closedScenesExamined: [],
+    evaluatedComponents: [],
+    evaluatedProperties: [],
+    appliedContracts: loaded.normalized?.contracts?.map(c => c.id) ?? [],
+    ignoredFiles: [],
+    unexecutedChecks: ['Unity Editor prefab/scene binding, EditMode/PlayMode tests'],
+    isCompleteProjectValidation: false
+  };
+  if (findings.length === 0 && loaded.normalized) {
+    const staticEval = evaluateStaticCSharpContractSignals(root, loaded.normalized, deadline);
+    findings.push(...staticEval.findings);
+    coverage = {
+      ...staticEval.coverage,
+      examinedAssets: [loaded.rel, ...staticEval.coverage.examinedAssets]
+    };
   }
+  const hasError = findings.some(f => f.severity === 'error');
   return {
-    status: findings.length ? 'failed' : 'passed',
+    status: hasError ? 'failed' : 'passed',
     findings,
-    limitations: ['Schema validation only; live scene/prefab binding requires Unity Editor runner.']
+    coverage,
+    limitations: [
+      'Static schema and C# hierarchy/runtime-init analysis only; live prefab/scene SerializedObject binding requires Unity Editor runner.'
+    ]
   };
 }
 
@@ -417,7 +400,25 @@ export async function runChecker(root, checkerId, opts = {}) {
     let raw;
     if (def.runner === 'node:knowledge-integrity') raw = runKnowledgeIntegrity(root);
     else if (def.runner === 'node:unity-duplicate-guid') raw = runUnityDuplicateGuid(root, deadline);
-    else if (def.runner === 'node:unity-contract-json') raw = runUnityContractJson(root);
+    else if (def.runner === 'node:unity-contract-json') {
+      try {
+        raw = runUnityContractJson(root, deadline);
+      } catch (err) {
+        const rel = CONTRACT_CANDIDATE_PATHS.find(c => existsSync(join(root, c))) ?? CONTRACT_CANDIDATE_PATHS[0];
+        raw = {
+          status: 'failed',
+          findings: [{
+            code: 'CONTRACT_PARSE_ERROR',
+            severity: 'error',
+            path: rel,
+            expected: 'Valid JSON',
+            observed: err.message,
+            suggestion: `Repair ${rel}`
+          }],
+          limitations: ['Contract JSON parse error']
+        };
+      }
+    }
     else if (def.runner === 'node:unity-asmdef-dependencies') raw = runAsmdefDependencies(root, deadline);
     else if (def.runner === 'node:unity-serialization-signals') raw = runSerializationSignals(root, deadline);
     else if (def.runner === 'node:unity-lifecycle-signals') raw = runLifecycleSignals(root, deadline);
@@ -439,6 +440,7 @@ export async function runChecker(root, checkerId, opts = {}) {
       durationMs: Date.now() - start,
       evidenceRefs: [`checker:${executionId}`],
       limitations: raw.limitations ?? [],
+      ...(raw.coverage ? { coverage: raw.coverage } : {}),
       ...(raw.meta ? { meta: raw.meta } : {})
     };
   } catch (err) {

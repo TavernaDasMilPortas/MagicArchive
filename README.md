@@ -28,13 +28,11 @@ Abra o endereço completo impresso no terminal (incluindo o fragmento `#token`).
   ```
   Adicione `-InstallPlugin` apenas quando o CLI `agy` estiver disponível no PATH. Sem switches, o instalador gera apenas as credenciais locais (`%LOCALAPPDATA%\MagicArchive`) e o fragmento MCP para revisão.
 
-## Visão Geral (v0.6.0-rc.1 · Etapas 7–12)
+## Visão Geral (v0.8.0 · Fundação Semântica, Qualidade & Evolução)
 
-- **Etapa 7 (Evolução do Arquimago):** catálogo normalizado com precedência e conflitos, gerador determinístico de templates, staging com hash, instalação transacional + rollback, seletor de especialistas e leases cooperativos (`max 2 trabalhadores`, `1 camada`, `<=2 correções`).
-- **Etapa 8 (Conhecimento & Métricas):** watcher com debounce e reconciliação, índice incremental SQLite (+ FTS5 opcional), leitura por seção/orçamento, dossiês vivos com fingerprint/dependências, incidentes com ocorrências deduplicadas, métricas mecânicas opt-in e kit A/B para o Fragmentos.
-- **Etapa 9 (Guardiões & Unity):** registro allowlisted de verificadores determinísticos (`knowledge-integrity`, `unity-duplicate-guid`, `unity-contract-json`, `unity-asmdef-dependencies`, sinais de serialização/ciclo de vida, `regression-incidents`), vinculação autenticada de checkpoints e pacote Editor UPM isolado (`integrations/unity/com.taverna.magicarchive.editor`) com bridge que reporta `not_executed` quando Unity não está disponível.
-- **Etapa 10 (Interface React/TS + Mundo Modular):** dashboard compilado sem CDN, 8 câmaras navegáveis, atlas CC0 verificado (`packages/pixel-assets/verify-atlas.mjs`), replay histórico e painéis completos.
-- **Etapa 11 (Comunicação Avançada):** adiamento/fechamento de perguntas, pedidos de ajuda e pareceres do Conselho, fallback copiar mensagem e recurso compacto `magicarchive://ui/compact`.
-- **Etapa 12 (Produto e Operação):** migrações SQLite transacionais, backup com `manifest.json` SHA-256, restore verificado (`scripts/restore.mjs`), retenção segura (`scripts/retention.mjs`), atualizador com rollback (`scripts/update.mjs`) e release portátil (`scripts/release/build-release.mjs`).
+- **Motor de Evidências & Modelo Unificado (S1–S2):** Adaptadores estruturais locais (`C#/Unity`, `JS/TS`, genérico) com cache incremental, resolução de símbolos sem namespaces, 8 tipos de relações arquitetônicas, estados de investigação explícitos (`complete`, `partial`, `not_analyzed`, `no_relations_in_scope`) e revisão semântica ampliada (`revise_foundation_proposal`).
+- **Entidades Contextualizadas & Quality Gates (S3–S4):** Skills com 12 seções acionáveis (sem duplicar dossiês nem usar boilerplate genérico), dossiês arquitetônicos, decretos adaptados às capacidades do host, propostas de contrato vinculadas a evidências e 15 verificadores determinísticos de qualidade (`quality-gates.mjs`).
+- **Guardiões Unity & Regeneração Controlada (S5–S7):** Schema canônico v2 para `MagicArchiveRequiredReferences.json` / `ColmeiaRequiredReferences.json` (`contracts[]` + `rules[]`), resolução por `IsAssignableFrom` e cobertura explícita no pacote UPM, regeneração controlada preservando personalizações (`regeneration.mjs`) e rastreamento de 7 estados de ciclo de vida (`entityEvidence`).
+- **Base Contínua (v0.6.0–v0.7.2):** Catálogo com precedência e conflitos, staging/instalação transacional + rollback, leases cooperativos (`max 2 trabalhadores`, `1 camada`, `<=2 correções`), UI Biblioteca Arcana em React/TS/Canvas, backups/restore/release e compatibilidade Antigravity sem executores externos.
 
-Consulte `docs/manual.md`, `docs/compatibility.md`, `docs/architecture.md` e `docs/pilot-fragmentos.md` para detalhes e validação em host real pendente.
+Consulte `docs/manual.md`, `docs/compatibility.md`, `docs/architecture.md`, `docs/foundation-ritual.md` e `docs/magicarchive-v0.8.0-semantic-foundation-report.md` para detalhes e validação em host real pendente.

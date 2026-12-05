@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { loadCatalog } from '../importer.mjs';
 import { isExcludedRelPath, stale } from '../knowledge.mjs';
+import { analyzeProjectEvidence } from './evidence-engine.mjs';
 
 const IGNORED_DIRS = new Set([
   'Library',
@@ -247,14 +248,14 @@ function detectSystemFromPath(relPath) {
 }
 
 function loadDiscoveryCache(cacheFile) {
-  if (!cacheFile || !existsSync(cacheFile)) return { version: 1, files: {} };
+  if (!cacheFile || !existsSync(cacheFile)) return { version: 2, files: {} };
   try {
     const parsed = JSON.parse(readFileSync(cacheFile, 'utf8'));
     if (parsed && typeof parsed.files === 'object') return parsed;
   } catch {
     // ignore corrupt cache
   }
-  return { version: 1, files: {} };
+  return { version: 2, files: {} };
 }
 
 function saveDiscoveryCache(cacheFile, cacheData) {
@@ -376,7 +377,7 @@ export function discoverProject(root, opts = {}) {
         configFiles.push(rel);
       }
 
-      if (DOC_EXTS.has(ext) && (rel.toLowerCase().includes('readme') || rel.toLowerCase().includes('gdd') || rel.toLowerCase().includes('arch') || rel.startsWith('docs/') || d.name === 'AGENTS.md' || d.name === 'CHANGELOG.md')) {
+      if (DOC_EXTS.has(ext) && !rel.startsWith('docs/magicarchive/') && (rel.toLowerCase().includes('readme') || rel.toLowerCase().includes('gdd') || rel.toLowerCase().includes('arch') || rel.startsWith('docs/') || d.name === 'AGENTS.md' || d.name === 'CHANGELOG.md')) {
         docFiles.push(rel);
       }
 
@@ -538,6 +539,15 @@ export function discoverProject(root, opts = {}) {
 
   // Prioritize entrypoints when sampling cross-system references (with optional selective stat cache)
   const sysList = [...systemsByRoot.values()];
+  const fileToSystemId = new Map();
+  for (const sys of sysList) {
+    for (const f of sys.files) {
+      fileToSystemId.set(f, sys.id);
+    }
+  }
+  const git = inspectGit(root);
+  const inspectedRevision = git.headCommit ?? 'nogit';
+
   const edges = [];
   for (const r of rawEdges) {
     const targetRoot = asmdefNameToSystemRoot.get(r.toRef);
@@ -545,66 +555,85 @@ export function discoverProject(root, opts = {}) {
     const fromSys = systemsByRoot.get(r.fromRoot);
     if (fromSys) {
       fromSys.dependencies.push(toId);
-      edges.push({ from: fromSys.id, to: toId, kind: r.kind, evidence: r.evidence });
+      edges.push({
+        from: fromSys.id,
+        to: toId,
+        kind: 'static_code_dependency',
+        legacyKind: r.kind,
+        confidence: 'confirmed_semantic',
+        discoveryMethod: 'asmdef_manifest',
+        evidence: r.evidence,
+        evidenceIds: []
+      });
     }
   }
 
-  for (const sys of sysList) {
-    const orderedFiles = [
-      ...sys.entryPoints,
-      ...sys.files.filter(f => !sys.entryPoints.includes(f))
-    ];
-    for (const fileRel of orderedFiles.slice(0, 6)) {
-      const fullPath = join(root, fileRel);
-      let st;
-      try {
-        st = statSync(fullPath);
-      } catch {
-        continue;
-      }
-      const cached = cache.files?.[fileRel];
-      let matchedTargetIds = null;
-      if (cached && cached.mtimeMs === Math.floor(st.mtimeMs) && cached.size === st.size && Array.isArray(cached.imports)) {
-        state.cacheHits++;
-        matchedTargetIds = cached.imports;
-      } else {
-        state.cacheMisses++;
-        const content = readBounded(fullPath, state, Math.min(8192, maxBytesPerFile));
-        if (content === null) continue;
-        matchedTargetIds = [];
-        for (const other of sysList) {
-          if (other.id === sys.id) continue;
-          const shortName = other.name.split('/').pop();
-          const escaped = shortName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const refRegex = new RegExp(`(?:using\\s+[^;]*\\b${escaped}\\b|(?:from|import)\\s+['"][^'"]*/${escaped}(?:/|['"]))`, 'i');
-          if (refRegex.test(content)) {
-            matchedTargetIds.push(other.id);
-          }
-        }
-      }
-      nextCacheFiles[fileRel] = { mtimeMs: Math.floor(st.mtimeMs), size: st.size, imports: matchedTargetIds };
+  const evidenceIndex = analyzeProjectEvidence(root, {
+    allCodeFiles,
+    docFiles,
+    testFiles,
+    systems: sysList,
+    fileToSystemId,
+    cache,
+    nextCacheFiles,
+    state,
+    readBounded,
+    maxBytesPerFile,
+    inspectedRevision
+  });
 
-      for (const targetId of matchedTargetIds) {
-        if (!edges.some(e => e.from === sys.id && e.to === targetId)) {
-          sys.dependencies.push(targetId);
-          edges.push({ from: sys.id, to: targetId, kind: 'source_import', evidence: fileRel });
-        }
+  // Merge typed edges from semantic/structural evidence engine
+  for (const te of evidenceIndex.typedEdges ?? []) {
+    const targetSys = sysList.find(s => s.id === te.to);
+    const fromSys = sysList.find(s => s.id === te.from);
+    if (fromSys && targetSys && te.kind !== 'inferred_unconfirmed') {
+      fromSys.dependencies.push(te.to);
+    }
+    if (!edges.some(e => e.from === te.from && e.to === te.to && e.kind === te.kind && e.symbolTo === te.symbolTo)) {
+      edges.push(te);
+    }
+  }
+
+  // Reconcile investigation states considering all edges (including .asmdef manifest edges)
+  for (const sys of sysList) {
+    if (evidenceIndex.systemInvestigationStates?.[sys.id] === 'no_relations_in_scope') {
+      if (edges.some(e => e.from === sys.id || e.to === sys.id)) {
+        evidenceIndex.systemInvestigationStates[sys.id] = 'complete';
+      }
+    }
+  }
+  if (evidenceIndex.investigationState === 'no_relations_in_scope' && edges.length > 0) {
+    evidenceIndex.investigationState = Object.values(evidenceIndex.systemInvestigationStates ?? {}).some(s => s === 'partial' || s === 'not_analyzed')
+      ? 'partial'
+      : 'complete';
+  }
+
+  // Merge documented dependencies (from docs mentioning multiple systems or explicit doc cues)
+  for (const docInfo of evidenceIndex.docInsights ?? []) {
+    if ((docInfo.mentionedSystems ?? []).length >= 2) {
+      for (const mSys of docInfo.mentionedSystems) {
+        const symMatch = evidenceIndex.evidences.find(e => e.type === 'documentation' && e.path === docInfo.path);
+        const evId = symMatch?.id ? [symMatch.id] : [];
+        // Attach documented mention metadata without inventing false code edges
+        void evId;
       }
     }
   }
 
   if (opts.cacheFile && opts.useCache !== false) {
-    saveDiscoveryCache(opts.cacheFile, { version: 1, updatedAt: new Date().toISOString(), files: nextCacheFiles });
+    saveDiscoveryCache(opts.cacheFile, { version: 2, updatedAt: new Date().toISOString(), files: nextCacheFiles });
   }
 
   const docs = docFiles.slice(0, 30).map(rel => {
-    const content = readBounded(join(root, rel), state, Math.min(2048, maxBytesPerFile)) ?? '';
-    const heading = content.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? rel.split('/').pop();
+    const insight = (evidenceIndex.docInsights ?? []).find(d => d.path === rel);
+    const content = insight ? null : (readBounded(join(root, rel), state, Math.min(2048, maxBytesPerFile)) ?? '');
+    const heading = insight?.headings?.[0]?.text ?? content?.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? rel.split('/').pop();
     return {
       path: rel,
       title: heading,
       kind: rel.toLowerCase().includes('gdd') ? 'gdd' : rel.toLowerCase().includes('readme') ? 'readme' : 'doc',
-      bytesSampled: Buffer.byteLength(content, 'utf8')
+      bytesSampled: insight ? (insight.headings.length * 40) : Buffer.byteLength(content ?? '', 'utf8'),
+      mentionedSystems: insight?.mentionedSystems ?? []
     };
   });
 
@@ -627,12 +656,64 @@ export function discoverProject(root, opts = {}) {
     // ignore if git unavailable
   }
 
-  const systems = sysList.map(s => ({
-    ...s,
-    fileCount: s.files.length,
-    sampleFiles: [...s.entryPoints, ...s.files.filter(f => !s.entryPoints.includes(f))].slice(0, 8),
-    dependencies: [...new Set(s.dependencies)]
-  }));
+  // Enrich each discovered system with symbols, lifecycle hooks, serialized fields, invariants & prioritized sampleFiles
+  const systems = sysList.map(s => {
+    const sysSymbols = (evidenceIndex.symbols ?? []).filter(sym => sym.systemId === s.id);
+    const sysInvariants = (evidenceIndex.contractCandidates ?? []).filter(c => c.systemId === s.id);
+    const sysRuntimeInits = (evidenceIndex.evidences ?? []).filter(
+      e => e.type === 'runtime_initialization' && s.files.includes(e.path)
+    );
+    const sysLifecycleHooks = [...new Set(sysSymbols.flatMap(sym => sym.lifecycleHooks ?? []))];
+    const sysSerializedFields = sysSymbols.flatMap(sym =>
+      (sym.serializedFields ?? []).map(f => ({
+        component: sym.name,
+        qualifiedComponent: sym.qualifiedName,
+        name: f.name,
+        type: f.type,
+        isCollection: f.isCollection,
+        path: sym.path,
+        line: f.line
+      }))
+    );
+
+    const priorityFileSet = new Set([
+      ...s.entryPoints,
+      ...sysInvariants.map(c => c.path),
+      ...sysSymbols.filter(sym => (sym.baseTypes ?? []).length > 0 || (sym.interfaces ?? []).length > 0).map(sym => sym.path),
+      ...sysSymbols.filter(sym => (sym.serializedFields ?? []).length > 0).map(sym => sym.path)
+    ]);
+    const prioritizedSamples = [
+      ...priorityFileSet,
+      ...s.files.filter(f => !priorityFileSet.has(f))
+    ].slice(0, 12);
+
+    return {
+      ...s,
+      fileCount: s.files.length,
+      sampleFiles: prioritizedSamples,
+      dependencies: [...new Set(s.dependencies)],
+      investigationState: evidenceIndex.systemInvestigationStates?.[s.id] ?? 'not_analyzed',
+      keySymbols: sysSymbols.slice(0, 20).map(sym => ({
+        symbolId: sym.symbolId,
+        name: sym.name,
+        qualifiedName: sym.qualifiedName,
+        kind: sym.kind,
+        path: sym.path,
+        range: sym.range,
+        baseTypes: sym.baseTypes,
+        interfaces: sym.interfaces
+      })),
+      lifecycleHooks: sysLifecycleHooks,
+      serializedFields: sysSerializedFields.slice(0, 30),
+      runtimeInits: sysRuntimeInits.slice(0, 20).map(e => ({
+        symbol: e.symbol,
+        path: e.path,
+        summary: e.summary,
+        evidenceId: e.id
+      })),
+      invariants: sysInvariants.slice(0, 20)
+    };
+  });
 
   const truncationReasons = [];
   if (state.maxFilesReached) truncationReasons.push(`maxFiles (${maxFiles}) atingido`);
@@ -645,7 +726,8 @@ export function discoverProject(root, opts = {}) {
     maxFilesReached: state.maxFilesReached,
     budgetExhausted: state.budgetExhausted,
     truncatedByFileSize: state.truncatedByFileSize,
-    totalSystemsDiscovered: systems.length
+    totalSystemsDiscovered: systems.length,
+    investigationState: evidenceIndex.investigationState
   };
 
   const risksAndGaps = [];
@@ -656,7 +738,8 @@ export function discoverProject(root, opts = {}) {
       summary: `Inventário parcial: ${truncationReasons.join('; ')}. Use paginação ou aumente limites com cautela.`
     });
   }
-  if (systems.length > 0 && testFiles.length === 0) {
+  const hasDetectedTestCases = (evidenceIndex.evidences ?? []).some(e => e.type === 'test_case');
+  if (systems.length > 0 && testFiles.length === 0 && !hasDetectedTestCases) {
     risksAndGaps.push({
       id: 'gap:no-tests',
       severity: 'medium',
@@ -672,6 +755,13 @@ export function discoverProject(root, opts = {}) {
         summary: `Sistema "${sys.name}" (${sys.fileCount} arquivos) ainda não possui dossiê dedicado.`
       });
     }
+    if (sys.investigationState === 'partial' || sys.investigationState === 'not_analyzed') {
+      risksAndGaps.push({
+        id: `gap:investigation:${sys.id}`,
+        severity: 'low',
+        summary: `Sistema "${sys.name}" com investigação ${sys.investigationState} devido a limites de leitura ou ausência de código analisável.`
+      });
+    }
   }
   for (const sd of staleInfo.dossiers ?? []) {
     if (sd.needsReview) {
@@ -683,11 +773,10 @@ export function discoverProject(root, opts = {}) {
     }
   }
 
-  const git = inspectGit(root);
   const directorySummary = [...dirSummaryMap.values()].sort((a, b) => b.files - a.files).slice(0, 25);
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     discoveredAt: new Date().toISOString(),
     projectRoot: root,
     isEmptyProject: state.filesScanned === 0,
@@ -704,6 +793,7 @@ export function discoverProject(root, opts = {}) {
     configs: configFiles.slice(0, 40),
     testsAndTools: {
       testFilesCount: testFiles.length,
+      detectedTestCasesCount: (evidenceIndex.evidences ?? []).filter(e => e.type === 'test_case').length,
       sampleTests: testFiles.slice(0, 15),
       hasCiWorkflows: configFiles.some(c => c.startsWith('.github/workflows/'))
     },
@@ -718,9 +808,18 @@ export function discoverProject(root, opts = {}) {
     },
     git,
     dependencyGraph: {
-      nodes: systems.map(s => ({ id: s.id, label: s.name, rootPath: s.rootPath, fileCount: s.fileCount })),
+      investigationState: evidenceIndex.investigationState,
+      nodes: systems.map(s => ({
+        id: s.id,
+        label: s.name,
+        rootPath: s.rootPath,
+        fileCount: s.fileCount,
+        investigationState: s.investigationState,
+        keySymbols: (s.keySymbols ?? []).slice(0, 8).map(k => k.qualifiedName)
+      })),
       edges
     },
+    evidenceIndex,
     risksAndGaps,
     metrics: {
       filesScanned: state.filesScanned,
@@ -750,6 +849,8 @@ export function getDiscoveryStage(report, stage = 'overview', opts = {}) {
         systemsCount: report.systems.length,
         docsCount: report.docs.length,
         colmeiaPresent: report.existingAgents.colmeiaPresent,
+        evidenceStats: report.evidenceIndex?.stats ?? null,
+        investigationState: report.evidenceIndex?.investigationState ?? null,
         metrics: report.metrics
       };
     case 'systems': {
@@ -770,6 +871,20 @@ export function getDiscoveryStage(report, stage = 'overview', opts = {}) {
       return { existingAgents: report.existingAgents };
     case 'dependencies':
       return { dependencyGraph: report.dependencyGraph };
+    case 'evidence': {
+      const start = (page - 1) * pageSize;
+      const evidences = report.evidenceIndex?.evidences ?? [];
+      return {
+        investigationState: report.evidenceIndex?.investigationState ?? 'not_analyzed',
+        stats: report.evidenceIndex?.stats ?? null,
+        evidences: evidences.slice(start, start + pageSize),
+        contractCandidates: report.evidenceIndex?.contractCandidates ?? [],
+        page,
+        pageSize,
+        totalEvidences: evidences.length,
+        totalPages: Math.max(1, Math.ceil(evidences.length / pageSize))
+      };
+    }
     case 'git':
       return { git: report.git };
     case 'risks':

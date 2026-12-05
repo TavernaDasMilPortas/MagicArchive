@@ -27,6 +27,8 @@ import {
   confirmFoundationActivation,
   recoverPendingFoundationJournals
 } from '../../packages/project-kit/foundation/ritual.mjs';
+import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
+import { planFoundationRegeneration, applyFoundationRegeneration } from '../../packages/project-kit/foundation/regeneration.mjs';
 import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
 import { acquireServiceLock } from '../../scripts/service-lock.mjs';
 
@@ -651,6 +653,29 @@ const server = createServer(async (req, res) => {
       }
       return json(res, 200, { available: false, nodes: [], edges: [] });
     }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/quality') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot inspect project quality gates' });
+      if (!conf) throw Error('Project not registered');
+      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
+      if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
+      const report = st.session.qualityReport ?? evaluateFoundationQuality(conf.root, st.session, { checkDiskDivergence: true });
+      return json(res, 200, report);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/regenerate/plan') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot plan foundation regeneration' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
+      const plan = planFoundationRegeneration(store.db, data, project, conf.root, { ...a, cacheFile });
+      return json(res, 200, plan);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/regenerate/apply') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Foundation regeneration apply requires local user token' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const result = applyFoundationRegeneration(store.db, data, project, conf.root, { ...a, actor: 'local-user' });
+      return json(res, 200, result);
+    }
     if (req.method === 'POST' && u.pathname === '/api/foundation/reconnaissance') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot run reconnaissance' });
       if (!conf) throw Error('Project not registered');
@@ -786,7 +811,54 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/snapshot') {
       const through = u.searchParams.has('through') ? Number(u.searchParams.get('through')) : Infinity;
       if (through !== Infinity && (!Number.isSafeInteger(through) || through < 0)) throw Error('Invalid replay cursor');
-      return json(res, 200, store.replay(project, through));
+      const snap = store.replay(project, through);
+      if (through === Infinity) {
+        const st = getFoundationStatus(store.db, project);
+        if (st.session) {
+          const evMap = new Map((snap.entityEvidence ?? []).map(e => [e.entityId, { ...e }]));
+          const ensure = (entityId, ver, h, mode) => {
+            if (!evMap.has(entityId)) {
+              evMap.set(entityId, {
+                entityId,
+                entityVersion: ver ?? 1,
+                entityHash: h ?? null,
+                executionMode: mode ?? null,
+                proposed: false,
+                approved: false,
+                materialized: false,
+                hostDiscovered: { confirmed: false, skillConfirmedInHost: false, subagentConfirmed: false, primaryAgentConfirmed: false, hostDefinitionId: null },
+                usedInMission: { count: 0, runIds: [], lastUsedAt: null },
+                outcomeReported: { count: 0, lastReportedAt: null },
+                independentlyValidated: { count: 0, evidenceRefs: [], lastValidatedAt: null }
+              });
+            }
+            return evMap.get(entityId);
+          };
+          for (const sp of st.session.proposal?.proposedSpecialists ?? []) {
+            const ee = ensure(sp.id, st.session.proposal?.proposalVersion, st.session.proposal?.proposalHash, sp.executionMode);
+            ee.proposed = true;
+            if ((st.session.approval?.approvedSpecialists ?? []).includes(sp.id)) ee.approved = true;
+          }
+          for (const md of st.session.materialization?.materializedDefinitions ?? []) {
+            const ee = ensure(md.id, md.version, md.packageHash, md.targetKind);
+            ee.proposed = true;
+            ee.approved = true;
+            ee.materialized = true;
+          }
+          for (const confItem of st.session.activation?.confirmations ?? []) {
+            const ee = ensure(confItem.id, confItem.confirmedVersion, confItem.confirmedHash, confItem.hostType);
+            ee.hostDiscovered = {
+              confirmed: true,
+              skillConfirmedInHost: Boolean(confItem.skillConfirmedInHost),
+              subagentConfirmed: Boolean(confItem.subagentConfirmed),
+              primaryAgentConfirmed: Boolean(confItem.primaryAgentConfirmed),
+              hostDefinitionId: confItem.id
+            };
+          }
+          snap.entityEvidence = [...evMap.values()];
+        }
+      }
+      return json(res, 200, snap);
     }
 
     if (req.method === 'GET' && u.pathname === '/api/history') {

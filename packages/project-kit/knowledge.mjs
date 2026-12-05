@@ -380,6 +380,8 @@ export function stale(root, base) {
         ...x,
         needsReview: null,
         reviewState: 'unknown',
+        stalenessKind: 'unknown',
+        propagationNote: 'Git baseline e fingerprint indisponíveis para este dossiê.',
         reviewReason: 'Git baseline unavailable'
       };
     }
@@ -392,6 +394,11 @@ export function stale(root, base) {
     const reviewCoversFiles = sidecar && (!sidecar.associatedFilesFingerprint || sidecar.associatedFilesFingerprint === fpNow);
 
     let needsReview = directlyChanged || (x.associatedFilesFingerprint ? fpNow !== x.associatedFilesFingerprint : false);
+    let stalenessKind = directlyChanged
+      ? 'direct_change'
+      : !baselineFpMatches
+      ? 'fingerprint_changed'
+      : 'current';
     let reviewReason = directlyChanged
       ? 'Associated paths changed since baseline'
       : !baselineFpMatches
@@ -401,12 +408,15 @@ export function stale(root, base) {
     if (sidecar && !base) {
       if (reviewCoversDossier && reviewCoversFiles) {
         needsReview = false;
+        stalenessKind = 'current';
         reviewReason = 'Matches reviewed baseline and file fingerprints';
       } else if (!reviewCoversFiles) {
         needsReview = true;
+        stalenessKind = 'fingerprint_changed';
         reviewReason = 'Associated files modified after dossier review';
       } else if (!reviewCoversDossier) {
         needsReview = true;
+        stalenessKind = 'direct_change';
         reviewReason = 'Dossier content changed after review';
       }
     }
@@ -415,6 +425,10 @@ export function stale(root, base) {
       ...x,
       needsReview,
       reviewState: needsReview ? 'needs_review' : 'current',
+      stalenessKind,
+      propagationNote: needsReview
+        ? 'Fingerprint alterado indica necessidade de inspeção proporcional, não invalidação automática de todo o conhecimento.'
+        : 'Conhecimento alinhado ao baseline atual.',
       reviewReason,
       lastReviewedRevision: sidecar?.revision ?? x.reviewedCommit ?? null
     };
@@ -438,7 +452,7 @@ export function stale(root, base) {
       const target = byKey.get(depRef);
       if (!target || visited.has(target.id)) continue;
       visited.add(target.id);
-      if (target.needsReview === true) return target.title;
+      if (target.needsReview === true) return { title: target.title, id: target.stableId ?? target.id };
       const nested = hasStaleDep(target, depth + 1, visited);
       if (nested) return nested;
     }
@@ -447,13 +461,16 @@ export function stale(root, base) {
 
   const dossiers = direct.map(d => {
     if (d.needsReview === true || d.needsReview === null) return d;
-    const depTitle = hasStaleDep(d, 0, new Set([d.id]));
-    if (depTitle) {
+    const dep = hasStaleDep(d, 0, new Set([d.id]));
+    if (dep) {
       return {
         ...d,
         needsReview: true,
         reviewState: 'needs_review',
-        reviewReason: `Propagated from dependency dossier: ${depTitle}`
+        stalenessKind: 'propagated_dependency',
+        affectedDependencies: [dep.id],
+        propagationNote: 'Sinal propagado proporcionalmente de dependência alterada; verificar apenas contratos compartilhados.',
+        reviewReason: `Propagated from dependency dossier: ${dep.title}`
       };
     }
     return d;
@@ -496,12 +513,15 @@ export function check(root, checkerId) {
       }
     }
   } else if (checkerId === 'unity-contract-json') {
-    const p = 'ProjectSettings/ColmeiaRequiredReferences.json';
-    if (!existsSync(join(root, p))) status = 'not_executed';
+    const candidates = ['ProjectSettings/MagicArchiveRequiredReferences.json', 'ProjectSettings/ColmeiaRequiredReferences.json'];
+    const p = candidates.find(c => existsSync(join(root, c)));
+    if (!p) status = 'not_executed';
     else {
       try {
         const obj = JSON.parse(readFileSync(safe(root, p), 'utf8'));
-        if (!obj || typeof obj !== 'object') findings.push({ path: p, message: 'Invalid reference contract JSON' });
+        if (!obj || typeof obj !== 'object' || (!Array.isArray(obj.contracts) && !Array.isArray(obj.rules))) {
+          findings.push({ path: p, message: 'Invalid reference contract JSON' });
+        }
       } catch {
         findings.push({ path: p, message: 'Invalid or inaccessible reference contract JSON' });
       }

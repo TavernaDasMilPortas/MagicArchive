@@ -40,7 +40,7 @@ export function openStore(file, { demo = false } = {}) {
         if (old.project !== e.projectId) throw new Error('Event ID collision');
         return { duplicate: true, cursor: old.cursor };
       }
-      if (/^(question\.|candidate\.|decree\.|delegation\.|help\.)/.test(e.eventType)) {
+      if (/^(question\.|candidate\.|decree\.|delegation\.|help\.|entity\.)/.test(e.eventType)) {
         validateLifecycle(e, replay(e.projectId));
       }
       if (e.eventType === 'plan.registered') {

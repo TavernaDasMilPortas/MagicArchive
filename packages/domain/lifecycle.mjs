@@ -73,4 +73,8 @@ export function validateLifecycle(e,s){
   if(p.depth!==undefined&&p.depth!==1)throw Error('One delegation layer only');
   if(p.corrections!==undefined&&(!Number.isInteger(p.corrections)||p.corrections<0||p.corrections>2))throw Error('Replan after two corrections');
  }
+ if(type==='entity.used'){
+  if(!hasText(p.entityId)||!hasText(p.entityHash))throw Error('Entity usage requires entityId and entityHash');
+  if(p.entityKind==='skill_only'&&p.executionMode==='native_subagent')throw Error('Skill-only entity cannot claim native_subagent execution');
+ }
 }

@@ -1,4 +1,5 @@
 import { discoverProject } from './discovery.mjs';
+import { inspectExistingFoundationEntities } from './regeneration.mjs';
 import { loadCatalog } from '../importer.mjs';
 import { stale } from '../knowledge.mjs';
 
@@ -113,13 +114,25 @@ export function evaluateReconnaissance(root, baselineSession, opts = {}) {
     }
   }
 
+  // 7. Legacy foundation version detection (propose controlled regeneration without running inference)
+  const inspected = inspectExistingFoundationEntities(root, baselineSession);
+  if (inspected.legacyCount > 0) {
+    recommendations.push({
+      action: 'regenerate_foundation',
+      targetId: 'foundation',
+      reason: `${inspected.legacyCount} entidade(s) de versão anterior da Fundação detectada(s); executar regeneração controlada preservando personalizações.`,
+      evidence: inspected.entities.filter(e => e.detectedVersion !== '0.8.0').slice(0, 5).map(e => e.relativePath)
+    });
+  }
+
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     evaluatedAt: new Date().toISOString(),
     recommendations,
     signalsCount: recommendations.length,
     newSystemsCount: recommendations.filter(r => r.action === 'create_specialist').length,
     newEdgesCount: newEdges.length,
+    legacyEntitiesCount: inspected.legacyCount,
     metrics: current.metrics,
     currentDiscovery: current
   };

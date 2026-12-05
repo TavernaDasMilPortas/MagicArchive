@@ -1,0 +1,418 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { listCheckers } from '../checkers/registry.mjs';
+import { stale } from '../knowledge.mjs';
+
+const GENERIC_BOILERPLATE_PATTERNS = [
+  /Contrato completo com evidências independentes\./i,
+  /Referência ausente ou alteração fora do escopo\./i,
+  /TODO:\s*preencher/i,
+  /\blorem ipsum\b/i
+];
+
+const VAGUE_ACCEPTANCE_PATTERNS = [
+  /^tudo funcionando\.?$/i,
+  /^verificado\.?$/i,
+  /^ok\.?$/i,
+  /^sem erros\.?$/i
+];
+
+function jaccardTokens(aList, bList) {
+  const tok = arr =>
+    new Set(
+      (arr ?? [])
+        .join(' ')
+        .toLowerCase()
+        .split(/[^a-z0-9áéíóúãõç_]+/i)
+        .filter(w => w.length > 3)
+    );
+  const a = tok(aList);
+  const b = tok(bList);
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const w of a) if (b.has(w)) inter++;
+  return inter / new Set([...a, ...b]).size;
+}
+
+function addFinding(findings, byEntity, entityId, entityKind, finding) {
+  const entry = {
+    entityId,
+    entityKind,
+    ...finding
+  };
+  findings.push(entry);
+  if (!byEntity[entityId]) {
+    byEntity[entityId] = {
+      entityId,
+      entityKind,
+      blocking: [],
+      warnings: [],
+      acceptableGaps: [],
+      status: 'passed'
+    };
+  }
+  if (finding.classification === 'blocking') {
+    byEntity[entityId].blocking.push(entry);
+    byEntity[entityId].status = 'blocked';
+  } else if (finding.classification === 'warning') {
+    byEntity[entityId].warnings.push(entry);
+    if (byEntity[entityId].status === 'passed') byEntity[entityId].status = 'warning';
+  } else {
+    byEntity[entityId].acceptableGaps.push(entry);
+  }
+}
+
+function ensureEntityBucket(byEntity, entityId, entityKind) {
+  if (!byEntity[entityId]) {
+    byEntity[entityId] = {
+      entityId,
+      entityKind,
+      blocking: [],
+      warnings: [],
+      acceptableGaps: [],
+      status: 'passed'
+    };
+  }
+}
+
+export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
+  const session = sessionOrProposal?.proposal ? sessionOrProposal : { proposal: sessionOrProposal };
+  const proposal = session.proposal ?? {};
+  const discovery = session.discovery ?? null;
+  const materialization = session.materialization ?? null;
+
+  const findings = [];
+  const byEntity = {};
+  const registeredCheckers = new Set(listCheckers().map(c => c.checkerId));
+  const symbolSet = new Set(
+    (discovery?.evidenceIndex?.symbols ?? []).flatMap(s => [s.name, s.qualifiedName].filter(Boolean))
+  );
+
+  const specialists = proposal.proposedSpecialists ?? [];
+  const skills = proposal.proposedSkills ?? [];
+  const dossiers = proposal.systemDossiers ?? [];
+  const decrees = proposal.proposedDecrees ?? [];
+  const contracts = proposal.proposedContracts ?? proposal.knowledgeModel?.contracts ?? [];
+  const archNodes = proposal.architectureMap?.nodes ?? [];
+  const archEdges = proposal.architectureMap?.edges ?? [];
+  const nodeIds = new Set(archNodes.map(n => n.id));
+  const dossierIds = new Set(dossiers.map(d => d.id ?? `dossier-${d.slug}`));
+  const skillById = new Map(skills.map(s => [s.id, s]));
+
+  // 1. Specialists checks
+  for (let i = 0; i < specialists.length; i++) {
+    const sp = specialists[i];
+    ensureEntityBucket(byEntity, sp.id, 'specialist');
+
+    // Missing triggers
+    if (!Array.isArray(sp.triggers) || sp.triggers.length === 0) {
+      addFinding(findings, byEntity, sp.id, 'specialist', {
+        code: 'MISSING_TRIGGERS',
+        classification: 'blocking',
+        message: `Especialista "${sp.id}" não possui gatilhos de atuação declarados.`
+      });
+    }
+
+    // Nonexistent paths
+    for (const p of sp.paths ?? []) {
+      if (root && !existsSync(join(root, p))) {
+        addFinding(findings, byEntity, sp.id, 'specialist', {
+          code: 'NONEXISTENT_PATH',
+          classification: 'blocking',
+          message: `Caminho "${p}" declarado em "${sp.id}" não existe no workspace.`
+        });
+      }
+    }
+
+    // Nonexistent symbols (only check if evidenceIndex captured symbols)
+    if (symbolSet.size > 0) {
+      for (const sym of sp.symbols ?? []) {
+        const baseSym = String(sym).split('.')[0];
+        if (!symbolSet.has(sym) && !symbolSet.has(baseSym)) {
+          addFinding(findings, byEntity, sp.id, 'specialist', {
+            code: 'NONEXISTENT_SYMBOL',
+            classification: 'warning',
+            message: `Símbolo "${sym}" citado em "${sp.id}" não foi confirmado no índice atual de símbolos.`
+          });
+        }
+      }
+    }
+
+    // Unregistered mandatoryCheckers
+    for (const chk of sp.mandatoryCheckers ?? []) {
+      if (!registeredCheckers.has(chk)) {
+        addFinding(findings, byEntity, sp.id, 'specialist', {
+          code: 'UNREGISTERED_CHECKER',
+          classification: 'blocking',
+          message: `Verificador "${chk}" referenciado por "${sp.id}" não está registrado no registry.`
+        });
+      }
+    }
+
+    // Vague acceptance criteria
+    const accList = sp.acceptanceCriteria ?? [];
+    if (!accList.length || accList.some(a => VAGUE_ACCEPTANCE_PATTERNS.some(re => re.test(String(a).trim())))) {
+      addFinding(findings, byEntity, sp.id, 'specialist', {
+        code: 'VAGUE_ACCEPTANCE_CRITERIA',
+        classification: 'warning',
+        message: `Critérios de aceite ausentes ou vagos em "${sp.id}".`
+      });
+    }
+
+    // Missing skill or dossier references
+    for (const rsk of sp.relatedSkills ?? []) {
+      const hasInProposal = skillById.has(rsk) || (proposal.reusedDefinitions ?? []).some(r => r.id === rsk);
+      const existsOnDisk = root ? existsSync(join(root, `.agents/skills/${rsk}/SKILL.md`)) : false;
+      if (!hasInProposal && !existsOnDisk) {
+        addFinding(findings, byEntity, sp.id, 'specialist', {
+          code: 'MISSING_SKILL_REF',
+          classification: 'blocking',
+          message: `Skill "${rsk}" referenciada por "${sp.id}" não existe na proposta nem no disco.`
+        });
+      }
+    }
+    if (sp.dossier && !sp.dossier.endsWith('.json')) {
+      const dosMatched = dossiers.some(d => d.dossierPath === sp.dossier) || (root && existsSync(join(root, sp.dossier)));
+      if (!dosMatched) {
+        addFinding(findings, byEntity, sp.id, 'specialist', {
+          code: 'MISSING_DOSSIER_REF',
+          classification: 'warning',
+          message: `Dossiê "${sp.dossier}" referenciado por "${sp.id}" não está na seleção de dossiês nem no disco.`
+        });
+      }
+    }
+
+    // Redundant responsibilities across specialists
+    for (let j = i + 1; j < specialists.length; j++) {
+      const other = specialists[j];
+      if (sp.role === other.role && jaccardTokens(sp.responsibilities, other.responsibilities) >= 0.75) {
+        addFinding(findings, byEntity, sp.id, 'specialist', {
+          code: 'REDUNDANT_RESPONSIBILITIES',
+          classification: 'warning',
+          message: `Responsabilidades altamente redundantes entre "${sp.id}" e "${other.id}".`
+        });
+      }
+    }
+  }
+
+  // 2. Skills checks
+  for (const sk of skills) {
+    ensureEntityBucket(byEntity, sk.id, 'skill');
+    if (!Array.isArray(sk.whenToUse) || !sk.whenToUse.length) {
+      addFinding(findings, byEntity, sk.id, 'skill', {
+        code: 'MISSING_TRIGGERS',
+        classification: 'blocking',
+        message: `Skill "${sk.id}" sem seção "Quando utilizar".`
+      });
+    }
+    if (!Array.isArray(sk.procedure) || sk.procedure.length < 2) {
+      addFinding(findings, byEntity, sk.id, 'skill', {
+        code: 'NON_ACTIONABLE_INSTRUCTIONS',
+        classification: 'blocking',
+        message: `Skill "${sk.id}" não possui procedimento acionável com passos claros.`
+      });
+    }
+    const serializedSkill = JSON.stringify(sk);
+    if (GENERIC_BOILERPLATE_PATTERNS.some(re => re.test(serializedSkill))) {
+      addFinding(findings, byEntity, sk.id, 'skill', {
+        code: 'GENERIC_EXAMPLES',
+        classification: 'blocking',
+        message: `Skill "${sk.id}" contém exemplo genérico de boilerplate.`
+      });
+    }
+    if (!Array.isArray(sk.concreteScenarios) || sk.concreteScenarios.length === 0) {
+      addFinding(findings, byEntity, sk.id, 'skill', {
+        code: 'GENERIC_EXAMPLES',
+        classification: 'acceptable_gap',
+        message: `Skill "${sk.id}" ainda não possui situações concretas derivadas de símbolos/contratos.`
+      });
+    }
+    // Check unnecessary duplication with linked dossier on disk if present
+    const linkedDos = dossiers.find(d => `artifice-${d.slug}` === sk.id);
+    if (linkedDos && Array.isArray(sk.procedure) && Array.isArray(linkedDos.observedFacts)) {
+      const overlap = sk.procedure.filter(p => linkedDos.observedFacts.includes(p));
+      if (overlap.length > 2) {
+        addFinding(findings, byEntity, sk.id, 'skill', {
+          code: 'UNNECESSARY_DUPLICATION',
+          classification: 'warning',
+          message: `Skill "${sk.id}" duplica fatos inteiros do dossiê "${linkedDos.dossierPath}" em vez de referenciá-lo via MCP.`
+        });
+      }
+    }
+  }
+
+  // 3. Decrees checks
+  for (const dec of decrees) {
+    ensureEntityBucket(byEntity, dec.id, 'decree');
+    const serializedDec = JSON.stringify(dec);
+    if (GENERIC_BOILERPLATE_PATTERNS.some(re => re.test(serializedDec))) {
+      addFinding(findings, byEntity, dec.id, 'decree', {
+        code: 'GENERIC_EXAMPLES',
+        classification: 'blocking',
+        message: `Decreto "${dec.id}" contém exemplos genéricos.`
+      });
+    }
+    if (!dec.trigger && !(dec.paths ?? []).length) {
+      addFinding(findings, byEntity, dec.id, 'decree', {
+        code: 'MISSING_TRIGGERS',
+        classification: 'warning',
+        message: `Decreto "${dec.id}" sem gatilho ou escopo de caminhos explícito.`
+      });
+    }
+  }
+
+  // 4. Contracts checks (evidence + claim vs runtime source consistency)
+  const runtimeEvPaths = new Set(
+    (discovery?.evidenceIndex?.evidences ?? [])
+      .filter(e => e.type === 'runtime_initialization' && e.details?.kind === 'field_runtime_assignment')
+      .map(e => `${e.path}:${e.symbol}`)
+  );
+  for (const c of contracts) {
+    ensureEntityBucket(byEntity, c.id, 'contract');
+    if (!Array.isArray(c.evidenceIds) || c.evidenceIds.length === 0) {
+      addFinding(findings, byEntity, c.id, 'contract', {
+        code: 'CONTRACT_WITHOUT_EVIDENCE',
+        classification: 'blocking',
+        message: `Contrato "${c.component}.${c.property}" proposto sem evidenceIds vinculados.`
+      });
+    }
+    if (c.bindingMode === 'inspector_required' && c.path && runtimeEvPaths.has(`${c.path}:${c.property}`)) {
+      addFinding(findings, byEntity, c.id, 'contract', {
+        code: 'CLAIM_SOURCE_MISMATCH',
+        classification: 'blocking',
+        message: `Contrato "${c.component}.${c.property}" marcado como inspector_required, mas ${c.property} é inicializado em runtime em ${c.path}.`
+      });
+    }
+  }
+
+  // 5. Architecture map & dossier consistency
+  ensureEntityBucket(byEntity, 'architecture-map', 'architecture_map');
+  for (const edge of archEdges) {
+    const isExternalAsmdef = edge.legacyKind === 'asmdef_reference' && !nodeIds.has(edge.to);
+    if ((!nodeIds.has(edge.from) || (!nodeIds.has(edge.to) && !isExternalAsmdef)) && archNodes.length > 0) {
+      addFinding(findings, byEntity, 'architecture-map', 'architecture_map', {
+        code: 'ORPHAN_RELATION',
+        classification: 'blocking',
+        message: `Relação órfã no mapa arquitetônico: "${edge.from}" -> "${edge.to}".`
+      });
+    }
+  }
+
+  for (const dos of dossiers) {
+    const dId = dos.id ?? `dossier-${dos.slug}`;
+    ensureEntityBucket(byEntity, dId, 'dossier');
+    const edgeOut = new Set(archEdges.filter(e => e.from === dos.systemId && e.kind !== 'inferred_unconfirmed').map(e => e.to));
+    const dosOut = new Set(dos.dependencies?.outgoing ?? []);
+    const mismatch = [...dosOut].some(x => !edgeOut.has(x)) || [...edgeOut].some(x => !dosOut.has(x));
+    if (mismatch) {
+      addFinding(findings, byEntity, dId, 'dossier', {
+        code: 'INCONSISTENT_DEPENDENCIES',
+        classification: 'blocking',
+        message: `Dependências do dossiê "${dId}" divergem do mapa arquitetônico.`
+      });
+    }
+    if (dos.investigationState === 'partial' || dos.investigationState === 'not_analyzed') {
+      addFinding(findings, byEntity, dId, 'dossier', {
+        code: 'INCOMPLETE_EVIDENCE_GAP',
+        classification: 'acceptable_gap',
+        message: `Dossiê "${dId}" possui estado de investigação "${dos.investigationState}"; lacunas registradas explicitamente.`
+      });
+    }
+    if (discovery && (discovery.testsAndTools?.testFilesCount ?? 0) === 0 && (discovery.testsAndTools?.detectedTestCasesCount ?? 0) === 0) {
+      if ((dos.tests ?? []).length > 0) {
+        addFinding(findings, byEntity, dId, 'dossier', {
+          code: 'CLAIM_SOURCE_MISMATCH',
+          classification: 'blocking',
+          message: `Dossiê "${dId}" lista testes que não constam no inventário de descoberta.`
+        });
+      }
+    }
+  }
+
+  // 6. Stale knowledge & proposal vs materialized divergence
+  if (root) {
+    try {
+      const staleRes = stale(root);
+      for (const sd of staleRes.dossiers ?? []) {
+        if (sd.needsReview) {
+          addFinding(findings, byEntity, sd.stableId ?? sd.id, 'dossier', {
+            code: 'STALE_KNOWLEDGE',
+            classification: 'warning',
+            message: `Dossiê "${sd.path}" desatualizado (${sd.reviewReason}).`
+          });
+        }
+      }
+    } catch {
+      // ignore if git unavailable
+    }
+
+    if (materialization?.managedFileHashes) {
+      for (const [relPath, expectedHash] of Object.entries(materialization.managedFileHashes)) {
+        const full = join(root, relPath);
+        if (!existsSync(full)) {
+          addFinding(findings, byEntity, relPath, 'materialized_file', {
+            code: 'PROPOSAL_MATERIALIZATION_DIVERGENCE',
+            classification: 'warning',
+            message: `Arquivo materializado "${relPath}" não foi encontrado no workspace.`
+          });
+        } else if (opts.checkDiskDivergence) {
+          const actual = readFileSync(full, 'utf8');
+          if (!actual || actual.length === 0) {
+            addFinding(findings, byEntity, relPath, 'materialized_file', {
+              code: 'PROPOSAL_MATERIALIZATION_DIVERGENCE',
+              classification: 'blocking',
+              message: `Arquivo materializado "${relPath}" está vazio.`
+            });
+          }
+          void expectedHash;
+        }
+      }
+    }
+  }
+
+  // Check missing dossier refs in dependencies
+  for (const dos of dossiers) {
+    for (const dep of dos.dependencies?.outgoing ?? []) {
+      const targetKey = `dossier-${String(dep).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`;
+      if (!dossierIds.has(targetKey) && nodeIds.has(dep)) {
+        addFinding(findings, byEntity, dos.id ?? dos.systemId, 'dossier', {
+          code: 'MISSING_DOSSIER_REF',
+          classification: 'warning',
+          message: `Dependência "${dep}" não possui dossiê dedicado na seleção atual.`
+        });
+      }
+    }
+  }
+
+  const blockingCount = findings.filter(f => f.classification === 'blocking').length;
+  const warningCount = findings.filter(f => f.classification === 'warning').length;
+  const acceptableGapCount = findings.filter(f => f.classification === 'acceptable_gap').length;
+  const revisions = proposal.revisions ?? [];
+
+  return {
+    schemaVersion: 1,
+    evaluatedAt: new Date().toISOString(),
+    deterministicValidation: {
+      passed: blockingCount === 0,
+      blockingCount,
+      warningCount,
+      acceptableGapCount,
+      findings
+    },
+    semanticReview: {
+      status: revisions.length > 0 ? 'reviewed' : 'pending_archmage_review',
+      certifiesIntellectualQuality: false,
+      note: 'Validação determinística verifica estrutura, referências, contratos e consistência; não certifica qualidade intelectual sem revisão semântica do Arquimago.',
+      revisionCount: revisions.length,
+      lastAuthor: revisions.at(-1)?.author ?? null
+    },
+    byEntity,
+    foundationSummary: {
+      readyToMaterialize: blockingCount === 0,
+      blockingCount,
+      warningCount,
+      acceptableGapCount,
+      gaps: findings.filter(f => f.classification === 'acceptable_gap')
+    }
+  };
+}

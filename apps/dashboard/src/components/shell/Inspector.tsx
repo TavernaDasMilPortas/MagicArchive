@@ -124,6 +124,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           <MageInspector
             avatar={selectedAvatar}
             catalogEntry={catalog.find(c => c.id === selectedAvatar.agentId)}
+            entityEvidence={(snapshot.entityEvidence ?? []).find(e => e.entityId === selectedAvatar.agentId)}
             runs={snapshot.runs}
             knowledge={knowledge}
             incidents={snapshot.incidents}

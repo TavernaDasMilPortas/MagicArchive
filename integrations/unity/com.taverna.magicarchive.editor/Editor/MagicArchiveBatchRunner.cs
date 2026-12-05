@@ -9,9 +9,10 @@ namespace MagicArchive.Editor
     {
         public static void RunReferenceScan()
         {
-            var contractPath = GetArg("-maContractPath", "ProjectSettings/ColmeiaRequiredReferences.json");
+            var contractPath = GetArg("-maContractPath", string.Empty);
             var reportPath = GetArg("-maReportPath", "Temp/magicarchive-editor-report.json");
-            var report = MagicArchiveReferenceChecker.ScanContracts(contractPath);
+            var includeClosed = string.Equals(GetArg("-maIncludeClosedScenes", "false"), "true", StringComparison.OrdinalIgnoreCase);
+            var report = MagicArchiveReferenceChecker.ScanContracts(contractPath, includeClosed);
             StampMetadata(report, GetArg("-maCheckerId", "unity-editor-references"));
             report.exitCode = report.status == "failed" ? 2 : 0;
             Directory.CreateDirectory(Path.GetDirectoryName(reportPath) ?? "Temp");
@@ -29,6 +30,7 @@ namespace MagicArchive.Editor
             var testXmlPath = GetArg("-maTestResultsXml", string.Empty);
             var report = new MagicArchiveReport
             {
+                schemaVersion = 2,
                 checkerId = GetArg("-maCheckerId", "unity-editor-compile"),
                 status = EditorUtility.scriptCompilationFailed ? "failed" : "passed",
                 unityVersion = Application.unityVersion,
@@ -37,9 +39,11 @@ namespace MagicArchive.Editor
             };
             StampMetadata(report, report.checkerId);
             report.exitCode = report.status == "failed" ? 2 : 0;
+            report.coverage.isCompleteProjectValidation = false;
             if (string.IsNullOrEmpty(testXmlPath))
             {
                 report.limitations.Add("Compile check only unless Unity Test Runner XML filter is explicitly wired in project.");
+                report.coverage.unexecutedChecks.Add("EditMode / PlayMode Unity Test Runner execution");
             }
             Directory.CreateDirectory(Path.GetDirectoryName(reportPath) ?? "Temp");
             File.WriteAllText(reportPath, JsonUtility.ToJson(report, true));
@@ -51,7 +55,7 @@ namespace MagicArchive.Editor
 
         private static void StampMetadata(MagicArchiveReport report, string defaultCheckerId)
         {
-            report.schemaVersion = 1;
+            report.schemaVersion = 2;
             report.checkerId = string.IsNullOrEmpty(report.checkerId) ? defaultCheckerId : report.checkerId;
             report.nonce = GetArg("-maNonce", string.Empty);
             report.revision = GetArg("-maRevision", string.Empty);

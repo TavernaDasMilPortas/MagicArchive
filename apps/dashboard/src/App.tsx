@@ -611,6 +611,7 @@ export const App: React.FC = () => {
             demo={demo}
             replayMode={replayCursor !== null}
             candidates={snapshot.candidates}
+            entityEvidence={snapshot.entityEvidence}
             onRefresh={async () => { await loadProjectData(project); }}
             onError={setErrorText}
           />

@@ -326,7 +326,7 @@ test('RC.2: Unity bridge rejects stale/missing nonce and checks exit code cohere
     const dashVer = JSON.parse(readFileSync('apps/dashboard/package.json', 'utf8')).version;
     const plugVer = JSON.parse(readFileSync('plugins/antigravity/plugin.json', 'utf8')).version;
     const unityVer = JSON.parse(readFileSync('integrations/unity/com.taverna.magicarchive.editor/package.json', 'utf8')).version;
-    assert.equal(rootVer, '0.7.2');
+    assert.equal(rootVer, '0.8.0');
     assert.equal(dashVer, rootVer);
     assert.equal(plugVer, rootVer);
     assert.equal(unityVer, rootVer);

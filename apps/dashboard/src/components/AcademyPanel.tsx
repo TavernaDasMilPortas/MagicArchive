@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { CandidateProjection } from '../types';
+import type { CandidateProjection, EntityEvidenceProjection } from '../types';
 import { dashboardApi } from '../api';
 
 interface AcademyPanelProps {
@@ -8,6 +8,7 @@ interface AcademyPanelProps {
   demo: boolean;
   replayMode: boolean;
   candidates: CandidateProjection[];
+  entityEvidence?: EntityEvidenceProjection[];
   onRefresh: () => Promise<void>;
   onError: (msg: string) => void;
 }
@@ -18,6 +19,7 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
   demo,
   replayMode,
   candidates,
+  entityEvidence = [],
   onRefresh,
   onError
 }) => {
@@ -50,7 +52,9 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
 
   return (
     <div>
-      {candidates.map(c => (
+      {candidates.map(c => {
+        const ev = entityEvidence.find(e => e.entityId === c.candidateId);
+        return (
         <div key={c.candidateId} className="entry">
           <div className="entry-head">
             <strong>{c.title ?? c.candidateId}</strong>
@@ -58,6 +62,11 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
           </div>
           <p className="meta">{c.reason ?? 'Sem motivo informado'}</p>
           {c.packageHash && <p className="meta">Hash pacote: <code>{c.packageHash.slice(0, 16)}…</code></p>}
+          {ev && (
+            <p className="meta">
+              Usos em missão: {ev.usedInMission?.count ?? 0} · Relatos: {ev.outcomeReported?.count ?? 0} · Validado: {ev.independentlyValidated?.count ?? 0}
+            </p>
+          )}
           <details>
             <summary>Histórico de evidências</summary>
             <pre>{JSON.stringify(c.history ?? [], null, 2)}</pre>
@@ -113,7 +122,8 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
             )}
           </div>
         </div>
-      ))}
+        );
+      })}
       {diffPreview && (
         <div className="entry">
           <div className="entry-head">
