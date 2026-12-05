@@ -33,7 +33,7 @@ import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenera
 import { listLearningArchives, readLearningArchive, listLearningEvents } from '../../packages/project-kit/foundation/learning-continuity.mjs';
 import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
 import { acquireServiceLock, isProcessAlive, readLiveServiceLock } from '../../scripts/service-lock.mjs';
-import { checkUpdates, beginUpdate, updateStatus, setUpdateStatus, installedVersion, updateEligibility } from '../../scripts/auto-update.mjs';
+import { checkUpdates, beginUpdate, updateStatus, setUpdateStatus, installedVersion, updateEligibility, isUpdateActive } from '../../scripts/auto-update.mjs';
 
 registerUnityBridgeCheckers();
 
@@ -43,6 +43,8 @@ mkdirSync(data, { recursive: true });
 const port = Number(process.env.MAGICARCHIVE_PORT ?? (demo ? 47832 : 47831));
 const installRoot=fileURLToPath(new URL('../..',import.meta.url));
 const currentVersion=installedVersion(installRoot);
+const bootJob=updateStatus(data);
+if(!demo&&existsSync(join(data,'updates','update.lock'))&&(isUpdateActive(bootJob)||bootJob?.phase==='recovery_required')&&process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id)throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
 const tokenPath = join(data, demo ? 'demo-token' : 'token');
 if (!existsSync(tokenPath)) writeFileSync(tokenPath, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
 const token = readFileSync(tokenPath, 'utf8').trim();
@@ -176,7 +178,7 @@ function activeMissions(){
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
 const server = createServer(async (req, res) => {
- activeRequests++;let counted=true;const done=()=>{if(counted){counted=false;activeRequests--;}};res.once('finish',done);res.once('close',done);
+ activeRequests++;
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
@@ -936,7 +938,6 @@ const server = createServer(async (req, res) => {
       }
       const s = { project, res };
       streams.add(s);
-      done(); // SSE is a subscription, not a pending write.
       res.on('close', () => streams.delete(s));
       return;
     }
@@ -945,7 +946,7 @@ const server = createServer(async (req, res) => {
   } catch (e) {
     if (!res.headersSent) json(res, 400, { error: String(e.message).slice(0, 200) });
     else res.end();
-  }
+  } finally { activeRequests--; }
 });
 
 setInterval(() => {

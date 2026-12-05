@@ -42,7 +42,7 @@ function detectArtifactVersion(relPath, content) {
 }
 
 function listFilesUnder(absRoot, relDir) {
-  const dir = join(absRoot, relDir);
+  const dir = resolveSafeProjectPath(absRoot,relDir).fullPath;
   if (!existsSync(dir)) return [];
   const out = [];
   const stack = [dir];

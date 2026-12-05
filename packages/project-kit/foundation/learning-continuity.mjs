@@ -4,8 +4,8 @@ import {hash} from '../../domain/index.mjs';
 import {isExcludedRelPath} from '../knowledge.mjs';
 import {resolveSafeProjectPath} from '../safe-path.mjs';
 
-const ROOTS=['.agents','.agent','docs/magicarchive','docs/colmeia','docs/gdd','AGENTS.md','ProjectSettings/MagicArchiveRequiredReferences.json','ProjectSettings/ColmeiaRequiredReferences.json'];
-const MAX_FILES=10000, MAX_BYTES=2*1024*1024, MAX_ARCHIVE=32*1024*1024;
+const ROOTS=['.agents','.agent','.claude/agents','.claude/skills','.cursor/rules','.github/instructions','.github/copilot-instructions.md','docs','AGENTS.md','CLAUDE.md','GEMINI.md','README.md','ProjectSettings/MagicArchiveRequiredReferences.json','ProjectSettings/ColmeiaRequiredReferences.json'];
+const MAX_FILES=10000, MAX_BYTES=2*1024*1024, MAX_ARCHIVE=32*1024*1024, MAX_SCAN_BYTES=128*1024*1024;
 function allowed(root,rel,ignore){
  return !isExcludedRelPath(rel,ignore) && !/(?:^|\/)(?:\.env[^/]*|mcp[_-]?config[^/]*|auth[^/]*\.json|[^/]*credentials[^/]*|[^/]*secrets?[^/]*|[^/]*tokens?[^/]*)(?:\/|$)/i.test(rel);
 }
@@ -26,7 +26,7 @@ function eventWatermark(db,projectId){
  return {cursor:Number(r.cursor),count:Number(r.count)};
 }
 export function learningInventory(db,projectId,root){
- const entries=[],excluded=[],ignore=exclusions(root);let visited=0;
+ const entries=[],excluded=[],ignore=exclusions(root);let visited=0,totalBytes=0;
  function walk(rel){
    if(!allowed(root,rel,ignore)){excluded.push({path:rel,reason:'excluded'});return;}
    const path=resolveSafeProjectPath(root,rel).fullPath;
@@ -37,6 +37,7 @@ export function learningInventory(db,projectId,root){
    if(!st.isFile())return;
    if(!/\.(md|json|yaml|yml|txt|toml)$/i.test(rel)){excluded.push({path:rel,reason:'non-text artifact preserved in place'});return;}
    if(st.size>MAX_BYTES){excluded.push({path:rel,reason:'oversize preserved in place',bytes:st.size,mtime:st.mtimeMs});return;}
+   if((totalBytes+=st.size)>MAX_SCAN_BYTES)throw Error('Learning byte budget exceeded; narrow exclusions before regenerating. No prior knowledge will be replaced.');
    entries.push({path:rel,hash:hash(readFileSync(path)),bytes:st.size});
  }
  for(const rel of ROOTS)walk(rel);

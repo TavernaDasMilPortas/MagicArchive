@@ -12,7 +12,7 @@ export function UpdateCenter({token}:{token:string}){
  const [reason,setReason]=useState<string|null>(null);
  const [job,setJob]=useState<Job|null>(null);
  const [missions,setMissions]=useState(false);
- const [open,setOpen]=useState(false);
+ const [open,setOpen]=useState(()=>Boolean(sessionStorage.getItem('ma-update-completed')));
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState('');
  const modal=useRef<HTMLDialogElement>(null);
@@ -39,7 +39,7 @@ export function UpdateCenter({token}:{token:string}){
  useEffect(()=>{if(!auto)return;void check(true);const timer=window.setInterval(()=>void check(true),15*60*1000);return()=>clearInterval(timer);},[token,channel,auto]);
  useEffect(()=>{if(open&&!modal.current?.open)modal.current?.showModal();if(!open&&modal.current?.open)modal.current?.close();},[open]);
  const updating=!!job&&active.has(job.phase);
- const dismiss=()=>{if(updating)return;if(available)sessionStorage.setItem('ma-dismissed-release',available.tag);setOpen(false);};
+ const dismiss=()=>{if(updating)return;if(available)sessionStorage.setItem('ma-dismissed-release',available.tag);sessionStorage.removeItem('ma-update-completed');setOpen(false);};
  const apply=async()=>{if(!available)return;setBusy(true);setError('');try{const r=await request('apply',{channel,tag:available.tag});setJob(r.job);sessionStorage.setItem('ma-update-job',r.job.id);}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
  const completed=sessionStorage.getItem('ma-update-completed');
  return <><button className="update-entry" type="button" onClick={()=>{setOpen(true);void check(false);}}>Edições {version?'v'+version:''}{available?' · nova':''}</button>

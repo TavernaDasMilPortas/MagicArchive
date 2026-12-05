@@ -253,6 +253,7 @@ test('S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual cust
     const reviewed1=reviewFixture(db,'proj-regen',root,plan1);
     const applied = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: reviewed1, conflictResolutions: Object.fromEntries(plan1.conflicts.map(c=>[c.relativePath,'upgrade'])) });
     assert.ok(applied.upgradedSkills.includes('artifice-combat'));
+    assert.ok(applied.continuity.archivedFiles>=1);
     assert.equal(existsSync(join(root, '.agents/skills/custom-user-skill/SKILL.md')), true, 'Custom skill must never be deleted');
 
     const upgradedSkill = readFileSync(join(root, '.agents/skills/artifice-combat/SKILL.md'), 'utf8');
