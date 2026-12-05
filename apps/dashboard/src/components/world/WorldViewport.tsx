@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KnowledgeEntry, SnapshotState } from '../../types';
 import { loadForgeAtlases, type LoadedForgeAtlases } from '../../world/atlasLoader';
 import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  computeWheelZoomFactor,
   createInitialCamera,
   focusWorldPoint,
   panCameraByScreenDelta,
@@ -74,8 +77,24 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
   const [isDragging, setIsDragging] = useState(false);
 
-  const dragRef = useRef<{ active: boolean; startX: number; startY: number; lastX: number; lastY: number; moved: boolean }>({
+  const viewportSizeRef = useRef(viewportSize);
+  viewportSizeRef.current = viewportSize;
+
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
+  const dragRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    button: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    moved: boolean;
+  }>({
     active: false,
+    pointerId: null,
+    button: 0,
     startX: 0,
     startY: 0,
     lastX: 0,
@@ -148,6 +167,50 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     return () => ro.disconnect();
   }, []);
 
+  const clearTooltipTimers = useCallback(() => {
+    if (hoverTimerRef.current) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const applyCameraUpdate = useCallback(
+    (updater: (prev: CameraState) => CameraState) => {
+      const next = updater(latestRef.current.camera);
+      if (next === latestRef.current.camera) return;
+      latestRef.current.camera = next;
+      onCameraChange(updater);
+    },
+    [onCameraChange]
+  );
+
+  useEffect(() => clearTooltipTimers, [clearTooltipTimers]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = computeWheelZoomFactor(e.deltaY, e.deltaMode, e.ctrlKey);
+      if (factor === 1) return;
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      clearTooltipTimers();
+      setTooltipState(prev => (prev.target ? { target: null, sx: 0, sy: 0 } : prev));
+      const { width, height } = viewportSizeRef.current;
+      applyCameraUpdate(prev =>
+        zoomAtScreenPoint(prev, sx, sy, width, height, factor, MIN_ZOOM, MAX_ZOOM, latestRef.current.layout)
+      );
+    };
+    canvas.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onNativeWheel);
+  }, [applyCameraUpdate, clearTooltipTimers]);
+
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
@@ -160,7 +223,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
         const steppedCam = stepCamera(cur.camera, dt, cur.reducedMotion);
         if (steppedCam !== cur.camera) {
           latestRef.current.camera = steppedCam;
-          onCameraChange(steppedCam);
+          onCameraChange(prev => stepCamera(prev, dt, cur.reducedMotion));
         }
         if (canvasRef.current) {
           rendererRef.current.render(canvasRef.current, {
@@ -188,8 +251,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
   }, [simEngine, onCameraChange]);
 
   const scheduleTooltip = useCallback((target: HitTarget | null, sx: number, sy: number) => {
-    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
-    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    clearTooltipTimers();
 
     if (!target) {
       closeTimerRef.current = window.setTimeout(() => {
@@ -203,18 +265,42 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     hoverTimerRef.current = window.setTimeout(() => {
       setTooltipState({ target, sx, sy });
     }, 280);
-  }, []);
+  }, [clearTooltipTimers]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      lastX: e.clientX,
-      lastY: e.clientY,
-      moved: false
-    };
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
+    if (e.button === 1) e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events where pointer capture is unavailable
+    }
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointersRef.current.size === 1) {
+      pinchRef.current = null;
+      dragRef.current = {
+        active: true,
+        pointerId: e.pointerId,
+        button: e.button,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        moved: false
+      };
+    } else if (pointersRef.current.size === 2) {
+      const [p1, p2] = [...pointersRef.current.values()];
+      pinchRef.current = {
+        dist: Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+        midX: (p1.x + p2.x) / 2,
+        midY: (p1.y + p2.y) / 2
+      };
+      dragRef.current.moved = true;
+      setIsDragging(true);
+      clearTooltipTimers();
+      setTooltipState(prev => (prev.target ? { target: null, sx: 0, sy: 0 } : prev));
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -222,39 +308,112 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
 
-    if (dragRef.current.active) {
-      const dx = e.clientX - dragRef.current.lastX;
-      const dy = e.clientY - dragRef.current.lastY;
-      const totalMoved = Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY);
-      if (totalMoved > 5) {
-        dragRef.current.moved = true;
-        setIsDragging(true);
-        setTooltipState({ target: null, sx: 0, sy: 0 });
-        onCameraChange(prev => panCameraByScreenDelta(prev, dx, dy));
-      }
-      dragRef.current.lastX = e.clientX;
-      dragRef.current.lastY = e.clientY;
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (pointersRef.current.size === 2 && pinchRef.current) {
+      const [p1, p2] = [...pointersRef.current.values()];
+      const dist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const panDx = midX - pinchRef.current.midX;
+      const panDy = midY - pinchRef.current.midY;
+      const zoomFactor = dist / Math.max(1, pinchRef.current.dist);
+      pinchRef.current = { dist, midX, midY };
+
+      const midLocalX = midX - rect.left;
+      const midLocalY = midY - rect.top;
+      const { width, height } = viewportSizeRef.current;
+      clearTooltipTimers();
+      setTooltipState(prev => (prev.target ? { target: null, sx: 0, sy: 0 } : prev));
+      applyCameraUpdate(prev => {
+        const panned = panCameraByScreenDelta(prev, panDx, panDy, latestRef.current.layout);
+        return zoomAtScreenPoint(panned, midLocalX, midLocalY, width, height, zoomFactor, MIN_ZOOM, MAX_ZOOM, latestRef.current.layout);
+      });
       return;
     }
 
-    const { wx, wy } = screenToWorld(camera, sx, sy, viewportSize.width, viewportSize.height);
-    const hit = hitTestWorld(layout, [...simEngine.avatars.values()], wx, wy);
+    if (dragRef.current.active && dragRef.current.pointerId === e.pointerId) {
+      const dx = e.clientX - dragRef.current.lastX;
+      const dy = e.clientY - dragRef.current.lastY;
+      const wasAlreadyMoved = dragRef.current.moved;
+      const totalMoved = Math.hypot(e.clientX - dragRef.current.startX, e.clientY - dragRef.current.startY);
+      dragRef.current.lastX = e.clientX;
+      dragRef.current.lastY = e.clientY;
+
+      if (wasAlreadyMoved || totalMoved >= 4) {
+        const applyDx = wasAlreadyMoved ? dx : e.clientX - dragRef.current.startX;
+        const applyDy = wasAlreadyMoved ? dy : e.clientY - dragRef.current.startY;
+        dragRef.current.moved = true;
+        setIsDragging(true);
+        clearTooltipTimers();
+        setTooltipState(prev => (prev.target ? { target: null, sx: 0, sy: 0 } : prev));
+        applyCameraUpdate(prev => panCameraByScreenDelta(prev, applyDx, applyDy, latestRef.current.layout));
+      }
+      return;
+    }
+
+    const { width, height } = viewportSizeRef.current;
+    const cur = latestRef.current;
+    const { wx, wy } = screenToWorld(cur.camera, sx, sy, width, height);
+    const hit = hitTestWorld(cur.layout, [...simEngine.avatars.values()], wx, wy);
     setHoveredTarget(hit);
     scheduleTooltip(hit, e.clientX, e.clientY);
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const endPointerInteraction = (e: React.PointerEvent<HTMLCanvasElement>, allowClickSelect: boolean) => {
+    if (!pointersRef.current.has(e.pointerId) && dragRef.current.pointerId !== e.pointerId) {
+      return;
+    }
+    pointersRef.current.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic events where pointer capture is unavailable
+    }
+    pinchRef.current = null;
+
+    if (pointersRef.current.size === 1) {
+      const [remId, remPos] = [...pointersRef.current.entries()][0];
+      dragRef.current = {
+        active: true,
+        pointerId: remId,
+        button: 0,
+        startX: remPos.x,
+        startY: remPos.y,
+        lastX: remPos.x,
+        lastY: remPos.y,
+        moved: true
+      };
+      setIsDragging(true);
+      return;
+    }
+
     const wasMoved = dragRef.current.moved;
-    dragRef.current.active = false;
-    dragRef.current.moved = false;
+    const dragButton = dragRef.current.button;
+    dragRef.current = {
+      active: false,
+      pointerId: null,
+      button: 0,
+      startX: 0,
+      startY: 0,
+      lastX: 0,
+      lastY: 0,
+      moved: false
+    };
     setIsDragging(false);
 
-    if (!wasMoved) {
+    if (allowClickSelect && !wasMoved && dragButton === 0) {
       const rect = e.currentTarget.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const { wx, wy } = screenToWorld(camera, sx, sy, viewportSize.width, viewportSize.height);
-      const hit = hitTestWorld(layout, [...simEngine.avatars.values()], wx, wy);
+      const { width, height } = viewportSizeRef.current;
+      const cur = latestRef.current;
+      const { wx, wy } = screenToWorld(cur.camera, sx, sy, width, height);
+      const hit = hitTestWorld(cur.layout, [...simEngine.avatars.values()], wx, wy);
       onSelectTarget(hit);
     }
   };
@@ -263,41 +422,36 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    const { wx, wy } = screenToWorld(camera, sx, sy, viewportSize.width, viewportSize.height);
-    const hit = hitTestWorld(layout, [...simEngine.avatars.values()], wx, wy);
+    const { width, height } = viewportSizeRef.current;
+    const cur = latestRef.current;
+    const { wx, wy } = screenToWorld(cur.camera, sx, sy, width, height);
+    const hit = hitTestWorld(cur.layout, [...simEngine.avatars.values()], wx, wy);
     if (hit) {
       onSelectTarget(hit);
-      onCameraChange(prev => focusWorldPoint(prev, hit.worldX, hit.worldY, Math.max(1.8, prev.zoom)));
+      applyCameraUpdate(prev => focusWorldPoint(prev, hit.worldX, hit.worldY, Math.max(1.8, prev.zoom)));
     } else {
-      onCameraChange(prev => zoomAtScreenPoint(prev, sx, sy, viewportSize.width, viewportSize.height, 1.35));
+      applyCameraUpdate(prev => zoomAtScreenPoint(prev, sx, sy, width, height, 1.35, MIN_ZOOM, MAX_ZOOM, cur.layout));
     }
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    onCameraChange(prev => zoomAtScreenPoint(prev, sx, sy, viewportSize.width, viewportSize.height, factor));
   };
 
   // Keyboard panning when canvas is focused
   const handleCanvasKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
     const step = 48;
-    if (e.key === 'ArrowLeft') { e.preventDefault(); onCameraChange(c => panCameraByScreenDelta(c, step, 0)); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); onCameraChange(c => panCameraByScreenDelta(c, -step, 0)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); onCameraChange(c => panCameraByScreenDelta(c, 0, step)); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); onCameraChange(c => panCameraByScreenDelta(c, 0, -step)); }
+    const { width, height } = viewportSizeRef.current;
+    const curLayout = latestRef.current.layout;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); applyCameraUpdate(c => panCameraByScreenDelta(c, step, 0, curLayout)); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); applyCameraUpdate(c => panCameraByScreenDelta(c, -step, 0, curLayout)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); applyCameraUpdate(c => panCameraByScreenDelta(c, 0, step, curLayout)); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); applyCameraUpdate(c => panCameraByScreenDelta(c, 0, -step, curLayout)); }
     else if (e.key === '+' || e.key === '=') {
       e.preventDefault();
-      onCameraChange(c => zoomAtScreenPoint(c, viewportSize.width / 2, viewportSize.height / 2, viewportSize.width, viewportSize.height, 1.2));
+      applyCameraUpdate(c => zoomAtScreenPoint(c, width / 2, height / 2, width, height, 1.2, MIN_ZOOM, MAX_ZOOM, curLayout));
     } else if (e.key === '-') {
       e.preventDefault();
-      onCameraChange(c => zoomAtScreenPoint(c, viewportSize.width / 2, viewportSize.height / 2, viewportSize.width, viewportSize.height, 1 / 1.2));
+      applyCameraUpdate(c => zoomAtScreenPoint(c, width / 2, height / 2, width, height, 1 / 1.2, MIN_ZOOM, MAX_ZOOM, curLayout));
     } else if (e.key === '0') {
       e.preventDefault();
-      onCameraChange(createInitialCamera(layout, viewportSize.width, viewportSize.height));
+      applyCameraUpdate(() => createInitialCamera(curLayout, width, height));
     } else if (e.key === 'Escape') {
       setTooltipState({ target: null, sx: 0, sy: 0 });
       onSelectTarget(null);
@@ -351,12 +505,27 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
           ))}
         </div>
 
-        <div className="zoom-bar" role="group" aria-label="Controles de câmera e zoom">
+        <div className="zoom-bar" role="group" aria-label="Controles de câmera e zoom" title="Arraste com o mouse para mover · Scroll para aproximar/afastar">
           <button
             type="button"
             className="pill-btn"
             aria-label="Afastar zoom"
-            onClick={() => onCameraChange(c => zoomAtScreenPoint(c, viewportSize.width / 2, viewportSize.height / 2, viewportSize.width, viewportSize.height, 1 / 1.25))}
+            title="Afastar zoom (Scroll para baixo ou tecla -)"
+            onClick={() =>
+              applyCameraUpdate(c =>
+                zoomAtScreenPoint(
+                  c,
+                  viewportSizeRef.current.width / 2,
+                  viewportSizeRef.current.height / 2,
+                  viewportSizeRef.current.width,
+                  viewportSizeRef.current.height,
+                  1 / 1.25,
+                  MIN_ZOOM,
+                  MAX_ZOOM,
+                  latestRef.current.layout
+                )
+              )
+            }
           >
             −
           </button>
@@ -367,14 +536,33 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
             type="button"
             className="pill-btn"
             aria-label="Aproximar zoom"
-            onClick={() => onCameraChange(c => zoomAtScreenPoint(c, viewportSize.width / 2, viewportSize.height / 2, viewportSize.width, viewportSize.height, 1.25))}
+            title="Aproximar zoom (Scroll para cima ou tecla +)"
+            onClick={() =>
+              applyCameraUpdate(c =>
+                zoomAtScreenPoint(
+                  c,
+                  viewportSizeRef.current.width / 2,
+                  viewportSizeRef.current.height / 2,
+                  viewportSizeRef.current.width,
+                  viewportSizeRef.current.height,
+                  1.25,
+                  MIN_ZOOM,
+                  MAX_ZOOM,
+                  latestRef.current.layout
+                )
+              )
+            }
           >
             +
           </button>
           <button
             type="button"
             className="pill-btn"
-            onClick={() => onCameraChange(createInitialCamera(layout, viewportSize.width, viewportSize.height))}
+            onClick={() =>
+              applyCameraUpdate(() =>
+                createInitialCamera(latestRef.current.layout, viewportSizeRef.current.width, viewportSizeRef.current.height)
+              )
+            }
             title="Enquadrar toda a Biblioteca (Tecla 0)"
           >
             Ajustar Tudo
@@ -385,15 +573,21 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
       <canvas
         ref={canvasRef}
         tabIndex={0}
-        aria-label="Mapa contínuo da Biblioteca Arcana. Use setas para mover, +/- para zoom e clique em magos ou alas."
+        aria-label="Mapa contínuo da Biblioteca Arcana. Arraste com o mouse para mover, use scroll ou +/- para zoom e clique em magos ou alas."
         aria-describedby={tooltipState.target ? 'world-entity-tooltip' : undefined}
         className={`world-canvas ${isDragging ? 'dragging' : ''}`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={() => scheduleTooltip(null, 0, 0)}
+        onPointerUp={e => endPointerInteraction(e, true)}
+        onPointerCancel={e => endPointerInteraction(e, false)}
+        onLostPointerCapture={e => endPointerInteraction(e, false)}
+        onPointerLeave={() => {
+          if (!dragRef.current.active) scheduleTooltip(null, 0, 0);
+        }}
+        onAuxClick={e => {
+          if (e.button === 1) e.preventDefault();
+        }}
         onDoubleClick={handleDoubleClick}
-        onWheel={handleWheel}
         onKeyDown={handleCanvasKeyDown}
       />
 

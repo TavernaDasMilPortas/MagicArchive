@@ -292,6 +292,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   height: 100%;
   overflow: hidden;
   background: var(--bg);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .world-canvas {
@@ -300,6 +302,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   height: 100%;
   cursor: grab;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   image-rendering: pixelated;
 }
 
