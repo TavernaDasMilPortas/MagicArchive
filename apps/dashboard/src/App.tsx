@@ -19,6 +19,7 @@ import {
 import { SimulationEngine } from './world/simulation';
 import { AcademyPanel } from './components/AcademyPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
+import { FoundationPanel } from './components/FoundationPanel';
 import { GrimoiresPanel } from './components/GrimoiresPanel';
 import { GuardiansPanel } from './components/GuardiansPanel';
 import { InboxPanel } from './components/InboxPanel';
@@ -301,6 +302,7 @@ export const App: React.FC = () => {
   const inboxCount = snapshot.questions.filter(q => ['open', 'awaiting_delivery'].includes(q.state) && !q.stale).length;
   const staleGrimoiresCount = knowledge.dossiers.filter(d => d.needsReview).length;
   const drawerTitles: Record<DrawerKind, string> = {
+    foundation: 'Ritual de Fundação & Mapa Arquitetônico',
     inbox: 'Correspondência & Conselho (Cartas Lacradas)',
     missions: 'Missões & Contratos Ponderados',
     grimoires: 'Grimórios, Decretos & Memoriais',
@@ -420,6 +422,16 @@ export const App: React.FC = () => {
         title={activeDrawer ? drawerTitles[activeDrawer] : ''}
         onClose={() => setActiveDrawer(null)}
       >
+        {activeDrawer === 'foundation' && (
+          <FoundationPanel
+            project={project}
+            token={token}
+            demo={demo}
+            replayMode={replayCursor !== null}
+            onRefresh={async () => { await loadProjectData(project); }}
+            onError={setErrorText}
+          />
+        )}
         {activeDrawer === 'inbox' && (
           <InboxPanel
             project={project}

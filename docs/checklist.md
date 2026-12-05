@@ -18,6 +18,7 @@ Legenda: `[x]` implementado e validado em código/CI/navegador; `[ ]` pendente d
 - [x] **V3:** Mundo contínuo com 24 máscaras ortogonais, crescimento incremental não destrutivo, A* pathfinding, simulação visual separando atividade observada de repouso ambiental decorativo e teste de propriedade em 100 seeds × 5 escalas (`tests/procedural-world.test.mjs`)
 - [x] **V4–V5:** UI/UX inteiramente temática Biblioteca Arcana (Canvas dominante, zoom no cursor, minimapa `Carta Arcana`, busca `Ctrl+K`, tooltip WCAG 1.4.13, inspetor em fólio, 6 camadas informacionais, drawers, Crônica & Replay e alto contraste)
 - [x] **V6:** QA visual ao vivo no navegador (1440×900 e 1280×720), benchmark de 1 a 100 magos e relatório `docs/v0.7.1-visual-qa-report.md`
+- [x] **F (Fundação da Biblioteca):** Motor de descoberta determinístico/incremental (`discovery.mjs`), workflow/skill `magicarchive-bootstrap`, constituição adaptativa com preservação integral da Colmeia sem 2º coordenador (`guild-composer.mjs`), fluxo resumível SQLite v5 com rollback transacional na Academia (`ritual.mjs`), dossiês estruturados, mapa arquitetônico no Dashboard (`FoundationPanel.tsx`), biblioteca inicial proporcional (`generator.ts`), Reconhecimento incremental (`reconnaissance.mjs`), CLI/MCP/Assistente e 10 cenários em `tests/foundation-ritual.test.mjs`
 
 ## Pendências obrigatórias em ambiente real (Pacote M / Piloto)
 - [ ] Verificar workflow CI completo no GitHub Actions (Ubuntu + Windows) após push

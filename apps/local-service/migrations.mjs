@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 4;
+export const LATEST_SCHEMA_VERSION = 5;
 
 const MIGRATIONS = [
   {
@@ -85,6 +85,20 @@ const MIGRATIONS = [
           version INTEGER NOT NULL,
           seed INTEGER NOT NULL,
           revision INTEGER NOT NULL,
+          body TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    }
+  },
+  {
+    version: 5,
+    name: 'v5_foundation_sessions',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS foundation_sessions (
+          project_id TEXT PRIMARY KEY,
+          stage TEXT NOT NULL,
           body TEXT NOT NULL,
           updated_at TEXT NOT NULL
         );

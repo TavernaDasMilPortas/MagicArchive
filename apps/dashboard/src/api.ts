@@ -151,5 +151,24 @@ export const dashboardApi = {
   helpOpinion: (project: string, token: string, body: Record<string, unknown>) =>
     apiFetch<unknown>(`/api/help/opinion?project=${encodeURIComponent(project)}`, token, body),
   helpResolve: (project: string, token: string, body: Record<string, unknown>) =>
-    apiFetch<unknown>(`/api/help/resolve?project=${encodeURIComponent(project)}`, token, body)
+    apiFetch<unknown>(`/api/help/resolve?project=${encodeURIComponent(project)}`, token, body),
+  foundationStatus: (project: string, token: string) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/status?project=${encodeURIComponent(project)}`, token),
+  foundationDiscover: (project: string, token: string, force = false) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/discover?project=${encodeURIComponent(project)}`, token, { force }),
+  foundationPropose: (project: string, token: string, force = false) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/propose?project=${encodeURIComponent(project)}`, token, { force }),
+  foundationApprove: (project: string, token: string, payload: Record<string, unknown>) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/approve?project=${encodeURIComponent(project)}`, token, payload),
+  foundationMaterialize: (project: string, token: string) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/materialize?project=${encodeURIComponent(project)}`, token, {}),
+  foundationActivate: (project: string, token: string, payload: Record<string, unknown>) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/activate?project=${encodeURIComponent(project)}`, token, payload),
+  foundationArchitectureMap: (project: string, token: string) =>
+    apiFetch<{ available: boolean; reviewedCommit?: string; nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }>(
+      `/api/foundation/architecture-map?project=${encodeURIComponent(project)}`,
+      token
+    ),
+  foundationReconnaissance: (project: string, token: string) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/reconnaissance?project=${encodeURIComponent(project)}`, token, {})
 };

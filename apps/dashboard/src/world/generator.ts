@@ -247,7 +247,33 @@ function computeDemands(catalog: CatalogAgent[], snapshot: SnapshotState): Expan
     });
   }
 
-  // Always provision Archive, Academy, Correspondence, Scribes core rooms when project exists
+  const isCompactProject =
+    catalog.length <= 3 &&
+    snapshot.candidates.length === 0 &&
+    snapshot.questions.length === 0 &&
+    snapshot.runs.length <= 2;
+
+  if (isCompactProject) {
+    if (!bySector.has('archive')) {
+      demands.push({
+        id: 'core:archive',
+        cause: 'grimoire_archive',
+        sourceRef: 'archive',
+        capacity: 1,
+        roomFamily: 'archive'
+      });
+    }
+    demands.push({
+      id: 'rest:lounge:1',
+      cause: 'rest_capacity',
+      sourceRef: 'lounge',
+      capacity: 4,
+      roomFamily: 'lounge'
+    });
+    return demands;
+  }
+
+  // Medium and large guilds provision core Academy, Correspondence, Scribes, and Archive wings
   for (const coreSec of ['archive', 'academy', 'correspondence', 'scribes'] as RoomFamily[]) {
     if (!bySector.has(coreSec)) {
       demands.push({
@@ -268,13 +294,17 @@ function computeDemands(catalog: CatalogAgent[], snapshot: SnapshotState): Expan
     capacity: Math.ceil(restNeed / 2),
     roomFamily: 'lounge'
   });
-  demands.push({
-    id: `social:courtyard:1`,
-    cause: 'social_courtyard',
-    sourceRef: 'courtyard',
-    capacity: Math.max(2, Math.floor(restNeed / 3)),
-    roomFamily: 'courtyard'
-  });
+
+  if (catalog.length >= 6 || snapshot.candidates.length > 0 || snapshot.questions.length > 0) {
+    demands.push({
+      id: `social:courtyard:1`,
+      cause: 'social_courtyard',
+      sourceRef: 'courtyard',
+      capacity: Math.max(2, Math.floor(restNeed / 3)),
+      roomFamily: 'courtyard'
+    });
+  }
+
   if (catalog.length >= 12) {
     demands.push({
       id: `rest:refectory:${Math.ceil(catalog.length / 20)}`,
@@ -284,8 +314,7 @@ function computeDemands(catalog: CatalogAgent[], snapshot: SnapshotState): Expan
       roomFamily: 'refectory'
     });
   }
-  // Unused snapshot parameter reserved for future candidate/grimoire expansion triggers
-  void snapshot;
+
   return demands;
 }
 

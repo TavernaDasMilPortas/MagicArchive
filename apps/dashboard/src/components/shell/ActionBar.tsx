@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type DrawerKind = 'inbox' | 'missions' | 'grimoires' | 'academy' | 'guardians' | 'chronicle' | 'diagnostics';
+export type DrawerKind = 'foundation' | 'inbox' | 'missions' | 'grimoires' | 'academy' | 'guardians' | 'chronicle' | 'diagnostics';
 
 interface ActionBarProps {
   activeDrawer: DrawerKind | null;
@@ -22,7 +22,8 @@ export const ActionBar: React.FC<ActionBarProps> = ({
   historyCount
 }) => {
   const items: Array<{ id: DrawerKind; label: string; count?: number; warn?: boolean }> = [
-    { id: 'inbox', label: 'Correspondência', count: inboxCount, warn: inboxCount > 0 },
+    { id: 'foundation', label: 'Fundação' },
+    { id: 'inbox', label: 'Corresp.', count: inboxCount, warn: inboxCount > 0 },
     { id: 'missions', label: 'Missões', count: missionsCount },
     { id: 'grimoires', label: 'Grimórios', count: staleGrimoiresCount, warn: staleGrimoiresCount > 0 },
     { id: 'academy', label: 'Academia', count: academyCount },

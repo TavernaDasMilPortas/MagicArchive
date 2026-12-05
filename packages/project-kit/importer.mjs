@@ -69,7 +69,11 @@ function normalizeEntry(raw, { origin, scope, roleFallback }) {
 }
 
 export function loadCatalog(root) {
-  const path = 'docs/colmeia/catalogo.json';
+  const colmeiaPath = 'docs/colmeia/catalogo.json';
+  const foundationPath = 'docs/magicarchive/guild-catalog.json';
+  const path = root && existsSync(join(root, colmeiaPath))
+    ? colmeiaPath
+    : foundationPath;
   const generalNormalized = generic.map(a =>
     normalizeEntry(a, { origin: 'packages/project-kit/catalog.json', scope: 'general', roleFallback: a.role })
   );

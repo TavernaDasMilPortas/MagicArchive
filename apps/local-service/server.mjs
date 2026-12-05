@@ -16,6 +16,15 @@ import { registerUnityBridgeCheckers } from '../../packages/project-kit/checkers
 import { prepareCandidate, getCandidateDiff, installCandidate, rollbackCandidate, listAcademyJournal } from '../../packages/project-kit/academy/staging.mjs';
 import { suggestSpecialist, openDelegations } from '../../packages/project-kit/delegation/index.mjs';
 import { openMetrics } from '../../packages/project-kit/metrics/index.mjs';
+import { discoverProject, getDiscoveryStage } from '../../packages/project-kit/foundation/discovery.mjs';
+import {
+  getFoundationStatus,
+  startOrResumeFoundation,
+  approveFoundationProposal,
+  materializeFoundation,
+  confirmFoundationActivation
+} from '../../packages/project-kit/foundation/ritual.mjs';
+import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
 import { acquireServiceLock } from '../../scripts/service-lock.mjs';
 
 registerUnityBridgeCheckers();
@@ -531,6 +540,70 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/metrics/outcome') {
       const a = await body(req);
       return json(res, 200, metrics.recordOutcome(project, { ...a, actor: actor.admin ? 'local-user' : 'agent' }));
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/foundation/status') {
+      const st = getFoundationStatus(store.db, project);
+      return json(res, 200, st);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/discover') {
+      if (demo) return json(res, 403, { error: 'Demo mode uses synthetic data; discovery disabled' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const report = discoverProject(conf.root, { maxFiles: a.maxFiles, maxTotalReadBytes: a.maxTotalReadBytes });
+      metrics.recordContextBytes(project, 'foundation_discover', report.metrics.contextBytesRead);
+      return json(res, 200, a.stage ? { stage: a.stage, slice: getDiscoveryStage(report, a.stage), metrics: report.metrics } : report);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/propose') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot run project foundation' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const resFound = startOrResumeFoundation(store.db, data, project, conf.root, { forceRediscover: a.force === true });
+      metrics.recordContextBytes(project, 'foundation_propose', resFound.session.observableCosts.discoveryBytesRead);
+      return json(res, 200, resFound);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/approve') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Foundation approval requires local user token' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const session = approveFoundationProposal(store.db, project, {
+        approvedSpecialistIds: a.approvedSpecialistIds,
+        approvedDossierIds: a.approvedDossierIds,
+        approvedDecreeIds: a.approvedDecreeIds,
+        note: a.note,
+        actor: 'local-user'
+      });
+      return json(res, 200, session);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/materialize') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Foundation materialization requires local user token' });
+      if (!conf) throw Error('Project not registered');
+      const session = materializeFoundation(store.db, data, project, conf.root);
+      return json(res, 200, session);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/activate') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Foundation activation requires local user token' });
+      const a = await body(req);
+      const session = confirmFoundationActivation(store.db, project, { confirmedHostIds: a.confirmedHostIds, note: a.note });
+      return json(res, 200, session);
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/architecture-map') {
+      const st = getFoundationStatus(store.db, project);
+      if (st.session?.proposal?.architectureMap) {
+        return json(res, 200, { available: true, ...st.session.proposal.architectureMap });
+      }
+      if (conf && existsSync(join(conf.root, 'docs', 'magicarchive', 'architecture-map.json'))) {
+        return json(res, 200, { available: true, ...JSON.parse(readFileSync(join(conf.root, 'docs', 'magicarchive', 'architecture-map.json'), 'utf8')) });
+      }
+      return json(res, 200, { available: false, nodes: [], edges: [] });
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/reconnaissance') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot run reconnaissance' });
+      if (!conf) throw Error('Project not registered');
+      const st = getFoundationStatus(store.db, project);
+      const rec = evaluateReconnaissance(conf.root, st.session);
+      metrics.recordContextBytes(project, 'foundation_reconnaissance', rec.metrics.contextBytesRead);
+      return json(res, 200, rec);
     }
 
     if (req.method === 'GET' && u.pathname === '/api/world/layout') {
