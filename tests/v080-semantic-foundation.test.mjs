@@ -17,7 +17,8 @@ import {
 import { evaluateFoundationQuality } from '../packages/project-kit/foundation/quality-gates.mjs';
 import {
   applyFoundationRegeneration,
-  planFoundationRegeneration
+  planFoundationRegeneration,
+  reviewRegenerationLearning
 } from '../packages/project-kit/foundation/regeneration.mjs';
 import { runChecker } from '../packages/project-kit/checkers/runner.mjs';
 import { openStore } from '../apps/local-service/store.mjs';
@@ -248,8 +249,11 @@ test('S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual cust
     assert.ok(plan1.preservedCustomEntities.some(p => p.relativePath === '.agents/skills/custom-user-skill/SKILL.md'));
 
     // Apply regeneration upgrading legacy v0.7.2 skill & dossier
-    const applied = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: plan1, conflictResolutions: Object.fromEntries(plan1.conflicts.map(c=>[c.relativePath,'upgrade'])) });
+    assert.throws(()=>applyFoundationRegeneration(db,dataDir,'proj-regen',root,{plan:plan1,conflictResolutions:Object.fromEntries(plan1.conflicts.map(c=>[c.relativePath,'upgrade']))}),/Learning continuity review/);
+    const reviewed1=reviewFixture(db,'proj-regen',root,plan1);
+    const applied = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: reviewed1, conflictResolutions: Object.fromEntries(plan1.conflicts.map(c=>[c.relativePath,'upgrade'])) });
     assert.ok(applied.upgradedSkills.includes('artifice-combat'));
+    assert.ok(applied.continuity.archivedFiles>=1);
     assert.equal(existsSync(join(root, '.agents/skills/custom-user-skill/SKILL.md')), true, 'Custom skill must never be deleted');
 
     const upgradedSkill = readFileSync(join(root, '.agents/skills/artifice-combat/SKILL.md'), 'utf8');
@@ -285,9 +289,10 @@ test('S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual cust
 
     const beforeEdit = readFileSync(join(root,'.agents/skills/artifice-combat/SKILL.md'),'utf8');
     writeFileSync(join(root,'.agents/skills/artifice-combat/SKILL.md'),beforeEdit+'\nnew edit');
-    assert.throws(()=>applyFoundationRegeneration(db,dataDir,'proj-regen',root,{plan:plan2}),/File changed/);
+    assert.throws(()=>applyFoundationRegeneration(db,dataDir,'proj-regen',root,{plan:plan2}),/File changed|Learning changed/);
     writeFileSync(join(root,'.agents/skills/artifice-combat/SKILL.md'),beforeEdit);
-    const applied2 = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: plan2 });
+    const reviewed2=reviewFixture(db,'proj-regen',root,plan2,plan2.conflicts.filter(c=>c.relativePath!=='.agents/skills/artifice-combat/SKILL.md').map(c=>c.relativePath));
+    const applied2 = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: reviewed2, conflictResolutions:Object.fromEntries(plan2.conflicts.filter(c=>c.relativePath!=='.agents/skills/artifice-combat/SKILL.md').map(c=>[c.relativePath,'upgrade'])) });
     assert.ok(applied2.conflictsKept.includes('.agents/skills/artifice-combat/SKILL.md'));
     assert.ok(readFileSync(join(root, '.agents/skills/artifice-combat/SKILL.md'), 'utf8').includes('manual-author-note'));
   } finally {
@@ -405,3 +410,5 @@ test('S7: 7-state entityEvidence lifecycle tracks proposed/approved/materialized
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function reviewFixture(db,projectId,root,plan,paths=plan.conflicts.map(c=>c.relativePath)){return reviewRegenerationLearning(db,projectId,root,{planId:plan.planId,reviews:plan.conflicts.filter(c=>paths.includes(c.relativePath)&&c.baseHash!==c.nextHash).map(c=>({path:c.relativePath,baseHash:c.baseHash,nextHash:c.nextHash,disposition:'integrated',summary:'Synthetic fixture: inspected prior artifact and candidate',consulted:[{path:c.relativePath,hash:c.baseHash}]}))});}

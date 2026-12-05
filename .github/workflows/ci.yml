@@ -1,5 +1,7 @@
 name: Core checks
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     strategy:
@@ -39,3 +41,28 @@ jobs:
             portable-release/SHA256SUMS.txt
             portable-release/RELEASE_NOTES.md
           if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MagicArchive-Windows-portable
+          path: portable-release
+      - name: Publish versioned portable release after both platforms pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          test "$TAG" = "v$VERSION"
+          cd portable-release
+          sha256sum -c SHA256SUMS.txt
+          cd ..
+          flags=()
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --verify-tag --title "MagicArchive $VERSION" --notes-file portable-release/RELEASE_NOTES.md "${flags[@]}" portable-release/*.zip portable-release/SHA256SUMS.txt

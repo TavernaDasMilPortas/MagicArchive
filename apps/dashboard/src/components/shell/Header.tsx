@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { RunProjection } from '../../types';
 
 interface HeaderProps {
+  updateControl?: React.ReactNode;
   projects: string[];
   project: string;
   onProjectChange: (next: string) => void;
@@ -19,6 +20,7 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  updateControl,
   projects,
   project,
   onProjectChange,
@@ -129,6 +131,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="btn-label-full">Atualizar</span>
           </button>
 
+          {updateControl}
           <div className="header-menu-wrap" ref={menuRef}>
             <button
               type="button"

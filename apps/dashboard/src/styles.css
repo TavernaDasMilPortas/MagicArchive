@@ -1628,3 +1628,5 @@ pre {
     font-size: 11.5px;
   }
 }
+
+ .update-entry{white-space:nowrap;background:#33263d;color:#f2e2be;border:1px solid #9b7b4c;padding:6px 10px;border-radius:5px;font:inherit}.update-dialog{max-width:min(540px,calc(100vw - 28px));max-height:85vh;overflow:auto;padding:24px;background:#241c2e;color:#f2e2be;border:2px solid #ac8d65;border-radius:10px;box-shadow:0 10px 50px #0009}.update-dialog::backdrop{background:#15121ccc}.update-dialog h2,.update-dialog h3{color:#dfc186}.update-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:210px;overflow:auto;font:inherit}.update-option{display:block;margin:12px 0}.update-dialog select{background:#392b48;color:#f2e2be;border:1px solid #ac8d65;padding:5px}

@@ -29,9 +29,11 @@ import {
 } from '../../packages/project-kit/foundation/ritual.mjs';
 import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
 import { semanticReviewCoverage } from '../../packages/project-kit/foundation/semantic-review.mjs';
-import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan } from '../../packages/project-kit/foundation/regeneration.mjs';
+import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan, readRegenerationLearning, reviewRegenerationLearning } from '../../packages/project-kit/foundation/regeneration.mjs';
+import { listLearningArchives, readLearningArchive, listLearningEvents } from '../../packages/project-kit/foundation/learning-continuity.mjs';
 import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
-import { acquireServiceLock } from '../../scripts/service-lock.mjs';
+import { acquireServiceLock, isProcessAlive, readLiveServiceLock } from '../../scripts/service-lock.mjs';
+import { checkUpdates, beginUpdate, updateStatus, setUpdateStatus, installedVersion, updateEligibility, isUpdateActive } from '../../scripts/auto-update.mjs';
 
 registerUnityBridgeCheckers();
 
@@ -39,6 +41,10 @@ const demo = process.argv.includes('--demo');
 const data = process.env.MAGICARCHIVE_DATA ?? join(process.env.LOCALAPPDATA ?? homedir(), 'MagicArchive');
 mkdirSync(data, { recursive: true });
 const port = Number(process.env.MAGICARCHIVE_PORT ?? (demo ? 47832 : 47831));
+const installRoot=fileURLToPath(new URL('../..',import.meta.url));
+const currentVersion=installedVersion(installRoot);
+const bootJob=updateStatus(data);
+if(!demo&&existsSync(join(data,'updates','update.lock'))&&(isUpdateActive(bootJob)||bootJob?.phase==='recovery_required')&&process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id)throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
 const tokenPath = join(data, demo ? 'demo-token' : 'token');
 if (!existsSync(tokenPath)) writeFileSync(tokenPath, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
 const token = readFileSync(tokenPath, 'utf8').trim();
@@ -165,7 +171,14 @@ function redactValue(v) {
   return v;
 }
 
+let activeRequests=0,closingForUpdate=false;
+function activeMissions(){
+ return store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
+  || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
+  || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
+}
 const server = createServer(async (req, res) => {
+ activeRequests++;
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
@@ -196,9 +209,20 @@ const server = createServer(async (req, res) => {
     const actor = auth(req);
     if (!actor) return json(res, 401, { error: 'Unauthorized' });
 
+    if(u.pathname.startsWith('/api/update/')){
+      if(!actor.admin||demo)return json(res,403,{error:'Atualização requer administrador local em modo real'});
+      if(req.method==='GET'&&u.pathname==='/api/update/status')return json(res,200,{version:currentVersion,job:updateStatus(data),reason:updateEligibility(installRoot,data),activeMissions:activeMissions()});
+      if(req.method==='GET'&&u.pathname==='/api/update/check')return json(res,200,await checkUpdates(installRoot,data,u.searchParams.get('channel')??'stable'));
+      if(req.method==='POST'&&u.pathname==='/api/update/apply'){
+        const a=await body(req);return json(res,202,{job:await beginUpdate({target:installRoot,data,port,channel:a.channel,expectedTag:a.tag,activeMissions})});
+      }
+      return json(res,404,{error:'Unknown update action'});
+    }
+    if(!demo&&req.method!=='GET'&&(closingForUpdate||['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase)))return json(res,503,{error:'Atualização em curso; tente novamente após reconexão'});
     if (req.method === 'GET' && u.pathname === '/api/status') {
       return json(res, 200, {
         demo,
+        version:currentVersion,
         projects: actor.admin ? [...new Set([...store.projects(), ...configs().map(c => c.projectId)])] : [actor.project],
         catalog,
         coverage: 'MCP declarations and unverified hook mapping; no internal thoughts'
@@ -592,6 +616,7 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
+      if(a.force===true&&getFoundationStatus(store.db,project).session?.materialization)return json(res,409,{error:'Use a regeneração com continuidade de aprendizado para uma biblioteca já fundada'});
       const resFound = startOrResumeFoundation(store.db, data, project, conf.root, {
         forceRediscover: a.force === true,
         cacheFile,
@@ -667,6 +692,26 @@ const server = createServer(async (req, res) => {
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
       const report = evaluateFoundationQuality(conf.root, st.session, { checkDiskDivergence: true });
       return json(res, 200, report);
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/regenerate/learning') {
+      if(demo||!conf)throw Error('Project required');
+      return json(res,200,readRegenerationLearning(store.db,project,conf.root,u.searchParams.get('path'),Number(u.searchParams.get('offset')??0)));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/regenerate/review-learning') {
+      if(demo||!conf)throw Error('Project required');
+      return json(res,200,reviewRegenerationLearning(store.db,project,conf.root,await body(req)));
+    }
+    if(req.method==='GET'&&u.pathname==='/api/foundation/learning-events'){
+      if(demo||!conf)throw Error('Project required');
+      return json(res,200,listLearningEvents(store.db,project,Number(u.searchParams.get('cursor')??0),Number(u.searchParams.get('limit')??20)));
+    }
+    if(req.method==='GET'&&u.pathname==='/api/foundation/learning-archives'){
+      if(demo||!conf)throw Error('Project required');
+      return json(res,200,{archives:listLearningArchives(store.db,project)});
+    }
+    if(req.method==='GET'&&u.pathname==='/api/foundation/learning-archive'){
+      if(demo||!conf)throw Error('Project required');
+      return json(res,200,readLearningArchive(store.db,project,u.searchParams.get('archiveId'),u.searchParams.get('path'),Number(u.searchParams.get('offset')??0)));
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/regenerate/plan') {
       return json(res,200,{plan:getRegenerationPlan(store.db,project)});
@@ -901,13 +946,24 @@ const server = createServer(async (req, res) => {
   } catch (e) {
     if (!res.headersSent) json(res, 400, { error: String(e.message).slice(0, 200) });
     else res.end();
-  }
+  } finally { activeRequests--; }
 });
 
 setInterval(() => {
   for (const s of streams) s.res.write(': heartbeat\n\n');
 }, 15000).unref();
-if (!demo) setInterval(() => drain(join(data, 'queue'), publish), 750).unref();
+if (!demo) setInterval(() => {if(!closingForUpdate&&!['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase))drain(join(data, 'queue'), publish);}, 750).unref();
+if(!demo)setInterval(()=>{
+ const job=updateStatus(data);if(closingForUpdate||job?.phase!=='ready')return;
+ if(!isProcessAlive(job.workerPid)){setUpdateStatus(data,job,'recovery_required',{message:'Atualizador encerrou antes da troca. A instalação continua intacta; revise o lock.'});return;}
+ if(activeMissions()){setUpdateStatus(data,job,'cancelled',{message:'Uma missão está ativa. Atualização cancelada sem modificar a instalação.'});return;}
+ if(activeRequests!==0)return;
+ closingForUpdate=true;
+ setUpdateStatus(data,job,'stopping');
+ for(const stream of streams)stream.res.end();
+ server.close(()=>{cleanupLock();process.exit(0);});
+ server.closeIdleConnections?.();
+},500).unref();
 
 let lockHandle = null;
 const cleanupLock = () => {
@@ -929,7 +985,7 @@ process.on('SIGTERM', () => {
 
 server.listen(port, '127.0.0.1', () => {
   lockHandle = acquireServiceLock(data, { demo, port });
-  if (!demo) {
+  if (!demo && !process.env.MAGICARCHIVE_UPDATE_BOOT) {
     for (const c of configs()) {
       try {
         recoverPendingFoundationJournals(store.db, data, c.projectId, c.root);
