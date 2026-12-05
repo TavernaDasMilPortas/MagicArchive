@@ -1,20 +1,28 @@
 ---
 name: magicarchive-mission
-description: Registre missões de programação, procure contexto local, acompanhe marcos e encerre tarefas com evidências no MagicArchive quando as ferramentas estiverem conectadas.
+description: Registre missões de programação, procure contexto curado, coordene delegações cooperativas, acompanhe marcos e encerre tarefas com evidências no MagicArchive quando as ferramentas estiverem conectadas.
 ---
 
-# Protocolo de missão
+# Protocolo de Missão MagicArchive (v0.7.1)
 
-1. Consulte get_catalog e buscar_conhecimento com sistema/caminhos relevantes. Leia apenas os resultados necessários. Não presuma que uma definição esteja ativa.
-2. Use start_run com IDs estáveis de sessão e execução (se o ID da conversa real não estiver disponível, use ID declarado e não alegue correlação). Registre plano ponderado com register_plan, incluindo testes/revisão/documentação.
-3. Mudanças pequenas: execute diretamente. Para especialidade necessária, registre record_delegation com objetivo, motivo, escopo, aceite e limite; não inicie subagentes só para aparecer no painel. No máximo dois trabalhadores, uma camada e duas rodadas de correções. Não sobreponha escritores.
-4. Use executar_verificador somente para verificações pertinentes. Resultados estáticos não são compilação ou playtest. report_checkpoint relata marco e referências; não é validação independente.
-5. Bloqueios e dúvidas: open_question com contexto, impacto e opções. Não espere indefinidamente nem contorne permissões.
-6. Verifique dossiês afetados, registre incidentes com estado e evidência e atualize arquivos relevantes respeitando regras do projeto. Não invente design.
-7. Faça fechamento proporcional: walkthrough, GDD ou sem impacto, parecer e decisões. Quando revisão independente for necessária, declare pendência se indisponível. Use finish_run; o término é declaração, não comprovação de sucesso.
-8. Se o MCP estiver indisponível, continue conforme permissões do host e declare perda de cobertura. Não instale serviços, mude permissões ou leia credenciais.
+1. **Contexto mínimo antes de agir:** Consulte `get_catalog` e use `get_system_context` (com `system`, `paths` e `maxBytes`) ou `buscar_conhecimento` / `ler_conhecimento` por seção para ler apenas o contexto curado necessário. Verifique `search_incidents` para não repetir erros já documentados e separe hipóteses de correções comprovadas. Não presuma que uma definição do catálogo esteja ativa no host sem evidência.
+2. **Início e plano ponderado:** Use `start_run` com `sessionId` e `runId` estáveis (se o ID real da conversa não estiver disponível, declare explicitamente e não alegue correlação). Registre o plano ponderado com `register_plan` (folhas somando fração 1.0, dependências acíclicas e marcos de testes/revisão/documentação).
+3. **Delegação cooperativa (não é sandbox):**
+   - Mudanças pequenas e localizadas: execute diretamente.
+   - Quando precisar de especialidade, consulte `suggest_specialist` para ranqueamento determinístico por caminhos/sistema/competências.
+   - Antes de editar arquivos com outro especialista, reserve escopo usando `reserve_task` (leases cooperativos limitam no máximo 2 trabalhadores simultâneos, 1 camada de delegação, sem sobreposição de escrita ou assets compostos Unity). Renove com `renew_task_lease` se necessário, libere com `release_task` e registre o resultado com `record_task_result`.
+   - Registre o contrato com `record_delegation` (objetivo, motivo, escopo, critério de aceite, máximo 2 rodadas de correção antes de replanejar). Nunca inicie subagentes apenas para aparecer na UI.
+4. **Guardiões e evidências:** Use `sugerir_verificadores` para identificar verificações aplicáveis e `executar_verificador` somente para verificadores permitidos.
+   - Resultados estáticos não substituem compilação Unity, EditMode/PlayMode ou playtest manual.
+   - `report_checkpoint` apenas relata marco do agente (`coverage`), não valida progresso (`percent`). Validação independente requer evidência de `checker` (vinculada por `bindCheckpoint` com fingerprint/contrato) ou decisão explícita do usuário.
+   - Nunca tente acionar Unity batchmode sem autorização prévia configurada pelo usuário no projeto (`not_executed` é o retorno honesto quando indisponível).
+5. **Dúvidas e Conselho:**
+   - Bloqueios e perguntas ao usuário: `open_question` com `planVersion` atual e `taskId` quando bloqueante (`blocking: true`). Use `list_pending_by_run` e `list_answers` nos checkpoints e confirme recebimento com `acknowledge_answer` (`questionId` + `answerEventId`) antes de retomar.
+   - Para parecer técnico ou revisão entre especialistas: use `request_help` (`opinion`/`review`), `record_opinion` e `record_resolution` (decisão final pelo usuário ou coordenador). Não crie novos agentes para compor o Conselho.
+6. **Dossiês, Incidentes e Academia:**
+   - Verifique `listar_resumos_desatualizados` e registre revisão com `registrar_revisao_sistema` (sem sobrescrever o dossiê original). Registre falhas reais e correções verificadas com `report_incident`.
+   - Para propor novo especialista/skill: use `propose_candidate`, `prepare_candidate` (staging determinístico), `get_candidate_diff`, `record_candidate_trial` e `record_review` (por revisor independente). Nunca envie `candidate.installed` ou `candidate.approved` pelo agente: aprovação, instalação transacional e rollback são ações exclusivas do usuário local com evidência em `academy-journal`.
+7. **Métricas opt-in e fechamento:** Respeite o opt-in do projeto (`get_metrics`). Use `record_outcome` apenas para utilidade/falsos positivos e tokens fornecidos pelo host (nunca invente tokens a partir de bytes ou caracteres). Faça fechamento proporcional e chame `finish_run` declarando explicitamente limitações e verificações pendentes.
+8. **Modo degradado:** Se o MCP estiver indisponível, siga as regras do workspace, declare perda de cobertura e nunca contorne permissões, leia tokens ou edite SQLite diretamente.
 
-Não use nenhum executor externo. Não registre prompts completos, segredos ou código integral. O plugin observa; o Antigravity continua responsável por inferência e autorização.
-
-## Correspondência e academia
-Inclua planVersion na pergunta e taskId quando bloqueante. Consulte list_answers no próximo checkpoint e acknowledge_answer com questionId e answerEventId antes de retomar a tarefa. Se não houver canal de retomada, não alegue entrega. Propostas de agentes/feitiços exigem alternativas, ensaio e revisão separada; aprovação e ativação confirmada são decisões do usuário, nunca da mesma execução.
+Não utilize executores externos nem APIs de inferência paralelas. Nunca registre prompts completos, pensamentos internos ou segredos em eventos.

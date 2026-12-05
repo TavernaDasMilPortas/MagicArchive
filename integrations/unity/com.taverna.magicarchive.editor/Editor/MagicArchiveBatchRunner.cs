@@ -12,30 +12,50 @@ namespace MagicArchive.Editor
             var contractPath = GetArg("-maContractPath", "ProjectSettings/ColmeiaRequiredReferences.json");
             var reportPath = GetArg("-maReportPath", "Temp/magicarchive-editor-report.json");
             var report = MagicArchiveReferenceChecker.ScanContracts(contractPath);
+            StampMetadata(report, GetArg("-maCheckerId", "unity-editor-references"));
+            report.exitCode = report.status == "failed" ? 2 : 0;
             Directory.CreateDirectory(Path.GetDirectoryName(reportPath) ?? "Temp");
             File.WriteAllText(reportPath, JsonUtility.ToJson(report, true));
             if (Application.isBatchMode)
             {
-                EditorApplication.Exit(report.status == "failed" ? 2 : 0);
+                EditorApplication.Exit(report.exitCode);
             }
         }
 
         public static void RunSelectedTests()
         {
             var reportPath = GetArg("-maReportPath", "Temp/magicarchive-utf-report.json");
+            var testFilter = GetArg("-maTestFilter", string.Empty);
+            var testXmlPath = GetArg("-maTestResultsXml", string.Empty);
             var report = new MagicArchiveReport
             {
-                checkerId = "unity-editor-compile",
+                checkerId = GetArg("-maCheckerId", "unity-editor-compile"),
                 status = EditorUtility.scriptCompilationFailed ? "failed" : "passed",
-                unityVersion = Application.unityVersion
+                unityVersion = Application.unityVersion,
+                testFilter = testFilter,
+                testResultsXmlPath = testXmlPath
             };
-            report.limitations.Add("Compile check only unless Unity Test Runner filter is explicitly wired in project.");
+            StampMetadata(report, report.checkerId);
+            report.exitCode = report.status == "failed" ? 2 : 0;
+            if (string.IsNullOrEmpty(testXmlPath))
+            {
+                report.limitations.Add("Compile check only unless Unity Test Runner XML filter is explicitly wired in project.");
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(reportPath) ?? "Temp");
             File.WriteAllText(reportPath, JsonUtility.ToJson(report, true));
             if (Application.isBatchMode)
             {
-                EditorApplication.Exit(report.status == "failed" ? 2 : 0);
+                EditorApplication.Exit(report.exitCode);
             }
+        }
+
+        private static void StampMetadata(MagicArchiveReport report, string defaultCheckerId)
+        {
+            report.schemaVersion = 1;
+            report.checkerId = string.IsNullOrEmpty(report.checkerId) ? defaultCheckerId : report.checkerId;
+            report.nonce = GetArg("-maNonce", string.Empty);
+            report.revision = GetArg("-maRevision", string.Empty);
+            report.fingerprint = GetArg("-maFingerprint", string.Empty);
         }
 
         private static string GetArg(string name, string fallback)

@@ -1,15 +1,26 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, copyFileSync, rmSync, readFileSync, mkdtempSync, renameSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync, mkdirSync, copyFileSync, rmSync, readFileSync, renameSync } from 'node:fs';
+import { join, resolve, dirname } from 'node:path';
+import { homedir } from 'node:os';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createBackup, sha256File } from './backup.mjs';
 import { LATEST_SCHEMA_VERSION } from '../apps/local-service/migrations.mjs';
+import { assertServiceStopped } from './service-lock.mjs';
+
+const ALLOWED_BACKUP_FILES = new Set([
+  'events.sqlite',
+  'knowledge.sqlite',
+  'demo.sqlite',
+  'demo-knowledge.sqlite',
+  'projects-metadata.json'
+]);
 
 export function restoreBackup({
   backupDir,
   dataDir = process.env.MAGICARCHIVE_DATA ?? join(process.env.LOCALAPPDATA ?? homedir(), 'MagicArchive'),
-  confirm = false
+  confirm = false,
+  _afterSwapFile = null
 }) {
   if (!backupDir) throw new Error('Backup directory required');
   const srcDir = resolve(backupDir);
@@ -21,12 +32,17 @@ export function restoreBackup({
     throw new Error('Invalid backup manifest');
   }
 
-  const staging = mkdtempSync(join(tmpdir(), 'ma-restore-'));
+  const absData = resolve(dataDir);
+  mkdirSync(dirname(absData), { recursive: true });
+  const staging = join(dirname(absData), `.ma-restore-stage-${randomUUID().slice(0, 8)}`);
+  const preSwap = join(dirname(absData), `.ma-restore-preswap-${randomUUID().slice(0, 8)}`);
+  mkdirSync(staging, { recursive: true });
+
   try {
     const preview = [];
     for (const entry of manifest.files) {
-      if (entry.name.includes('..') || entry.name.includes('/') || entry.name.includes('\\')) {
-        throw new Error('Invalid filename in manifest: ' + entry.name);
+      if (typeof entry.name !== 'string' || !ALLOWED_BACKUP_FILES.has(entry.name)) {
+        throw new Error('Disallowed filename in backup manifest: ' + entry.name);
       }
       const srcFile = join(srcDir, entry.name);
       if (!existsSync(srcFile)) throw new Error('Missing backup file: ' + entry.name);
@@ -61,27 +77,64 @@ export function restoreBackup({
       return { restored: false, dryRun: true, manifest, preview };
     }
 
-    mkdirSync(dataDir, { recursive: true });
+    // Require service stopped before mutating active SQLite databases or WAL/SHM sidecars
+    assertServiceStopped(absData, 'restoring backup');
+
+    mkdirSync(absData, { recursive: true });
     let preRestoreBackup = null;
-    if (existsSync(join(dataDir, 'events.sqlite'))) {
-      preRestoreBackup = createBackup({ dataDir }).target;
+    if (existsSync(join(absData, 'events.sqlite'))) {
+      preRestoreBackup = createBackup({ dataDir: absData }).target;
     }
 
-    for (const entry of manifest.files) {
-      if (!entry.name.endsWith('.sqlite')) continue;
-      const dest = join(dataDir, entry.name);
-      for (const sidecar of [dest + '-wal', dest + '-shm']) {
-        if (existsSync(sidecar)) rmSync(sidecar, { force: true });
+    // Save exact pre-swap DB files + WAL/SHM sidecars so failed swaps roll back atomically
+    mkdirSync(preSwap, { recursive: true });
+    const sqliteEntries = manifest.files.filter(e => e.name.endsWith('.sqlite'));
+    const savedOriginals = [];
+    for (const entry of sqliteEntries) {
+      for (const suffix of ['', '-wal', '-shm']) {
+        const fileName = entry.name + suffix;
+        const origPath = join(absData, fileName);
+        if (existsSync(origPath)) {
+          const savedPath = join(preSwap, fileName);
+          copyFileSync(origPath, savedPath);
+          savedOriginals.push({ fileName, origPath, savedPath });
+        }
       }
-      const stagedFile = join(staging, entry.name);
-      const tempDest = dest + '.restoring';
-      copyFileSync(stagedFile, tempDest);
-      renameSync(tempDest, dest);
+    }
+
+    try {
+      for (let i = 0; i < sqliteEntries.length; i++) {
+        const entry = sqliteEntries[i];
+        const dest = join(absData, entry.name);
+        for (const sidecar of [dest + '-wal', dest + '-shm']) {
+          if (existsSync(sidecar)) rmSync(sidecar, { force: true });
+        }
+        const stagedFile = join(staging, entry.name);
+        const tempDest = dest + '.restoring';
+        copyFileSync(stagedFile, tempDest);
+        renameSync(tempDest, dest);
+        if (typeof _afterSwapFile === 'function') {
+          _afterSwapFile(entry.name, i);
+        }
+      }
+    } catch (err) {
+      // Restore all original DBs and WAL/SHM sidecars on any failure
+      for (const entry of sqliteEntries) {
+        for (const suffix of ['', '-wal', '-shm']) {
+          const origPath = join(absData, entry.name + suffix);
+          if (existsSync(origPath)) rmSync(origPath, { force: true });
+        }
+      }
+      for (const item of savedOriginals) {
+        copyFileSync(item.savedPath, item.origPath);
+      }
+      throw err;
     }
 
     return { restored: true, dryRun: false, preRestoreBackup, preview };
   } finally {
     rmSync(staging, { recursive: true, force: true });
+    rmSync(preSwap, { recursive: true, force: true });
   }
 }
 

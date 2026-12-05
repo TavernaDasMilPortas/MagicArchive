@@ -44,24 +44,29 @@ test('Unity bridge reports not_executed honestly when Editor absent, locked, mis
     writeFileSync(fakeExe, '');
     mkdirSync(join(proj, 'Temp'), { recursive: true });
     writeFileSync(join(proj, 'Temp', 'UnityLockfile'), '');
-    const locked = runUnityBatchBridge(proj, { unityPath: fakeExe, allowEditorSideEffects: true });
+    const locked = await runUnityBatchBridge(proj, { unityPath: fakeExe, authorizedByUserConfig: true, allowEditorSideEffects: true });
     assert.equal(locked.status, 'not_executed');
     assert(locked.limitations.some(l => l.includes('UnityLockfile')));
 
     // Version mismatch -> not_executed
     rmSync(join(proj, 'Temp', 'UnityLockfile'));
     assert.equal(checkVersionCompatibility('2022.3.42f1', '6000.0.1f1').compatible, false);
-    const mismatch = runUnityBatchBridge(proj, { unityPath: fakeExe, editorVersion: '6000.0.1f1', allowEditorSideEffects: true });
+    const mismatch = await runUnityBatchBridge(proj, { unityPath: fakeExe, editorVersion: '6000.0.1f1', authorizedByUserConfig: true, allowEditorSideEffects: true });
     assert.equal(mismatch.status, 'not_executed');
 
     // Missing explicit side-effects authorization -> not_executed
-    const unapproved = runUnityBatchBridge(proj, { unityPath: fakeExe, editorVersion: '2022.3.42f1', allowEditorSideEffects: false });
+    const unapproved = await runUnityBatchBridge(proj, { unityPath: fakeExe, editorVersion: '2022.3.42f1', authorizedByUserConfig: true, allowEditorSideEffects: false });
     assert.equal(unapproved.status, 'not_executed');
 
+    // Missing persisted user configuration -> not_executed
+    const noConfigAuth = await runUnityBatchBridge(proj, { unityPath: fakeExe, editorVersion: '2022.3.42f1', authorizedByUserConfig: false, allowEditorSideEffects: true });
+    assert.equal(noConfigAuth.status, 'not_executed');
+
     // Disallowed batch method rejected
-    assert.throws(() => runUnityBatchBridge(proj, {
+    await assert.rejects(() => runUnityBatchBridge(proj, {
       unityPath: fakeExe,
       batchMethod: 'System.Diagnostics.Process.Start',
+      authorizedByUserConfig: true,
       allowEditorSideEffects: true
     }), /Disallowed Unity batchmode method/);
 

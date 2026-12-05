@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "magicarchive",
   "displayName": "MagicArchive · Biblioteca de Magos",
-  "version": "0.6.0-rc.1",
+  "version": "0.7.1",
   "description": "Observação local de missões, memória de projeto e verificações determinísticas.",
   "suggestedPrompts": [
     "Use o protocolo MagicArchive para registrar uma missão curta.",

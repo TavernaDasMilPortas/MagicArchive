@@ -39,9 +39,16 @@ namespace MagicArchive.Editor
     [Serializable]
     public class MagicArchiveReport
     {
+        public int schemaVersion = 1;
         public string checkerId;
+        public string nonce;
+        public string revision;
+        public string fingerprint;
         public string status;
+        public int exitCode;
         public string unityVersion;
+        public string testFilter;
+        public string testResultsXmlPath;
         public int totalFindings;
         public List<MagicArchiveFinding> findings = new List<MagicArchiveFinding>();
         public List<string> limitations = new List<string>();

@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { registerChecker } from './registry.mjs';
 import { registerExternalRunner } from './runner.mjs';
 
@@ -10,6 +11,7 @@ export const ALLOWLISTED_BATCH_METHODS = new Set([
 ]);
 
 const UNITY_BINARY_RE = /(?:^|[\\/])unity(?:\.exe)?$/i;
+const VALID_REPORT_STATUSES = new Set(['passed', 'failed', 'not_executed', 'infrastructure_error']);
 
 export function readProjectUnityVersion(root) {
   const pv = join(root, 'ProjectSettings', 'ProjectVersion.txt');
@@ -48,7 +50,67 @@ export function checkVersionCompatibility(projectVersion, editorVersion) {
   return { compatible: true, reason: 'Major.minor match' };
 }
 
-export function runUnityBatchBridge(root, opts = {}) {
+function spawnAsync(command, args, { timeoutMs, signal }) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error('Unity batchmode cancelled'), { code: 'CHECKER_CANCELLED' }));
+      return;
+    }
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let cancelled = false;
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      cancelled = true;
+      child.kill();
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeoutMs);
+
+    child.stdout?.on('data', d => {
+      if (stdout.length < 200_000) stdout += d;
+    });
+    child.stderr?.on('data', d => {
+      if (stderr.length < 200_000) stderr += d;
+    });
+
+    child.on('error', err => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    });
+
+    child.on('close', status => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (cancelled) {
+        reject(Object.assign(new Error('Unity batchmode cancelled'), { code: 'CHECKER_CANCELLED' }));
+        return;
+      }
+      if (timedOut) {
+        reject(Object.assign(new Error('Unity batchmode timed out'), { code: 'CHECKER_TIMEOUT' }));
+        return;
+      }
+      resolve({ status, stdout, stderr });
+    });
+  });
+}
+
+export async function runUnityBatchBridge(root, opts = {}) {
   const method = opts.batchMethod ?? opts.def?.defaultMethod ?? 'MagicArchive.Editor.MagicArchiveBatchRunner.RunReferenceScan';
   if (!ALLOWLISTED_BATCH_METHODS.has(method)) {
     throw new Error('Disallowed Unity batchmode method: ' + method);
@@ -84,6 +146,13 @@ export function runUnityBatchBridge(root, opts = {}) {
       limitations: [compat.reason]
     };
   }
+  if (opts.authorizedByUserConfig !== true) {
+    return {
+      status: 'not_executed',
+      findings: [],
+      limitations: ['Unity batchmode execution requires persisted user configuration authorization; MCP client flags alone are insufficient.']
+    };
+  }
   if (opts.allowEditorSideEffects !== true) {
     return {
       status: 'not_executed',
@@ -91,19 +160,44 @@ export function runUnityBatchBridge(root, opts = {}) {
       limitations: ['Batchmode Unity execution requires explicit allowEditorSideEffects=true authorization.']
     };
   }
-
-  const reportRel = 'Temp/magicarchive-editor-report.json';
-  const reportFull = join(root, reportRel);
-  const timeoutMs = Math.min(120_000, Math.max(5_000, Number(opts.timeoutMs ?? 60_000)));
-  const proc = spawnSync(
-    env.unityPath,
-    ['-batchmode', '-nographics', '-quit', '-projectPath', root, '-executeMethod', method, '-maReportPath', reportRel],
-    { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 2e6 }
-  );
-
-  if (proc.error?.code === 'ETIMEDOUT') {
-    throw Object.assign(new Error('Unity batchmode timed out'), { code: 'CHECKER_TIMEOUT' });
+  if (!env.installedPackage && opts.requireInstalledPackage !== false) {
+    return {
+      status: 'not_executed',
+      findings: [],
+      limitations: ['com.taverna.magicarchive.editor package is not installed in the target Unity project.']
+    };
   }
+
+  const nonce = randomUUID();
+  const checkerId = opts.def?.checkerId ?? 'unity-editor-references';
+  const execTag = String(opts.executionId ?? 'run').replace(/[^a-zA-Z0-9_-]/g, '');
+  const reportRel = `Temp/magicarchive-report-${execTag}-${nonce}.json`;
+  const reportFull = join(root, reportRel);
+  const timeoutMs = Math.min(120_000, Math.max(50, Number(opts.timeoutMs ?? 60_000)));
+
+  const args = [
+    '-batchmode',
+    '-nographics',
+    '-quit',
+    '-projectPath', root,
+    '-executeMethod', method,
+    '-maReportPath', reportRel,
+    '-maNonce', nonce,
+    '-maCheckerId', checkerId,
+    '-maRevision', String(opts.revision ?? 'unknown'),
+    '-maFingerprint', String(opts.fingerprint ?? 'unknown')
+  ];
+  if (opts.testFilter) args.push('-maTestFilter', String(opts.testFilter));
+  if (opts.testMode) args.push('-maTestMode', String(opts.testMode));
+
+  let proc;
+  try {
+    proc = await spawnAsync(env.unityPath, args, { timeoutMs, signal: opts.signal });
+  } catch (err) {
+    if (existsSync(reportFull)) rmSync(reportFull, { force: true });
+    throw err;
+  }
+
   if (!existsSync(reportFull)) {
     return {
       status: 'infrastructure_error',
@@ -111,19 +205,63 @@ export function runUnityBatchBridge(root, opts = {}) {
         code: 'UNITY_REPORT_MISSING',
         severity: 'error',
         path: reportRel,
-        expected: 'JSON report produced by MagicArchiveBatchRunner',
+        expected: 'Fresh JSON report produced for nonce ' + nonce,
         observed: `Exit code ${proc.status}`,
-        suggestion: 'Ensure com.taverna.magicarchive.editor package is installed in project'
+        suggestion: 'Ensure com.taverna.magicarchive.editor package is installed and writes -maReportPath'
       }],
-      limitations: ['Batchmode completed without report artifact.']
+      limitations: ['Batchmode completed without producing the nonce-bound report artifact.']
     };
   }
 
-  const parsed = JSON.parse(readFileSync(reportFull, 'utf8'));
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(reportFull, 'utf8'));
+  } finally {
+    rmSync(reportFull, { force: true });
+  }
+
+  if (!parsed || typeof parsed !== 'object' || parsed.nonce !== nonce || !VALID_REPORT_STATUSES.has(parsed.status)) {
+    return {
+      status: 'infrastructure_error',
+      findings: [{
+        code: 'UNITY_REPORT_INVALID_OR_STALE',
+        severity: 'error',
+        path: reportRel,
+        expected: `Valid report schema with nonce=${nonce}`,
+        observed: `nonce=${parsed?.nonce ?? 'missing'}, status=${parsed?.status ?? 'missing'}`,
+        suggestion: 'Verify Unity runner emits schemaVersion, nonce and status fields'
+      }],
+      limitations: ['Report rejected due to missing/mismatched nonce or invalid schema.']
+    };
+  }
+
+  // Coherent exit status validation: exit 0 cannot claim failed; non-zero exit cannot claim passed
+  if ((parsed.status === 'passed' && proc.status !== 0) || (parsed.status === 'failed' && proc.status === 0)) {
+    return {
+      status: 'infrastructure_error',
+      findings: [{
+        code: 'UNITY_EXIT_STATUS_MISMATCH',
+        severity: 'error',
+        path: reportRel,
+        expected: parsed.status === 'passed' ? 'Exit code 0' : 'Non-zero exit code',
+        observed: `status=${parsed.status}, exitCode=${proc.status}`,
+        suggestion: 'Ensure MagicArchiveBatchRunner exits with matching process status'
+      }],
+      limitations: ['Unity process exit status contradicted report status.']
+    };
+  }
+
   return {
-    status: parsed.status ?? 'infrastructure_error',
+    status: parsed.status,
     findings: Array.isArray(parsed.findings) ? parsed.findings : [],
-    limitations: Array.isArray(parsed.limitations) ? parsed.limitations : []
+    limitations: Array.isArray(parsed.limitations) ? parsed.limitations : [],
+    meta: {
+      nonce: parsed.nonce,
+      unityVersion: parsed.unityVersion ?? env.projectVersion,
+      revision: parsed.revision ?? opts.revision,
+      fingerprint: parsed.fingerprint ?? opts.fingerprint,
+      testResultsXmlPath: parsed.testResultsXmlPath ?? null
+    }
   };
 }
 
@@ -135,7 +273,7 @@ export function registerUnityBridgeCheckers() {
       description: 'Unity Editor SerializedObject reference and Missing Script inspection.',
       category: 'references',
       applicability: ['Assets/', 'ProjectSettings/'],
-      inputSchema: { type: 'object', properties: { unityPath: { type: 'string' }, allowEditorSideEffects: { type: 'boolean' } } },
+      inputSchema: { type: 'object', properties: { scope: { type: 'array' } } },
       allowedRoots: ['Assets', 'ProjectSettings'],
       runner: 'unity:editor-references',
       defaultMethod: 'MagicArchive.Editor.MagicArchiveBatchRunner.RunReferenceScan',
@@ -150,7 +288,7 @@ export function registerUnityBridgeCheckers() {
       description: 'Unity Editor script compilation and selected EditMode/PlayMode test execution.',
       category: 'compilation',
       applicability: ['Assets/'],
-      inputSchema: { type: 'object', properties: { unityPath: { type: 'string' }, allowEditorSideEffects: { type: 'boolean' } } },
+      inputSchema: { type: 'object', properties: { testFilter: { type: 'string' }, testMode: { type: 'string' } } },
       allowedRoots: ['Assets'],
       runner: 'unity:editor-compile',
       defaultMethod: 'MagicArchive.Editor.MagicArchiveBatchRunner.RunSelectedTests',
@@ -165,7 +303,7 @@ export function registerUnityBridgeCheckers() {
       description: 'Scene/prefab component integration contracts via Unity Editor.',
       category: 'integration',
       applicability: ['Assets/', 'ProjectSettings/'],
-      inputSchema: { type: 'object', properties: { unityPath: { type: 'string' }, allowEditorSideEffects: { type: 'boolean' } } },
+      inputSchema: { type: 'object', properties: { scope: { type: 'array' } } },
       allowedRoots: ['Assets', 'ProjectSettings'],
       runner: 'unity:editor-references',
       defaultMethod: 'MagicArchive.Editor.MagicArchiveBatchRunner.RunReferenceScan',

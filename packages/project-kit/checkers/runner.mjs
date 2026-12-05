@@ -384,7 +384,7 @@ export async function runChecker(root, checkerId, opts = {}) {
     else if (def.runner === 'node:unity-serialization-signals') raw = runSerializationSignals(root, deadline);
     else if (def.runner === 'node:unity-lifecycle-signals') raw = runLifecycleSignals(root, deadline);
     else if (def.runner === 'node:regression-incidents') raw = runRegressionIncidents(root);
-    else if (EXTERNAL_RUNNERS.has(def.runner)) raw = await EXTERNAL_RUNNERS.get(def.runner)(root, { ...opts, def, deadline });
+    else if (EXTERNAL_RUNNERS.has(def.runner)) raw = await EXTERNAL_RUNNERS.get(def.runner)(root, { ...opts, def, deadline, executionId, revision, fingerprint });
     else throw new Error('Runner is not allowlisted: ' + def.runner);
 
     return {
@@ -400,10 +400,12 @@ export async function runChecker(root, checkerId, opts = {}) {
       totalFindings: (raw.findings ?? []).length,
       durationMs: Date.now() - start,
       evidenceRefs: [`checker:${executionId}`],
-      limitations: raw.limitations ?? []
+      limitations: raw.limitations ?? [],
+      ...(raw.meta ? { meta: raw.meta } : {})
     };
   } catch (err) {
     const isTimeout = err?.code === 'CHECKER_TIMEOUT';
+    const isCancelled = err?.code === 'CHECKER_CANCELLED';
     return {
       executionId,
       checkerId: def.checkerId,
@@ -412,7 +414,7 @@ export async function runChecker(root, checkerId, opts = {}) {
       revision,
       fingerprint,
       scope,
-      status: isTimeout ? 'timeout' : 'infrastructure_error',
+      status: isCancelled ? 'cancelled' : isTimeout ? 'timeout' : 'infrastructure_error',
       findings: [{
         code: isTimeout ? 'CHECKER_TIMEOUT' : 'RUNNER_ERROR',
         severity: 'error',

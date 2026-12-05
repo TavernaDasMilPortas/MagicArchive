@@ -172,7 +172,7 @@ test('retention requires verified export archive before purging old events', () 
   }
 });
 
-test('release packager and updater verify SHA-256 and roll back on failed health check', () => {
+test('release packager and updater verify SHA-256 and roll back on failed health check', { timeout: 30000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-rel-'));
   const relOut = join(dir, 'rel');
   const targetDir = join(dir, 'installed');
@@ -186,11 +186,11 @@ test('release packager and updater verify SHA-256 and roll back on failed health
     assert(built.zipSha256.length === 64);
 
     // Wrong hash rejected before touching target
-    assert.throws(() => applyUpdate({ zipPath: built.zipPath, expectedSha256: '0'.repeat(64), targetDir }), /SHA-256 mismatch/);
+    await assert.rejects(() => applyUpdate({ zipPath: built.zipPath, expectedSha256: '0'.repeat(64), targetDir }), /SHA-256 mismatch/);
     assert.equal(readFileSync(join(targetDir, 'apps/local-service/server.mjs'), 'utf8'), '// v0.2.0 sentinel');
 
-    // Failed health check triggers automatic rollback to v0.2.0 sentinel
-    const rb = applyUpdate({
+    // Failed health check triggers automatic rollback to v0.2.0 sentinel AND removes newly added files
+    const rb = await applyUpdate({
       zipPath: built.zipPath,
       expectedSha256: built.zipSha256,
       targetDir,
@@ -199,9 +199,10 @@ test('release packager and updater verify SHA-256 and roll back on failed health
     assert.equal(rb.updated, false);
     assert.equal(rb.rolledBack, true);
     assert.equal(readFileSync(join(targetDir, 'apps/local-service/server.mjs'), 'utf8'), '// v0.2.0 sentinel');
+    assert(!existsSync(join(targetDir, 'apps/dashboard/dist/index.html')), 'Rollback must delete newly introduced files');
 
-    // Passing update upgrades cleanly
-    const ok = applyUpdate({ zipPath: built.zipPath, expectedSha256: built.zipSha256, targetDir });
+    // Passing update upgrades cleanly and passes real live HTTP healthCheck
+    const ok = await applyUpdate({ zipPath: built.zipPath, expectedSha256: built.zipSha256, targetDir });
     assert.equal(ok.updated, true);
     assert.equal(ok.rolledBack, false);
     assert(existsSync(join(targetDir, 'apps/dashboard/dist/index.html')));

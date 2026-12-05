@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, cpSync, rmSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, copyFileSync, rmSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -21,6 +21,13 @@ const INCLUDE_PATHS = [
   'docs'
 ];
 
+export const REQUIRED_RELEASE_FILES = [
+  'package.json',
+  'apps/local-service/server.mjs',
+  'apps/dashboard/dist/index.html',
+  'packages/mcp-server/index.mjs'
+];
+
 function walkFiles(dir, out = []) {
   for (const d of readdirSync(dir, { withFileTypes: true })) {
     if (d.name === 'node_modules' || d.name === '.git' || d.name === 'dist-release') continue;
@@ -31,12 +38,77 @@ function walkFiles(dir, out = []) {
   return out;
 }
 
+function encodePowershellScript(script) {
+  return Buffer.from(script, 'utf16le').toString('base64');
+}
+
+function psSingleQuote(str) {
+  return `'${String(str).replaceAll("'", "''")}'`;
+}
+
+export function createZipArchive(sourceDir, zipPath) {
+  rmSync(zipPath, { force: true });
+  mkdirSync(resolve(zipPath, '..'), { recursive: true });
+  if (process.platform === 'win32') {
+    const psScript = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$src = [IO.Path]::GetFullPath(${psSingleQuote(resolve(sourceDir))}).TrimEnd([IO.Path]::DirectorySeparatorChar)
+$dst = [IO.Path]::GetFullPath(${psSingleQuote(resolve(zipPath))})
+$zip = [System.IO.Compression.ZipFile]::Open($dst, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+  foreach ($f in Get-ChildItem -LiteralPath $src -Recurse -File -Force) {
+    $rel = $f.FullName.Substring($src.Length + 1).Replace('\\', '/')
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $f.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+  }
+} finally {
+  $zip.Dispose()
+}
+`;
+    const p = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', encodePowershellScript(psScript)], {
+      encoding: 'utf8',
+      timeout: 120000
+    });
+    if (p.status !== 0) throw new Error('Zip creation failed: ' + (p.stderr || p.stdout));
+  } else {
+    const p = spawnSync('zip', ['-r', '-q', zipPath, '.'], { cwd: sourceDir, encoding: 'utf8', timeout: 120000 });
+    if (p.status !== 0) throw new Error('zip failed: ' + (p.stderr || p.stdout));
+  }
+}
+
+function copyDirSafe(src, dest, filter = null) {
+  const st = statSync(src);
+  if (st.isFile()) {
+    mkdirSync(resolve(dest, '..'), { recursive: true });
+    copyFileSync(src, dest);
+    return;
+  }
+  mkdirSync(dest, { recursive: true });
+  for (const d of readdirSync(src, { withFileTypes: true })) {
+    const s = join(src, d.name);
+    const t = join(dest, d.name);
+    if (filter && !filter(s)) continue;
+    if (d.isSymbolicLink()) continue;
+    if (d.isDirectory()) copyDirSafe(s, t, filter);
+    else if (d.isFile()) copyFileSync(s, t);
+  }
+}
+
 export function buildRelease({
   outDir = join(repoRoot, 'dist-release'),
   dryRun = false,
-  zip = !dryRun
+  zip = !dryRun,
+  rootDir = repoRoot
 } = {}) {
-  const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
+  for (const reqRel of REQUIRED_RELEASE_FILES) {
+    const reqFull = join(rootDir, reqRel);
+    if (!existsSync(reqFull)) {
+      throw new Error(`Missing required release artifact: ${reqRel} (build dashboard before packaging)`);
+    }
+  }
+
+  const pkg = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8'));
   const version = pkg.version;
   const stageName = `magicarchive-${version}-win-portable`;
   const stageDir = join(outDir, stageName);
@@ -45,14 +117,17 @@ export function buildRelease({
   mkdirSync(stageDir, { recursive: true });
 
   for (const rel of INCLUDE_PATHS) {
-    const src = join(repoRoot, rel);
+    const src = join(rootDir, rel);
     if (!existsSync(src)) continue;
     const dest = join(stageDir, rel);
     mkdirSync(join(dest, '..'), { recursive: true });
-    cpSync(src, dest, {
-      recursive: true,
-      filter: p => !p.includes(`${sep}node_modules`) && !p.endsWith('.sqlite')
-    });
+    copyDirSafe(src, dest, p => !p.includes(`${sep}node_modules`) && !p.endsWith('.sqlite') && !p.endsWith('.sqlite-wal') && !p.endsWith('.sqlite-shm'));
+  }
+
+  for (const reqRel of REQUIRED_RELEASE_FILES) {
+    if (!existsSync(join(stageDir, reqRel))) {
+      throw new Error(`Staged release missing required file: ${reqRel}`);
+    }
   }
 
   const notes = [
@@ -72,6 +147,7 @@ export function buildRelease({
     const rel = relative(stageDir, f).split(sep).join('/');
     return `${h}  ${rel}`;
   });
+  mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'RELEASE_NOTES.md'), notes);
   writeFileSync(join(stageDir, 'SHA256SUMS.txt'), sums.join('\n') + '\n');
 
@@ -79,14 +155,7 @@ export function buildRelease({
   let zipSha256 = null;
   if (zip) {
     zipPath = join(outDir, `${stageName}.zip`);
-    rmSync(zipPath, { force: true });
-    if (process.platform === 'win32') {
-      const p = spawnSync('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${join(stageDir, '*')}' -DestinationPath '${zipPath}' -Force`], { encoding: 'utf8', timeout: 60000 });
-      if (p.status !== 0) throw new Error('Compress-Archive failed: ' + p.stderr);
-    } else {
-      const p = spawnSync('zip', ['-r', zipPath, '.'], { cwd: stageDir, encoding: 'utf8', timeout: 60000 });
-      if (p.status !== 0) throw new Error('zip failed: ' + p.stderr);
-    }
+    createZipArchive(stageDir, zipPath);
     zipSha256 = createHash('sha256').update(readFileSync(zipPath)).digest('hex');
     writeFileSync(join(outDir, 'SHA256SUMS.txt'), `${zipSha256}  ${stageName}.zip\n`);
   }

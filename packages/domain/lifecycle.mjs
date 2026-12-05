@@ -46,8 +46,10 @@ export function validateLifecycle(e,s){
   if(type==='candidate.consolidated'&&(!c||!['proposed','trialed','reviewed'].includes(c.state)||!hasText(p.targetId||p.reason)))throw Error('Consolidation requires existing target or reason');
   if(type==='candidate.install_failed'&&(!c||c.state!=='approved'||!hasText(p.reason)))throw Error('Install failure requires approved candidate and reason');
   if(type==='candidate.reviewed'&&(!hasText(p.reviewer)||p.reviewer!==e.agentDefinitionId||!hasText(p.reason)))throw Error('Review needs named reviewer and reason');
-  if(['candidate.trialed','candidate.reviewed','candidate.approved','candidate.installed','candidate.activated'].includes(type)&&!refs(e))throw Error('Evidence references required');
-  if(['candidate.approved','candidate.rejected','candidate.activated','candidate.retired'].includes(type)&&!trusted)throw Error('Requires explicit local user decision');
+  if(['candidate.trialed','candidate.reviewed','candidate.approved','candidate.installed','candidate.activated','candidate.rolled_back'].includes(type)&&!refs(e))throw Error('Evidence references required');
+  if(['candidate.approved','candidate.installed','candidate.rejected','candidate.activated','candidate.retired','candidate.rolled_back'].includes(type)&&!trusted)throw Error('Requires explicit local user decision');
+  if(type==='candidate.installed'&&e.source==='user'&&!e.evidenceRefs.some(r=>typeof r==='string'&&r.startsWith('academy-journal:')))throw Error('Installation requires academy-journal evidence');
+  if(type==='candidate.rolled_back'&&(!c||!['installed','activated'].includes(c.state)||!hasText(p.reason)))throw Error('Rollback requires installed or activated candidate and reason');
   if(type==='candidate.approved'&&c?.decision!=='recommend_approve')throw Error('Review must recommend approval');
   if(type==='candidate.approved'&&e.agentDefinitionId===c?.proposer&&!trusted)throw Error('Self-approval forbidden');
   if(type==='candidate.approved'&&p.packageHash&&c?.packageHash&&p.packageHash!==c.packageHash)throw Error('Approved packageHash mismatches staged candidate');

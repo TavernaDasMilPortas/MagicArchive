@@ -30,6 +30,11 @@ export function openMetrics(dbOrPath) {
       run_id TEXT,
       at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS metrics_settings (
+      project_id TEXT PRIMARY KEY,
+      opt_in INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
     CREATE INDEX IF NOT EXISTS idx_metrics_outcomes_project ON metrics_outcomes(project_id);
     CREATE INDEX IF NOT EXISTS idx_metrics_telemetry_project ON metrics_telemetry(project_id);
   `);
@@ -38,13 +43,51 @@ export function openMetrics(dbOrPath) {
   const selOutcomes = db.prepare('SELECT body FROM metrics_outcomes WHERE project_id = ? ORDER BY created_at ASC');
   const insTelemetry = db.prepare('INSERT INTO metrics_telemetry(project_id, kind, bytes, run_id, at) VALUES(?, ?, ?, ?, ?)');
   const selTelemetry = db.prepare('SELECT kind, bytes, run_id, at FROM metrics_telemetry WHERE project_id = ?');
+  const selSetting = db.prepare('SELECT opt_in, updated_at FROM metrics_settings WHERE project_id = ?');
+  const upsertSetting = db.prepare('INSERT INTO metrics_settings(project_id, opt_in, updated_at) VALUES(?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET opt_in=excluded.opt_in, updated_at=excluded.updated_at');
+  const delOutcomes = db.prepare('DELETE FROM metrics_outcomes WHERE project_id = ?');
+  const delTelemetry = db.prepare('DELETE FROM metrics_telemetry WHERE project_id = ?');
+
+  function getOptIn(projectId) {
+    id(projectId, 'projectId');
+    const row = selSetting.get(projectId);
+    if (!row) return true;
+    return Number(row.opt_in) !== 0;
+  }
+
+  function setOptIn(projectId, enabled) {
+    id(projectId, 'projectId');
+    const optIn = Boolean(enabled);
+    const updatedAt = new Date().toISOString();
+    upsertSetting.run(projectId, optIn ? 1 : 0, updatedAt);
+    return { projectId, optIn, updatedAt };
+  }
+
+  function purgeTelemetry(projectId) {
+    id(projectId, 'projectId');
+    const r1 = delOutcomes.run(projectId);
+    const r2 = delTelemetry.run(projectId);
+    return {
+      projectId,
+      purgedOutcomes: Number(r1.changes ?? 0),
+      purgedTelemetry: Number(r2.changes ?? 0)
+    };
+  }
 
   function recordContextBytes(projectId, kind, bytes, runId = null) {
-    insTelemetry.run(id(projectId, 'projectId'), String(kind), Math.max(0, Number(bytes) || 0), runId, Date.now());
+    id(projectId, 'projectId');
+    if (!getOptIn(projectId)) {
+      return { recorded: false, reason: 'Metrics opt-in disabled' };
+    }
+    insTelemetry.run(projectId, String(kind), Math.max(0, Number(bytes) || 0), runId, Date.now());
+    return { recorded: true };
   }
 
   function recordOutcome(projectId, input = {}) {
     id(projectId, 'projectId');
+    if (!getOptIn(projectId)) {
+      return { recorded: false, reason: 'Metrics opt-in disabled' };
+    }
     const outcomeId = 'out-' + randomUUID().slice(0, 12);
     const now = Date.now();
     const record = {
@@ -65,9 +108,10 @@ export function openMetrics(dbOrPath) {
     return record;
   }
 
-  function computeMetrics(projectId, { events = [], delegations = [], incidents = [], optIn = true } = {}) {
+  function computeMetrics(projectId, { events = [], delegations = [], incidents = [], optIn } = {}) {
     id(projectId, 'projectId');
-    if (!optIn) {
+    const effectiveOptIn = optIn === undefined ? getOptIn(projectId) : (optIn && getOptIn(projectId));
+    if (!effectiveOptIn) {
       return {
         optIn: false,
         projectId,
@@ -159,6 +203,9 @@ export function openMetrics(dbOrPath) {
   }
 
   return {
+    getOptIn,
+    setOptIn,
+    purgeTelemetry,
     recordContextBytes,
     recordOutcome,
     computeMetrics,

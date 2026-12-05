@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 3;
+export const LATEST_SCHEMA_VERSION = 4;
 
 const MIGRATIONS = [
   {
@@ -67,6 +67,27 @@ const MIGRATIONS = [
         );
         CREATE INDEX IF NOT EXISTS idx_metrics_outcomes_project ON metrics_outcomes(project_id);
         CREATE INDEX IF NOT EXISTS idx_metrics_telemetry_project ON metrics_telemetry(project_id);
+      `);
+    }
+  },
+  {
+    version: 4,
+    name: 'v4_metrics_optin_and_world_layout',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS metrics_settings (
+          project_id TEXT PRIMARY KEY,
+          opt_in INTEGER NOT NULL DEFAULT 1,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS world_layouts (
+          project_id TEXT PRIMARY KEY,
+          version INTEGER NOT NULL,
+          seed INTEGER NOT NULL,
+          revision INTEGER NOT NULL,
+          body TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
       `);
     }
   }
