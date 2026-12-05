@@ -242,11 +242,11 @@ test('S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual cust
     const skillItem = plan1.entityPlan.find(e => e.relativePath === '.agents/skills/artifice-combat/SKILL.md');
     assert.ok(skillItem);
     assert.equal(skillItem.previousVersion, '0.7.2');
-    assert.equal(skillItem.action, 'upgrade');
+    assert.equal(skillItem.action, 'conflict_customized'); // legacy without trusted baseline
     assert.ok(plan1.preservedCustomEntities.some(p => p.relativePath === '.agents/skills/custom-user-skill/SKILL.md'));
 
     // Apply regeneration upgrading legacy v0.7.2 skill & dossier
-    const applied = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: plan1 });
+    const applied = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: plan1, conflictResolutions: Object.fromEntries(plan1.conflicts.map(c=>[c.relativePath,'upgrade'])) });
     assert.ok(applied.upgradedSkills.includes('artifice-combat'));
     assert.equal(existsSync(join(root, '.agents/skills/custom-user-skill/SKILL.md')), true, 'Custom skill must never be deleted');
 

@@ -171,7 +171,9 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const [previewData, setPreviewData] = useState<{ proposalVersion?: number; proposalHash?: string; hasConflicts?: boolean; files: PreviewFile[] } | null>(null);
   const [archMap, setArchMap] = useState<{ available: boolean; reviewedCommit?: string; investigationState?: string; nodes: ArchitectureNode[]; edges: ArchitectureEdge[] } | null>(null);
   const [recon, setRecon] = useState<ReconnaissanceResult | null>(null);
-  const [regenPlan, setRegenPlan] = useState<{ hasConflicts?: boolean; entityPlan?: Array<{ relativePath: string; action: string; reason: string }> } | null>(null);
+  const [regenPlan, setRegenPlan] = useState<{ planId?: string; projectId?: string; hasConflicts?: boolean; entityPlan?: Array<{ relativePath: string; action: string; reason: string }> } | null>(null);
+  const [regenChoices,setRegenChoices] = useState<Record<string,string>>({});
+  useEffect(()=>{ setRegenPlan(null); setRegenChoices({}); },[project]);
   const [selectedConfirmIds, setSelectedConfirmIds] = useState<string[]>([]);
   const [confirmEvidence, setConfirmEvidence] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -371,7 +373,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               onClick={() =>
                 runAction('regen-plan', async () => {
                   const res = await dashboardApi.foundationRegeneratePlan(project, token);
-                  setRegenPlan(res as { hasConflicts?: boolean; entityPlan?: Array<{ relativePath: string; action: string; reason: string }> });
+                  setRegenPlan(res as typeof regenPlan); setRegenChoices({});
                 })
               }
             >
@@ -561,17 +563,24 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         </div>
       )}
 
-      {regenPlan && (
+      {regenPlan && regenPlan.projectId === project && (
         <div className="entry">
           <div className="entry-head">
             <strong>Plano de Regeneração Controlada</strong>
             <span className="badge">{regenPlan.hasConflicts ? 'conflitos preservados' : 'pronto'}</span>
           </div>
-          {(regenPlan.entityPlan ?? []).slice(0, 10).map((ep, idx) => (
-            <p key={idx} className="meta">
+          <p className="meta">Prévia isolada. Nenhum arquivo existente sem proveniência é substituído sem confirmação individual. Conflitos de catálogo/mapa não resolvidos bloqueiam a operação.</p>
+          {(regenPlan.entityPlan ?? []).map((ep, idx) => (
+            <div key={idx} className="meta">
               <span className="badge">{ep.action}</span> <code>{ep.relativePath}</code> — {ep.reason}
-            </p>
+              {ep.action === 'conflict_customized' && <label style={{display:'block'}}><input type="checkbox" disabled={readOnly || Boolean(busy)} checked={regenChoices[ep.relativePath]==='upgrade'} onChange={e=>setRegenChoices(old=>{const next={...old}; if(e.target.checked)next[ep.relativePath]='upgrade';else delete next[ep.relativePath];return next;})}/> Autorizar substituição deste arquivo</label>}
+            </div>
           ))}
+          <button type="button" className="btn-gold" disabled={readOnly || Boolean(busy) || !regenPlan.planId} onClick={()=>runAction('regen-apply',async()=>{
+            if(!window.confirm('Aplicar esta regeneração? As substituições selecionadas serão registradas no journal.'))return;
+            await dashboardApi.foundationRegenerateApply(project,token,{planId:regenPlan.planId,conflictResolutions:regenChoices});
+            setRegenPlan(null);setRegenChoices({});
+          })}>Aplicar regeneração revisada</button>
         </div>
       )}
 

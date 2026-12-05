@@ -1,3 +1,4 @@
+import { hash } from '../../domain/index.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listCheckers } from '../checkers/registry.mjs';
@@ -364,7 +365,9 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
               message: `Arquivo materializado "${relPath}" está vazio.`
             });
           }
-          void expectedHash;
+          else if (hash(actual) !== expectedHash) {
+            addFinding(findings, byEntity, relPath, 'materialized_file', { code: 'PROPOSAL_MATERIALIZATION_DIVERGENCE', classification: 'warning', message: `Hash divergente: ${relPath}; revisar personalização antes de atualizar.` });
+          }
         }
       }
     }

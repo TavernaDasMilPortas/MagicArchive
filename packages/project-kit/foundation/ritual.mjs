@@ -774,10 +774,13 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
   const { plannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
   const preview = buildFoundationPreview(absRoot, session, selection);
 
-  if (preview.hasConflicts && opts.overwriteConflicts !== true) {
+  const unauthorizedConflicts = preview.conflicts.filter(c => opts.approvedDocConflicts
+    ? !Object.hasOwn(opts.approvedDocConflicts, c.relativePath) || opts.approvedDocConflicts[c.relativePath] !== c.baseHash
+    : opts.overwriteConflicts !== true);
+  if (unauthorizedConflicts.length) {
     const err = new Error(
       'Customization conflict detected on managed foundation files: ' +
-        preview.conflicts.map(c => c.relativePath).join(', ')
+        unauthorizedConflicts.map(c => c.relativePath).join(', ')
     );
     err.code = 'CUSTOMIZATION_CONFLICT';
     err.conflicts = preview.conflicts;

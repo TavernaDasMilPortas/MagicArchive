@@ -658,7 +658,7 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
-      const report = st.session.qualityReport ?? evaluateFoundationQuality(conf.root, st.session, { checkDiskDivergence: true });
+      const report = evaluateFoundationQuality(conf.root, st.session, { checkDiskDivergence: true });
       return json(res, 200, report);
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/regenerate/plan') {
@@ -666,14 +666,14 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
-      const plan = planFoundationRegeneration(store.db, data, project, conf.root, { ...a, cacheFile });
+      const plan = planFoundationRegeneration(store.db, data, project, conf.root, { maxFiles:a.maxFiles, maxTotalReadBytes:a.maxTotalReadBytes, cacheFile });
       return json(res, 200, plan);
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/regenerate/apply') {
       if (demo || !actor.admin) return json(res, 403, { error: 'Foundation regeneration apply requires local user token' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
-      const result = applyFoundationRegeneration(store.db, data, project, conf.root, { ...a, actor: 'local-user' });
+      const result = applyFoundationRegeneration(store.db, data, project, conf.root, { planId:a.planId, conflictResolutions:a.conflictResolutions, actor: 'local-user' });
       return json(res, 200, result);
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/reconnaissance') {
