@@ -1,0 +1,193 @@
+export type RoomId =
+  | 'council'
+  | 'workshops'
+  | 'academy'
+  | 'archive'
+  | 'guardians'
+  | 'scribes'
+  | 'reporter'
+  | 'correspondence';
+
+export interface CatalogAgent {
+  id: string;
+  family?: string;
+  role: string;
+  title: string;
+  scope?: string;
+  origin?: string;
+  version?: string | number;
+  description?: string;
+  competencies?: string[];
+  triggers?: string[];
+  paths?: string[];
+  state?: string;
+}
+
+export interface PlanLeafProgress {
+  id: string;
+  title?: string;
+  weight: number;
+  validated: number;
+  reported: number;
+}
+
+export interface RunProjection {
+  id: string;
+  sessionId: string;
+  agent: string;
+  state: string;
+  last?: string;
+  plan?: {
+    version: number;
+    title?: string;
+    tasks: Array<{ id: string; title?: string; weight: number; parentId?: string; dependsOn?: string[] }>;
+  } | null;
+  blockedTasks?: string[];
+  progress: {
+    percent: number | null;
+    coverage: number | null;
+    leaves: PlanLeafProgress[];
+  };
+}
+
+export interface QuestionProjection {
+  questionId: string;
+  sessionId: string;
+  runId: string;
+  taskId?: string;
+  planVersion?: number;
+  context?: string;
+  blocking?: boolean;
+  impact?: string;
+  author?: string;
+  options?: string[];
+  recommendation?: string;
+  paths?: string[];
+  deadline?: string;
+  answer?: string;
+  answerEventId?: string;
+  deferReason?: string;
+  closeReason?: string;
+  dismissReason?: string;
+  state: string;
+  stale?: boolean;
+  openedAt?: string;
+}
+
+export interface HelpRequestProjection {
+  helpId: string;
+  sessionId: string;
+  runId: string;
+  taskId?: string;
+  problem: string;
+  context?: string;
+  tried?: string;
+  suggestedSpecialist?: string;
+  requestType: 'opinion' | 'review' | 'implementation';
+  risk?: string;
+  state: 'open' | 'opinions_recorded' | 'resolved' | 'rejected';
+  opinions: Array<{
+    author: string;
+    recommendation: string;
+    divergence?: string;
+    evidenceRefs?: string[];
+    at: string;
+  }>;
+  resolution?: {
+    author: string;
+    decision: string;
+    reason: string;
+    at: string;
+  } | null;
+}
+
+export interface CandidateProjection {
+  candidateId: string;
+  title?: string;
+  reason?: string;
+  alternatives?: string;
+  decision?: string;
+  packageHash?: string;
+  approvedHash?: string;
+  hostDefinitionId?: string;
+  state: string;
+  history?: Array<{ type: string; source: string; actor: string; evidence?: string[]; at: string }>;
+}
+
+export interface SnapshotState {
+  cursor: number;
+  runs: RunProjection[];
+  questions: QuestionProjection[];
+  helpRequests?: HelpRequestProjection[];
+  relations?: Array<{ type: string; from: string; to: string; helpId?: string; taskId?: string }>;
+  candidates: CandidateProjection[];
+  decrees: Array<Record<string, unknown>>;
+  incidents: Array<Record<string, unknown>>;
+  tools: Array<{ type: string; source: string; runId: string; sessionId: string; toolName?: string; toolId?: string }>;
+  correlation?: { hookEvents: number; declaredRuns: number; sharedSessionIds: string[] };
+  unattributed?: number;
+  lastEvent?: string | null;
+}
+
+export interface KnowledgeEntry {
+  id: string;
+  type: string;
+  title: string;
+  path: string;
+  scope?: string;
+  status?: string;
+  version?: string;
+  needsReview?: boolean | null;
+  reviewState?: string;
+  reviewReason?: string;
+  matchReason?: string;
+  snippet?: string;
+  description?: string;
+}
+
+export interface CheckerDefinition {
+  checkerId: string;
+  version: number;
+  description: string;
+  category: string;
+  sideEffects: string;
+  requiredCapabilities: string[];
+}
+
+export interface CheckerRunResult {
+  executionId: string;
+  checkerId: string;
+  status: string;
+  totalFindings: number;
+  durationMs: number;
+  findings: Array<{ code: string; severity: string; path: string; expected: string; observed: string; suggestion: string }>;
+  limitations: string[];
+}
+
+export interface HistoryEvent {
+  cursor: number;
+  eventId: string;
+  eventType: string;
+  projectId: string;
+  sessionId: string;
+  runId: string;
+  taskId?: string;
+  agentDefinitionId: string;
+  source: string;
+  occurredAt: string;
+  receivedAt: string;
+  payload: Record<string, unknown>;
+  evidenceRefs: string[];
+}
+
+export interface DiagnosticsReport {
+  service: boolean;
+  demo: boolean;
+  project: string;
+  registered: boolean;
+  correlation?: { hookEvents: number; declaredRuns: number; sharedSessionIds: string[] };
+  lastEvent?: string | null;
+  queueFailed?: number;
+  queue?: { pending: number; retrying: number; failed: number; totalBytes: number };
+  hostAcceptance?: string;
+}

@@ -12,25 +12,49 @@ export function validateLifecycle(e,s){
   if(!trusted&&(!run.plan||p.planVersion!==run.plan.version))throw Error('Question must identify current plan version');
   if(p.blocking===true&&(!e.taskId||!run.plan?.tasks.some(t=>t.id===e.taskId)))throw Error('Blocking question requires planned task');
  }
- if(['question.answered','question.acknowledged','question.dismissed'].includes(type)){
+ if(['question.answered','question.acknowledged','question.dismissed','question.deferred','question.closed'].includes(type)){
   const q=s.questions.find(q=>q.questionId===p.questionId);
   if(!q||!same(q,e))throw Error('Question context mismatch');
   const run=s.runs.find(r=>r.sessionId===q.sessionId&&r.id===q.runId);
-  if(type!=='question.dismissed'&&(!run||['failed','reported_finished'].includes(run.state)||q.planVersion!==run.plan?.version))throw Error('Question is stale; re-evaluate');
-  if(type==='question.answered'&&(!trusted||q.state!=='open'||!hasText(p.answer)))throw Error('Requires user answer to an open question');
+  if(!['question.dismissed','question.closed'].includes(type)&&(!run||['failed','reported_finished'].includes(run.state)||q.planVersion!==run.plan?.version))throw Error('Question is stale; re-evaluate');
+  if(type==='question.answered'&&(!trusted||!['open','deferred'].includes(q.state)||!hasText(p.answer)))throw Error('Requires user answer to an open or deferred question');
+  if(type==='question.deferred'&&(!trusted||q.state!=='open'||!hasText(p.reason)))throw Error('Requires user defer decision and reason');
   if(type==='question.acknowledged'&&(e.source!=='agent'||q.state!=='awaiting_delivery'||p.answerEventId!==q.answerEventId))throw Error('Requires acknowledgement of current answer');
-  if(type==='question.dismissed'&&(!trusted||!['open','awaiting_delivery'].includes(q.state)||!hasText(p.reason)))throw Error('Requires user dismissal and reason');
+  if(type==='question.dismissed'&&(!trusted||!['open','deferred','awaiting_delivery'].includes(q.state)||!hasText(p.reason)))throw Error('Requires user dismissal and reason');
+  if(type==='question.closed'&&(!(trusted||(e.source==='agent'&&q.state==='acknowledged'))||!hasText(p.reason)))throw Error('Closing question requires acknowledged state or user decision with reason');
+ }
+ if(type.startsWith('help.')){
+  const hr=(s.helpRequests??[]).find(x=>x.helpId===p.helpId);
+  if(type==='help.requested'){
+   if(hr)throw Error('Help request already exists');
+   if(!hasText(p.problem)||!['opinion','review','implementation'].includes(p.requestType??'opinion'))throw Error('Help request requires problem and valid requestType');
+  }
+  if(type==='help.opinion_recorded'){
+   if(!hr||hr.state==='resolved'||hr.state==='rejected'||!hasText(p.recommendation))throw Error('Open help request and recommendation required');
+  }
+  if(type==='help.resolved'){
+   if(!hr||!hasText(p.decision)||!hasText(p.reason))throw Error('Help resolution requires decision and reason');
+   if(!trusted&&!['guild.archmage','abelha-rainha'].includes(e.agentDefinitionId))throw Error('Only user or coordinator can record final council resolution');
+  }
  }
  if(type.startsWith('candidate.')){
   const c=s.candidates.find(c=>c.candidateId===p.candidateId);
   const states={'candidate.proposed':['proposed',null],'candidate.trialed':['trialed','proposed'],'candidate.reviewed':['reviewed','trialed'],'candidate.approved':['approved','reviewed'],'candidate.installed':['installed','approved'],'candidate.activated':['activated','installed']};
   if(type==='candidate.proposed'&&(!hasText(p.title)||!hasText(p.reason)||!hasText(p.alternatives)))throw Error('Candidate requires title, reason and alternatives');
-  if(states[type]&&(c?.state??null)!==states[type][1])throw Error('Invalid candidate transition');
+  if(states[type]&&(c?.state??null)!==states[type][1]&&!(type==='candidate.trialed'&&c?.state==='deferred'))throw Error('Invalid candidate transition');
+  if(type==='candidate.deferred'&&(!c||!['proposed','trialed','reviewed'].includes(c.state)||!hasText(p.reason)))throw Error('Cannot defer candidate');
+  if(type==='candidate.consolidated'&&(!c||!['proposed','trialed','reviewed'].includes(c.state)||!hasText(p.targetId||p.reason)))throw Error('Consolidation requires existing target or reason');
+  if(type==='candidate.install_failed'&&(!c||c.state!=='approved'||!hasText(p.reason)))throw Error('Install failure requires approved candidate and reason');
   if(type==='candidate.reviewed'&&(!hasText(p.reviewer)||p.reviewer!==e.agentDefinitionId||!hasText(p.reason)))throw Error('Review needs named reviewer and reason');
-  if(['candidate.trialed','candidate.reviewed','candidate.approved','candidate.installed','candidate.activated'].includes(type)&&!refs(e))throw Error('Evidence references required');
-  if(['candidate.approved','candidate.rejected','candidate.activated','candidate.retired'].includes(type)&&!trusted)throw Error('Requires explicit local user decision');
+  if(['candidate.trialed','candidate.reviewed','candidate.approved','candidate.installed','candidate.activated','candidate.rolled_back'].includes(type)&&!refs(e))throw Error('Evidence references required');
+  if(['candidate.approved','candidate.installed','candidate.rejected','candidate.activated','candidate.retired','candidate.rolled_back'].includes(type)&&!trusted)throw Error('Requires explicit local user decision');
+  if(type==='candidate.installed'&&e.source==='user'&&!e.evidenceRefs.some(r=>typeof r==='string'&&r.startsWith('academy-journal:')))throw Error('Installation requires academy-journal evidence');
+  if(type==='candidate.rolled_back'&&(!c||!['installed','activated'].includes(c.state)||!hasText(p.reason)))throw Error('Rollback requires installed or activated candidate and reason');
   if(type==='candidate.approved'&&c?.decision!=='recommend_approve')throw Error('Review must recommend approval');
-  if(type==='candidate.rejected'&&(!c||!['proposed','trialed','reviewed','approved','installed'].includes(c.state)))throw Error('Candidate cannot be rejected from current state');
+  if(type==='candidate.approved'&&e.agentDefinitionId===c?.proposer&&!trusted)throw Error('Self-approval forbidden');
+  if(type==='candidate.approved'&&p.packageHash&&c?.packageHash&&p.packageHash!==c.packageHash)throw Error('Approved packageHash mismatches staged candidate');
+  if(type==='candidate.installed'&&c?.approvedHash&&p.packageHash&&p.packageHash!==c.approvedHash)throw Error('Installed packageHash does not match approved hash');
+  if(type==='candidate.rejected'&&(!c||!['proposed','trialed','reviewed','approved','installed','deferred','install_failed'].includes(c.state)))throw Error('Candidate cannot be rejected from current state');
   if(type==='candidate.retired'&&c?.state!=='activated')throw Error('Only active candidate can retire');
   if(['candidate.approved','candidate.rejected','candidate.retired','candidate.activated'].includes(type)&&!hasText(p.reason))throw Error('Decision requires reason');
   if(type==='candidate.reviewed'&&(!['recommend_approve','recommend_reject'].includes(p.decision)||p.reviewer===c?.proposer))throw Error('Independent reviewer declaration required');

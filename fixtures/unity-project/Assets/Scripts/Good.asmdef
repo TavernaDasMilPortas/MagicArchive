@@ -1,0 +1,6 @@
+{
+  "name": "MagicArchive.Fixtures",
+  "references": ["UnityEngine.UI"],
+  "includePlatforms": [],
+  "excludePlatforms": []
+}

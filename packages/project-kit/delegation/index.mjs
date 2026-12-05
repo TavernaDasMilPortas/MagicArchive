@@ -1,0 +1,399 @@
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
+import { dirname, join, resolve, relative, sep } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { id } from '../../domain/index.mjs';
+
+export const DELEGATION_STATES = new Set([
+  'planned', 'queued', 'reserved', 'running_declared',
+  'waiting', 'review', 'validated', 'failed', 'cancelled', 'expired'
+]);
+
+const ACTIVE_STATES = new Set(['reserved', 'running_declared']);
+const COMPOUND_ASSET_EXTS = ['.prefab', '.unity', '.asset', '.mat', '.controller', '.anim', '.cs', '.asmdef', '.shader'];
+
+export const COOPERATIVE_BOUNDARY_NOTE =
+  'Cooperative package-level lease only; does not sandbox OS processes or lock files outside MagicArchive.';
+
+export function normalizeScopedPath(rawPath, projectRoot = null) {
+  if (typeof rawPath !== 'string' || !rawPath.trim()) {
+    throw new Error('Delegation path must be a non-empty string');
+  }
+  const clean = rawPath.trim().replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!clean || clean === '.' || clean.startsWith('/') || /^[a-zA-Z]:/.test(clean) || clean.split('/').includes('..')) {
+    throw new Error('Unsafe delegation path outside project: ' + rawPath);
+  }
+  if (projectRoot) {
+    const rootReal = realpathSync(projectRoot);
+    const full = resolve(rootReal, clean);
+    if (full !== rootReal && !full.startsWith(rootReal + sep)) {
+      throw new Error('Delegation path escapes project root: ' + rawPath);
+    }
+    const parts = relative(rootReal, full).split(sep).filter(Boolean);
+    let cur = rootReal;
+    for (const part of parts) {
+      cur = join(cur, part);
+      if (existsSync(cur) && lstatSync(cur).isSymbolicLink()) {
+        throw new Error('Symlink detected in delegation scope: ' + rawPath);
+      }
+    }
+  }
+  return clean.toLowerCase();
+}
+
+export function expandCompoundAssetPaths(normalizedPath) {
+  const out = new Set([normalizedPath]);
+  if (normalizedPath.endsWith('.meta')) {
+    out.add(normalizedPath.slice(0, -5));
+  } else if (COMPOUND_ASSET_EXTS.some(ext => normalizedPath.endsWith(ext))) {
+    out.add(normalizedPath + '.meta');
+  }
+  return [...out];
+}
+
+function pathsOverlap(a, b) {
+  return a === b || a.startsWith(b + '/') || b.startsWith(a + '/');
+}
+
+function scopesOverlap(scopeA, scopeB) {
+  const expA = scopeA.flatMap(expandCompoundAssetPaths);
+  const expB = scopeB.flatMap(expandCompoundAssetPaths);
+  return expA.some(a => expB.some(b => pathsOverlap(a, b)));
+}
+
+export function suggestSpecialist(catalog, input = {}) {
+  const agents = Array.isArray(catalog?.agents) ? catalog.agents : Array.isArray(catalog) ? catalog : [];
+  const reqPaths = (Array.isArray(input.paths) ? input.paths : []).map(p => String(p).toLowerCase().replaceAll('\\', '/'));
+  const reqComp = new Set((Array.isArray(input.competencies) ? input.competencies : []).map(c => String(c).toLowerCase()));
+  const system = String(input.system ?? '').toLowerCase();
+  const risk = String(input.risk ?? 'medium').toLowerCase();
+  const history = input.history ?? {};
+
+  const candidates = agents
+    .filter(a => (a.state ?? 'active') === 'active' && a.entityKind !== 'skill_only')
+    .map(a => {
+      let score = 0;
+      const reasons = [];
+      const aPaths = (a.paths ?? []).map(p => String(p).toLowerCase().replaceAll('\\', '/'));
+      const matchedPaths = reqPaths.filter(rp => aPaths.some(ap => pathsOverlap(rp, ap)));
+      if (matchedPaths.length) {
+        score += matchedPaths.length * 6;
+        reasons.push('paths match (' + matchedPaths.join(', ') + ')');
+      }
+      if (system && (a.id.toLowerCase().includes(system) || a.title.toLowerCase().includes(system) || (a.description ?? '').toLowerCase().includes(system))) {
+        score += 5;
+        reasons.push('system match (' + system + ')');
+      }
+      const aComp = new Set([...(a.competencies ?? []), ...(a.triggers ?? [])].map(x => String(x).toLowerCase()));
+      const matchedComp = [...reqComp].filter(c => aComp.has(c));
+      if (matchedComp.length) {
+        score += matchedComp.length * 3;
+        reasons.push('competencies (' + matchedComp.join(', ') + ')');
+      }
+      if (risk === 'high' && ['checker', 'discipline'].includes(a.role)) {
+        score += 2;
+        reasons.push('high-risk review/guardian affinity');
+      }
+      const hist = history[a.id];
+      if (hist && typeof hist.validated === 'number') {
+        score += Math.min(3, hist.validated);
+        reasons.push('validated history (' + hist.validated + ')');
+      }
+      const minimalContextRefs = [
+        ...(a.dossier ? [a.dossier] : []),
+        ...matchedPaths.slice(0, 3)
+      ];
+      return {
+        id: a.id,
+        title: a.title,
+        role: a.role,
+        scope: a.scope,
+        score,
+        reasons,
+        minimalContextRefs
+      };
+    })
+    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+
+  const smallTask = input.estimatedSize === 'small' || (risk === 'low' && reqPaths.length <= 1);
+  return {
+    recommended: candidates[0] ?? null,
+    alternatives: candidates.slice(1, 4),
+    recommendDirect: smallTask,
+    directReason: smallTask ? 'Small/low-risk task: Archmage can execute directly or request a brief opinion without spawning parallel workers.' : null,
+    cooperativeNotice: COOPERATIVE_BOUNDARY_NOTE
+  };
+}
+
+export function openDelegations(dbOrPath) {
+  let db;
+  let ownsDb = false;
+  if (typeof dbOrPath === 'string') {
+    mkdirSync(dirname(dbOrPath), { recursive: true });
+    db = new DatabaseSync(dbOrPath);
+    ownsDb = true;
+  } else {
+    db = dbOrPath;
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS delegations (
+      delegation_id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      mission_id TEXT NOT NULL,
+      plan_version INTEGER NOT NULL,
+      task_id TEXT NOT NULL,
+      specialist_id TEXT NOT NULL,
+      state TEXT NOT NULL,
+      body TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_delegations_project ON delegations(project_id, state);
+  `);
+
+  const selProject = db.prepare('SELECT body FROM delegations WHERE project_id = ? ORDER BY updated_at ASC');
+  const selOne = db.prepare('SELECT body FROM delegations WHERE project_id = ? AND delegation_id = ?');
+  const upsert = db.prepare(`
+    INSERT INTO delegations(delegation_id, project_id, mission_id, plan_version, task_id, specialist_id, state, body, updated_at)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(delegation_id) DO UPDATE SET
+      state = excluded.state,
+      body = excluded.body,
+      updated_at = excluded.updated_at
+  `);
+
+  function expireStaleLeases(projectId, now = Date.now()) {
+    id(projectId, 'projectId');
+    const rows = selProject.all(projectId).map(r => JSON.parse(r.body));
+    let expired = 0;
+    for (const d of rows) {
+      if (ACTIVE_STATES.has(d.state) && typeof d.leaseExpiresAt === 'number' && d.leaseExpiresAt <= now) {
+        d.state = 'expired';
+        d.updatedAt = now;
+        d.expiredAt = new Date(now).toISOString();
+        upsert.run(d.delegationId, d.projectId, d.missionId, d.planVersion, d.taskId, d.specialistId, d.state, JSON.stringify(d), now);
+        expired++;
+      }
+    }
+    return { expired };
+  }
+
+  function listDelegations(projectId, filters = {}) {
+    id(projectId, 'projectId');
+    expireStaleLeases(projectId, filters.now ?? Date.now());
+    return selProject.all(projectId)
+      .map(r => JSON.parse(r.body))
+      .filter(d => (!filters.state || d.state === filters.state) && (!filters.missionId || d.missionId === filters.missionId));
+  }
+
+  function reserveTask(projectRoot, contract, opts = {}) {
+    const now = opts.now ?? Date.now();
+    const ttlMs = Math.min(3600_000, Math.max(5_000, Number(opts.ttlMs ?? 300_000)));
+    const projectId = id(contract.projectId, 'projectId');
+    const delegationId = id(contract.delegationId ?? ('del-' + randomUUID().slice(0, 12)), 'delegationId');
+    const missionId = id(contract.missionId ?? 'default-mission', 'missionId');
+    const taskId = id(contract.taskId, 'taskId');
+    const specialistId = id(contract.specialistId, 'specialistId');
+    const planVersion = Number.isInteger(contract.planVersion) && contract.planVersion >= 1 ? contract.planVersion : 1;
+    const depth = contract.depth ?? 1;
+    if (depth !== 1) throw new Error('Only one delegation layer (depth=1) is permitted');
+    const correctionCount = contract.correctionCount ?? 0;
+    if (!Number.isInteger(correctionCount) || correctionCount < 0 || correctionCount > 2) {
+      throw new Error('Replan required after two corrections');
+    }
+    if (!contract.goal || typeof contract.goal !== 'string' || !contract.acceptance) {
+      throw new Error('Delegation contract requires goal and acceptance');
+    }
+
+    const paths = (Array.isArray(contract.paths) ? contract.paths : []).map(p => normalizeScopedPath(p, projectRoot));
+    const readScope = (Array.isArray(contract.readScope) ? contract.readScope : paths).map(p => normalizeScopedPath(p, projectRoot));
+    const writeScope = (Array.isArray(contract.writeScope) ? contract.writeScope : []).map(p => normalizeScopedPath(p, projectRoot));
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      expireStaleLeases(projectId, now);
+      const current = selProject.all(projectId).map(r => JSON.parse(r.body));
+      const active = current.filter(d => ACTIVE_STATES.has(d.state) && d.delegationId !== delegationId);
+
+      if (active.length >= 2) {
+        throw new Error('Maximum of 2 active delegated workers per project/mission reached');
+      }
+
+      if (writeScope.length > 0) {
+        for (const other of active) {
+          if (other.writeScope?.length && scopesOverlap(writeScope, other.writeScope)) {
+            throw new Error(`Write lease conflict with ${other.delegationId} (${other.specialistId})`);
+          }
+          if (other.readScope?.length && scopesOverlap(writeScope, other.readScope)) {
+            throw new Error(`Write lease conflicts with active reader ${other.delegationId}`);
+          }
+        }
+      } else if (readScope.length > 0) {
+        for (const other of active) {
+          if (other.writeScope?.length && scopesOverlap(readScope, other.writeScope)) {
+            throw new Error(`Read lease blocked by active writer ${other.delegationId}`);
+          }
+        }
+      }
+
+      const leaseId = 'lease-' + randomUUID().slice(0, 12);
+      const record = {
+        delegationId,
+        projectId,
+        missionId,
+        planVersion,
+        taskId,
+        specialistId,
+        parentRunId: contract.parentRunId ?? null,
+        goal: contract.goal,
+        paths,
+        readScope,
+        writeScope,
+        risk: contract.risk ?? 'medium',
+        prerequisites: Array.isArray(contract.prerequisites) ? contract.prerequisites : [],
+        contextRefs: Array.isArray(contract.contextRefs) ? contract.contextRefs : [],
+        deliverables: Array.isArray(contract.deliverables) ? contract.deliverables : [],
+        acceptance: contract.acceptance,
+        correctionCount,
+        depth,
+        state: 'reserved',
+        leaseId,
+        leaseExpiresAt: now + ttlMs,
+        updatedAt: now,
+        cooperativeNotice: COOPERATIVE_BOUNDARY_NOTE
+      };
+
+      upsert.run(delegationId, projectId, missionId, planVersion, taskId, specialistId, record.state, JSON.stringify(record), now);
+      db.exec('COMMIT');
+      return record;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  function renewLease(projectId, delegationId, leaseId, opts = {}) {
+    const now = opts.now ?? Date.now();
+    const ttlMs = Math.min(3600_000, Math.max(5_000, Number(opts.ttlMs ?? 300_000)));
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      expireStaleLeases(projectId, now);
+      const row = selOne.get(id(projectId, 'projectId'), id(delegationId, 'delegationId'));
+      if (!row) throw new Error('Unknown delegation');
+      const d = JSON.parse(row.body);
+      if (!ACTIVE_STATES.has(d.state) || d.leaseId !== leaseId) {
+        throw new Error('Lease is inactive or mismatched');
+      }
+      d.leaseExpiresAt = now + ttlMs;
+      d.updatedAt = now;
+      upsert.run(d.delegationId, d.projectId, d.missionId, d.planVersion, d.taskId, d.specialistId, d.state, JSON.stringify(d), now);
+      db.exec('COMMIT');
+      return d;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  function releaseTask(projectId, delegationId, leaseId, opts = {}) {
+    const now = opts.now ?? Date.now();
+    const targetState = opts.state ?? 'cancelled';
+    if (!DELEGATION_STATES.has(targetState) || ACTIVE_STATES.has(targetState)) {
+      throw new Error('Invalid release target state');
+    }
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = selOne.get(id(projectId, 'projectId'), id(delegationId, 'delegationId'));
+      if (!row) throw new Error('Unknown delegation');
+      const d = JSON.parse(row.body);
+      if (d.leaseId && leaseId && d.leaseId !== leaseId) throw new Error('Lease mismatch');
+      d.state = targetState;
+      d.releaseReason = opts.reason ?? 'Released';
+      d.leaseExpiresAt = null;
+      d.updatedAt = now;
+      upsert.run(d.delegationId, d.projectId, d.missionId, d.planVersion, d.taskId, d.specialistId, d.state, JSON.stringify(d), now);
+      db.exec('COMMIT');
+      return d;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  function recordTaskResult(projectId, delegationId, result = {}, opts = {}) {
+    const now = opts.now ?? Date.now();
+    const nextState = result.state;
+    if (!['running_declared', 'waiting', 'review', 'validated', 'failed', 'cancelled'].includes(nextState)) {
+      throw new Error('Invalid task result state');
+    }
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      expireStaleLeases(projectId, now);
+      const row = selOne.get(id(projectId, 'projectId'), id(delegationId, 'delegationId'));
+      if (!row) throw new Error('Unknown delegation');
+      const d = JSON.parse(row.body);
+      if (result.leaseId && d.leaseId !== result.leaseId) throw new Error('Lease mismatch');
+      const corrections = result.correctionCount ?? d.correctionCount ?? 0;
+      if (!Number.isInteger(corrections) || corrections < 0 || corrections > 2) {
+        throw new Error('Replan required after two corrections');
+      }
+      if (nextState === 'validated') {
+        if (!Array.isArray(result.evidenceRefs) || !result.evidenceRefs.length) {
+          throw new Error('Evidence references required for validated result');
+        }
+        if (d.risk === 'high' && (!result.reviewer || result.reviewer === d.specialistId)) {
+          throw new Error('High-risk delegation requires independent or human reviewer');
+        }
+      }
+      d.state = nextState;
+      d.correctionCount = corrections;
+      d.evidenceRefs = result.evidenceRefs ?? d.evidenceRefs ?? [];
+      d.reviewer = result.reviewer ?? d.reviewer ?? null;
+      d.summary = result.summary ?? d.summary ?? null;
+      if (!ACTIVE_STATES.has(nextState)) d.leaseExpiresAt = null;
+      d.updatedAt = now;
+      upsert.run(d.delegationId, d.projectId, d.missionId, d.planVersion, d.taskId, d.specialistId, d.state, JSON.stringify(d), now);
+      db.exec('COMMIT');
+      return d;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  function buildClosureReport(projectId, missionId, roles = {}) {
+    const items = listDelegations(projectId, { missionId });
+    const hasHighRisk = items.some(d => d.risk === 'high');
+    const independentReviewed = items
+      .filter(d => d.risk === 'high')
+      .every(d => d.reviewer && d.reviewer !== d.specialistId);
+    return {
+      projectId,
+      missionId,
+      delegationCount: items.length,
+      validatedCount: items.filter(d => d.state === 'validated').length,
+      failedOrExpiredCount: items.filter(d => ['failed', 'expired'].includes(d.state)).length,
+      hasHighRisk,
+      highRiskIndependentReviewMet: !hasHighRisk || independentReviewed,
+      rolesRecorded: {
+        chronicler: roles.chronicler ?? 'not_recorded',
+        cartographer: roles.cartographer ?? 'not_recorded',
+        reporter: roles.reporter ?? 'not_recorded',
+        archmage: roles.archmage ?? 'not_recorded',
+        gatheredInSingleAgent: roles.gatheredInSingleAgent === true
+      },
+      generatedAt: new Date().toISOString()
+    };
+  }
+
+  return {
+    reserveTask,
+    renewLease,
+    releaseTask,
+    recordTaskResult,
+    expireStaleLeases,
+    listDelegations,
+    buildClosureReport,
+    close: () => { if (ownsDb) db.close(); }
+  };
+}

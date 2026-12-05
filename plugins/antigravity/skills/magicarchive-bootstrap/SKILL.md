@@ -1,0 +1,19 @@
+---
+name: magicarchive-bootstrap
+description: Conduza o Ritual de Fundação da Biblioteca para inventariar um projeto recém-conectado, propor a Guilda adaptativa, gerar dossiês iniciais e materializar definições via Academia sem modificar gameplay.
+---
+
+# Ritual de Fundação da Biblioteca (`magicarchive-bootstrap`)
+
+Execute as etapas abaixo de forma progressiva, econômica em contexto e verificável:
+
+1. **Inventário determinístico inicial:** Chame `discover_project` (estágio `overview`, depois `systems` paginado via `page`/`pageSize`, `docs`, `agents`, `dependencies`, `git` e `risks`). Se `completeness.truncated` for `true`, não conclua ausência de sistemas nem recomende aposentadoria.
+2. **Investigação semântica pelo Arquimago:** Leia seletivamente pontos de entrada, `.asmdef`, `package.json` e contratos para compreender fronteiras reais. O Arquimago atua como papel do agente principal no host (ou coordenador da Colmeia quando existir).
+3. **Identificação de sistemas & mapa arquitetônico:** Consolide os sistemas observados e consulte `get_architecture_map` para validar nós e arestas de dependência.
+4. **Riscos e lacunas:** Liste sistemas sem testes, dossiês ausentes/desatualizados e riscos de serialização ou integração.
+5. **Reuso e preservação:** Importe agentes, skills e regras existentes. Skills em `.agents/skills` permanecem `skill_only` até definição explícita. No **Fragmentos**, preserve integralmente a **Colmeia** (`docs/colmeia/catalogo.json`) sem segundo coordenador e sem especialista de narrativa por padrão.
+6. **Composição e Revisão Semântica do Arquimago:** Chame `propose_foundation`. Em seguida, caso a heurística tenha agrupado/separado incorretamente algum sistema ou falte clareza nas fronteiras, responsabilidades ou reuso, chame `revise_foundation_proposal` (com `baseProposalHash`, `summary` e `evidenceRefs`) para refinar a proposta antes da aprovação. Nunca crie especialistas apenas por existir pasta ou para preencher o mapa.
+7. **Preview, Dossiês e Guardiões:** Chame `get_foundation_preview` para exibir o diff exato e hashes base. Verifique dossiês com frontmatter YAML (`paths`, `reviewedCommit`, `dependsOn`, `associatedFilesFingerprint`) e Guardiões selecionados.
+8. **Aprovação e Materialização:** Apresente o preview/diff e a proposta revisada ao usuário (nunca aprove ou instale por conta própria). A materialização grava apenas em `docs/magicarchive/` e `.agents/` com journal durável e proteção contra sobrescrita de personalizações.
+9. **Disponibilidade real no host:** Separe `awaiting_host_discovery`, `partially_confirmed` e `completed`. Confirme no host apenas IDs e versões efetivamente verificados no Antigravity; zero IDs não concluem o ritual.
+10. **Biblioteca Arcana e Reconhecimento Incremental:** Após a fundação, use `run_reconnaissance` em checkpoints ou quando solicitado pelo usuário para detectar novos sistemas, mudanças de dependências e dossiês obsoletos sem rodar inferência a cada arquivo salvo.

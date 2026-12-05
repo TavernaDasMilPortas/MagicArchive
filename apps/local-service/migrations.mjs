@@ -1,0 +1,163 @@
+export const LATEST_SCHEMA_VERSION = 6;
+
+const MIGRATIONS = [
+  {
+    version: 1,
+    name: 'v1_events_base',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS events(
+          cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+          project TEXT NOT NULL,
+          event_id TEXT NOT NULL UNIQUE,
+          body TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_project ON events(project, cursor);
+        CREATE TABLE IF NOT EXISTS schema_migrations(
+          version INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+    }
+  },
+  {
+    version: 2,
+    name: 'v2_delegations_and_migrations_audit',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS schema_migrations(
+          version INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS delegations(
+          delegation_id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          mission_id TEXT NOT NULL,
+          plan_version INTEGER NOT NULL,
+          task_id TEXT NOT NULL,
+          specialist_id TEXT NOT NULL,
+          state TEXT NOT NULL,
+          body TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_delegations_project ON delegations(project_id, state);
+      `);
+    }
+  },
+  {
+    version: 3,
+    name: 'v3_mechanical_metrics',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS metrics_outcomes (
+          outcome_id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          body TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS metrics_telemetry (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          bytes INTEGER NOT NULL,
+          run_id TEXT,
+          at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_metrics_outcomes_project ON metrics_outcomes(project_id);
+        CREATE INDEX IF NOT EXISTS idx_metrics_telemetry_project ON metrics_telemetry(project_id);
+      `);
+    }
+  },
+  {
+    version: 4,
+    name: 'v4_metrics_optin_and_world_layout',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS metrics_settings (
+          project_id TEXT PRIMARY KEY,
+          opt_in INTEGER NOT NULL DEFAULT 1,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS world_layouts (
+          project_id TEXT PRIMARY KEY,
+          version INTEGER NOT NULL,
+          seed INTEGER NOT NULL,
+          revision INTEGER NOT NULL,
+          body TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    }
+  },
+  {
+    version: 5,
+    name: 'v5_foundation_sessions',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS foundation_sessions (
+          project_id TEXT PRIMARY KEY,
+          stage TEXT NOT NULL,
+          body TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+    }
+  },
+  {
+    version: 6,
+    name: 'v6_world_layout_history',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS world_layout_history (
+          project_id TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          seed INTEGER NOT NULL,
+          cursor_at INTEGER NOT NULL DEFAULT 0,
+          body TEXT NOT NULL,
+          saved_at TEXT NOT NULL,
+          PRIMARY KEY(project_id, revision)
+        );
+      `);
+    }
+  }
+];
+
+export function getSchemaVersion(db) {
+  const row = db.prepare('PRAGMA user_version').get();
+  return Number(row?.user_version ?? 0);
+}
+
+export function listAppliedMigrations(db) {
+  const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
+  if (!hasTable) return [];
+  return db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version ASC').all();
+}
+
+export function applyMigrations(db) {
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+  const current = getSchemaVersion(db);
+  if (current > LATEST_SCHEMA_VERSION) {
+    throw new Error(`Database schema version ${current} is newer than supported ${LATEST_SCHEMA_VERSION}`);
+  }
+
+  for (const m of MIGRATIONS) {
+    if (m.version <= current) continue;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      m.up(db);
+      db.prepare('INSERT OR IGNORE INTO schema_migrations(version, name, applied_at) VALUES(?, ?, ?)').run(
+        m.version,
+        m.name,
+        new Date().toISOString()
+      );
+      db.exec(`PRAGMA user_version = ${m.version}`);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw new Error(`Migration v${m.version} (${m.name}) failed: ${err.message}`);
+    }
+  }
+  return getSchemaVersion(db);
+}

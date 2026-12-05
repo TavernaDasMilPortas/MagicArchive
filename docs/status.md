@@ -1,18 +1,12 @@
-# Status 0.1.0 — provisional
-M0: stdio server and configurable hook collector; real Antigravity payload and manifest compatibility unverified.
-M1: domain, SQLite, test suite and CI; no upgrade migration test yet.
-M2: queue, SSE, replay, separate demo; host mapping and retry policy incomplete.
-M3: generic catalog, file-based knowledge, incidents and candidate projections; import UX and full lifecycle incomplete.
-M4: weighted leaves, declared versus validated progress, versioned plans; independent evidence ingestion not yet exposed to agent.
-M5: browser library pilot; visual stack is vanilla JS/Canvas instead of final React/TypeScript; richer animation and replay controls pending.
-M6: local Windows bootstrap; no real install/rollback/Fragmentos acceptance yet.
-M7–M9: expansion, not certified. Questions are observable only; no live resume.
-Section 20: local bounded search, path-based stale detection, two deterministic checks, incident records and delegation contracts. Limits are advisory, not an executor security boundary. No external model. Full index persistence, review workflow, metrics and check selection remain open.
+# Status 0.6.0-rc.1 (Etapas 7–12)
 
-Update: read-only Colmeia import and aliases, project credentials, user validation CLI, bounded knowledge panel, HTTP/MCP/SSE integration tests added. No claim of host acceptance or actual Windows installer run; see CI.
+Legenda oficial: `não iniciado` · `em implementação` · `implementado` · `validado em CI` · `validado em host real` · `bloqueado por capacidade externa` · `fora de escopo`.
 
-Native plugin manifest, hook schema and mission skill added after checking official documentation; plugin validation via agy and real host test remain pending. Optional workspace merge / uninstall scripts preserve user config entries; actual PowerShell install/uninstall on Windows remains to be tested.
-
-Historical replay, separate replay label, stable role sprites and Windows bootstrap smoke test added. See actions for actual pass/fail; no host installed on CI. Remaining tasks in docs/checklist.md.
-
-0.2.0: see docs/six-stages.md for scope and remaining acceptance. CI tests do not certify real Antigravity operation.
+- **T0 (Auditoria, Compatibilidade e Fila):** `validado em CI` (matriz explícita em `docs/compatibility.md`, fila com backoff/dead-letter/requeue/clock-skew e latência p95 <= 2s testados). Validação em host real pendente.
+- **Etapa 7 (Catálogo, Academia, Delegação e Leases):** `validado em CI` (normalização, staging/hash, instalação transacional, rollback, seletor determinístico e leases cooperativos testados). Discovery nativo no Antigravity pendente de host real.
+- **Etapa 8 (Conhecimento, Dossiês Vivos, Incidentes e Métricas):** `validado em CI` (watcher, índice incremental, seções/orçamento, dossiês com fingerprint, incidentes deduplicados e métricas mecânicas sem fabricação de tokens). Benchmark A/B real no Fragmentos preparado em `docs/benchmark-fragmentos.md`.
+- **Etapa 9 (Guardiões e Integração Unity):** checkers Node `validado em CI`; pacote Editor UPM (`com.taverna.magicarchive.editor`) e bridge `implementado` / `validado em CI` para estados `not_executed` e fixtures sintéticas; execução real Unity Editor/UTF e multiplayer/desempenho reais permanecem pendentes de ambiente Unity no host do usuário.
+- **Etapa 10 (Dashboard React/TS, Atlas e 8 Câmaras):** `validado em CI` (`tsc --noEmit`, `vite build` sem CDN, `verify-atlas.mjs`, testes de layout 1–100 e máquina de animação). QA visual interativo no navegador do usuário recomendado no piloto.
+- **Etapa 11 (Correspondência, Ajuda, Conselho e Fallback):** `validado em CI` (bloqueio isolado, adiamento, ack único, rejeição de resposta velha, Conselho sem 3º trabalhador e botão copiar fallback). M7 MCP App e M8 retomada programática permanecem condicionais/pendentes de capacidade confirmada do host.
+- **Etapa 12 (Migrações, Backup/Restore, Wizard, Updater e Release):** `validado em CI` (migrações v1->v3, backup/restore SHA-256, retenção, redação de export, empacotador portátil e smoke test Windows). Teste GUI do `install-wizard.ps1` e piloto real Fragmentos (`M`) preparados para execução no computador do usuário.
+- **M9 (Outros executores):** `fora de escopo`.

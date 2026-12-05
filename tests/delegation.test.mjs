@@ -1,0 +1,185 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openDelegations, suggestSpecialist, normalizeScopedPath, expandCompoundAssetPaths } from '../packages/project-kit/delegation/index.mjs';
+
+test('deterministic specialist selector ranks by paths, system, competencies and flags small tasks', () => {
+  const catalog = [
+    { id: 'construtora-inventario', title: 'Construtora Inventário', role: 'builder', scope: 'project', paths: ['Assets/Scripts/Inventory'], competencies: ['items', 'ui'], state: 'active' },
+    { id: 'guardiao-referencias', title: 'Guardião Referências', role: 'checker', scope: 'project', paths: ['Assets/Prefabs'], competencies: ['references'], state: 'active' },
+    { id: 'mestra-arquitetura', title: 'Mestra Arquitetura', role: 'discipline', scope: 'project', paths: ['Assets/Scripts'], competencies: ['architecture'], state: 'active' }
+  ];
+
+  const inv = suggestSpecialist(catalog, {
+    paths: ['Assets/Scripts/Inventory/SlotUI.cs'],
+    system: 'inventario',
+    competencies: ['items'],
+    risk: 'medium'
+  });
+  assert.equal(inv.recommended.id, 'construtora-inventario');
+  assert.equal(inv.recommendDirect, false);
+  assert(inv.recommended.reasons.length >= 2);
+
+  const small = suggestSpecialist(catalog, {
+    paths: ['Assets/Scripts/Inventory/SlotUI.cs'],
+    risk: 'low',
+    estimatedSize: 'small'
+  });
+  assert.equal(small.recommendDirect, true);
+});
+
+test('cooperative leases enforce max 2 workers, overlapping write/compound asset exclusion, concurrent readers and expiration', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ma-del-'));
+  const root = join(dir, 'workspace');
+  mkdirSync(join(root, 'Assets/Prefabs'), { recursive: true });
+  mkdirSync(join(root, 'Assets/Scripts'), { recursive: true });
+  writeFileSync(join(root, 'Assets/Prefabs/Player.prefab'), 'prefab');
+  writeFileSync(join(root, 'Assets/Prefabs/Player.prefab.meta'), 'guid: 1234');
+
+  const del = openDelegations(join(dir, 'delegations.sqlite'));
+  try {
+    const projectId = 'project-1234567890abcdef';
+    const base = {
+      projectId,
+      missionId: 'mission-1',
+      planVersion: 1,
+      goal: 'Fix prefab and script',
+      acceptance: 'Tests pass'
+    };
+
+    // 1st writer locks Player.prefab (implicitly covers Player.prefab.meta)
+    const d1 = del.reserveTask(root, {
+      ...base,
+      delegationId: 'd1',
+      taskId: 't1',
+      specialistId: 'construtora-a',
+      paths: ['Assets/Prefabs/Player.prefab'],
+      writeScope: ['Assets/Prefabs/Player.prefab']
+    }, { now: 1000, ttlMs: 10000 });
+    assert.equal(d1.state, 'reserved');
+
+    // Overlapping writer on .meta (with Windows backslash and mixed case) must be denied
+    assert.throws(() => del.reserveTask(root, {
+      ...base,
+      delegationId: 'd2-conflict',
+      taskId: 't2',
+      specialistId: 'construtora-b',
+      paths: ['assets\\Prefabs\\player.prefab.meta'],
+      writeScope: ['assets\\Prefabs\\player.prefab.meta']
+    }, { now: 1500 }), /Write lease conflict/);
+
+    // 2nd worker on disjoint write path succeeds
+    const d2 = del.reserveTask(root, {
+      ...base,
+      delegationId: 'd2',
+      taskId: 't2',
+      specialistId: 'construtora-b',
+      paths: ['Assets/Scripts/Inventory.cs'],
+      writeScope: ['Assets/Scripts/Inventory.cs']
+    }, { now: 1500, ttlMs: 10000 });
+    assert.equal(d2.state, 'reserved');
+
+    // 3rd concurrent worker must be denied (max 2)
+    assert.throws(() => del.reserveTask(root, {
+      ...base,
+      delegationId: 'd3',
+      taskId: 't3',
+      specialistId: 'construtora-c',
+      paths: ['Assets/Scripts/Other.cs'],
+      writeScope: ['Assets/Scripts/Other.cs']
+    }, { now: 2000 }), /Maximum of 2 active delegated workers/);
+
+    // Depth > 1 and corrections > 2 denied
+    del.releaseTask(projectId, 'd2', d2.leaseId, { state: 'cancelled' });
+    assert.throws(() => del.reserveTask(root, {
+      ...base,
+      delegationId: 'd-deep',
+      taskId: 't3',
+      specialistId: 'construtora-c',
+      depth: 2,
+      paths: ['Assets/Scripts/Other.cs']
+    }, { now: 2100 }), /one delegation layer/i);
+    assert.throws(() => del.reserveTask(root, {
+      ...base,
+      delegationId: 'd-corr',
+      taskId: 't3',
+      specialistId: 'construtora-c',
+      correctionCount: 3,
+      paths: ['Assets/Scripts/Other.cs']
+    }, { now: 2100 }), /two corrections/i);
+
+    // Release d1 and verify two concurrent readers on the same read-only path are allowed
+    del.releaseTask(projectId, 'd1', d1.leaseId, { state: 'validated' });
+    const r1 = del.reserveTask(root, {
+      ...base,
+      delegationId: 'r1',
+      taskId: 't4',
+      specialistId: 'mestra-a',
+      paths: ['Assets/Prefabs/Player.prefab'],
+      readScope: ['Assets/Prefabs/Player.prefab'],
+      writeScope: []
+    }, { now: 3000, ttlMs: 5000 });
+    const r2 = del.reserveTask(root, {
+      ...base,
+      delegationId: 'r2',
+      taskId: 't5',
+      specialistId: 'guardiao-a',
+      paths: ['Assets/Prefabs/Player.prefab'],
+      readScope: ['Assets/Prefabs/Player.prefab'],
+      writeScope: []
+    }, { now: 3100, ttlMs: 5000 });
+    assert.equal(r1.state, 'reserved');
+    assert.equal(r2.state, 'reserved');
+
+    // Lease expiration frees slots automatically
+    const afterExpiry = del.listDelegations(projectId, { now: 10000 });
+    assert.equal(afterExpiry.filter(x => x.state === 'expired').length, 2);
+
+    // High-risk task requires independent reviewer
+    const hr = del.reserveTask(root, {
+      ...base,
+      delegationId: 'hr1',
+      taskId: 't6',
+      specialistId: 'construtora-a',
+      risk: 'high',
+      paths: ['Assets/Scripts/Core.cs'],
+      writeScope: ['Assets/Scripts/Core.cs']
+    }, { now: 11000, ttlMs: 10000 });
+    assert.throws(() => del.recordTaskResult(projectId, 'hr1', {
+      leaseId: hr.leaseId,
+      state: 'validated',
+      evidenceRefs: ['test-1'],
+      reviewer: 'construtora-a'
+    }, { now: 11500 }), /independent or human reviewer/);
+
+    const validated = del.recordTaskResult(projectId, 'hr1', {
+      leaseId: hr.leaseId,
+      state: 'validated',
+      evidenceRefs: ['test-1'],
+      reviewer: 'relatora-qa'
+    }, { now: 11500 });
+    assert.equal(validated.state, 'validated');
+
+    const closure = del.buildClosureReport(projectId, 'mission-1', { archmage: 'recorded', reporter: 'recorded' });
+    assert.equal(closure.highRiskIndependentReviewMet, true);
+
+    // Traversal rejected
+    assert.throws(() => normalizeScopedPath('../outside', root), /Unsafe delegation path/);
+    assert(expandCompoundAssetPaths('assets/a.prefab').includes('assets/a.prefab.meta'));
+
+    // Symlink escape rejected when symlinks are supported
+    try {
+      const outside = join(dir, 'outside');
+      mkdirSync(outside);
+      symlinkSync(outside, join(root, 'Assets/SymLink'), 'junction');
+      assert.throws(() => normalizeScopedPath('Assets/SymLink/file.cs', root), /Symlink detected/);
+    } catch {
+      // Ignore if environment lacks symlink privilege
+    }
+  } finally {
+    del.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

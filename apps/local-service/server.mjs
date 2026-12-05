@@ -1,38 +1,864 @@
-import {createServer} from 'node:http';import {randomBytes,timingSafeEqual,randomUUID} from 'node:crypto';import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync} from 'node:fs';import {homedir} from 'node:os';import {join,dirname} from 'node:path';import {fileURLToPath} from 'node:url';import {openStore} from './store.mjs';import {drain} from '../../packages/adapter-antigravity/queue.mjs';import {id} from '../../packages/domain/index.mjs';import {loadCatalog} from '../../packages/project-kit/importer.mjs';import {search,stale} from '../../packages/project-kit/knowledge.mjs';import {openKnowledge,suggestedCheckers} from '../../packages/project-kit/index-cache.mjs';
-const demo=process.argv.includes('--demo');const data=process.env.MAGICARCHIVE_DATA??join(process.env.LOCALAPPDATA??homedir(), 'MagicArchive');mkdirSync(data,{recursive:true});
-const port=Number(process.env.MAGICARCHIVE_PORT??(demo?47832:47831));const tokenPath=join(data,demo?'demo-token':'token');if(!existsSync(tokenPath))writeFileSync(tokenPath,randomBytes(32).toString('hex'),{mode:0o600,flag:'wx'});const token=readFileSync(tokenPath,'utf8').trim();
-const store=openStore(join(data,demo?'demo.sqlite':'events.sqlite'),{demo});
-const knowledgeIndex=openKnowledge(join(data,demo?'demo-knowledge.sqlite':'knowledge.sqlite'));
-const folder=fileURLToPath(new URL('../dashboard/',import.meta.url));
-const catalog=JSON.parse(readFileSync(new URL('../../packages/project-kit/catalog.json',import.meta.url),'utf8'));
-if(demo&&!store.projects().length){const base={projectId:'demo',sessionId:'demo-session',runId:'demo-run',agentDefinitionId:'guild.archmage',source:'demo'};for(const e of [{eventType:'run.started',payload:{title:'Catalogar grimórios'}},{eventType:'plan.registered',payload:{version:1,title:'Catalogar grimórios',tasks:[{id:'catalog',title:'Catalogar',weight:5,milestones:[{id:'scan',fraction:0.6},{id:'review',fraction:0.4}]},{id:'tests',title:'Testar',weight:3,milestones:[{id:'test',fraction:1}]},{id:'docs',title:'Documentar',weight:2,milestones:[{id:'docs',fraction:1}]}]}},{eventType:'checkpoint.reported',taskId:'catalog',payload:{planVersion:1,milestoneId:'scan',status:'completed',demoValidated:true},evidenceRefs:['synthetic:catalog']},{eventType:'checkpoint.reported',taskId:'docs',payload:{planVersion:1,milestoneId:'docs',status:'completed',demoValidated:true},evidenceRefs:['synthetic:docs']},{eventType:'question.opened',payload:{questionId:'q1',context:'Exemplo: revisar documentação?',blocking:false,planVersion:1}}])store.append({...base,...e})}
-const streams=new Set();const json=(res,status,v)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(v))};
-const equal=(v,t)=>{const a=Buffer.from(v??''),b=Buffer.from('Bearer '+t);return a.length===b.length&&timingSafeEqual(a,b)};
-function configs(){const dir=join(data,'projects');if(demo||!existsSync(dir))return [];return readdirSync(dir).filter(n=>/^project-[a-f0-9]{16}\.json$/.test(n)).flatMap(n=>{try{const c=JSON.parse(readFileSync(join(dir,n),'utf8'));return c.projectId===n.slice(0,-5)&&typeof c.root==='string'?[c]:[]}catch{return []}})}
-const auth=req=>{const v=req.headers.authorization??'';if(equal(v,token))return {admin:true};const c=configs().find(c=>typeof c.token==='string'&&c.token.length===64&&equal(v,c.token));return c?{admin:false,project:c.projectId}:null};
-const origins=new Set(['http://127.0.0.1:'+port,'http://localhost:'+port]);const hosts=new Set(['127.0.0.1:'+port,'localhost:'+port]);
-function publish(event){const a=store.append(event);if(!a.duplicate)for(const s of streams)if(s.project===event.projectId){s.res.write('id: '+a.cursor+'\ndata: '+JSON.stringify({cursor:a.cursor,...a.event})+'\n\n')}return a}
-async function body(req){let size=0;const parts=[];for await(const c of req){size+=c.length;if(size>128000)throw Error('Request too large');parts.push(c)}return JSON.parse(Buffer.concat(parts).toString('utf8'))}
-const server=createServer(async(req,res)=>{res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
-try{if(!hosts.has(req.headers.host)||req.headers.origin&&!origins.has(req.headers.origin))return json(res,403,{error:'Invalid origin/host'});const u=new URL(req.url,'http://127.0.0.1:'+port);
-const staticFiles={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css'],'/atlas.png':['atlas.png','image/png']};
-if(req.method==='GET'&&staticFiles[u.pathname]){const [f,m]=staticFiles[u.pathname];const p=join(folder,f);if(!existsSync(p))return json(res,404,{error:'Missing asset'});res.writeHead(200,{'Content-Type':m});return res.end(readFileSync(p))}
-const actor=auth(req);if(!actor)return json(res,401,{error:'Unauthorized'});
-if(req.method==='GET'&&u.pathname==='/api/status')return json(res,200,{demo,projects:actor.admin?[...new Set([...store.projects(),...configs().map(c=>c.projectId)])]:[actor.project],catalog,coverage:'MCP declarations and unverified hook mapping; no internal thoughts'});
-if(req.method==='POST'&&u.pathname==='/api/events'){const e=await body(req);if(!actor.admin&&e.projectId!==actor.project)return json(res,403,{error:'Project mismatch'});if(!demo&&(!actor.admin&&e.source!=='agent'||['user','checker'].includes(e.source)))return json(res,403,{error:'Independent evidence is not accepted via the agent ingress'});return json(res,200,publish(e))}
-if(req.method==='POST'&&u.pathname==='/api/validate'){if(demo||!actor.admin)return json(res,403,{error:'Manual validation requires local user token'});const e=await body(req);if(!Array.isArray(e.evidenceRefs)||!e.evidenceRefs.length)throw Error('Evidence required');return json(res,200,publish({...e,eventType:'checkpoint.reported',source:'user'}))}
-const project=id(u.searchParams.get('project')??(demo?'demo':'default'));if(!actor.admin&&project!==actor.project)return json(res,403,{error:'Project mismatch'});const conf=configs().find(c=>c.projectId===project);
-if(req.method==='POST'&&u.pathname==='/api/decision'){if(demo||!actor.admin)return json(res,403,{error:'User decision required'});const x=await body(req);const s=store.replay(project);const allowed=['question.answered','question.dismissed','candidate.approved','candidate.rejected','candidate.activated','candidate.retired','decree.changed'];if(!allowed.includes(x.eventType))throw Error('Unknown decision');let q;if(x.eventType.startsWith('question.')){q=s.questions.find(q=>q.questionId===x.payload?.questionId);if(!q)throw Error('Unknown question')}return json(res,200,publish({eventId:x.eventId??randomUUID(),projectId:project,eventType:x.eventType,source:'user',sessionId:q?.sessionId,runId:q?.runId,taskId:q?.taskId,agentDefinitionId:'local-user',payload:x.payload,evidenceRefs:x.evidenceRefs??[]}))}
-if(req.method==='GET'&&u.pathname==='/api/catalog')return json(res,200,loadCatalog(conf?.root));
-if(req.method==='GET'&&u.pathname==='/api/diagnostics'){const s=store.replay(project);return json(res,200,{service:true,demo,project,registered:!!conf,correlation:s.correlation,lastEvent:s.lastEvent,queueFailed:demo?0:(existsSync(join(data,'queue'))?readdirSync(join(data,'queue')).filter(n=>n.endsWith('.failed')).length:0),hostAcceptance:'manual evidence required'})}
-if(req.method==='GET'&&u.pathname==='/api/knowledge')return json(res,200,conf?{results:knowledgeIndex.search(project,conf.root,u.searchParams.get('q')??'',12),dossiers:stale(conf.root).dossiers}:{results:[],dossiers:[]});
-if(req.method==='POST'&&u.pathname==='/api/knowledge/search'){if(!conf)throw Error('Project not registered');const a=await body(req);return json(res,200,knowledgeIndex.search(project,conf.root,a.query,a.limit,{types:a.types,paths:a.paths,includeRetired:a.includeRetired===true}))}
-if(req.method==='GET'&&u.pathname==='/api/knowledge/read'){if(!conf)throw Error('Project not registered');return json(res,200,knowledgeIndex.read(project,conf.root,u.searchParams.get('id'),u.searchParams.get('version')))}
-if(req.method==='POST'&&u.pathname==='/api/checkers/suggest'){const a=await body(req);return json(res,200,suggestedCheckers(Array.isArray(a.paths)?a.paths.filter(p=>typeof p==='string'):[]))}
-if(req.method==='GET'&&u.pathname==='/api/export'){if(!actor.admin) return json(res,403,{error:'User export only'});const result=[];let cursor=0;for(;;){const batch=store.list(project,cursor,500);if(!batch.length)break;result.push(...batch);cursor=batch.at(-1).cursor;if(result.length>10000)throw Error('Export exceeds 10000 events; use paginated history')}return json(res,200,{schemaVersion:1,project,events:result})}
-if(req.method==='GET'&&u.pathname==='/api/snapshot'){const through=u.searchParams.has('through')?Number(u.searchParams.get('through')):Infinity;if(through!==Infinity&&(!Number.isSafeInteger(through)||through<0))throw Error('Invalid replay cursor');return json(res,200,store.replay(project,through))}
-if(req.method==='GET'&&u.pathname==='/api/history'){const c=Number(u.searchParams.get('cursor')??0);if(!Number.isSafeInteger(c)||c<0)throw Error('Invalid cursor');return json(res,200,store.list(project,c,100))}
-if(req.method==='GET'&&u.pathname==='/api/stream'){let c=Number(req.headers['last-event-id']??u.searchParams.get('cursor')??0);if(!Number.isSafeInteger(c)||c<0)throw Error('Invalid cursor');res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'});while(true){const batch=store.list(project,c);if(!batch.length)break;for(const e of batch){res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n');c=e.cursor}}const s={project,res};streams.add(s);res.on('close',()=>streams.delete(s));return}
-return json(res,404,{error:'Not found'})}catch(e){if(!res.headersSent)json(res,400,{error:String(e.message).slice(0,200)});else res.end()}});
-setInterval(()=>{for(const s of streams)s.res.write(': heartbeat\n\n')},15000).unref();if(!demo)setInterval(()=>drain(join(data,'queue'),publish),750).unref();
-server.listen(port,'127.0.0.1',()=>console.log('MagicArchive '+(demo?'DEMO ':'')+'http://127.0.0.1:'+port+'/#'+token));server.on('error',e=>{console.error(e.message);process.exitCode=1});
+import { createServer } from 'node:http';
+import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve, sep, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openStore } from './store.mjs';
+import { drain, queueStats } from '../../packages/adapter-antigravity/queue.mjs';
+import { id } from '../../packages/domain/index.mjs';
+import { loadCatalog } from '../../packages/project-kit/importer.mjs';
+import { stale, searchIncidents, fingerprintAssociatedPaths } from '../../packages/project-kit/knowledge.mjs';
+import { openKnowledge, suggestedCheckers } from '../../packages/project-kit/index-cache.mjs';
+import { listCheckers, suggestCheckersWithReasons, getChecker } from '../../packages/project-kit/checkers/registry.mjs';
+import { runChecker } from '../../packages/project-kit/checkers/runner.mjs';
+import { registerUnityBridgeCheckers } from '../../packages/project-kit/checkers/unity-bridge.mjs';
+import { prepareCandidate, getCandidateDiff, installCandidate, rollbackCandidate, listAcademyJournal } from '../../packages/project-kit/academy/staging.mjs';
+import { suggestSpecialist, openDelegations } from '../../packages/project-kit/delegation/index.mjs';
+import { openMetrics } from '../../packages/project-kit/metrics/index.mjs';
+import { discoverProject, getDiscoveryStage } from '../../packages/project-kit/foundation/discovery.mjs';
+import {
+  getFoundationStatus,
+  startOrResumeFoundation,
+  buildFoundationPreview,
+  reviseFoundationProposal,
+  approveFoundationProposal,
+  materializeFoundation,
+  confirmFoundationActivation,
+  recoverPendingFoundationJournals
+} from '../../packages/project-kit/foundation/ritual.mjs';
+import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
+import { acquireServiceLock } from '../../scripts/service-lock.mjs';
+
+registerUnityBridgeCheckers();
+
+const demo = process.argv.includes('--demo');
+const data = process.env.MAGICARCHIVE_DATA ?? join(process.env.LOCALAPPDATA ?? homedir(), 'MagicArchive');
+mkdirSync(data, { recursive: true });
+const port = Number(process.env.MAGICARCHIVE_PORT ?? (demo ? 47832 : 47831));
+const tokenPath = join(data, demo ? 'demo-token' : 'token');
+if (!existsSync(tokenPath)) writeFileSync(tokenPath, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
+const token = readFileSync(tokenPath, 'utf8').trim();
+
+const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { demo });
+const delegations = openDelegations(store.db);
+const metrics = openMetrics(store.db);
+const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
+
+const selWorldLayout = store.db.prepare('SELECT version, seed, revision, body, updated_at FROM world_layouts WHERE project_id = ?');
+const upsertWorldLayout = store.db.prepare(
+  'INSERT INTO world_layouts(project_id, version, seed, revision, body, updated_at) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET version=excluded.version, seed=excluded.seed, revision=excluded.revision, body=excluded.body, updated_at=excluded.updated_at'
+);
+const selMaxEventCursor = store.db.prepare('SELECT COALESCE(MAX(cursor), 0) AS c FROM events WHERE project = ?');
+const upsertWorldLayoutHistory = store.db.prepare(
+  'INSERT INTO world_layout_history(project_id, revision, seed, cursor_at, body, saved_at) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, revision) DO UPDATE SET seed=excluded.seed, cursor_at=excluded.cursor_at, body=excluded.body, saved_at=excluded.saved_at'
+);
+const selWorldLayoutHistoryThrough = store.db.prepare(
+  'SELECT revision, seed, cursor_at, body, saved_at FROM world_layout_history WHERE project_id = ? AND cursor_at <= ? ORDER BY cursor_at DESC, revision DESC LIMIT 1'
+);
+
+const folder = fileURLToPath(new URL('../dashboard/', import.meta.url));
+const distFolder = join(folder, 'dist');
+const mimeTypes = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8'
+};
+const catalog = JSON.parse(readFileSync(new URL('../../packages/project-kit/catalog.json', import.meta.url), 'utf8'));
+
+if (demo && !store.projects().length) {
+  const base = { projectId: 'demo', sessionId: 'demo-session', runId: 'demo-run', agentDefinitionId: 'guild.archmage', source: 'demo' };
+  for (const e of [
+    { eventType: 'run.started', payload: { title: 'Catalogar grimórios' } },
+    { eventType: 'plan.registered', payload: { version: 1, title: 'Catalogar grimórios', tasks: [{ id: 'catalog', title: 'Catalogar', weight: 5, milestones: [{ id: 'scan', fraction: 0.6 }, { id: 'review', fraction: 0.4 }] }, { id: 'tests', title: 'Testar', weight: 3, milestones: [{ id: 'test', fraction: 1 }] }, { id: 'docs', title: 'Documentar', weight: 2, milestones: [{ id: 'docs', fraction: 1 }] }] } },
+    { eventType: 'checkpoint.reported', taskId: 'catalog', payload: { planVersion: 1, milestoneId: 'scan', status: 'completed', demoValidated: true }, evidenceRefs: ['synthetic:catalog'] },
+    { eventType: 'checkpoint.reported', taskId: 'docs', payload: { planVersion: 1, milestoneId: 'docs', status: 'completed', demoValidated: true }, evidenceRefs: ['synthetic:docs'] },
+    { eventType: 'question.opened', payload: { questionId: 'q1', context: 'Exemplo: revisar documentação?', blocking: false, planVersion: 1 } }
+  ]) store.append({ ...base, ...e });
+}
+
+const streams = new Set();
+const json = (res, status, v) => {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(v));
+};
+const equal = (v, t) => {
+  const a = Buffer.from(v ?? '');
+  const b = Buffer.from('Bearer ' + t);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
+function configs() {
+  const dir = join(data, 'projects');
+  if (demo || !existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter(n => /^project-[a-f0-9]{16}\.json$/.test(n))
+    .flatMap(n => {
+      try {
+        const c = JSON.parse(readFileSync(join(dir, n), 'utf8'));
+        return c.projectId === n.slice(0, -5) && typeof c.root === 'string' ? [c] : [];
+      } catch {
+        return [];
+      }
+    });
+}
+
+const auth = req => {
+  const v = req.headers.authorization ?? '';
+  if (equal(v, token)) return { admin: true };
+  const c = configs().find(c => typeof c.token === 'string' && c.token.length === 64 && equal(v, c.token));
+  return c ? { admin: false, project: c.projectId } : null;
+};
+
+const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
+const hosts = new Set(['127.0.0.1:' + port, 'localhost:' + port]);
+
+function publish(event) {
+  const a = store.append(event);
+  if (!a.duplicate) {
+    for (const s of streams) {
+      if (s.project === event.projectId) {
+        s.res.write('id: ' + a.cursor + '\ndata: ' + JSON.stringify({ cursor: a.cursor, ...a.event }) + '\n\n');
+      }
+    }
+  }
+  return a;
+}
+
+async function body(req) {
+  let size = 0;
+  const parts = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > 256000) throw Error('Request too large');
+    parts.push(c);
+  }
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+}
+
+const USER_ONLY_EVENTS = new Set([
+  'candidate.approved',
+  'candidate.installed',
+  'candidate.activated',
+  'candidate.rejected',
+  'candidate.retired',
+  'candidate.rolled_back'
+]);
+
+const SECRET_KEY_RE = /(?:token|secret|password|authorization|apikey|api_key|credential|bearer)/i;
+function redactValue(v) {
+  if (Array.isArray(v)) return v.map(redactValue);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const [k, val] of Object.entries(v)) out[k] = SECRET_KEY_RE.test(k) ? '[REDACTED]' : redactValue(val);
+    return out;
+  }
+  if (typeof v === 'string' && /Bearer\s+[A-Za-z0-9._-]{16,}/i.test(v)) {
+    return v.replace(/Bearer\s+[A-Za-z0-9._-]{16,}/gi, 'Bearer [REDACTED]');
+  }
+  return v;
+}
+
+const server = createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
+  try {
+    if (!hosts.has(req.headers.host) || (req.headers.origin && !origins.has(req.headers.origin))) {
+      return json(res, 403, { error: 'Invalid origin/host' });
+    }
+    const u = new URL(req.url, 'http://127.0.0.1:' + port);
+    if (req.method === 'GET' && (u.pathname === '/' || u.pathname === '/atlas.png' || u.pathname.startsWith('/assets/') || u.pathname.startsWith('/atlases/'))) {
+      const relPath = u.pathname === '/' ? 'index.html' : u.pathname.slice(1);
+      const activeRoot = existsSync(join(distFolder, 'index.html')) ? distFolder : folder;
+      const target = resolve(activeRoot, relPath);
+      if (!target.startsWith(resolve(activeRoot) + sep) && target !== resolve(activeRoot)) {
+        return json(res, 403, { error: 'Forbidden' });
+      }
+      let fallback = target;
+      if (!existsSync(fallback) && u.pathname === '/atlas.png') fallback = join(folder, 'atlas.png');
+      if (!existsSync(fallback) && u.pathname.startsWith('/atlases/')) fallback = resolve(join(folder, 'public'), relPath);
+      if (!existsSync(fallback)) return json(res, 404, { error: 'Missing asset' });
+      const ext = extname(fallback).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': mimeTypes[ext] ?? 'application/octet-stream',
+        'Cache-Control': u.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-store'
+      });
+      return res.end(readFileSync(fallback));
+    }
+
+    const actor = auth(req);
+    if (!actor) return json(res, 401, { error: 'Unauthorized' });
+
+    if (req.method === 'GET' && u.pathname === '/api/status') {
+      return json(res, 200, {
+        demo,
+        projects: actor.admin ? [...new Set([...store.projects(), ...configs().map(c => c.projectId)])] : [actor.project],
+        catalog,
+        coverage: 'MCP declarations and unverified hook mapping; no internal thoughts'
+      });
+    }
+
+    if (req.method === 'POST' && u.pathname === '/api/events') {
+      const e = await body(req);
+      if (!actor.admin && e.projectId !== actor.project) return json(res, 403, { error: 'Project mismatch' });
+      if (!demo && ((!actor.admin && e.source !== 'agent') || ['user', 'checker'].includes(e.source))) {
+        return json(res, 403, { error: 'Independent evidence is not accepted via the agent ingress' });
+      }
+      if (!demo && USER_ONLY_EVENTS.has(e.eventType)) {
+        return json(res, 403, { error: `Event ${e.eventType} requires explicit user workflow endpoint` });
+      }
+      return json(res, 200, publish(e));
+    }
+
+    if (req.method === 'POST' && u.pathname === '/api/validate') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Manual validation requires local user token' });
+      const e = await body(req);
+      if (!Array.isArray(e.evidenceRefs) || !e.evidenceRefs.length) throw Error('Evidence required');
+      return json(res, 200, publish({ ...e, eventType: 'checkpoint.reported', source: 'user' }));
+    }
+
+    const project = id(u.searchParams.get('project') ?? (demo ? 'demo' : 'default'));
+    if (!actor.admin && project !== actor.project) return json(res, 403, { error: 'Project mismatch' });
+    const conf = configs().find(c => c.projectId === project);
+
+    if (req.method === 'POST' && u.pathname === '/api/decision') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'User decision required' });
+      const x = await body(req);
+      const s = store.replay(project);
+      const allowed = ['question.answered', 'question.deferred', 'question.closed', 'question.dismissed', 'candidate.approved', 'candidate.rejected', 'candidate.activated', 'candidate.retired', 'candidate.deferred', 'candidate.consolidated', 'decree.changed'];
+      if (!allowed.includes(x.eventType)) throw Error('Unknown decision');
+      let q;
+      if (x.eventType.startsWith('question.')) {
+        q = s.questions.find(q => q.questionId === x.payload?.questionId);
+        if (!q) throw Error('Unknown question');
+      }
+      return json(res, 200, publish({
+        eventId: x.eventId ?? randomUUID(),
+        projectId: project,
+        eventType: x.eventType,
+        source: 'user',
+        sessionId: q?.sessionId,
+        runId: q?.runId,
+        taskId: q?.taskId,
+        agentDefinitionId: 'local-user',
+        payload: x.payload,
+        evidenceRefs: x.evidenceRefs ?? []
+      }));
+    }
+
+    if (req.method === 'POST' && u.pathname === '/api/help/resolve') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Council resolution requires local user token' });
+      const a = await body(req);
+      const s = store.replay(project);
+      const hr = (s.helpRequests ?? []).find(x => x.helpId === a.helpId);
+      if (!hr) throw Error('Unknown help request');
+      return json(res, 200, publish({
+        eventId: randomUUID(),
+        projectId: project,
+        eventType: 'help.resolved',
+        source: 'user',
+        sessionId: hr.sessionId,
+        runId: hr.runId,
+        taskId: hr.taskId,
+        agentDefinitionId: 'local-user',
+        payload: { helpId: a.helpId, decision: a.decision, reason: a.reason, author: 'local-user' },
+        evidenceRefs: a.evidenceRefs ?? []
+      }));
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/catalog') return json(res, 200, loadCatalog(conf?.root));
+
+    if (req.method === 'GET' && u.pathname === '/api/diagnostics') {
+      const s = store.replay(project);
+      const qs = demo ? { pending: 0, retrying: 0, failed: 0, totalBytes: 0 } : queueStats(join(data, 'queue'));
+      return json(res, 200, {
+        service: true,
+        demo,
+        project,
+        registered: !!conf,
+        correlation: s.correlation,
+        lastEvent: s.lastEvent,
+        queueFailed: qs.failed,
+        queue: qs,
+        hostAcceptance: 'manual evidence required'
+      });
+    }
+
+    if (req.method === 'POST' && u.pathname === '/api/academy/prepare') {
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const cat = loadCatalog(conf.root);
+      return json(res, 200, prepareCandidate(data, project, conf.root, a, cat));
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/academy/diff') {
+      if (!conf) throw Error('Project not registered');
+      const cid = id(u.searchParams.get('candidateId'), 'candidateId');
+      const ver = u.searchParams.has('version') ? Number(u.searchParams.get('version')) : undefined;
+      return json(res, 200, getCandidateDiff(data, project, conf.root, cid, ver));
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/academy/journal') {
+      return json(res, 200, listAcademyJournal(data, project));
+    }
+
+    if (req.method === 'POST' && u.pathname === '/api/academy/install') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Transactional install requires local user token' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const cid = id(a.candidateId, 'candidateId');
+      const s = store.replay(project);
+      const cand = s.candidates.find(c => c.candidateId === cid);
+      if (!cand) throw Error('Unknown candidate: must be proposed, reviewed and approved before install');
+      if (cand.state !== 'approved') throw Error('Candidate must be approved before install');
+      if (!cand.approvedHash) throw Error('Approved candidate has no recorded packageHash');
+      if (a.expectedHash && a.expectedHash !== cand.approvedHash) {
+        throw Error('Client expectedHash does not match approved candidate packageHash');
+      }
+      const op = installCandidate(data, project, conf.root, cid, {
+        version: a.version,
+        expectedHash: cand.approvedHash,
+        overwriteConflicts: a.overwriteConflicts === true,
+        actor: 'local-user'
+      });
+      publish({
+        eventId: randomUUID(),
+        projectId: project,
+        eventType: 'candidate.installed',
+        source: 'user',
+        sessionId: a.sessionId ?? 'academy',
+        runId: a.runId ?? op.operationId,
+        agentDefinitionId: 'local-user',
+        payload: { candidateId: cid, packageHash: op.packageHash, operationId: op.operationId, version: op.version },
+        evidenceRefs: ['academy-journal:' + op.operationId]
+      });
+      return json(res, 200, op);
+    }
+
+    if (req.method === 'POST' && u.pathname === '/api/academy/rollback') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Rollback requires local user token' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      try {
+        const rb = rollbackCandidate(data, project, conf.root, id(a.operationId, 'operationId'), {
+          reason: a.reason,
+          force: a.force === true,
+          actor: 'local-user'
+        });
+        const s = store.replay(project);
+        const cand = s.candidates.find(c => c.candidateId === rb.candidateId);
+        if (cand && ['installed', 'activated'].includes(cand.state)) {
+          publish({
+            eventId: randomUUID(),
+            projectId: project,
+            eventType: 'candidate.rolled_back',
+            source: 'user',
+            sessionId: a.sessionId ?? 'academy',
+            runId: a.runId ?? rb.operationId,
+            agentDefinitionId: 'local-user',
+            payload: { candidateId: rb.candidateId, operationId: rb.operationId, targetOperationId: rb.targetOperationId, reason: rb.reason },
+            evidenceRefs: ['academy-journal:' + rb.operationId]
+          });
+        }
+        return json(res, 200, rb);
+      } catch (err) {
+        if (err?.code === 'ROLLBACK_CONFLICT') {
+          return json(res, 409, { error: err.message, code: 'ROLLBACK_CONFLICT', conflicts: err.conflicts });
+        }
+        throw err;
+      }
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/delegations') {
+      return json(res, 200, delegations.listDelegations(project, { state: u.searchParams.get('state') ?? undefined, missionId: u.searchParams.get('missionId') ?? undefined }));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/delegations/suggest') {
+      const a = await body(req);
+      return json(res, 200, suggestSpecialist(loadCatalog(conf?.root), a));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/delegations/reserve') {
+      if (demo) return json(res, 403, { error: 'Demo cannot reserve real workspace leases' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project }));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {
+      const a = await body(req);
+      return json(res, 200, delegations.renewLease(project, a.delegationId, a.leaseId));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/delegations/release') {
+      const a = await body(req);
+      return json(res, 200, delegations.releaseTask(project, a.delegationId, a.leaseId, { state: a.state, reason: a.reason }));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/delegations/result') {
+      const a = await body(req);
+      return json(res, 200, delegations.recordTaskResult(project, a.delegationId, a));
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/knowledge') {
+      return json(res, 200, conf ? { results: knowledgeIndex.search(project, conf.root, u.searchParams.get('q') ?? '', 12), dossiers: stale(conf.root).dossiers } : { results: [], dossiers: [] });
+    }
+    if (req.method === 'POST' && u.pathname === '/api/knowledge/search') {
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      return json(res, 200, knowledgeIndex.search(project, conf.root, a.query, a.limit, { types: a.types, paths: a.paths, system: a.system, status: a.status, scope: a.scope, includeRetired: a.includeRetired === true }));
+    }
+    if (req.method === 'GET' && u.pathname === '/api/knowledge/read') {
+      if (!conf) throw Error('Project not registered');
+      const doc = knowledgeIndex.read(project, conf.root, u.searchParams.get('id'), u.searchParams.get('version'), { section: u.searchParams.get('section') ?? undefined, maxBytes: u.searchParams.get('maxBytes') ? Number(u.searchParams.get('maxBytes')) : undefined });
+      metrics.recordContextBytes(project, 'knowledge_read', doc.bytesReturned ?? 0);
+      return json(res, 200, doc);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/knowledge/context') {
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const ctx = knowledgeIndex.getSystemContext(project, conf.root, a);
+      metrics.recordContextBytes(project, 'system_context', ctx.bytesUsed ?? 0);
+      return json(res, 200, ctx);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/knowledge/reindex') {
+      if (!conf) throw Error('Project not registered');
+      return json(res, 200, knowledgeIndex.refresh(project, conf.root, true));
+    }
+    if (req.method === 'GET' && u.pathname === '/api/incidents/search') {
+      if (!conf) throw Error('Project not registered');
+      return json(res, 200, searchIncidents(conf.root, u.searchParams.get('q') ?? '', { status: u.searchParams.get('status') ?? undefined, dossier: u.searchParams.get('dossier') ?? undefined }));
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/checkers') return json(res, 200, { checkers: listCheckers() });
+    if (req.method === 'POST' && u.pathname === '/api/checkers/suggest') {
+      const a = await body(req);
+      const paths = Array.isArray(a.paths) ? a.paths.filter(p => typeof p === 'string') : [];
+      return json(res, 200, a.detailed ? suggestCheckersWithReasons(paths, { risk: a.risk, closing: a.closing === true }) : suggestedCheckers(paths));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/checkers/run') {
+      if (demo) return json(res, 403, { error: 'Demo cannot run real project checkers' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const def = getChecker(a.id);
+      const scope = Array.isArray(a.scope) ? a.scope : [];
+      const fpScope = scope.length ? scope : def.allowedRoots;
+      const preFingerprint = fingerprintAssociatedPaths(conf.root, fpScope);
+
+      // Unity Editor execution path and authorization come ONLY from persisted project config (never MCP client payload)
+      const authorizedByUserConfig = Boolean(conf.unityPath && conf.allowUnityBatchmode === true);
+      const result = await runChecker(conf.root, a.id, {
+        projectId: project,
+        scope,
+        timeoutMs: a.timeoutMs,
+        unityPath: conf.unityPath ?? null,
+        authorizedByUserConfig,
+        allowEditorSideEffects: conf.allowUnityBatchmode === true,
+        batchMethod: a.batchMethod,
+        testFilter: a.testFilter,
+        testMode: a.testMode
+      });
+      const postFingerprint = fingerprintAssociatedPaths(conf.root, fpScope);
+
+      publish({
+        eventId: randomUUID(),
+        projectId: project,
+        eventType: 'checker.completed',
+        sessionId: a.sessionId ?? 'checker',
+        runId: a.runId ?? result.executionId,
+        taskId: a.taskId,
+        agentDefinitionId: a.agentDefinitionId ?? 'guild.guardian',
+        source: 'checker',
+        payload: result,
+        evidenceRefs: result.evidenceRefs
+      });
+
+      let checkpointValidated = false;
+      let validationReason = null;
+      if (a.bindCheckpoint) {
+        const bc = a.bindCheckpoint;
+        if (result.status !== 'passed') {
+          validationReason = 'Checker status is ' + result.status;
+        } else if (preFingerprint !== postFingerprint || postFingerprint !== result.fingerprint) {
+          validationReason = 'Workspace fingerprint changed during checker execution';
+        } else if (bc.expectedFingerprint && bc.expectedFingerprint !== result.fingerprint) {
+          validationReason = 'Workspace fingerprint changed since plan/check baseline';
+        } else if (bc.expectedCheckerId && bc.expectedCheckerId !== result.checkerId) {
+          validationReason = `Checkpoint contract requires checker ${bc.expectedCheckerId}, got ${result.checkerId}`;
+        } else if (bc.expectedCheckerVersion !== undefined && bc.expectedCheckerVersion !== result.checkerVersion) {
+          validationReason = `Checkpoint contract requires checker v${bc.expectedCheckerVersion}, got v${result.checkerVersion}`;
+        } else if (Array.isArray(bc.expectedScope) && bc.expectedScope.length && !bc.expectedScope.every(reqPath => result.scope.includes(reqPath))) {
+          validationReason = 'Checker scope does not satisfy checkpoint contract scope';
+        } else {
+          const snap = store.replay(project);
+          const run = snap.runs.find(r => r.sessionId === bc.sessionId && r.id === bc.runId);
+          const task = run?.plan?.tasks.find(t => t.id === bc.taskId);
+          if (!run?.plan || run.plan.version !== bc.planVersion || !task?.milestones.some(m => m.id === bc.milestoneId)) {
+            validationReason = 'Checkpoint target does not match current plan';
+          } else {
+            publish({
+              eventId: randomUUID(),
+              projectId: project,
+              eventType: 'checkpoint.reported',
+              sessionId: bc.sessionId,
+              runId: bc.runId,
+              taskId: bc.taskId,
+              agentDefinitionId: a.agentDefinitionId ?? 'guild.guardian',
+              source: 'checker',
+              payload: {
+                planVersion: bc.planVersion,
+                milestoneId: bc.milestoneId,
+                status: 'completed',
+                checkerExecutionId: result.executionId,
+                checkerId: result.checkerId,
+                checkerVersion: result.checkerVersion,
+                fingerprint: result.fingerprint
+              },
+              evidenceRefs: result.evidenceRefs
+            });
+            checkpointValidated = true;
+          }
+        }
+      }
+      return json(res, 200, { ...result, checkpointValidated, validationReason });
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/metrics/settings') {
+      return json(res, 200, { projectId: project, optIn: metrics.getOptIn(project) });
+    }
+    if (req.method === 'POST' && u.pathname === '/api/metrics/settings') {
+      if (!actor.admin) return json(res, 403, { error: 'Metrics opt-in settings require local user token' });
+      const a = await body(req);
+      return json(res, 200, metrics.setOptIn(project, a.optIn !== false));
+    }
+    if (req.method === 'DELETE' && u.pathname === '/api/metrics/telemetry') {
+      if (!actor.admin) return json(res, 403, { error: 'Purging telemetry requires local user token' });
+      return json(res, 200, metrics.purgeTelemetry(project));
+    }
+    if (req.method === 'GET' && u.pathname === '/api/metrics') {
+      const events = [];
+      let c = 0;
+      for (;;) {
+        const b = store.list(project, c, 1000);
+        if (!b.length) break;
+        events.push(...b);
+        c = b.at(-1).cursor;
+      }
+      const incidents = conf ? searchIncidents(conf.root, '').items : [];
+      const optInParam = u.searchParams.has('optIn') ? u.searchParams.get('optIn') !== 'false' : undefined;
+      return json(res, 200, metrics.computeMetrics(project, { events, delegations: delegations.listDelegations(project), incidents, optIn: optInParam }));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/metrics/outcome') {
+      const a = await body(req);
+      return json(res, 200, metrics.recordOutcome(project, { ...a, actor: actor.admin ? 'local-user' : 'agent' }));
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/foundation/status') {
+      const st = getFoundationStatus(store.db, project, conf ? { dataDir: data, root: conf.root } : {});
+      return json(res, 200, st);
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/preview') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot preview project foundation' });
+      if (!conf) throw Error('Project not registered');
+      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
+      if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
+      return json(res, 200, buildFoundationPreview(conf.root, st.session));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/discover') {
+      if (demo) return json(res, 403, { error: 'Demo mode uses synthetic data; discovery disabled' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
+      const report = discoverProject(conf.root, {
+        maxFiles: a.maxFiles,
+        maxBytesPerFile: a.maxBytesPerFile,
+        maxTotalReadBytes: a.maxTotalReadBytes,
+        useCache: a.useCache !== false,
+        cacheFile
+      });
+      metrics.recordContextBytes(project, 'foundation_discover', report.metrics.contextBytesRead);
+      return json(
+        res,
+        200,
+        a.stage
+          ? { stage: a.stage, slice: getDiscoveryStage(report, a.stage, { page: a.page, pageSize: a.pageSize }), completeness: report.completeness, metrics: report.metrics }
+          : report
+      );
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/propose') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot run project foundation' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
+      const resFound = startOrResumeFoundation(store.db, data, project, conf.root, {
+        forceRediscover: a.force === true,
+        cacheFile,
+        maxFiles: a.maxFiles,
+        maxTotalReadBytes: a.maxTotalReadBytes
+      });
+      metrics.recordContextBytes(project, 'foundation_propose', resFound.session.observableCosts.discoveryBytesRead);
+      return json(res, 200, resFound);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/revise') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot revise project foundation' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const session = reviseFoundationProposal(store.db, project, conf.root, a);
+      return json(res, 200, session);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/approve') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Foundation approval requires local user token' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const session = approveFoundationProposal(store.db, project, {
+        approvedSpecialistIds: a.approvedSpecialistIds,
+        approvedDossierIds: a.approvedDossierIds,
+        approvedDecreeIds: a.approvedDecreeIds,
+        expectedProposalHash: a.expectedProposalHash,
+        expectedVersion: a.expectedVersion,
+        note: a.note,
+        actor: 'local-user'
+      });
+      return json(res, 200, session);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/materialize') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Foundation materialization requires local user token' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const session = materializeFoundation(store.db, data, project, conf.root, {
+        overwriteConflicts: a?.overwriteConflicts === true
+      });
+      return json(res, 200, session);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/activate') {
+      if (demo || !actor.admin) return json(res, 403, { error: 'Foundation activation requires local user token' });
+      const a = await body(req);
+      const session = confirmFoundationActivation(store.db, project, {
+        confirmations: a.confirmations,
+        confirmedHostIds: a.confirmedHostIds,
+        evidence: a.evidence,
+        hostType: a.hostType,
+        note: a.note
+      });
+      return json(res, 200, session);
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/architecture-map') {
+      const st = getFoundationStatus(store.db, project);
+      if (st.session?.proposal?.architectureMap) {
+        return json(res, 200, { available: true, ...st.session.proposal.architectureMap });
+      }
+      if (conf && existsSync(join(conf.root, 'docs', 'magicarchive', 'architecture-map.json'))) {
+        return json(res, 200, { available: true, ...JSON.parse(readFileSync(join(conf.root, 'docs', 'magicarchive', 'architecture-map.json'), 'utf8')) });
+      }
+      return json(res, 200, { available: false, nodes: [], edges: [] });
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/reconnaissance') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot run reconnaissance' });
+      if (!conf) throw Error('Project not registered');
+      const st = getFoundationStatus(store.db, project);
+      const rec = evaluateReconnaissance(conf.root, st.session);
+      metrics.recordContextBytes(project, 'foundation_reconnaissance', rec.metrics.contextBytesRead);
+      return json(res, 200, rec);
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/world/layout') {
+      const throughParam = u.searchParams.get('through');
+      if (throughParam !== null) {
+        const through = Number(throughParam);
+        if (!Number.isSafeInteger(through) || through < 0) throw Error('Invalid through cursor');
+        const hist = selWorldLayoutHistoryThrough.get(project, through);
+        if (hist) {
+          return json(res, 200, {
+            exists: true,
+            historicalMatch: true,
+            fallbackCurrent: false,
+            cursorAt: hist.cursor_at,
+            projectId: project,
+            revision: hist.revision,
+            seed: hist.seed,
+            updatedAt: hist.saved_at,
+            layout: JSON.parse(hist.body)
+          });
+        }
+        const cur = selWorldLayout.get(project);
+        if (!cur) return json(res, 200, { exists: false, historicalMatch: false, fallbackCurrent: false, projectId: project, layout: null });
+        return json(res, 200, {
+          exists: true,
+          historicalMatch: false,
+          fallbackCurrent: true,
+          projectId: project,
+          version: cur.version,
+          seed: cur.seed,
+          revision: cur.revision,
+          updatedAt: cur.updated_at,
+          layout: JSON.parse(cur.body)
+        });
+      }
+      const row = selWorldLayout.get(project);
+      if (!row) return json(res, 200, { exists: false, projectId: project, layout: null });
+      return json(res, 200, { exists: true, projectId: project, version: row.version, seed: row.seed, revision: row.revision, updatedAt: row.updated_at, layout: JSON.parse(row.body) });
+    }
+    if (req.method === 'POST' && u.pathname === '/api/world/layout') {
+      if (!actor.admin && !demo) return json(res, 403, { error: 'World layout updates require local user token' });
+      const a = await body(req);
+      const layout = a?.layout ?? a;
+      if (
+        !layout ||
+        typeof layout !== 'object' ||
+        !Number.isInteger(layout.seed) ||
+        !Number.isInteger(layout.revision) ||
+        !Array.isArray(layout.rooms)
+      ) {
+        throw Error('Invalid world layout payload');
+      }
+      if (layout.projectId !== undefined && layout.projectId !== project) {
+        throw Error(`Layout projectId mismatch (${layout.projectId} vs ${project})`);
+      }
+
+      const nowIso = new Date().toISOString();
+      const layoutSchemaVer = Number(layout.version ?? 1);
+      const expectedRevision = a?.expectedRevision !== undefined && a?.expectedRevision !== null ? Number(a.expectedRevision) : undefined;
+      const forceSeedReset = a?.forceSeedReset === true;
+
+      store.db.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = selWorldLayout.get(project);
+        if (existing) {
+          if (expectedRevision !== undefined && existing.revision !== expectedRevision) {
+            store.db.exec('ROLLBACK');
+            return json(res, 409, {
+              error: `Layout revision conflict: expected ${expectedRevision}, current is ${existing.revision}`,
+              code: 'LAYOUT_REVISION_CONFLICT',
+              expectedRevision,
+              currentRevision: existing.revision,
+              currentLayout: JSON.parse(existing.body)
+            });
+          }
+          if (expectedRevision === undefined && !forceSeedReset && layout.revision < existing.revision) {
+            store.db.exec('ROLLBACK');
+            return json(res, 409, {
+              error: `Stale layout revision rejected (${layout.revision} < ${existing.revision})`,
+              code: 'LAYOUT_STALE_REVISION',
+              currentRevision: existing.revision,
+              currentLayout: JSON.parse(existing.body)
+            });
+          }
+        }
+        const serialized = JSON.stringify(layout);
+        const curCursor = Number(selMaxEventCursor.get(project)?.c ?? 0);
+        upsertWorldLayout.run(project, layoutSchemaVer, layout.seed, layout.revision, serialized, nowIso);
+        upsertWorldLayoutHistory.run(project, layout.revision, layout.seed, curCursor, serialized, nowIso);
+        store.db.exec('COMMIT');
+        return json(res, 200, { saved: true, projectId: project, seed: layout.seed, revision: layout.revision, cursorAt: curCursor, updatedAt: nowIso });
+      } catch (err) {
+        try {
+          store.db.exec('ROLLBACK');
+        } catch {
+          // ignore
+        }
+        throw err;
+      }
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/export') {
+      if (!actor.admin) return json(res, 403, { error: 'User export only' });
+      const startCursor = Number(u.searchParams.get('cursor') ?? 0);
+      const limit = Math.min(1000, Math.max(1, Number(u.searchParams.get('limit') ?? 500)));
+      if (!Number.isSafeInteger(startCursor) || startCursor < 0) throw Error('Invalid cursor');
+      const result = [];
+      let cursor = startCursor;
+      let hasMore = false;
+      for (;;) {
+        const batch = store.list(project, cursor, limit);
+        if (!batch.length) break;
+        for (const evt of batch) {
+          result.push(redactValue(evt));
+          cursor = evt.cursor;
+          if (result.length >= 10000) {
+            hasMore = true;
+            break;
+          }
+        }
+        if (hasMore || batch.length < limit) break;
+      }
+      return json(res, 200, { schemaVersion: 1, project, redacted: true, nextCursor: cursor, hasMore, events: result });
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/snapshot') {
+      const through = u.searchParams.has('through') ? Number(u.searchParams.get('through')) : Infinity;
+      if (through !== Infinity && (!Number.isSafeInteger(through) || through < 0)) throw Error('Invalid replay cursor');
+      return json(res, 200, store.replay(project, through));
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/history') {
+      const c = Number(u.searchParams.get('cursor') ?? 0);
+      if (!Number.isSafeInteger(c) || c < 0) throw Error('Invalid cursor');
+      return json(res, 200, store.list(project, c, 100));
+    }
+
+    if (req.method === 'GET' && u.pathname === '/api/stream') {
+      let c = Number(req.headers['last-event-id'] ?? u.searchParams.get('cursor') ?? 0);
+      if (!Number.isSafeInteger(c) || c < 0) throw Error('Invalid cursor');
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': connected\n\n');
+      while (true) {
+        const batch = store.list(project, c);
+        if (!batch.length) break;
+        for (const e of batch) {
+          res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
+          c = e.cursor;
+        }
+      }
+      const s = { project, res };
+      streams.add(s);
+      res.on('close', () => streams.delete(s));
+      return;
+    }
+
+    return json(res, 404, { error: 'Not found' });
+  } catch (e) {
+    if (!res.headersSent) json(res, 400, { error: String(e.message).slice(0, 200) });
+    else res.end();
+  }
+});
+
+setInterval(() => {
+  for (const s of streams) s.res.write(': heartbeat\n\n');
+}, 15000).unref();
+if (!demo) setInterval(() => drain(join(data, 'queue'), publish), 750).unref();
+
+let lockHandle = null;
+const cleanupLock = () => {
+  try {
+    lockHandle?.release();
+  } catch {
+    // ignore
+  }
+};
+process.on('exit', cleanupLock);
+process.on('SIGINT', () => {
+  cleanupLock();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  cleanupLock();
+  process.exit(0);
+});
+
+server.listen(port, '127.0.0.1', () => {
+  lockHandle = acquireServiceLock(data, { demo, port });
+  if (!demo) {
+    for (const c of configs()) {
+      try {
+        recoverPendingFoundationJournals(store.db, data, c.projectId, c.root);
+      } catch {
+        // recovery conflicts recorded on session
+      }
+    }
+  }
+  console.log('MagicArchive ' + (demo ? 'DEMO ' : '') + 'http://127.0.0.1:' + port + '/#' + token);
+});
+server.on('error', e => {
+  cleanupLock();
+  console.error(e.message);
+  process.exitCode = 1;
+});

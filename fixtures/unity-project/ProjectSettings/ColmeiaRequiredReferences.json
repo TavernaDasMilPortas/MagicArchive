@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "contracts": [
+    {
+      "id": "inventory-ui-slot",
+      "assetPath": "Assets/Prefabs/ValidSample.prefab",
+      "component": "GoodComponent",
+      "severity": "error",
+      "requiredProperties": ["itemDatabase"],
+      "optionalProperties": ["debugLabel"],
+      "runtimeProperties": ["currentOwner"]
+    }
+  ]
+}
