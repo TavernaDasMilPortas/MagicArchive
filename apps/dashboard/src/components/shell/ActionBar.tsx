@@ -27,8 +27,8 @@ export const ActionBar: React.FC<ActionBarProps> = ({
     { id: 'grimoires', label: 'Grimórios', count: staleGrimoiresCount, warn: staleGrimoiresCount > 0 },
     { id: 'academy', label: 'Academia', count: academyCount },
     { id: 'guardians', label: 'Guardiões' },
-    { id: 'chronicle', label: 'Crônica & Replay', count: historyCount },
-    { id: 'diagnostics', label: 'Diagnóstico & Seed' }
+    { id: 'chronicle', label: 'Crônica', count: historyCount },
+    { id: 'diagnostics', label: 'Diagnóstico' }
   ];
 
   return (

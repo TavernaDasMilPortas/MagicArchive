@@ -354,35 +354,47 @@ export const App: React.FC = () => {
       )}
 
       <main className="world-stage">
-        {loading && !catalog.length ? (
-          <div className="viewport-wrap" style={{ display: 'grid', placeItems: 'center' }}>
-            <div className="folio-card parchment" style={{ maxWidth: 420 }}>
-              <h2 className="folio-title">Abrindo a Biblioteca Arcana…</h2>
-              <p className="meta">Carregando catálogo, crônica e topologia procedural do projeto.</p>
+        <div className="canvas-column">
+          {loading && !catalog.length ? (
+            <div className="viewport-wrap" style={{ display: 'grid', placeItems: 'center' }}>
+              <div className="folio-card parchment" style={{ maxWidth: 420 }}>
+                <h2 className="folio-title">Abrindo a Biblioteca Arcana…</h2>
+                <p className="meta">Carregando catálogo, crônica e topologia procedural do projeto.</p>
+              </div>
             </div>
-          </div>
-        ) : (
-          <WorldViewport
-            layout={worldLayout}
-            simEngine={simRef.current}
-            avatars={avatars}
-            snapshot={snapshot}
-            knowledge={knowledge.results}
-            activeLayer={activeLayer}
-            onChangeLayer={setActiveLayer}
-            selectedTarget={selectedTarget}
-            onSelectTarget={t => {
-              setSelectedTarget(t);
-              if (t) setInspectorCollapsed(false);
-            }}
-            camera={camera}
-            onCameraChange={setCamera}
-            replayMode={replayCursor !== null}
-            demoMode={demo}
-            reducedMotion={reducedMotion}
-            highContrast={highContrast}
+          ) : (
+            <WorldViewport
+              layout={worldLayout}
+              simEngine={simRef.current}
+              avatars={avatars}
+              snapshot={snapshot}
+              knowledge={knowledge.results}
+              activeLayer={activeLayer}
+              onChangeLayer={setActiveLayer}
+              selectedTarget={selectedTarget}
+              onSelectTarget={t => {
+                setSelectedTarget(t);
+                if (t) setInspectorCollapsed(false);
+              }}
+              camera={camera}
+              onCameraChange={setCamera}
+              replayMode={replayCursor !== null}
+              demoMode={demo}
+              reducedMotion={reducedMotion}
+              highContrast={highContrast}
+            />
+          )}
+
+          <ActionBar
+            activeDrawer={activeDrawer}
+            onToggleDrawer={d => setActiveDrawer(prev => (prev === d ? null : d))}
+            inboxCount={inboxCount}
+            missionsCount={snapshot.runs.length}
+            academyCount={snapshot.candidates.length}
+            staleGrimoiresCount={staleGrimoiresCount}
+            historyCount={history.length}
           />
-        )}
+        </div>
 
         <Inspector
           collapsed={inspectorCollapsed}
@@ -400,16 +412,6 @@ export const App: React.FC = () => {
             setInspectorCollapsed(false);
           }}
           onOpenDrawer={d => setActiveDrawer(d)}
-        />
-
-        <ActionBar
-          activeDrawer={activeDrawer}
-          onToggleDrawer={d => setActiveDrawer(prev => (prev === d ? null : d))}
-          inboxCount={inboxCount}
-          missionsCount={snapshot.runs.length}
-          academyCount={snapshot.candidates.length}
-          staleGrimoiresCount={staleGrimoiresCount}
-          historyCount={history.length}
         />
       </main>
 

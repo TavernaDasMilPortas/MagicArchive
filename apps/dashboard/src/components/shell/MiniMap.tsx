@@ -99,7 +99,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   return (
     <section className="minimap-card" aria-label="Minimapa cartográfico da Biblioteca">
       <div className="minimap-header">
-        <span>Carta da Biblioteca</span>
+        <span>Carta Arcana</span>
         <span>{layout.rooms.length} alas · {avatars.length} magos</span>
       </div>
       <canvas
