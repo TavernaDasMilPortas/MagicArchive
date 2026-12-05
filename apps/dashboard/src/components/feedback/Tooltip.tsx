@@ -12,6 +12,19 @@ interface TooltipProps {
   onPointerLeaveTooltip: () => void;
 }
 
+function formatTooltipLabel(target: HitTarget): string {
+  if (target.kind !== 'decor' || !target.label.includes('.')) return target.label;
+  const s = target.label.toLowerCase();
+  if (s.includes('bookshelf')) return 'Estante do Acervo';
+  if (s.includes('mail') || s.includes('notice')) return 'Correio / Mural Arcano';
+  if (s.includes('memorial')) return 'Plinto Memorial';
+  if (s.includes('fountain')) return 'Fonte do Claustro';
+  if (s.includes('hearth') || s.includes('fireplace')) return 'Lareira Arcana';
+  if (s.includes('table') || s.includes('desk')) return 'Mesa da Biblioteca';
+  const last = target.label.split('.').pop() ?? target.label;
+  return last.charAt(0).toUpperCase() + last.slice(1).replace(/[_-]/g, ' ');
+}
+
 export const Tooltip: React.FC<TooltipProps> = ({
   target,
   screenX,
@@ -33,20 +46,21 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
   if (!target) return null;
 
-  const clampedLeft = Math.min(window.innerWidth - 296, Math.max(10, screenX + 14));
-  const clampedTop = Math.min(window.innerHeight - 130, Math.max(60, screenY + 14));
+  const tipW = Math.min(280, Math.max(180, window.innerWidth - 20));
+  const clampedLeft = Math.max(10, Math.min(window.innerWidth - tipW - 10, screenX + 14));
+  const clampedTop = Math.max(56, Math.min(window.innerHeight - 150, screenY + 14));
 
   return (
     <div
       id="world-entity-tooltip"
       role="tooltip"
       className="world-tooltip"
-      style={{ left: clampedLeft, top: clampedTop }}
+      style={{ left: clampedLeft, top: clampedTop, maxWidth: tipW }}
       onMouseEnter={onPointerEnterTooltip}
       onMouseLeave={onPointerLeaveTooltip}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-        <strong>{target.label}</strong>
+      <div className="world-tooltip-head">
+        <strong className="world-tooltip-title">{formatTooltipLabel(target)}</strong>
         {badgeText && <span className="badge">{badgeText}</span>}
       </div>
       {summaryLines.map((line, i) => (

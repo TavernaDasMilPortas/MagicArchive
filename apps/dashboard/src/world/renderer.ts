@@ -29,6 +29,31 @@ export interface RenderContextData {
   clockSec: number;
 }
 
+function getSpriteDrawPos(
+  atlases: LoadedForgeAtlases | null,
+  spriteId: string,
+  dx: number,
+  dy: number
+): { img: HTMLImageElement; sx: number; sy: number; sw: number; sh: number; ox: number; oy: number } | null {
+  if (!atlases) return null;
+  const sp = atlases.manifest.sprites[spriteId];
+  const img = sp ? atlases.pages[sp.page] : undefined;
+  if (!sp || !img) return null;
+  const [sx, sy, sw, sh] = sp.rect;
+  if (sw === 16 && sh === 16) {
+    return { img, sx, sy, sw, sh, ox: dx, oy: dy };
+  }
+  return {
+    img,
+    sx,
+    sy,
+    sw,
+    sh,
+    ox: Math.round(dx + 8 - sp.pivot[0]),
+    oy: Math.round(dy + 14 - sp.pivot[1])
+  };
+}
+
 function drawSpriteDirect(
   ctx: CanvasRenderingContext2D,
   atlases: LoadedForgeAtlases | null,
@@ -37,46 +62,23 @@ function drawSpriteDirect(
   dy: number,
   fallbackColor = '#3a4659'
 ) {
-  if (atlases) {
-    const sp = atlases.manifest.sprites[spriteId];
-    const img = sp ? atlases.pages[sp.page] : undefined;
-    if (sp && img) {
-      const [sx, sy, sw, sh] = sp.rect;
-      if (sw === 16 && sh === 16) {
-        ctx.drawImage(img, sx, sy, sw, sh, dx, dy, 16, 16);
-      } else {
-        const ox = Math.round(dx + 8 - sp.pivot[0]);
-        const oy = Math.round(dy + 14 - sp.pivot[1]);
-        ctx.drawImage(img, sx, sy, sw, sh, ox, oy, sw, sh);
-      }
-      return;
-    }
+  const pos = getSpriteDrawPos(atlases, spriteId, dx, dy);
+  if (pos) {
+    ctx.drawImage(pos.img, pos.sx, pos.sy, pos.sw, pos.sh, pos.ox, pos.oy, pos.sw, pos.sh);
+    return;
   }
   ctx.fillStyle = fallbackColor;
   ctx.fillRect(dx, dy, 16, 16);
 }
 
-function drawActiveOutlineAndOrb(
+function drawGlowingOrb(
   ctx: CanvasRenderingContext2D,
-  boxX: number,
-  boxY: number,
-  boxW: number,
-  boxH: number,
   orbX: number,
   orbY: number,
   color: string,
   pulse: number,
   reducedMotion: boolean
 ) {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.5;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = reducedMotion ? 4 : 5 + pulse * 6;
-  ctx.globalAlpha = 0.78 + pulse * 0.22;
-  ctx.strokeRect(boxX, boxY, boxW, boxH);
-  ctx.restore();
-
   ctx.save();
   const outerR = reducedMotion ? 5 : 4.5 + pulse * 3;
   const grad = ctx.createRadialGradient(orbX, orbY, 0.5, orbX, orbY, outerR);
@@ -104,6 +106,79 @@ export class WorldRenderer {
   private cachedAtlasReady = false;
   private cachedMinX = 0;
   private cachedMinY = 0;
+  private outlineCache = new Map<string, HTMLCanvasElement>();
+
+  private getSpriteOutline(
+    atlases: LoadedForgeAtlases,
+    spriteId: string,
+    color: string
+  ): HTMLCanvasElement | null {
+    const key = `${spriteId}|${color}`;
+    const existing = this.outlineCache.get(key);
+    if (existing) return existing;
+
+    const sp = atlases.manifest.sprites[spriteId];
+    const img = sp ? atlases.pages[sp.page] : undefined;
+    if (!sp || !img) return null;
+
+    const [sx, sy, sw, sh] = sp.rect;
+
+    // 1. Solid tinted silhouette of the sprite
+    const tint = document.createElement('canvas');
+    tint.width = sw;
+    tint.height = sh;
+    const tctx = tint.getContext('2d');
+    if (!tctx) return null;
+    tctx.imageSmoothingEnabled = false;
+    tctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    tctx.globalCompositeOperation = 'source-in';
+    tctx.fillStyle = color;
+    tctx.fillRect(0, 0, sw, sh);
+
+    // 2. 1px pixel-art contour around opaque pixels
+    const out = document.createElement('canvas');
+    out.width = sw + 2;
+    out.height = sh + 2;
+    const octx = out.getContext('2d');
+    if (!octx) return null;
+    octx.imageSmoothingEnabled = false;
+    octx.drawImage(tint, 0, 1);
+    octx.drawImage(tint, 2, 1);
+    octx.drawImage(tint, 1, 0);
+    octx.drawImage(tint, 1, 2);
+    octx.globalCompositeOperation = 'destination-out';
+    octx.drawImage(img, sx, sy, sw, sh, 1, 1, sw, sh);
+
+    this.outlineCache.set(key, out);
+    return out;
+  }
+
+  private drawSpriteOutline(
+    ctx: CanvasRenderingContext2D,
+    atlases: LoadedForgeAtlases | null,
+    spriteId: string,
+    dx: number,
+    dy: number,
+    color: string,
+    alpha = 1,
+    shadowBlur = 0
+  ): boolean {
+    if (!atlases) return false;
+    const pos = getSpriteDrawPos(atlases, spriteId, dx, dy);
+    if (!pos) return false;
+    const outline = this.getSpriteOutline(atlases, spriteId, color);
+    if (!outline) return false;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (shadowBlur > 0) {
+      ctx.shadowColor = color;
+      ctx.shadowBlur = shadowBlur;
+    }
+    ctx.drawImage(outline, pos.ox - 1, pos.oy - 1);
+    ctx.restore();
+    return true;
+  }
 
   private ensureStaticLayer(layout: WorldLayout, atlases: LoadedForgeAtlases | null) {
     const atlasReady = Boolean(atlases && Object.keys(atlases.pages).length > 0);
@@ -210,42 +285,80 @@ export class WorldRenderer {
     // Animated props (sconces, candelabras, crystals, fountain, hearth)
     const animStep = reducedMotion ? 0 : Math.floor(clockSec * 2) % 2;
     const yDrawables: Array<{ sortY: number; draw: () => void }> = [];
-
-    for (const d of layout.decor) {
-      const wx = d.x * TILE_SIZE;
-      const wy = d.y * TILE_SIZE;
-      if (wx < visMinX || wx > visMaxX || wy < visMinY || wy > visMaxY) continue;
-      if (d.layer !== 'tall') continue;
-      let spriteId = d.sprite;
-      if (animStep === 1 && spriteId.endsWith('.01')) {
-        spriteId = spriteId.slice(0, -3) + '.02';
-      }
-      yDrawables.push({
-        sortY: wy + 16,
-        draw: () => drawSpriteDirect(ctx, atlases, spriteId, wx, wy, '#543522')
-      });
-    }
-
-    // Y-sorted Mages + state badges + active station/object outlines & glowing orbs
     const lod: SemanticLod = getSemanticLod(camera.zoom);
     const frameTick = reducedMotion ? 0 : Math.floor(clockSec * 5);
     const pulse = glowPulseAlpha(clockSec * 4, reducedMotion);
     const pendingQuestions = (snapshot.questions ?? []) as QuestionProjection[];
 
-    // Highlight active desks/workstations currently in use
+    for (const d of layout.decor) {
+      const wx = d.x * TILE_SIZE;
+      const wy = d.y * TILE_SIZE;
+      if (wx < visMinX || wx > visMaxX || wy < visMinY || wy > visMaxY) continue;
+      if (d.layer === 'carpet') continue;
+      let spriteId = d.sprite;
+      if (animStep === 1 && spriteId.endsWith('.01')) {
+        spriteId = spriteId.slice(0, -3) + '.02';
+      }
+      const isSelectedDecor = selectedTarget?.kind === 'decor' && selectedTarget.decorId === d.decorId;
+      const isHoveredDecor = !isSelectedDecor && hoveredTarget?.kind === 'decor' && hoveredTarget.decorId === d.decorId;
+
+      if (d.layer === 'tall') {
+        yDrawables.push({
+          sortY: wy + 16,
+          draw: () => {
+            if (isSelectedDecor) {
+              this.drawSpriteOutline(ctx, atlases, spriteId, wx, wy, '#f2d379', 0.9 + pulse * 0.1, reducedMotion ? 3 : 4 + pulse * 4);
+            } else if (isHoveredDecor) {
+              this.drawSpriteOutline(ctx, atlases, spriteId, wx, wy, '#f2e2be', 0.9, 2);
+            }
+            drawSpriteDirect(ctx, atlases, spriteId, wx, wy, '#543522');
+            if (isSelectedDecor) {
+              drawGlowingOrb(ctx, wx + 8, wy - 6, '#f2d379', pulse, reducedMotion);
+            }
+          }
+        });
+      } else if (isSelectedDecor || isHoveredDecor) {
+        // Low decor is already in staticCache; draw sprite-hugging outline + crisp sprite over it
+        if (isSelectedDecor) {
+          this.drawSpriteOutline(ctx, atlases, spriteId, wx, wy, '#f2d379', 0.9 + pulse * 0.1, reducedMotion ? 3 : 4 + pulse * 4);
+        } else {
+          this.drawSpriteOutline(ctx, atlases, spriteId, wx, wy, '#f2e2be', 0.9, 2);
+        }
+        drawSpriteDirect(ctx, atlases, spriteId, wx, wy, '#4f5d73');
+        if (isSelectedDecor) {
+          drawGlowingOrb(ctx, wx + 8, wy - 6, '#f2d379', pulse, reducedMotion);
+        }
+      }
+    }
+
+    // Highlight active, hovered, or selected desks/workstations with sprite-hugging outlines
     for (const st of layout.stations) {
-      if (!st.activeRun) continue;
       const sx = st.x * TILE_SIZE;
       const sy = st.y * TILE_SIZE;
       if (sx < visMinX || sx > visMaxX || sy < visMinY || sy > visMaxY) continue;
-      const stColor = activeHighlightColor(
-        st.activeRun.state === 'blocked' ? 'waiting' : st.activeRun.state === 'failed' ? 'error' : 'writing',
-        st.role
-      ) ?? '#c9a6ff';
-      drawActiveOutlineAndOrb(ctx, sx - 1.5, sy - 1.5, 19, 19, sx + 15, sy - 2, stColor, pulse, reducedMotion);
+      const isSelectedSt = selectedTarget?.kind === 'station' && selectedTarget.stationId === st.stationId;
+      const isHoveredSt = !isSelectedSt && hoveredTarget?.kind === 'station' && hoveredTarget.stationId === st.stationId;
+      const stColor = st.activeRun
+        ? (activeHighlightColor(
+            st.activeRun.state === 'blocked' ? 'waiting' : st.activeRun.state === 'failed' ? 'error' : 'writing',
+            st.role
+          ) ?? '#c9a6ff')
+        : null;
+
+      if (isSelectedSt || isHoveredSt || stColor) {
+        const outlineCol = isSelectedSt ? '#f2d379' : isHoveredSt ? '#f2e2be' : stColor!;
+        const blur = isHoveredSt ? 2 : reducedMotion ? 3 : 4 + pulse * 5;
+        this.drawSpriteOutline(ctx, atlases, st.deskSprite, sx, sy, outlineCol, 0.85 + pulse * 0.15, blur);
+        drawSpriteDirect(ctx, atlases, st.deskSprite, sx, sy, '#69452a');
+        if (stColor) {
+          drawGlowingOrb(ctx, sx + 15, sy - 2, stColor, pulse, reducedMotion);
+        } else if (isSelectedSt) {
+          drawGlowingOrb(ctx, sx + 8, sy - 5, '#f2d379', pulse, reducedMotion);
+        }
+      }
     }
 
-    // Highlight active sector items (archive dossiers needing review, active academy candidates, open correspondence)
+    // Highlight active sector items with glowing orbs (no boxy square)
     const hasPendingQuestion = pendingQuestions.some(q => !q.stale && ['open', 'deferred', 'awaiting_delivery'].includes(q.state));
     const hasActiveCandidate = (snapshot.candidates ?? []).some(c => !['rejected', 'retired'].includes(c.state));
     const hasStaleKnowledge = knowledge.some(k => k.needsReview === true);
@@ -254,11 +367,11 @@ export class WorldRenderer {
       const ry = (room.y + Math.floor(room.height / 2)) * TILE_SIZE;
       if (rx < visMinX || rx > visMaxX || ry < visMinY || ry > visMaxY) continue;
       if (room.sectorId === 'correspondence' && hasPendingQuestion) {
-        drawActiveOutlineAndOrb(ctx, rx - 10, ry - 10, 20, 20, rx, ry - 14, '#f2b857', pulse, reducedMotion);
+        drawGlowingOrb(ctx, rx, ry - 10, '#f2b857', pulse, reducedMotion);
       } else if (room.sectorId === 'academy' && hasActiveCandidate) {
-        drawActiveOutlineAndOrb(ctx, rx - 10, ry - 10, 20, 20, rx, ry - 14, '#c9a6ff', pulse, reducedMotion);
+        drawGlowingOrb(ctx, rx, ry - 10, '#c9a6ff', pulse, reducedMotion);
       } else if (room.sectorId === 'archive' && hasStaleKnowledge) {
-        drawActiveOutlineAndOrb(ctx, rx - 10, ry - 10, 20, 20, rx, ry - 14, '#6dc3ff', pulse, reducedMotion);
+        drawGlowingOrb(ctx, rx, ry - 10, '#6dc3ff', pulse, reducedMotion);
       }
     }
 
@@ -275,17 +388,27 @@ export class WorldRenderer {
       const spriteId = seq ? seq.frames[frameTick % seq.frames.length] : `mage.${av.family}.v1.idle.01`;
       const isActive = Boolean(av.activeRun && ['working', 'blocked', 'failed'].includes(av.activeRun.state)) || av.visualState !== 'idle';
       const activeColor = isActive ? activeHighlightColor(av.visualState === 'idle' ? 'writing' : av.visualState, av.family) : null;
+      const isSelectedMage = selectedTarget?.kind === 'mage' && selectedTarget.agentId === av.agentId;
+      const isHoveredMage = !isSelectedMage && hoveredTarget?.kind === 'mage' && hoveredTarget.agentId === av.agentId;
 
       yDrawables.push({
         sortY: wy + 15,
         draw: () => {
           const rx = Math.round(wx);
           const ry = Math.round(wy);
-          if (activeColor) {
-            drawActiveOutlineAndOrb(ctx, rx - 2, ry - 2, 20, 20, rx + 8, ry - 7, activeColor, pulse, reducedMotion);
+          const outlineCol = isSelectedMage ? '#f2d379' : isHoveredMage ? '#f2e2be' : activeColor;
+          if (outlineCol) {
+            const blur = isHoveredMage ? 2 : reducedMotion ? 3 : 4 + pulse * 5;
+            this.drawSpriteOutline(ctx, atlases, spriteId, rx, ry, outlineCol, 0.85 + pulse * 0.15, blur);
           }
 
           drawSpriteDirect(ctx, atlases, spriteId, rx, ry, '#8562b8');
+
+          if (activeColor) {
+            drawGlowingOrb(ctx, rx + 8, ry - 12, activeColor, pulse, reducedMotion);
+          } else if (isSelectedMage) {
+            drawGlowingOrb(ctx, rx + 8, ry - 12, '#f2d379', pulse, reducedMotion);
+          }
 
           // Activity / Question / Alert indicator
           if (av.visualState === 'waiting') {
@@ -392,8 +515,8 @@ export class WorldRenderer {
       }
     }
 
-    // Hover & Pinned Selection Reticles
-    const drawHighlight = (t: HitTarget, color: string, dashed: boolean) => {
+    // Room Hover & Pinned Selection Reticles (sprite entities use pixel-art sprite outlines above)
+    const drawRoomHighlight = (t: HitTarget, color: string, dashed: boolean) => {
       ctx.save();
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5 / Math.max(0.5, camera.zoom);
@@ -401,23 +524,11 @@ export class WorldRenderer {
       ctx.strokeRect(t.worldX - t.width / 2 - 2, t.worldY - t.height / 2 - 2, t.width + 4, t.height + 4);
       ctx.restore();
     };
-    if (hoveredTarget && hoveredTarget.id !== selectedTarget?.id) {
-      drawHighlight(hoveredTarget, '#f2e2be', true);
+    if (hoveredTarget && hoveredTarget.kind === 'room' && hoveredTarget.id !== selectedTarget?.id) {
+      drawRoomHighlight(hoveredTarget, '#f2e2be', true);
     }
-    if (selectedTarget) {
-      drawHighlight(selectedTarget, '#edd59f', false);
-      drawActiveOutlineAndOrb(
-        ctx,
-        selectedTarget.worldX - selectedTarget.width / 2 - 2,
-        selectedTarget.worldY - selectedTarget.height / 2 - 2,
-        selectedTarget.width + 4,
-        selectedTarget.height + 4,
-        selectedTarget.worldX,
-        selectedTarget.worldY - selectedTarget.height / 2 - 7,
-        '#f2d379',
-        pulse,
-        reducedMotion
-      );
+    if (selectedTarget && selectedTarget.kind === 'room') {
+      drawRoomHighlight(selectedTarget, '#edd59f', false);
     }
 
     // LOD-aware Room Title Banners & Aggregated Sector Counts

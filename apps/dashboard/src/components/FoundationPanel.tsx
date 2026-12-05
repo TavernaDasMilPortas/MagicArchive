@@ -409,14 +409,14 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               );
             })}
           </div>
-          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
             <input
               type="text"
               disabled={readOnly}
               placeholder="Evidência do host (ex.: agy plugin validate / skill listada)"
               value={confirmEvidence}
               onChange={e => setConfirmEvidence(e.target.value)}
-              style={{ flex: 1, padding: '6px 8px', background: '#140f21', color: '#efe4cf', border: '1px solid rgba(200,155,75,0.35)', borderRadius: 4 }}
+              style={{ flex: '1 1 180px', minWidth: 0, padding: '6px 8px', background: '#140f21', color: '#efe4cf', border: '1px solid rgba(200,155,75,0.35)', borderRadius: 4 }}
             />
             <button
               type="button"

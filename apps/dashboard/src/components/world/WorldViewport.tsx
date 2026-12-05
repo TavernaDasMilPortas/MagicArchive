@@ -35,6 +35,8 @@ interface WorldViewportProps {
   activeLayer: WorldOverlayLayer;
   onChangeLayer: (layer: WorldOverlayLayer) => void;
   selectedTarget: HitTarget | null;
+  followingAgentId?: string | null;
+  onStopFollowing?: () => void;
   onSelectTarget: (target: HitTarget | null) => void;
   camera: CameraState;
   onCameraChange: React.Dispatch<React.SetStateAction<CameraState>>;
@@ -62,6 +64,8 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
   activeLayer,
   onChangeLayer,
   selectedTarget,
+  followingAgentId = null,
+  onStopFollowing,
   onSelectTarget,
   camera,
   onCameraChange,
@@ -76,6 +80,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
   const atlasesRef = useRef<LoadedForgeAtlases | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
   const [isDragging, setIsDragging] = useState(false);
+  const [showCompactMinimap, setShowCompactMinimap] = useState(false);
 
   const viewportSizeRef = useRef(viewportSize);
   viewportSizeRef.current = viewportSize;
@@ -120,6 +125,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     knowledge,
     activeLayer,
     selectedTarget,
+    followingAgentId,
     hoveredTarget,
     camera,
     replayMode,
@@ -134,6 +140,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     knowledge,
     activeLayer,
     selectedTarget,
+    followingAgentId,
     hoveredTarget,
     camera,
     replayMode,
@@ -153,8 +160,8 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     if (!el) return;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      const w = Math.max(320, Math.floor(rect.width));
-      const h = Math.max(240, Math.floor(rect.height));
+      const w = Math.max(200, Math.floor(rect.width));
+      const h = Math.max(180, Math.floor(rect.height));
       setViewportSize({ width: w, height: h });
       if (canvasRef.current) {
         canvasRef.current.width = w;
@@ -220,10 +227,21 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
       const cur = latestRef.current;
       if (!document.hidden) {
         simEngine.step(dt, cur.reducedMotion);
-        const steppedCam = stepCamera(cur.camera, dt, cur.reducedMotion);
+        let camInput = cur.camera;
+        if (cur.followingAgentId) {
+          const followed = simEngine.avatars.get(cur.followingAgentId);
+          if (followed) {
+            const fx = followed.x * TILE_SIZE + 8;
+            const fy = followed.y * TILE_SIZE + 8;
+            if (Math.abs(camInput.targetCenterX - fx) > 0.25 || Math.abs(camInput.targetCenterY - fy) > 0.25) {
+              camInput = focusWorldPoint(camInput, fx, fy);
+            }
+          }
+        }
+        const steppedCam = stepCamera(camInput, dt, cur.reducedMotion);
         if (steppedCam !== cur.camera) {
           latestRef.current.camera = steppedCam;
-          onCameraChange(prev => stepCamera(prev, dt, cur.reducedMotion));
+          onCameraChange(() => steppedCam);
         }
         if (canvasRef.current) {
           rendererRef.current.render(canvasRef.current, {
@@ -327,6 +345,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
       const { width, height } = viewportSizeRef.current;
       clearTooltipTimers();
       setTooltipState(prev => (prev.target ? { target: null, sx: 0, sy: 0 } : prev));
+      if (latestRef.current.followingAgentId) onStopFollowing?.();
       applyCameraUpdate(prev => {
         const panned = panCameraByScreenDelta(prev, panDx, panDy, latestRef.current.layout);
         return zoomAtScreenPoint(panned, midLocalX, midLocalY, width, height, zoomFactor, MIN_ZOOM, MAX_ZOOM, latestRef.current.layout);
@@ -349,10 +368,13 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
         setIsDragging(true);
         clearTooltipTimers();
         setTooltipState(prev => (prev.target ? { target: null, sx: 0, sy: 0 } : prev));
+        if (latestRef.current.followingAgentId) onStopFollowing?.();
         applyCameraUpdate(prev => panCameraByScreenDelta(prev, applyDx, applyDy, latestRef.current.layout));
       }
       return;
     }
+
+    if (e.pointerType === 'touch') return;
 
     const { width, height } = viewportSizeRef.current;
     const cur = latestRef.current;
@@ -407,6 +429,8 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     setIsDragging(false);
 
     if (allowClickSelect && !wasMoved && dragButton === 0) {
+      clearTooltipTimers();
+      setTooltipState({ target: null, sx: 0, sy: 0 });
       const rect = e.currentTarget.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -430,6 +454,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
       onSelectTarget(hit);
       applyCameraUpdate(prev => focusWorldPoint(prev, hit.worldX, hit.worldY, Math.max(1.8, prev.zoom)));
     } else {
+      if (latestRef.current.followingAgentId) onStopFollowing?.();
       applyCameraUpdate(prev => zoomAtScreenPoint(prev, sx, sy, width, height, 1.35, MIN_ZOOM, MAX_ZOOM, cur.layout));
     }
   };
@@ -439,10 +464,10 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     const step = 48;
     const { width, height } = viewportSizeRef.current;
     const curLayout = latestRef.current.layout;
-    if (e.key === 'ArrowLeft') { e.preventDefault(); applyCameraUpdate(c => panCameraByScreenDelta(c, step, 0, curLayout)); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); applyCameraUpdate(c => panCameraByScreenDelta(c, -step, 0, curLayout)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); applyCameraUpdate(c => panCameraByScreenDelta(c, 0, step, curLayout)); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); applyCameraUpdate(c => panCameraByScreenDelta(c, 0, -step, curLayout)); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); onStopFollowing?.(); applyCameraUpdate(c => panCameraByScreenDelta(c, step, 0, curLayout)); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); onStopFollowing?.(); applyCameraUpdate(c => panCameraByScreenDelta(c, -step, 0, curLayout)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); onStopFollowing?.(); applyCameraUpdate(c => panCameraByScreenDelta(c, 0, step, curLayout)); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); onStopFollowing?.(); applyCameraUpdate(c => panCameraByScreenDelta(c, 0, -step, curLayout)); }
     else if (e.key === '+' || e.key === '=') {
       e.preventDefault();
       applyCameraUpdate(c => zoomAtScreenPoint(c, width / 2, height / 2, width, height, 1.2, MIN_ZOOM, MAX_ZOOM, curLayout));
@@ -451,9 +476,11 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
       applyCameraUpdate(c => zoomAtScreenPoint(c, width / 2, height / 2, width, height, 1 / 1.2, MIN_ZOOM, MAX_ZOOM, curLayout));
     } else if (e.key === '0') {
       e.preventDefault();
+      onStopFollowing?.();
       applyCameraUpdate(() => createInitialCamera(curLayout, width, height));
     } else if (e.key === 'Escape') {
       setTooltipState({ target: null, sx: 0, sy: 0 });
+      onStopFollowing?.();
       onSelectTarget(null);
     }
   };
@@ -557,15 +584,28 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
           </button>
           <button
             type="button"
-            className="pill-btn"
-            onClick={() =>
+            className="pill-btn zoom-fit-btn"
+            onClick={() => {
+              onStopFollowing?.();
               applyCameraUpdate(() =>
                 createInitialCamera(latestRef.current.layout, viewportSizeRef.current.width, viewportSizeRef.current.height)
-              )
-            }
+              );
+            }}
             title="Enquadrar toda a Biblioteca (Tecla 0)"
+            aria-label="Ajustar Tudo"
           >
-            Ajustar Tudo
+            <span className="zoom-fit-label">Ajustar Tudo</span>
+            <span className="zoom-fit-short" aria-hidden="true">⌖</span>
+          </button>
+          <button
+            type="button"
+            className="pill-btn minimap-toggle-btn"
+            aria-pressed={showCompactMinimap}
+            aria-label="Alternar minimapa"
+            title="Mostrar/ocultar minimapa"
+            onClick={() => setShowCompactMinimap(v => !v)}
+          >
+            Mapa
           </button>
         </div>
       </div>
@@ -642,14 +682,37 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
         ))}
       </div>
 
-      <MiniMap
-        layout={layout}
-        avatars={avatars}
-        camera={camera}
-        viewportWidth={viewportSize.width}
-        viewportHeight={viewportSize.height}
-        onJumpToWorld={(wx, wy) => onCameraChange(c => focusWorldPoint(c, wx, wy))}
-      />
+      {followingAgentId && (
+        <div className="follow-pill" role="status" aria-live="polite">
+          <span className="entity-dot active" aria-hidden="true" />
+          <span className="follow-pill-text">
+            Seguindo {avatars.find(a => a.agentId === followingAgentId)?.title ?? followingAgentId}
+          </span>
+          <button
+            type="button"
+            className="pill-btn follow-stop-btn"
+            onClick={() => onStopFollowing?.()}
+            aria-label="Parar de seguir agente"
+            title="Parar de seguir (ou arraste o mapa)"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      <div className={`minimap-wrapper ${showCompactMinimap ? 'compact-open' : ''}`}>
+        <MiniMap
+          layout={layout}
+          avatars={avatars}
+          camera={camera}
+          viewportWidth={viewportSize.width}
+          viewportHeight={viewportSize.height}
+          onJumpToWorld={(wx, wy) => {
+            onStopFollowing?.();
+            onCameraChange(c => focusWorldPoint(c, wx, wy));
+          }}
+        />
+      </div>
 
       <Tooltip
         target={tooltipState.target}

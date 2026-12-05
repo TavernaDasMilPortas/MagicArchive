@@ -19,6 +19,7 @@ import {
 import { SimulationEngine } from './world/simulation';
 import { AcademyPanel } from './components/AcademyPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
+import { EntitiesPanel } from './components/EntitiesPanel';
 import { FoundationPanel } from './components/FoundationPanel';
 import { GrimoiresPanel } from './components/GrimoiresPanel';
 import { GuardiansPanel } from './components/GuardiansPanel';
@@ -74,8 +75,14 @@ export const App: React.FC = () => {
   const [persistedLayout, setPersistedLayout] = useState<WorldLayout | null>(null);
   const [previewSeed, setPreviewSeed] = useState<number | null>(null);
   const [activeLayer, setActiveLayer] = useState<WorldOverlayLayer>('default');
+  const [isCompact, setIsCompact] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 960 : false
+  );
   const [selectedTarget, setSelectedTarget] = useState<HitTarget | null>(null);
-  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [followingAgentId, setFollowingAgentId] = useState<string | null>(null);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 960 : false
+  );
   const [activeDrawer, setActiveDrawer] = useState<DrawerKind | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery] = useState('');
@@ -120,6 +127,23 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.dataset.reducedMotion = reducedMotion ? 'true' : 'false';
   }, [reducedMotion]);
+
+  const selectedTargetRef = useRef<HitTarget | null>(null);
+  selectedTargetRef.current = selectedTarget;
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 960px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      const compact = e.matches;
+      setIsCompact(compact);
+      if (compact && !selectedTargetRef.current) {
+        setInspectorCollapsed(true);
+      }
+    };
+    setIsCompact(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -184,7 +208,10 @@ export const App: React.FC = () => {
 
     if (initializedCameraForProjectRef.current !== targetProject) {
       initializedCameraForProjectRef.current = targetProject;
-      setCamera(createInitialCamera(nextLayout, window.innerWidth - 360, window.innerHeight - 120));
+      const compact = window.innerWidth <= 960;
+      const estW = Math.max(260, compact ? window.innerWidth : window.innerWidth - 360);
+      const estH = Math.max(240, compact ? window.innerHeight - 160 : window.innerHeight - 120);
+      setCamera(createInitialCamera(nextLayout, estW, estH));
     }
   }, [token, saveWorldLayoutSafe]);
 
@@ -279,6 +306,7 @@ export const App: React.FC = () => {
     setReplayCursor(null);
     setReplayLayoutHistorical(true);
     setSelectedTarget(null);
+    setFollowingAgentId(null);
     setPreviewSeed(null);
     try {
       await loadProjectData(nextProj, ac.signal);
@@ -351,6 +379,7 @@ export const App: React.FC = () => {
           height: 24,
           agentId: av.agentId
         });
+        setFollowingAgentId(av.agentId);
         setInspectorCollapsed(false);
       }
     } else if (item.kind === 'Sala' && item.roomId) {
@@ -366,6 +395,7 @@ export const App: React.FC = () => {
           width: rm.width * TILE_SIZE,
           height: rm.height * TILE_SIZE
         });
+        setFollowingAgentId(null);
         setInspectorCollapsed(false);
       }
     }
@@ -377,7 +407,17 @@ export const App: React.FC = () => {
   const primaryRun = snapshot.runs.find(r => ['working', 'blocked'].includes(r.state)) ?? snapshot.runs[0];
   const inboxCount = snapshot.questions.filter(q => ['open', 'awaiting_delivery'].includes(q.state) && !q.stale).length;
   const staleGrimoiresCount = knowledge.dossiers.filter(d => d.needsReview).length;
+  const activeEntitiesCount =
+    avatars.filter(a => Boolean(a.activeRun && ['working', 'blocked', 'failed'].includes(a.activeRun.state))).length +
+    worldLayout.stations.filter(s => Boolean(s.activeRun && ['working', 'blocked', 'failed'].includes(s.activeRun.state))).length;
+  const totalEntitiesCount =
+    avatars.length +
+    worldLayout.rooms.length +
+    worldLayout.stations.length +
+    worldLayout.decor.filter(d => d.layer !== 'carpet').length +
+    checkers.length;
   const drawerTitles: Record<DrawerKind, string> = {
+    entities: 'Painel de Entidades da Biblioteca',
     foundation: 'Ritual de Fundação & Mapa Arquitetônico',
     inbox: 'Correspondência & Conselho (Cartas Lacradas)',
     missions: 'Missões & Contratos Ponderados',
@@ -453,8 +493,16 @@ export const App: React.FC = () => {
               activeLayer={activeLayer}
               onChangeLayer={setActiveLayer}
               selectedTarget={selectedTarget}
+              followingAgentId={followingAgentId}
+              onStopFollowing={() => setFollowingAgentId(null)}
               onSelectTarget={t => {
                 setSelectedTarget(t);
+                if (t?.kind === 'mage' && t.agentId) {
+                  setFollowingAgentId(t.agentId);
+                  setCamera(c => focusWorldPoint(c, t.worldX, t.worldY, Math.max(c.zoom, 1.8)));
+                } else {
+                  setFollowingAgentId(null);
+                }
                 if (t) setInspectorCollapsed(false);
               }}
               camera={camera}
@@ -469,6 +517,8 @@ export const App: React.FC = () => {
           <ActionBar
             activeDrawer={activeDrawer}
             onToggleDrawer={d => setActiveDrawer(prev => (prev === d ? null : d))}
+            entitiesCount={totalEntitiesCount}
+            activeEntitiesCount={activeEntitiesCount}
             inboxCount={inboxCount}
             missionsCount={snapshot.runs.length}
             academyCount={snapshot.candidates.length}
@@ -479,9 +529,13 @@ export const App: React.FC = () => {
 
         <Inspector
           collapsed={inspectorCollapsed}
+          isCompact={isCompact}
           onToggleCollapse={() => setInspectorCollapsed(c => !c)}
           selectedTarget={selectedTarget}
-          onClearSelection={() => setSelectedTarget(null)}
+          onClearSelection={() => {
+            setSelectedTarget(null);
+            setFollowingAgentId(null);
+          }}
           layout={worldLayout}
           avatars={avatars}
           catalog={catalog}
@@ -490,6 +544,7 @@ export const App: React.FC = () => {
           onFocusWorld={(wx, wy, z) => setCamera(c => focusWorldPoint(c, wx, wy, z))}
           onSelectTarget={t => {
             setSelectedTarget(t);
+            setFollowingAgentId(t.kind === 'mage' && t.agentId ? t.agentId : null);
             setInspectorCollapsed(false);
           }}
           onOpenDrawer={d => setActiveDrawer(d)}
@@ -501,6 +556,22 @@ export const App: React.FC = () => {
         title={activeDrawer ? drawerTitles[activeDrawer] : ''}
         onClose={() => setActiveDrawer(null)}
       >
+        {activeDrawer === 'entities' && (
+          <EntitiesPanel
+            layout={worldLayout}
+            avatars={avatars}
+            catalog={catalog}
+            checkers={checkers}
+            onInspectTarget={(target, zoom) => {
+              setSelectedTarget(target);
+              setFollowingAgentId(target.kind === 'mage' && target.agentId ? target.agentId : null);
+              setInspectorCollapsed(false);
+              setCamera(c => focusWorldPoint(c, target.worldX, target.worldY, zoom));
+              setActiveDrawer(null);
+            }}
+            onOpenDrawer={d => setActiveDrawer(d)}
+          />
+        )}
         {activeDrawer === 'foundation' && (
           <FoundationPanel
             project={project}

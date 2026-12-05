@@ -1,10 +1,21 @@
 import React from 'react';
 
-export type DrawerKind = 'foundation' | 'inbox' | 'missions' | 'grimoires' | 'academy' | 'guardians' | 'chronicle' | 'diagnostics';
+export type DrawerKind =
+  | 'entities'
+  | 'foundation'
+  | 'inbox'
+  | 'missions'
+  | 'grimoires'
+  | 'academy'
+  | 'guardians'
+  | 'chronicle'
+  | 'diagnostics';
 
 interface ActionBarProps {
   activeDrawer: DrawerKind | null;
   onToggleDrawer: (drawer: DrawerKind) => void;
+  entitiesCount: number;
+  activeEntitiesCount: number;
   inboxCount: number;
   missionsCount: number;
   academyCount: number;
@@ -15,13 +26,16 @@ interface ActionBarProps {
 export const ActionBar: React.FC<ActionBarProps> = ({
   activeDrawer,
   onToggleDrawer,
+  entitiesCount,
+  activeEntitiesCount,
   inboxCount,
   missionsCount,
   academyCount,
   staleGrimoiresCount,
   historyCount
 }) => {
-  const items: Array<{ id: DrawerKind; label: string; count?: number; warn?: boolean }> = [
+  const items: Array<{ id: DrawerKind; label: string; count?: number; warn?: boolean; ok?: boolean }> = [
+    { id: 'entities', label: 'Entidades', count: activeEntitiesCount > 0 ? activeEntitiesCount : entitiesCount, ok: activeEntitiesCount > 0 },
     { id: 'foundation', label: 'Fundação' },
     { id: 'inbox', label: 'Corresp.', count: inboxCount, warn: inboxCount > 0 },
     { id: 'missions', label: 'Missões', count: missionsCount },
@@ -44,7 +58,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
         >
           <span>{item.label}</span>
           {item.count !== undefined && (
-            <span className={`count-chip ${item.warn ? 'warn' : ''}`}>{item.count}</span>
+            <span className={`count-chip ${item.warn ? 'warn' : item.ok ? 'ok' : ''}`}>{item.count}</span>
           )}
         </button>
       ))}

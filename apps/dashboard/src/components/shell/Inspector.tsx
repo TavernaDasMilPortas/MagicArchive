@@ -9,6 +9,7 @@ import { ArtifactInspector } from '../entities/ArtifactInspector';
 
 interface InspectorProps {
   collapsed: boolean;
+  isCompact?: boolean;
   onToggleCollapse: () => void;
   selectedTarget: HitTarget | null;
   onClearSelection: () => void;
@@ -24,6 +25,7 @@ interface InspectorProps {
 
 export const Inspector: React.FC<InspectorProps> = ({
   collapsed,
+  isCompact = false,
   onToggleCollapse,
   selectedTarget,
   onClearSelection,
@@ -54,6 +56,26 @@ export const Inspector: React.FC<InspectorProps> = ({
   };
 
   if (collapsed) {
+    if (isCompact) {
+      return (
+        <aside className="book-inspector collapsed compact-peek" aria-label="Inspetor contextual recolhido">
+          <button
+            type="button"
+            className="inspector-peek-btn"
+            onClick={onToggleCollapse}
+            aria-expanded={false}
+            aria-label="Expandir Fólio Inspetor"
+          >
+            <span className="inspector-peek-title">
+              {selectedTarget
+                ? selectedTarget.label
+                : `Fólio · ${layout.rooms.length} alas · ${avatars.length} magos`}
+            </span>
+            <span className="inspector-peek-chevron" aria-hidden="true">▲</span>
+          </button>
+        </aside>
+      );
+    }
     return (
       <aside className="book-inspector collapsed" aria-label="Inspetor contextual recolhido">
         <div className="inspector-head" style={{ justifyContent: 'center', padding: '10px 4px' }}>
@@ -74,14 +96,26 @@ export const Inspector: React.FC<InspectorProps> = ({
   const activeRuns = snapshot.runs.filter(r => ['working', 'blocked'].includes(r.state));
 
   return (
-    <aside className="book-inspector" aria-label="Fólio Inspetor Contextual">
+    <aside className={`book-inspector ${isCompact ? 'compact-sheet' : ''}`} aria-label="Fólio Inspetor Contextual">
+      {isCompact && (
+        <div className="sheet-grab-bar" onClick={onToggleCollapse} aria-hidden="true">
+          <span className="sheet-grab-pill" />
+        </div>
+      )}
       <div className="inspector-head">
         <h2>{selectedTarget ? selectedTarget.label : 'Fólio da Biblioteca'}</h2>
-        <div style={{ display: 'flex', gap: 4 }}>
+        <div className="inspector-head-actions">
           {selectedTarget && (
             <button type="button" onClick={onClearSelection} title="Limpar seleção (Esc)">Limpar</button>
           )}
-          <button type="button" onClick={onToggleCollapse} aria-label="Recolher Inspetor" title="Recolher Fólio">»</button>
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-label="Recolher Inspetor"
+            title="Recolher Fólio"
+          >
+            {isCompact ? '▼' : '»'}
+          </button>
         </div>
       </div>
 
