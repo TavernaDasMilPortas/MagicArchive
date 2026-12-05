@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2 — Biblioteca Viva
+- Atualização gráfica por Releases com verificação e processo independente, backup, reconexão e recarga.
+- Continuidade da Fundação: inventário de aprendizados, revisão por hash, preservação e arquivo histórico.
+
 ## 0.8.1 — Consolidação semântica e experiência de instalação
 - Regeneração candidata isolada, autorização por arquivo, revisão de evidências e proteção contra prévias desatualizadas.
 - Prévia cartográfica de crescimento e visualização de conteúdo atual/proposto na Fundação.

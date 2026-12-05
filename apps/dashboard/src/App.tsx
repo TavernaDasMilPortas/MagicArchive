@@ -29,6 +29,7 @@ import { ActionBar, type DrawerKind } from './components/shell/ActionBar';
 import { CommandSearch, type SearchResultItem } from './components/shell/CommandSearch';
 import { Drawer } from './components/shell/Drawer';
 import { Header } from './components/shell/Header';
+import { UpdateCenter } from './components/shell/UpdateCenter';
 import { Inspector } from './components/shell/Inspector';
 import { ReplayBar } from './components/shell/ReplayBar';
 import { WorldViewport } from './components/world/WorldViewport';
@@ -430,6 +431,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
+      {!demo && replayCursor===null && <UpdateCenter token={token}/>}
       <Header
         projects={projects}
         project={project}
