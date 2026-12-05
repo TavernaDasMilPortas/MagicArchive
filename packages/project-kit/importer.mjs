@@ -31,7 +31,15 @@ function defaultTitle(a) {
   return (families[a.family] ?? a.family ?? 'Mago') + ' · ' + a.id.replace(/^[^-]+-/, '').replaceAll('-', ' ');
 }
 
-function normalizeEntry(raw, { origin, scope, roleFallback }) {
+function defaultExecutionMode(entryId, role, raw) {
+  if (raw.executionMode) return String(raw.executionMode);
+  if (raw.entityKind === 'skill_only') return 'skill_reference_only';
+  if (entryId === 'guild.archmage') return 'primary_agent_role';
+  if (role === 'coordinator') return 'colmeia_coordinator';
+  return 'specialist_definition';
+}
+
+function normalizeEntry(raw, { origin, scope, roleFallback, layer }) {
   const entryId = id(raw.id);
   const role = raw.role ?? genericRoles[raw.family] ?? roleFallback ?? 'specialist';
   const aliases = Array.isArray(raw.aliases) ? raw.aliases.map(x => id(x, 'alias')) : [];
@@ -40,6 +48,14 @@ function normalizeEntry(raw, { origin, scope, roleFallback }) {
   if (entryId === 'escriva-cronista' && !aliases.includes('guild.chronicler')) aliases.push('guild.chronicler');
   if (entryId === 'escriva-cartografa' && !aliases.includes('guild.cartographer')) aliases.push('guild.cartographer');
 
+  const entityKind = String(raw.entityKind ?? 'agent_definition');
+  const executionMode = defaultExecutionMode(entryId, role, raw);
+  const skillPath = raw.skillPath ?? (entityKind === 'skill_only' || (raw.scope ?? scope) === 'project' ? `.agents/skills/${entryId}/SKILL.md` : null);
+  const hostAvailability = String(
+    raw.hostAvailability ??
+      (executionMode === 'primary_agent_role' ? 'primary_agent_role' : 'registered_not_confirmed_in_host')
+  );
+
   const normalized = {
     id: entryId,
     family: String(raw.family ?? role),
@@ -47,6 +63,11 @@ function normalizeEntry(raw, { origin, scope, roleFallback }) {
     title: defaultTitle(raw),
     scope: raw.scope ?? scope,
     origin,
+    layer: raw.layer ?? layer ?? scope,
+    entityKind,
+    executionMode,
+    skillPath,
+    hostAvailability,
     version: raw.version ?? 1,
     description: String(raw.description ?? ''),
     competencies: Array.isArray(raw.competencies) ? raw.competencies.map(String) : [],
@@ -71,16 +92,27 @@ function normalizeEntry(raw, { origin, scope, roleFallback }) {
 export function loadCatalog(root) {
   const colmeiaPath = 'docs/colmeia/catalogo.json';
   const foundationPath = 'docs/magicarchive/guild-catalog.json';
-  const path = root && existsSync(join(root, colmeiaPath))
-    ? colmeiaPath
-    : foundationPath;
+  const extensionsPath = 'docs/magicarchive/guild-extensions.json';
+
+  const hasColmeia = Boolean(root && existsSync(join(root, colmeiaPath)));
+  const hasFoundation = Boolean(root && existsSync(join(root, foundationPath)));
+  const hasExtensions = Boolean(root && existsSync(join(root, extensionsPath)));
+
+  const path = hasColmeia ? colmeiaPath : foundationPath;
   const generalNormalized = generic.map(a =>
-    normalizeEntry(a, { origin: 'packages/project-kit/catalog.json', scope: 'general', roleFallback: a.role })
+    normalizeEntry(a, {
+      origin: 'packages/project-kit/catalog.json',
+      scope: 'general',
+      roleFallback: a.role,
+      layer: 'general'
+    })
   );
 
-  if (!root || !existsSync(join(root, path))) {
+  if (!root || (!hasColmeia && !hasFoundation && !hasExtensions)) {
     return {
       origin: 'general',
+      extensionOrigin: null,
+      composedLayers: ['general'],
       version: 1,
       agents: generalNormalized,
       spells: [],
@@ -90,37 +122,93 @@ export function loadCatalog(root) {
     };
   }
 
-  const doc = JSON.parse(readFileSync(safe(root, path), 'utf8'));
-  if (!Array.isArray(doc.agents)) throw new Error('Invalid imported catalog');
-
   const seen = new Set();
   const coveredRoles = new Set();
   const coveredAliases = new Set();
   const warnings = [];
   const conflicts = [];
+  const agents = [];
+  const composedLayers = [];
 
-  const agents = doc.agents.map(a => {
-    const entry = normalizeEntry(a, { origin: path, scope: 'project', roleFallback: 'specialist' });
-    if (seen.has(entry.id)) throw new Error('Duplicate imported agent ID');
-    seen.add(entry.id);
-    if (genericRoles[entry.family]) coveredRoles.add(genericRoles[entry.family]);
-    if (entry.id === 'escriva-cronista') coveredRoles.add('walkthrough');
-    if (entry.id === 'escriva-cartografa') coveredRoles.add('gdd');
-    for (const al of entry.aliases) {
-      if (coveredAliases.has(al)) {
-        conflicts.push({ type: 'alias_collision', alias: al, agentId: entry.id, message: `Duplicate alias ${al} on ${entry.id}` });
+  let baseDoc = { version: 1, agents: [], combatentes: [] };
+  if (hasColmeia || hasFoundation) {
+    baseDoc = JSON.parse(readFileSync(safe(root, path), 'utf8'));
+    if (!Array.isArray(baseDoc.agents)) throw new Error('Invalid imported catalog');
+    composedLayers.push(hasColmeia ? 'colmeia' : 'foundation');
+
+    for (const a of baseDoc.agents) {
+      const entry = normalizeEntry(a, {
+        origin: path,
+        scope: 'project',
+        roleFallback: 'specialist',
+        layer: hasColmeia ? 'colmeia' : 'foundation'
+      });
+      if (seen.has(entry.id)) throw new Error('Duplicate imported agent ID');
+      seen.add(entry.id);
+      agents.push(entry);
+      if (genericRoles[entry.family]) coveredRoles.add(genericRoles[entry.family]);
+      if (entry.role) coveredRoles.add(entry.role);
+      if (entry.id === 'escriva-cronista') coveredRoles.add('walkthrough');
+      if (entry.id === 'escriva-cartografa') coveredRoles.add('gdd');
+      for (const al of entry.aliases) {
+        if (coveredAliases.has(al)) {
+          conflicts.push({ type: 'alias_collision', alias: al, agentId: entry.id, message: `Duplicate alias ${al} on ${entry.id}` });
+        }
+        coveredAliases.add(al);
       }
-      coveredAliases.add(al);
     }
-    return entry;
-  });
+  }
 
-  const spells = (doc.combatentes ?? []).map(x => {
+  if (hasExtensions) {
+    const extDoc = JSON.parse(readFileSync(safe(root, extensionsPath), 'utf8'));
+    if (!Array.isArray(extDoc.agents)) throw new Error('Invalid guild extensions catalog');
+    composedLayers.push('extension');
+    const hasCoordinatorAlready = agents.some(a => a.role === 'coordinator' || a.aliases.includes('guild.archmage'));
+
+    for (const rawExt of extDoc.agents) {
+      const entry = normalizeEntry(rawExt, {
+        origin: extensionsPath,
+        scope: 'project',
+        roleFallback: 'specialist',
+        layer: 'extension'
+      });
+      if (entry.role === 'coordinator' && hasCoordinatorAlready) {
+        conflicts.push({
+          type: 'duplicate_coordinator_blocked',
+          agentId: entry.id,
+          origin: extensionsPath,
+          message: `Ignored secondary coordinator ${entry.id} from extensions because base catalog already defines a coordinator`
+        });
+        continue;
+      }
+      if (seen.has(entry.id)) {
+        conflicts.push({
+          type: 'precedence_override',
+          agentId: entry.id,
+          resolution: 'base_catalog_precedence',
+          message: `Skipped extension entry ${entry.id}; ID already defined with higher precedence in ${path}`
+        });
+        continue;
+      }
+      seen.add(entry.id);
+      agents.push(entry);
+      if (entry.role) coveredRoles.add(entry.role);
+      for (const al of entry.aliases) {
+        if (coveredAliases.has(al)) {
+          conflicts.push({ type: 'alias_collision', alias: al, agentId: entry.id, message: `Duplicate alias ${al} on ${entry.id}` });
+        }
+        coveredAliases.add(al);
+      }
+    }
+  }
+
+  const spells = (baseDoc.combatentes ?? []).map(x => {
     const sid = id(typeof x === 'string' ? x : x.id);
     return {
       id: sid,
       title: typeof x === 'string' ? x : (x.title ?? sid),
       type: 'spell',
+      entityKind: 'spell',
       scope: 'project',
       origin: path,
       version: 1,
@@ -141,11 +229,12 @@ export function loadCatalog(root) {
     }
   }
 
+  const hasCoordinatorBase = agents.some(a => a.role === 'coordinator' || a.aliases.includes('guild.archmage'));
   const fallbackGenerals = [];
   for (const g of generalNormalized) {
     const overriddenByAlias = coveredAliases.has(g.id);
     const overriddenByRole = coveredRoles.has(g.role);
-    if (seen.has(g.id) || overriddenByAlias) {
+    if (seen.has(g.id) || overriddenByAlias || (g.role === 'coordinator' && hasCoordinatorBase)) {
       if (overriddenByAlias && g.id !== 'guild.archmage') {
         conflicts.push({ type: 'precedence_override', generalId: g.id, resolution: 'project_precedence' });
       }
@@ -154,10 +243,13 @@ export function loadCatalog(root) {
     if (overriddenByRole) continue;
     fallbackGenerals.push(g);
   }
+  composedLayers.push('general');
 
   return {
-    origin: path,
-    version: doc.version ?? 1,
+    origin: hasColmeia ? colmeiaPath : hasFoundation ? foundationPath : extensionsPath,
+    extensionOrigin: hasExtensions ? extensionsPath : null,
+    composedLayers,
+    version: baseDoc.version ?? 1,
     agents: [...agents, ...fallbackGenerals],
     spells,
     dossiers,

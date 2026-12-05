@@ -155,16 +155,72 @@ export function fingerprintAssociatedPaths(root, paths = []) {
   return hash(entries.join('\n'));
 }
 
+function loadCatalogDossierMappings(root) {
+  const mapped = [];
+  for (const rel of ['docs/colmeia/catalogo.json', 'docs/magicarchive/guild-extensions.json', 'docs/magicarchive/guild-catalog.json']) {
+    try {
+      const p = join(root, rel);
+      if (existsSync(p)) {
+        const doc = JSON.parse(readFileSync(safe(root, rel), 'utf8'));
+        if (Array.isArray(doc.agents)) mapped.push(...doc.agents);
+      }
+    } catch {
+      // ignore malformed optional catalog
+    }
+  }
+  return mapped;
+}
+
+function parseFrontmatter(content) {
+  const m = String(content).match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
+  if (!m) return {};
+  const meta = {};
+  const lines = m[1].split(/\r?\n/);
+  let currentListKey = null;
+  for (const rawLine of lines) {
+    const listMatch = rawLine.match(/^\s+-\s*(.+)$/);
+    if (listMatch && currentListKey) {
+      let val = listMatch[1].trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (!Array.isArray(meta[currentListKey])) meta[currentListKey] = [];
+      meta[currentListKey].push(val);
+      continue;
+    }
+    const kv = rawLine.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+    if (!kv) {
+      currentListKey = null;
+      continue;
+    }
+    const key = kv[1];
+    const rawVal = kv[2].trim();
+    if (rawVal === '') {
+      currentListKey = key;
+      meta[key] = [];
+    } else if (rawVal === '[]') {
+      currentListKey = null;
+      meta[key] = [];
+    } else {
+      currentListKey = null;
+      let val = rawVal;
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        try {
+          val = val.startsWith('"') ? JSON.parse(val) : val.slice(1, -1);
+        } catch {
+          val = val.slice(1, -1);
+        }
+      }
+      meta[key] = val;
+    }
+  }
+  return meta;
+}
+
 export function index(root, opts = {}) {
   const items = [];
   const extraExcludes = [...loadIgnoreRules(root), ...(opts.exclude ?? [])];
-  let mapped = [];
-  try {
-    const p = join(root, 'docs/colmeia/catalogo.json');
-    if (existsSync(p)) mapped = JSON.parse(readFileSync(safe(root, 'docs/colmeia/catalogo.json'), 'utf8')).agents ?? [];
-  } catch {
-    // ignore malformed optional catalog
-  }
+  const mapped = loadCatalogDossierMappings(root);
 
   const defaultDirs = ['.agents', '.agent', 'docs/magicarchive', 'docs/colmeia', 'docs/gdd'];
   const dirs = Array.isArray(opts.allowDirs) && opts.allowDirs.length ? opts.allowDirs : defaultDirs;
@@ -180,14 +236,16 @@ export function index(root, opts = {}) {
       let meta = {};
       if (path.endsWith('.json')) {
         try { meta = JSON.parse(content); } catch { /* leave empty */ }
+      } else if (path.endsWith('.md')) {
+        meta = parseFrontmatter(content);
       }
       const imported = mapped.find(a => a.dossier === rel);
       if (imported) {
         meta = {
           ...meta,
           type: 'dossier',
-          paths: imported.paths,
-          reviewedCommit: imported.reviewed_commit,
+          paths: meta.paths?.length ? meta.paths : imported.paths,
+          reviewedCommit: meta.reviewedCommit ?? imported.reviewed_commit,
           status: imported.status ?? meta.status
         };
       }
@@ -208,6 +266,7 @@ export function index(root, opts = {}) {
         dependsOn: Array.isArray(meta.dependsOn) ? meta.dependsOn.map(String) : [],
         version: meta.version ?? hash(content).slice(0, 12),
         hash: hash(content),
+        associatedFilesFingerprint: meta.associatedFilesFingerprint ?? null,
         mtimeMs: Math.floor(st.mtimeMs),
         origin: rel,
         status: meta.status ?? 'unknown',
@@ -316,7 +375,7 @@ export function stale(root, base) {
     const reviewRev = base ?? sidecar?.revision ?? x.reviewedCommit ?? 'HEAD';
     const observed = reviewRev === (base ?? 'HEAD') ? changes : gitChanges(root, reviewRev);
 
-    if (observed.status !== 'observed') {
+    if (observed.status !== 'observed' && !x.associatedFilesFingerprint) {
       return {
         ...x,
         needsReview: null,
@@ -326,16 +385,21 @@ export function stale(root, base) {
     }
 
     const pathMatch = p => observed.paths.some(c => c === p || c.startsWith(p.replace(/\/$/, '') + '/') || p.startsWith(c.replace(/\/$/, '') + '/'));
-    const directlyChanged = x.paths.some(pathMatch);
+    const directlyChanged = observed.status === 'observed' ? x.paths.some(pathMatch) : false;
     const fpNow = fingerprintAssociatedPaths(root, x.paths);
+    const baselineFpMatches = x.associatedFilesFingerprint ? fpNow === x.associatedFilesFingerprint : !directlyChanged;
     const reviewCoversDossier = sidecar && sidecar.dossierHash === x.hash;
     const reviewCoversFiles = sidecar && (!sidecar.associatedFilesFingerprint || sidecar.associatedFilesFingerprint === fpNow);
 
-    let needsReview = directlyChanged;
-    let reviewReason = directlyChanged ? 'Associated paths changed since baseline' : 'No associated changes detected';
+    let needsReview = directlyChanged || (x.associatedFilesFingerprint ? fpNow !== x.associatedFilesFingerprint : false);
+    let reviewReason = directlyChanged
+      ? 'Associated paths changed since baseline'
+      : !baselineFpMatches
+      ? 'Associated files fingerprint changed since dossier generation'
+      : 'No associated changes detected';
 
     if (sidecar && !base) {
-      if (reviewCoversDossier && reviewCoversFiles && !directlyChanged) {
+      if (reviewCoversDossier && reviewCoversFiles) {
         needsReview = false;
         reviewReason = 'Matches reviewed baseline and file fingerprints';
       } else if (!reviewCoversFiles) {
@@ -362,6 +426,10 @@ export function stale(root, base) {
     byKey.set(d.id, d);
     byKey.set(d.path, d);
     if (d.stableId) byKey.set(d.stableId, d);
+    if (d.system) {
+      byKey.set(d.system, d);
+      byKey.set(`dossier-${d.system}`, d);
+    }
   }
 
   function hasStaleDep(d, depth = 0, visited = new Set()) {

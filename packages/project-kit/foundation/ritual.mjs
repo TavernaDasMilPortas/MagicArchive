@@ -9,6 +9,7 @@ import {
   recoverPendingAcademyJournal
 } from '../academy/staging.mjs';
 import { loadCatalog } from '../importer.mjs';
+import { fingerprintAssociatedPaths } from '../knowledge.mjs';
 import { resolveSafeProjectPath, writeAtomicSafe } from '../safe-path.mjs';
 import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
@@ -64,8 +65,30 @@ function saveSession(db, session) {
   return next;
 }
 
-function formatDossierMarkdown(draft) {
+function slugForDossierId(text) {
+  return String(text ?? 'sistema').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'sistema';
+}
+
+function formatDossierMarkdown(draft, absRoot = null) {
+  const dossierId = `dossier-${draft.slug ?? slugForDossierId(draft.systemId)}`;
+  const fp = absRoot ? fingerprintAssociatedPaths(absRoot, draft.paths ?? []) : '';
+  const depIds = (draft.dependencies?.outgoing ?? []).map(dep => `dossier-${slugForDossierId(dep)}`);
+  const yamlPaths = (draft.paths ?? []).length ? draft.paths.map(p => `  - ${p}`) : ['  - .'];
+  const yamlDeps = depIds.length ? depIds.map(d => `  - ${d}`) : [];
+
   return [
+    '---',
+    `id: ${dossierId}`,
+    'type: dossier',
+    `system: ${draft.systemId}`,
+    `title: ${JSON.stringify(draft.title)}`,
+    `reviewedCommit: ${draft.reviewedCommit ?? 'nogit'}`,
+    ...(fp ? [`associatedFilesFingerprint: ${fp}`] : []),
+    'paths:',
+    ...yamlPaths,
+    ...(yamlDeps.length ? ['dependsOn:', ...yamlDeps] : ['dependsOn: []']),
+    '---',
+    '',
     `# ${draft.title}`,
     '',
     `- **Sistema:** \`${draft.systemId}\``,
@@ -89,6 +112,26 @@ function formatDossierMarkdown(draft) {
     ...(draft.sampleFiles.length ? draft.sampleFiles.map(f => `- \`${f}\``) : ['- (nenhum arquivo de código amostrado)']),
     ''
   ].join('\n');
+}
+
+function serializeAgentForCatalog(d) {
+  return {
+    id: d.id,
+    family: d.family,
+    role: d.role,
+    title: d.title,
+    scope: d.scope,
+    entityKind: d.entityKind ?? 'agent_definition',
+    executionMode: d.executionMode ?? (d.id === 'guild.archmage' ? 'primary_agent_role' : 'specialist_definition'),
+    skillPath: d.skillPath ?? (d.scope === 'general' ? null : `.agents/skills/${d.id}/SKILL.md`),
+    description: d.objective,
+    competencies: d.competencies,
+    paths: d.paths,
+    dependencies: d.dependencies,
+    tests: d.mandatoryCheckers,
+    dossier: d.dossier,
+    hostAvailability: d.hostAvailability ?? (d.id === 'guild.archmage' ? 'primary_agent_role' : 'registered_not_confirmed_in_host')
+  };
 }
 
 function computePlannedDocWrites(absRoot, session, selection = {}) {
@@ -116,7 +159,7 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
   for (const draft of selectedDossiers) {
     plannedWrites.push({
       relativePath: ensureSafeFoundationRelPath(absRoot, draft.dossierPath),
-      content: formatDossierMarkdown(draft)
+      content: formatDossierMarkdown(draft, absRoot)
     });
   }
 
@@ -133,20 +176,7 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
         seenAgentIds.add(d.id);
         return true;
       })
-      .map(d => ({
-        id: d.id,
-        family: d.family,
-        role: d.role,
-        title: d.title,
-        scope: d.scope,
-        description: d.objective,
-        competencies: d.competencies,
-        paths: d.paths,
-        dependencies: d.dependencies,
-        tests: d.mandatoryCheckers,
-        dossier: d.dossier,
-        hostAvailability: d.hostAvailability
-      }));
+      .map(serializeAgentForCatalog);
 
     plannedWrites.push({
       relativePath: ensureSafeFoundationRelPath(absRoot, 'docs/magicarchive/guild-catalog.json'),
@@ -158,6 +188,32 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
         agents: combinedAgents
       }, null, 2) + '\n'
     });
+  } else {
+    const extAgentsRaw = [
+      ...proposal.reusedDefinitions.filter(d => d.origin === 'docs/magicarchive/guild-extensions.json'),
+      ...selectedSpecialists.filter(s => s.role !== 'coordinator')
+    ];
+    if (extAgentsRaw.length > 0) {
+      const seenExt = new Set();
+      const extAgents = extAgentsRaw
+        .filter(d => {
+          if (seenExt.has(d.id)) return false;
+          seenExt.add(d.id);
+          return true;
+        })
+        .map(serializeAgentForCatalog);
+      plannedWrites.push({
+        relativePath: ensureSafeFoundationRelPath(absRoot, 'docs/magicarchive/guild-extensions.json'),
+        content: JSON.stringify({
+          schemaVersion: 1,
+          generatedBy: 'magicarchive-foundation-extensions',
+          preservesBaseCatalog: 'docs/colmeia/catalogo.json',
+          libraryProfile: proposal.libraryProfile,
+          reviewedCommit: proposal.architectureMap.reviewedCommit,
+          agents: extAgents
+        }, null, 2) + '\n'
+      });
+    }
   }
 
   return { plannedWrites, selectedSpecialists, selectedDossiers, selectedDecrees };
