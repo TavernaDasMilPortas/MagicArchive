@@ -1,6 +1,6 @@
-# Acceptance Checklist · 0.7.1
+# Acceptance Checklist · 0.7.2
 
-Legenda: `[x]` implementado e validado em código/CI/navegador; `[ ]` pendente de execução em host real (Antigravity / Unity / Fragmentos no PC do usuário).
+Legenda: `[x]` implementado e validado em código/CI/testes automatizados locais; `[ ]` pendente de execução em host/ambiente real do usuário (Antigravity / Unity / Fragmentos real / ZIPs externos).
 
 ## Base v0.2.0 – v0.6.0-rc.1 preservada
 - [x] Core event contract, isolated SQLite projects, dedupe and deterministic replay
@@ -20,11 +20,20 @@ Legenda: `[x]` implementado e validado em código/CI/navegador; `[ ]` pendente d
 - [x] **V6:** QA visual ao vivo no navegador (1440×900 e 1280×720), benchmark de 1 a 100 magos e relatório `docs/v0.7.1-visual-qa-report.md`
 - [x] **F (Fundação da Biblioteca):** Motor de descoberta determinístico/incremental (`discovery.mjs`), workflow/skill `magicarchive-bootstrap`, constituição adaptativa com preservação integral da Colmeia sem 2º coordenador (`guild-composer.mjs`), fluxo resumível SQLite v5 com rollback transacional na Academia (`ritual.mjs`), dossiês estruturados, mapa arquitetônico no Dashboard (`FoundationPanel.tsx`), biblioteca inicial proporcional (`generator.ts`), Reconhecimento incremental (`reconnaissance.mjs`), CLI/MCP/Assistente e 10 cenários em `tests/foundation-ritual.test.mjs`
 
-## Pendências obrigatórias em ambiente real (Pacote M / Piloto)
+## Estabilização v0.7.2 (Etapas A–G em `magicarchive-v0.7.2-foundation-hardening`)
+- [x] **A (Contenção P0):** Proteção canônica contra symlink/junction (`safe-path.mjs`), preview/diff + hash de proposta, bloqueio de sobrescrita em personalizações (`CUSTOMIZATION_CONFLICT`), journal durável (`foundation/journal.mjs`) com recuperação após crash real de subprocesso e status honesto `rollback_incomplete`
+- [x] **B (Acervo Único & Metadados):** Composição em camadas em `importer.mjs` (`Colmeia > extensões > geral`, coordenador único, separação `agent_definition` vs `skill_only`), frontmatter YAML estruturado em dossiês consumido por `knowledge.mjs` (`paths`, `reviewedCommit`, `dependsOn`, `associatedFilesFingerprint`)
+- [x] **C (Descoberta & Análise Semântica):** Desambiguação de IDs homônimos, parser `.gitignore` completo, leitura fisicamente limitada por `openSync/readSync`, cache seletivo, paginação/completeness, bloqueio de falsas aposentadorias em varredura truncada e contrato MCP `revise_foundation_proposal` (`SKILL.md` / workflow atualizados)
+- [x] **D (Discovery Real no Host):** Estágios `awaiting_host_discovery`, `partially_confirmed` e `completed`; zero IDs/evidência ausente/versão incompatível bloqueados; UI em `FoundationPanel.tsx` com preview/diff, revisões do Arquimago e checklist com evidência obrigatória
+- [x] **E (Coerência Dashboard & Replay):** Migração SQLite v6 (`world_layout_history`), compare-and-swap (`409 Conflict`) em `/api/world/layout`, consulta histórica `?through=`, e guards contra race condition/mistura de projetos/persistência no modo replay (`App.tsx`)
+- [x] **F (Harmonizador de ZIPs na Forja):** Pipeline `source-harmonizer.mjs` conectado ao `build-forge.mjs` (validado com ZIP sintético em `tests/asset-forge.test.mjs`; os 3 ZIPs reais permanecem ausentes neste ambiente)
+- [x] **G (E2E Sintético & Alinhamento 0.7.2):** Fluxo ponta-a-ponta sintético estilo Fragmentos validado em `tests/v072-foundation-hardening.test.mjs` preservando Colmeia e gameplay
+
+## Pendências obrigatórias em ambiente real (PC do usuário)
 - [ ] Verificar workflow CI completo no GitHub Actions (Ubuntu + Windows) após push
-- [ ] (Opcional) Depositar os 3 ZIPs externos em `packages/pixel-assets/source/` e rodar `npm.cmd run forge:build` para extrair e harmonizar os originais
-- [ ] Validação nativa no Antigravity instalado (`agy plugin validate --strict`, discovery real de plugin, skills e MCP stdio)
+- [ ] Depositar `0x72_DungeonTilesetII_v1.7.zip`, `kenney_tiny-dungeon.zip` e `kenney_tiny-town.zip` em `packages/pixel-assets/source/` e rodar `npm.cmd run forge:build` + revisão visual dos sprites derivados
+- [ ] Validação nativa no Antigravity instalado (`agy plugin validate --strict`, discovery real de plugin, skills e MCP stdio + confirmação real em `/api/foundation/activate`)
 - [ ] Captura e confirmação do payload real de hooks (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`) e correlação de sessão no host
 - [ ] Execução Unity Editor / UTF real em projeto piloto (`unity-editor-references` e `unity-editor-compile`)
 - [ ] Negociação e teste real de M7 (MCP App) / M8 (elicitation/retomada), caso suportados pela versão instalada do Antigravity
-- [ ] Piloto completo de ponta a ponta no `fragmentos-tcc` sem alterar gameplay + registro A/B de benchmark (`docs/pilot-fragmentos.md`)
+- [ ] Piloto completo de ponta a ponta no repositório real `fragmentos-tcc` (ausente neste disco) sem alterar gameplay + registro A/B de benchmark (`docs/pilot-fragmentos.md`)

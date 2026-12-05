@@ -3,7 +3,7 @@ name: magicarchive-mission
 description: Registre missões de programação, procure contexto curado, coordene delegações cooperativas, acompanhe marcos e encerre tarefas com evidências no MagicArchive quando as ferramentas estiverem conectadas.
 ---
 
-# Protocolo de Missão MagicArchive (v0.7.1)
+# Protocolo de Missão MagicArchive (v0.7.2)
 
 1. **Contexto mínimo antes de agir:** Consulte `get_catalog` e use `get_system_context` (com `system`, `paths` e `maxBytes`) ou `buscar_conhecimento` / `ler_conhecimento` por seção para ler apenas o contexto curado necessário. Verifique `search_incidents` para não repetir erros já documentados e separe hipóteses de correções comprovadas. Não presuma que uma definição do catálogo esteja ativa no host sem evidência.
 2. **Início e plano ponderado:** Use `start_run` com `sessionId` e `runId` estáveis (se o ID real da conversa não estiver disponível, declare explicitamente e não alegue correlação). Registre o plano ponderado com `register_plan` (folhas somando fração 1.0, dependências acíclicas e marcos de testes/revisão/documentação).

@@ -1,37 +1,33 @@
-# Ritual de Fundação da Biblioteca (Bootstrap Inteligente)
+# Ritual de Fundação da Biblioteca (v0.7.2)
 
-O **Ritual de Fundação da Biblioteca** inicializa o MagicArchive em projetos novos ou pré-existentes sem enviar todo o código-fonte ao contexto do Arquimago e sem tocar em código de aplicação/gameplay.
+O **Ritual de Fundação da Biblioteca** inicializa o MagicArchive em projetos novos ou pré-existentes sem enviar todo o código-fonte ao contexto do Arquimago, preservando integralmente a Colmeia e mantendo gameplay/aplicação intactas.
 
-## 1. Fluxo em 6 Etapas
+## 1. Fluxo em Etapas Verificáveis
 
-1. **Descoberta (`discovery`)**: Inventário determinístico local (`packages/project-kit/foundation/discovery.mjs`) respeitando `.gitignore`, exclusão de segredos (`.env*`, chaves, tokens), caches/binários (`Library/`, `node_modules/`, `dist/`) e orçamentos de leitura (`maxFiles`, `maxBytesPerFile`, `maxTotalReadBytes`). Registra custos observáveis (`filesScanned`, `filesRead`, `contextBytesRead`, `durationMs`) com `tokenCountStatus: "unavailable_not_fabricated"`.
-2. **Análise (`analysis`)**: Consultável por fatias (`getDiscoveryStage(report, stage)`) — `overview`, `systems`, `docs`, `agents`, `dependencies`, `git`, `risks`.
-3. **Constituição (`composition`)**: Proposta adaptativa de Guilda (`packages/project-kit/foundation/guild-composer.mjs`) separando papéis universais (`Arquimago`, `Relatora`, `Cronista`, `Cartógrafa`, `Guardião`) de especialistas justificados pelos sistemas reais.
-   - Se `docs/colmeia/catalogo.json` existir (ex.: Fragmentos), a Colmeia é preservada integralmente e **nenhum segundo coordenador** (`guild.archmage`) é proposto.
-   - Definições pré-existentes em `.agents/skills` e `.agents/rules` são importadas sem duplicação.
-4. **Aprovação (`approval`)**: Aprovação explícita do usuário local (via painel `Fundação` no Grimório Vivo, CLI `scripts/foundation-cli.mjs`, ou workflow `/magicarchive-bootstrap`), podendo selecionar especialistas, dossiês e decretos específicos.
-5. **Materialização (`materialization`)**: Escrita transacional restrita a `docs/magicarchive/` e `.agents/` via `packages/project-kit/foundation/ritual.mjs`, utilizando o fluxo de `prepareCandidate` / `installCandidate` da Academia existente. Em falha parcial, realiza rollback completo dos arquivos e operações da Academia (`stage: "rolled_back"`).
-6. **Ativação (`activation` → `completed`)**: Separa explicitamente definições registradas localmente (`registered_not_confirmed_in_host`) daquelas confirmadas no Antigravity (`confirmed_in_host`).
+1. **Descoberta (`discovery`)**: Inventário determinístico local (`packages/project-kit/foundation/discovery.mjs`) com:
+   - IDs de sistema desambiguados por caminho (`src/core` → `src-core` vs `packages/core` → `packages-core`) para evitar colisões em monorepos;
+   - Parser completo de `.gitignore` (raiz + aninhados, globs recursivos `**`, padrões direcionais e negação `!`) e exclusão estrita de segredos (`.env*`, chaves, tokens), caches (`Library/`, `node_modules/`, `dist/`) e binários;
+   - Leitura fisicamente limitada por descritor (`openSync` + `readSync`), sinalização explícita de inventário parcial (`completeness.truncated`, `truncationReasons`, `filesSkippedByBudget`), cache seletivo por `mtimeMs`/`size` e paginação de `systems` (`page`, `pageSize`).
+2. **Análise Semântica do Arquimago (`reviseFoundationProposal`)**: O Arquimago atua como papel do agente principal no host (`executionMode: "primary_agent_role"` ou coordenador da Colmeia existente) e pode refinar sistemas (fundir/ignorar/atualizar), responsabilidades, fronteiras, reuso de especialistas e dossiês via `revise_foundation_proposal` (MCP) / `POST /api/foundation/revise` antes da aprovação, sempre vinculado ao `baseProposalHash` + `baseProposalVersion` + `evidenceRefs`.
+3. **Constituição & Preview (`composition` + `buildFoundationPreview`)**:
+   - Composição em camadas com precedência explícita (`docs/colmeia/catalogo.json` intacto > `docs/magicarchive/guild-extensions.json` ou `guild-catalog.json` > núcleo geral), garantindo **um único coordenador**;
+   - Separação estrita de `entityKind` (`agent_definition` vs `skill_only` vs `spell`), impedindo que skills arbitrárias sejam promovidas automaticamente a subagentes delegáveis;
+   - Preview completo (`GET /api/foundation/preview` / `get_foundation_preview`) com hashes base, versão/hash da proposta e detecção explícita de conflitos (`CUSTOMIZATION_CONFLICT`) sobre arquivos editados manualmente.
+4. **Aprovação (`approval`)**: Vinculada exatamente ao `expectedProposalHash` e `expectedVersion` da proposta revisada.
+5. **Materialização com Contenção Canônica e Journal Durável (`materialization`)**:
+   - Contenção canônica em `packages/project-kit/safe-path.mjs` (`realpathSync` + verificação por segmento via `lstatSync`) bloqueando symlinks POSIX e junctions Windows antes de leitura, backup, escrita e rollback;
+   - Journal durável em `<dataDir>/foundation-journal/` + Academia (`prepareCandidate`/`installCandidate`), recuperável após crash real de subprocesso (`recoverPendingFoundationJournals`);
+   - Se uma reversão falhar ou detectar edição externa concorrente, o estágio muda para `rollback_incomplete` com `rollbackConflicts` detalhados (nunca mascarado como `rolled_back`).
+6. **Discovery e Ativação no Host (`awaiting_host_discovery` → `partially_confirmed` → `completed`)**:
+   - Confirmação via `/api/foundation/activate` exige IDs existentes, versão/hash compatíveis e evidência observável;
+   - **Zero IDs nunca conclui o ritual** (`EMPTY_CONFIRMATION`); confirmações parciais mantêm `partially_confirmed`, diferenciando `skillConfirmedInHost`, `subagentConfirmed` e `primaryAgentConfirmed`.
 
-## 2. Grimórios, Mapa Arquitetônico e Biblioteca Procedural
+## 2. Dossiês Estruturados e Reconhecimento Incremental
 
-- **Mapa Arquitetônico:** Persistido em `docs/magicarchive/architecture-map.json` (nós de sistema e arestas por `.asmdef` ou imports reais), vinculando a revisão Git inspecionada (`reviewedCommit`) e visualizável no drawer `Fundação` do dashboard.
-- **Dossiês Iniciais:** Gerados em `docs/magicarchive/dossiers/<sistema>.md` separando explicitamente **Fatos Observados**, **Intenções Documentadas** e **Hipóteses e Lacunas de Conhecimento**.
-- **Escala Procedural Proporcional:** `apps/dashboard/src/world/generator.ts` dimensiona a Biblioteca inicial de forma compacta (`3–4` alas para projetos pequenos/vazios) e expande progressivamente para projetos multi-sistema, preservando seed, topologia e coordenadas de salas existentes ao crescer.
+- **Frontmatter YAML estruturado:** Dossiês gerados em `docs/magicarchive/dossiers/*.md` carregam `id`, `type: dossier`, `system`, `reviewedCommit`, `associatedFilesFingerprint`, `paths` e `dependsOn`, consumidos diretamente por `packages/project-kit/knowledge.mjs` (`index` e `stale`) junto aos catálogos compostos.
+- **Reconhecimento Incremental (`reconnaissance.mjs`):** Quando o inventário atual ou anterior estiver marcado como parcial/truncado (`completeness.truncated`), substitui recomendações falsas de aposentadoria por `partial_inventory_notice`.
 
-## 3. Ritual de Reconhecimento Incremental
+## 3. Coerência do Dashboard & Replay Histórico
 
-`evaluateReconnaissance` (`packages/project-kit/foundation/reconnaissance.mjs`) compara o estado atual do repositório com a sessão de fundação anterior para sugerir:
-- `create_specialist` / `update_specialist` / `retire_definition` / `consolidate_specialists`
-- `create_or_update_guardian`
-- `expand_library`
-- `review_dossier_or_decree`
-
-Sempre com decisão sob demanda do usuário, sem execução autônoma de modelos pagos.
-
-## 4. Interfaces de Acesso
-
-- **Workflow & Skill Antigravity:** `plugins/antigravity/workflows/magicarchive-bootstrap.md` e `plugins/antigravity/skills/magicarchive-bootstrap/SKILL.md` (`/magicarchive-bootstrap`).
-- **Servidor HTTP:** `GET/POST /api/foundation/{status,discover,propose,approve,materialize,activate,architecture-map,reconnaissance}`.
-- **MCP:** `discover_project`, `propose_foundation`, `get_foundation_status`, `get_architecture_map`, `run_reconnaissance`.
-- **CLI & Assistente Windows:** `node scripts/foundation-cli.mjs` e botões integrados ao `scripts/install-wizard.ps1`.
+- Persistência do layout procedural (`POST /api/world/layout`) protegida por Compare-And-Swap (`expectedRevision` → `409 Conflict`), validação de `projectId`/`rooms` e histórico versionado por cursor (`world_layout_history`, esquema SQLite v6);
+- Consultas no Dashboard protegidas por `AbortController` + geração de requisição contra mistura de projetos ou snapshots atrasados em SSE/replay, bloqueando gravações de layout durante o modo replay.

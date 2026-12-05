@@ -623,3 +623,148 @@ test('Stage E1: HTTP server enforces world layout compare-and-swap (409), projec
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Stage G1: synthetic Fragmentos E2E pipeline preserves Colmeia and gameplay while completing foundation, revision, discovery, mission, checker and dossier review', { timeout: 25000 }, async () => {
+  const data = makeTmpDir('frag-e2e-data');
+  const root = makeTmpDir('frag-e2e-root');
+  const colmeiaCatalog = {
+    schemaVersion: 1,
+    agents: [
+      { id: 'colmeia.rainha', role: 'coordinator', title: 'Rainha da Colmeia', scope: 'core', competencies: ['orchestration'] },
+      { id: 'colmeia.escrivao', role: 'reporter', title: 'Escrivão', scope: 'core', competencies: ['reporting'] },
+      { id: 'colmeia.combat', role: 'builder', title: 'Especialista Combate', scope: 'project', paths: ['Assets/Scripts/Gameplay'] }
+    ]
+  };
+  writeFiles(root, {
+    'docs/colmeia/catalogo.json': JSON.stringify(colmeiaCatalog, null, 2),
+    'ProjectSettings/ProjectVersion.txt': 'm_EditorVersion: 6000.3.6f1\n',
+    'Assets/Scripts/Gameplay/CombatLoop.cs': 'using UnityEngine;\npublic class CombatLoop : MonoBehaviour {}\n',
+    'Assets/Scripts/Gameplay/PlayerHitbox.cs': 'using UnityEngine;\npublic class PlayerHitbox : MonoBehaviour {}\n',
+    'Assets/Scripts/Audio/AudioMixer.cs': 'using UnityEngine;\npublic class AudioMixer : MonoBehaviour {}\n',
+    'Assets/Scripts/Audio/SoundBank.cs': 'using UnityEngine;\npublic class SoundBank : MonoBehaviour {}\n'
+  });
+  spawnSync('git', ['-C', root, 'init'], { encoding: 'utf8' });
+  spawnSync('git', ['-C', root, 'config', 'user.email', 'test@magicarchive.local'], { encoding: 'utf8' });
+  spawnSync('git', ['-C', root, 'config', 'user.name', 'Test'], { encoding: 'utf8' });
+  spawnSync('git', ['-C', root, 'add', '.'], { encoding: 'utf8' });
+  spawnSync('git', ['-C', root, 'commit', '-m', 'fragmentos base'], { encoding: 'utf8' });
+
+  const colmeiaBefore = readFileSync(join(root, 'docs/colmeia/catalogo.json'), 'utf8');
+  const gameplayBefore = readFileSync(join(root, 'Assets/Scripts/Gameplay/CombatLoop.cs'), 'utf8');
+
+  const srvSock = createServer();
+  srvSock.listen(0, '127.0.0.1');
+  await once(srvSock, 'listening');
+  const port = srvSock.address().port;
+  await new Promise(r => srvSock.close(r));
+
+  const projectId = 'project-f4a9000000000001';
+  const token = 'c'.repeat(64);
+  mkdirSync(join(data, 'projects'), { recursive: true });
+  const config = join(data, 'projects', `${projectId}.json`);
+  writeFileSync(config, JSON.stringify({ data, root, projectId, token, port }));
+  const env = { ...process.env, MAGICARCHIVE_DATA: data, MAGICARCHIVE_PORT: String(port), MAGICARCHIVE_CONFIG: config };
+  const serverProc = spawn(process.execPath, ['apps/local-service/server.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let srvOut = '';
+  serverProc.stdout.on('data', x => (srvOut += x));
+  serverProc.stderr.on('data', x => (srvOut += x));
+
+  try {
+    for (let i = 0; i < 100 && !srvOut.includes('http://'); i++) await new Promise(r => setTimeout(r, 50));
+    assert.ok(srvOut.includes('http://'), srvOut);
+    const admin = readFileSync(join(data, 'token'), 'utf8').trim();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const apiCall = (path, key, body) =>
+      fetch(baseUrl + path, {
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        method: body !== undefined ? 'POST' : 'GET',
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(5000)
+      });
+
+    // 1. Propose + Archmage semantic revision via HTTP + Preview + Approve + Materialize + Host Discovery
+    const propRes = await (await apiCall(`/api/foundation/propose?project=${projectId}`, admin, {})).json();
+    assert.equal(propRes.session.proposal.colmeiaPreserved, true);
+    assert.equal(propRes.session.proposal.proposedSpecialists.some(s => /narrat/i.test(s.id)), false);
+
+    const revRes = await (
+      await apiCall(`/api/foundation/revise?project=${projectId}`, admin, {
+        author: 'colmeia.rainha',
+        baseProposalHash: propRes.session.proposal.proposalHash,
+        summary: 'Validado sistema Audio em Assets/Scripts/Audio preservando Colmeia e jogabilidade.',
+        evidenceRefs: ['Assets/Scripts/Audio/AudioMixer.cs'],
+        specialistOverrides: [
+          {
+            id: 'artifice-audio',
+            action: 'update',
+            justification: 'Sistema Audio não coberto pela Colmeia original.',
+            evidence: ['Assets/Scripts/Audio/AudioMixer.cs']
+          }
+        ]
+      })
+    ).json();
+
+    const prevRes = await (await apiCall(`/api/foundation/preview?project=${projectId}`, admin)).json();
+    assert.equal(prevRes.hasConflicts, false);
+
+    await apiCall(`/api/foundation/approve?project=${projectId}`, admin, {
+      expectedProposalHash: revRes.proposal.proposalHash,
+      expectedVersion: revRes.proposal.proposalVersion
+    });
+    const matRes = await (await apiCall(`/api/foundation/materialize?project=${projectId}`, admin, {})).json();
+    assert.equal(matRes.stage, 'awaiting_host_discovery');
+
+    const matDefs = matRes.materialization.materializedDefinitions;
+    const actRes = await (
+      await apiCall(`/api/foundation/activate?project=${projectId}`, admin, {
+        confirmations: matDefs.map(d => ({
+          id: d.id,
+          version: d.version,
+          packageHash: d.packageHash,
+          hostType: d.targetKind,
+          evidence: 'fragmentos-pilot-confirmed'
+        }))
+      })
+    ).json();
+    assert.equal(actRes.stage, 'completed');
+
+    // 2. Run MCP mission lifecycle -> checker binding -> dossier review -> close
+    const mcp = spawn(process.execPath, ['packages/mcp-server/index.mjs'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let mcpOut = '';
+    mcp.stdout.on('data', x => (mcpOut += x));
+    const ctx = { sessionId: 'frag-s1', runId: 'frag-r1', agentDefinitionId: 'colmeia.rainha' };
+    const plan = {
+      version: 1,
+      tasks: [{ id: 't-audio', title: 'Verificar Audio', weight: 1, milestones: [{ id: 'm1', fraction: 1 }] }]
+    };
+    const calls = [
+      { method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+      { method: 'tools/call', params: { name: 'get_catalog', arguments: {} } },
+      { method: 'tools/call', params: { name: 'start_run', arguments: { ...ctx, title: 'Auditoria Audio' } } },
+      { method: 'tools/call', params: { name: 'register_plan', arguments: { ...ctx, plan } } },
+      { method: 'tools/call', params: { name: 'executar_verificador', arguments: { ...ctx, taskId: 't-audio', id: 'knowledge-integrity', bindCheckpoint: { sessionId: 'frag-s1', runId: 'frag-r1', taskId: 't-audio', milestoneId: 'm1', planVersion: 1 } } } },
+      { method: 'tools/call', params: { name: 'registrar_revisao_sistema', arguments: { ...ctx, id: 'dossier-audio', evidenceRefs: ['checker:knowledge-integrity'] } } },
+      { method: 'tools/call', params: { name: 'finish_run', arguments: { ...ctx, status: 'finished', summary: 'Missão encerrada com checker válido' } } }
+    ];
+    mcp.stdin.end(calls.map((x, idx) => JSON.stringify({ jsonrpc: '2.0', id: idx, ...x })).join('\n') + '\n');
+    const [mcpCode] = await once(mcp, 'close');
+    assert.equal(mcpCode, 0);
+    const replies = mcpOut.trim().split('\n').map(JSON.parse);
+    assert.equal(replies.length, calls.length);
+    assert.ok(replies.every(r => !r.error && !r.result?.isError), mcpOut);
+
+    const catReply = JSON.parse(replies[1].result.content[0].text);
+    assert.equal(catReply.agents.filter(a => a.role === 'coordinator').length, 1);
+    assert.ok(catReply.agents.some(a => a.id === 'artifice-audio'));
+
+    const snap = await (await apiCall(`/api/snapshot?project=${projectId}`, admin)).json();
+    assert.equal(snap.runs[0].progress.percent, 100);
+    assert.equal(readFileSync(join(root, 'docs/colmeia/catalogo.json'), 'utf8'), colmeiaBefore);
+    assert.equal(readFileSync(join(root, 'Assets/Scripts/Gameplay/CombatLoop.cs'), 'utf8'), gameplayBefore);
+  } finally {
+    serverProc.kill();
+    await once(serverProc, 'close').catch(() => {});
+    rmSync(data, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});

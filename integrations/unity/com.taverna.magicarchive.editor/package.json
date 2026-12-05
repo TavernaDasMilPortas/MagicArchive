@@ -1,6 +1,6 @@
 {
   "name": "com.taverna.magicarchive.editor",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "displayName": "MagicArchive Editor Guardians",
   "description": "Read-only Unity Editor contract, reference and Missing Script inspection bridge for MagicArchive.",
   "unity": "2021.3",
