@@ -2,9 +2,10 @@
   "schemaVersion": 2,
   "forgeVersion": "0.7.2",
   "seed": 7071,
-  "manifestSha256": "0ded0d8060cca14fcd99fd39815a6610663270afc2e054cf717da73f77e03745",
+  "manifestSha256": "c3c969181bc2e50f1d5c7a0ef01777d3b1e01cf41c1f611007c36a7aa8bbbc00",
   "originalsSeparated": true,
-  "derivedExternalCount": 0,
+  "mappedSourceSprites": 760,
+  "derivedExternalCount": 760,
   "packs": [
     {
       "packId": "0x72-dungeon-ii",
@@ -14,11 +15,11 @@
       "license": "CC0 1.0 Universal",
       "url": "https://0x72.itch.io/dungeontileset-ii",
       "expectedZipSha256": "a5b23341ebc831d7798bfb9666d864a08c079bb7aed18e3cf023a27d517c1512",
-      "status": "source_zip_not_present_locally",
-      "zipSha256": null,
-      "hashMatchesExpected": null,
-      "fileCount": 0,
-      "note": "Coloque 0x72_DungeonTilesetII_v1.7.zip em packages/pixel-assets/source/ para extrair e harmonizar automaticamente."
+      "status": "extracted_and_inventoried",
+      "zipSha256": "a5b23341ebc831d7798bfb9666d864a08c079bb7aed18e3cf023a27d517c1512",
+      "hashMatchesExpected": true,
+      "fileCount": 374,
+      "extractedPath": "source/extracted/0x72-dungeon-ii"
     },
     {
       "packId": "kenney-tiny-dungeon",
@@ -28,11 +29,11 @@
       "license": "CC0 1.0 Universal",
       "url": "https://kenney.nl/assets/tiny-dungeon",
       "expectedZipSha256": "c109438ab06f65fd80f9b2686a4cf9c7c11dc64444b47333ec71d602f8bb5fc7",
-      "status": "source_zip_not_present_locally",
-      "zipSha256": null,
-      "hashMatchesExpected": null,
-      "fileCount": 0,
-      "note": "Coloque kenney_tiny-dungeon.zip em packages/pixel-assets/source/ para extrair e harmonizar automaticamente."
+      "status": "extracted_and_inventoried",
+      "zipSha256": "c109438ab06f65fd80f9b2686a4cf9c7c11dc64444b47333ec71d602f8bb5fc7",
+      "hashMatchesExpected": true,
+      "fileCount": 136,
+      "extractedPath": "source/extracted/kenney-tiny-dungeon"
     },
     {
       "packId": "kenney-tiny-town",
@@ -42,11 +43,11 @@
       "license": "CC0 1.0 Universal",
       "url": "https://kenney.nl/assets/tiny-town",
       "expectedZipSha256": "9768692dccff1d706408a5aedd6ca4f6cd1409506cbc84cb2f862919764be977",
-      "status": "source_zip_not_present_locally",
-      "zipSha256": null,
-      "hashMatchesExpected": null,
-      "fileCount": 0,
-      "note": "Coloque kenney_tiny-town.zip em packages/pixel-assets/source/ para extrair e harmonizar automaticamente."
+      "status": "extracted_and_inventoried",
+      "zipSha256": "9768692dccff1d706408a5aedd6ca4f6cd1409506cbc84cb2f862919764be977",
+      "hashMatchesExpected": true,
+      "fileCount": 136,
+      "extractedPath": "source/extracted/kenney-tiny-town"
     }
   ],
   "sheets": [

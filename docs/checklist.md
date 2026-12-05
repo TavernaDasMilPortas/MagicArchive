@@ -26,12 +26,12 @@ Legenda: `[x]` implementado e validado em código/CI/testes automatizados locais
 - [x] **C (Descoberta & Análise Semântica):** Desambiguação de IDs homônimos, parser `.gitignore` completo, leitura fisicamente limitada por `openSync/readSync`, cache seletivo, paginação/completeness, bloqueio de falsas aposentadorias em varredura truncada e contrato MCP `revise_foundation_proposal` (`SKILL.md` / workflow atualizados)
 - [x] **D (Discovery Real no Host):** Estágios `awaiting_host_discovery`, `partially_confirmed` e `completed`; zero IDs/evidência ausente/versão incompatível bloqueados; UI em `FoundationPanel.tsx` com preview/diff, revisões do Arquimago e checklist com evidência obrigatória
 - [x] **E (Coerência Dashboard & Replay):** Migração SQLite v6 (`world_layout_history`), compare-and-swap (`409 Conflict`) em `/api/world/layout`, consulta histórica `?through=`, e guards contra race condition/mistura de projetos/persistência no modo replay (`App.tsx`)
-- [x] **F (Harmonizador de ZIPs na Forja):** Pipeline `source-harmonizer.mjs` conectado ao `build-forge.mjs` (validado com ZIP sintético em `tests/asset-forge.test.mjs`; os 3 ZIPs reais permanecem ausentes neste ambiente)
-- [x] **G (E2E Sintético & Alinhamento 0.7.2):** Fluxo ponta-a-ponta sintético estilo Fragmentos validado em `tests/v072-foundation-hardening.test.mjs` preservando Colmeia e gameplay
+- [x] **F (Harmonizador de ZIPs na Forja):** Os 3 pacotes originais (`0x72_DungeonTilesetII_v1.7.zip`, `kenney_tiny-dungeon.zip`, `kenney_tiny-town.zip`) colocados em `packages/pixel-assets/source/`, extraídos com SHA-256 verificado, harmonizados à `ARCANE_PALETTE` e integrados em `759/890` sprites canônicos consumidos pelo renderer (`apps/dashboard/public/atlases/`, `packages/pixel-assets/credits/provenance.json`)
+- [x] **G (E2E Sintético, Alinhamento 0.7.2 & Pós-Auditoria):** Fluxo ponta-a-ponta sintético estilo Fragmentos validado em `tests/v072-foundation-hardening.test.mjs` + correções pós-auditoria de aprovação seletiva (`approvedDossierIds`), rollback completo de arquivos não marcados por hash e fechamento da janela `installCandidate` → `recordJournalAcademyOp`
 
 ## Pendências obrigatórias em ambiente real (PC do usuário)
 - [ ] Verificar workflow CI completo no GitHub Actions (Ubuntu + Windows) após push
-- [ ] Depositar `0x72_DungeonTilesetII_v1.7.zip`, `kenney_tiny-dungeon.zip` e `kenney_tiny-town.zip` em `packages/pixel-assets/source/` e rodar `npm.cmd run forge:build` + revisão visual dos sprites derivados
+- [ ] Aprovação visual humana final das telas/pranchas regeneradas no navegador (`npm start` e `npm run forge:studio`)
 - [ ] Validação nativa no Antigravity instalado (`agy plugin validate --strict`, discovery real de plugin, skills e MCP stdio + confirmação real em `/api/foundation/activate`)
 - [ ] Captura e confirmação do payload real de hooks (`SessionStart`, `PreToolUse`, `PostToolUse`, `Stop`) e correlação de sessão no host
 - [ ] Execução Unity Editor / UTF real em projeto piloto (`unity-editor-references` e `unity-editor-compile`)

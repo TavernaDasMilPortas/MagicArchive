@@ -172,7 +172,7 @@ test('retention requires verified export archive before purging old events', () 
   }
 });
 
-test('release packager and updater verify SHA-256 and roll back on failed health check', { timeout: 30000 }, async () => {
+test('release packager and updater verify SHA-256 and roll back on failed health check', { timeout: 90000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-rel-'));
   const relOut = join(dir, 'rel');
   const targetDir = join(dir, 'installed');

@@ -3,3 +3,5 @@ node_modules/
 *.sqlite*
 .env
 *.zip
+!packages/pixel-assets/source/*.zip
+packages/pixel-assets/source/extracted/

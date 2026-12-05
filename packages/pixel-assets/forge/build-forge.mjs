@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { importAndInventorySources } from './source-importer.mjs';
-import { harmonizeExtractedSources } from './source-harmonizer.mjs';
+import { applySourceOverridesToLibraryAssets, harmonizeExtractedSources } from './source-harmonizer.mjs';
 import { generateAllAssets } from './pixel-generators.mjs';
 import { validateForgeAssets } from './validator.mjs';
 import { packMultipageAtlases } from './atlas-packer.mjs';
@@ -15,12 +15,14 @@ const defaultRepoRoot = resolve(defaultPixelAssetsRoot, '../..');
 export function runArcaneAssetForge({
   seed = 7071,
   pixelAssetsRoot = defaultPixelAssetsRoot,
-  dashboardAtlasesDir = join(defaultRepoRoot, 'apps', 'dashboard', 'public', 'atlases')
+  dashboardAtlasesDir = join(defaultRepoRoot, 'apps', 'dashboard', 'public', 'atlases'),
+  includeUnmappedExternal = false
 } = {}) {
   const sourceReport = importAndInventorySources(pixelAssetsRoot);
-  const derivedExternal = harmonizeExtractedSources(pixelAssetsRoot, sourceReport);
   const generated = generateAllAssets({ seed });
-  const combinedAssets = [...generated.assets, ...derivedExternal];
+  const mappedOverridesCount = applySourceOverridesToLibraryAssets(pixelAssetsRoot, sourceReport, generated.assets);
+  const extraDerived = includeUnmappedExternal ? harmonizeExtractedSources(pixelAssetsRoot, sourceReport) : [];
+  const combinedAssets = [...generated.assets, ...extraDerived];
   const validation = validateForgeAssets(combinedAssets, generated.animations);
 
   const atlasesDir = join(pixelAssetsRoot, 'generated', 'atlases');
@@ -32,7 +34,7 @@ export function runArcaneAssetForge({
   if (dashboardAtlasesDir) mkdirSync(dashboardAtlasesDir, { recursive: true });
 
   const packed = packMultipageAtlases(combinedAssets, generated.animations, atlasesDir, { pageSize: 512, padding: 2 });
-  const sheets = generateContactSheets(generated.assets, previewsDir);
+  const sheets = generateContactSheets(combinedAssets, previewsDir);
 
   const coreManifest = {
     schemaVersion: 2,
@@ -40,7 +42,8 @@ export function runArcaneAssetForge({
     seed,
     stats: {
       ...generated.stats,
-      derivedExternalSprites: derivedExternal.length,
+      mappedSourceSprites: mappedOverridesCount,
+      derivedExternalSprites: mappedOverridesCount + extraDerived.length,
       totalPackedSprites: combinedAssets.length
     },
     families: generated.families,
@@ -53,7 +56,9 @@ export function runArcaneAssetForge({
       license: p.license,
       status: p.status,
       expectedZipSha256: p.expectedZipSha256,
-      zipSha256: p.zipSha256
+      zipSha256: p.zipSha256,
+      hashMatchesExpected: p.hashMatchesExpected,
+      fileCount: p.fileCount
     }))
   };
   const manifestSha256 = createHash('sha256').update(JSON.stringify(coreManifest)).digest('hex');
@@ -76,7 +81,8 @@ export function runArcaneAssetForge({
     schemaVersion: 2,
     seed,
     totalSprites: combinedAssets.length,
-    derivedExternalSprites: derivedExternal.length,
+    mappedSourceSprites: mappedOverridesCount,
+    derivedExternalSprites: mappedOverridesCount + extraDerived.length,
     families: generated.families,
     sprites: Object.values(packed.sprites)
   };
@@ -90,7 +96,8 @@ export function runArcaneAssetForge({
     seed,
     manifestSha256,
     originalsSeparated: true,
-    derivedExternalCount: derivedExternal.length,
+    mappedSourceSprites: mappedOverridesCount,
+    derivedExternalCount: mappedOverridesCount + extraDerived.length,
     packs: sourceReport.packs,
     sheets
   }, null, 2) + '\n');

@@ -32,6 +32,7 @@ function walkFiles(dir, out = []) {
   for (const d of readdirSync(dir, { withFileTypes: true })) {
     if (d.name === 'node_modules' || d.name === '.git' || d.name === 'dist-release') continue;
     const p = join(dir, d.name);
+    if (p.replaceAll('\\', '/').endsWith('packages/pixel-assets/source/extracted')) continue;
     if (d.isDirectory()) walkFiles(p, out);
     else if (d.isFile()) out.push(p);
   }
@@ -121,7 +122,14 @@ export function buildRelease({
     if (!existsSync(src)) continue;
     const dest = join(stageDir, rel);
     mkdirSync(join(dest, '..'), { recursive: true });
-    copyDirSafe(src, dest, p => !p.includes(`${sep}node_modules`) && !p.endsWith('.sqlite') && !p.endsWith('.sqlite-wal') && !p.endsWith('.sqlite-shm'));
+    copyDirSafe(src, dest, p => {
+      const norm = p.replaceAll('\\', '/');
+      return !p.includes(`${sep}node_modules`) &&
+        !norm.endsWith('/packages/pixel-assets/source/extracted') &&
+        !p.endsWith('.sqlite') &&
+        !p.endsWith('.sqlite-wal') &&
+        !p.endsWith('.sqlite-shm');
+    });
   }
 
   for (const reqRel of REQUIRED_RELEASE_FILES) {

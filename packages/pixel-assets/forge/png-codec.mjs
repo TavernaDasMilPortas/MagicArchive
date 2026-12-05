@@ -108,7 +108,7 @@ export function decodePng(buffer) {
     }
   }
 
-  if (bitDepth !== 8) {
+  if (![1, 2, 4, 8].includes(bitDepth)) {
     throw new Error(`Unsupported PNG bit depth: ${bitDepth}`);
   }
 
@@ -117,8 +117,9 @@ export function decodePng(buffer) {
   if (!bpp) throw new Error(`Unsupported PNG color type: ${colorType}`);
 
   const raw = inflateSync(Buffer.concat(idatChunks));
-  const stride = width * bpp;
-  const unfilt = new Uint8Array(width * height * bpp);
+  const stride = Math.ceil((width * bpp * bitDepth) / 8);
+  const filterBpp = Math.max(1, Math.ceil((bpp * bitDepth) / 8));
+  const unfilt = new Uint8Array(stride * height);
 
   for (let y = 0; y < height; y++) {
     const inRow = y * (stride + 1);
@@ -126,9 +127,9 @@ export function decodePng(buffer) {
     const outRow = y * stride;
     for (let x = 0; x < stride; x++) {
       const val = raw[inRow + 1 + x];
-      const a = x >= bpp ? unfilt[outRow + x - bpp] : 0;
+      const a = x >= filterBpp ? unfilt[outRow + x - filterBpp] : 0;
       const b = y > 0 ? unfilt[outRow - stride + x] : 0;
-      const c = (x >= bpp && y > 0) ? unfilt[outRow - stride + x - bpp] : 0;
+      const c = (x >= filterBpp && y > 0) ? unfilt[outRow - stride + x - filterBpp] : 0;
       let recon = val;
       if (filter === 1) recon = (val + a) & 0xff;
       else if (filter === 2) recon = (val + b) & 0xff;
@@ -139,6 +140,34 @@ export function decodePng(buffer) {
   }
 
   const rgba = new Uint8ClampedArray(width * height * 4);
+  if (bitDepth < 8) {
+    const pixPerByte = 8 / bitDepth;
+    const mask = (1 << bitDepth) - 1;
+    const maxSample = mask;
+    for (let y = 0; y < height; y++) {
+      const rowOffset = y * stride;
+      for (let x = 0; x < width; x++) {
+        const byteIdx = rowOffset + Math.floor(x / pixPerByte);
+        const shift = 8 - bitDepth * ((x % pixPerByte) + 1);
+        const sample = (unfilt[byteIdx] >> shift) & mask;
+        const o = (y * width + x) * 4;
+        if (colorType === 3 && palette) {
+          rgba[o] = palette[sample * 3] ?? 0;
+          rgba[o + 1] = palette[sample * 3 + 1] ?? 0;
+          rgba[o + 2] = palette[sample * 3 + 2] ?? 0;
+          rgba[o + 3] = trns && sample < trns.length ? trns[sample] : 255;
+        } else {
+          const g = Math.round((sample / maxSample) * 255);
+          rgba[o] = g;
+          rgba[o + 1] = g;
+          rgba[o + 2] = g;
+          rgba[o + 3] = 255;
+        }
+      }
+    }
+    return { width, height, rgba };
+  }
+
   for (let i = 0; i < width * height; i++) {
     const o = i * 4;
     if (colorType === 6) {

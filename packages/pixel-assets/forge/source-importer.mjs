@@ -53,7 +53,7 @@ $root = [IO.Path]::GetFullPath(${psSingleQuote(resolve(destDir))})
 try {
   foreach ($e in $z.Entries) {
     $name = $e.FullName.Replace('\\', '/')
-    if ($name.StartsWith('/') -or $name.Split('/') -contains '..') { continue }
+    if ($name.StartsWith('/') -or $name.Split('/') -contains '..' -or $name -match '(^|/)__MACOSX(/|$)' -or ([IO.Path]::GetFileName($name)).StartsWith('._')) { continue }
     $out = [IO.Path]::GetFullPath([IO.Path]::Combine($root, $name))
     if ($name.EndsWith('/')) { [IO.Directory]::CreateDirectory($out) | Out-Null }
     else {
@@ -93,6 +93,7 @@ function classifySourceFile(packId, relPath) {
 function walkPngs(dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const d of readdirSync(dir, { withFileTypes: true })) {
+    if (d.name === '__MACOSX' || d.name.startsWith('._')) continue;
     const full = join(dir, d.name);
     if (d.isDirectory()) walkPngs(full, out);
     else if (d.isFile() && d.name.toLowerCase().endsWith('.png')) out.push(full);

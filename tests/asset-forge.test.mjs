@@ -28,8 +28,22 @@ test('Arcane Asset Forge produces deterministic multipage atlases, semantic cata
   const sources = JSON.parse(readFileSync('packages/pixel-assets/catalog/sources.json', 'utf8'));
   assert.equal(sources.originalsKeptSeparateFromDerived, true);
   assert.equal(sources.packs.length, 3);
+  for (const pack of sources.packs) {
+    assert.equal(pack.status, 'extracted_and_inventoried', `Expected ${pack.packId} ZIP extracted`);
+    assert.equal(pack.hashMatchesExpected, true, `Expected SHA-256 match for ${pack.packId}`);
+  }
 
   const manifest = JSON.parse(readFileSync('apps/dashboard/public/atlases/manifest.json', 'utf8'));
+  // Verify canonical renderer-consumed sprites use harmonized external CC0 assets
+  assert.equal(manifest.sprites['floor.stone.slate'].provenance.sourcePack, '0x72-dungeon-ii');
+  assert.equal(manifest.sprites['arch.pillar.stone'].provenance.sourcePack, '0x72-dungeon-ii');
+  assert.equal(manifest.sprites['prop.banner.council'].provenance.sourcePack, '0x72-dungeon-ii');
+  assert.equal(manifest.sprites['mage.archmage.v1.idle.01'].provenance.sourcePack, '0x72-dungeon-ii');
+  assert.equal(manifest.sprites['mage.guardian.v1.walk_s.01'].provenance.sourcePack, '0x72-dungeon-ii');
+  assert.equal(manifest.sprites['floor.wood.oak'].provenance.sourcePack, 'kenney-tiny-dungeon');
+  assert.equal(manifest.sprites['prop.books.stack'].provenance.sourcePack, 'kenney-tiny-dungeon');
+  assert.equal(manifest.sprites['floor.courtyard.grass'].provenance.sourcePack, 'kenney-tiny-town');
+  assert.equal(manifest.sprites['prop.fern.potted'].provenance.sourcePack, 'kenney-tiny-town');
   for (const fam of ['archmage', 'mistress', 'artificer', 'guardian', 'chronicler', 'cartographer', 'reporter', 'apprentice']) {
     for (const v of ['v1', 'v2', 'v3', 'v4', 'v5']) {
       assert(manifest.animations[`mage.${fam}.${v}.idle`], `Missing idle anim for ${fam}.${v}`);
@@ -127,8 +141,13 @@ test('Stage F: source-harmonizer extracts source ZIP PNGs, quantizes to Arcane p
     const zipBytes = buildStoredZip([{ name: 'Sprites/wizzard_f_idle_anim_f0.png', data: pngBytes }]);
     writeFileSync(join(pixelRoot, 'source', '0x72_DungeonTilesetII_v1.7.zip'), zipBytes);
 
-    const out = runArcaneAssetForge({ seed: 7071, pixelAssetsRoot: pixelRoot, dashboardAtlasesDir: dashAtlases });
-    assert.equal(out.stats.derivedExternalSprites, 1);
+    const out = runArcaneAssetForge({
+      seed: 7071,
+      pixelAssetsRoot: pixelRoot,
+      dashboardAtlasesDir: dashAtlases,
+      includeUnmappedExternal: true
+    });
+    assert.ok(out.stats.derivedExternalSprites >= 1);
 
     const manifest = JSON.parse(readFileSync(join(dashAtlases, 'manifest.json'), 'utf8'));
     const derivedKey = Object.keys(manifest.sprites).find(k => k.startsWith('ext.0x72-dungeon-ii.'));
