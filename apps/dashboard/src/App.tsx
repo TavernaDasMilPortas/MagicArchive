@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { dashboardApi, getToken, subscribeEventStream } from './api';
+import { ApiError, dashboardApi, getToken, subscribeEventStream } from './api';
 import type {
   CatalogAgent,
   CheckerDefinition,
@@ -83,12 +83,19 @@ export const App: React.FC = () => {
   const [highContrast, setHighContrast] = useState(() => localStorage.getItem('ma-contrast') === 'high');
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [replayCursor, setReplayCursor] = useState<number | null>(null);
+  const [replayLayoutHistorical, setReplayLayoutHistorical] = useState(true);
   const [connectionStatus, setConnectionStatus] = useState<'connected' | 'reconnecting' | 'disconnected'>('reconnecting');
   const [connectionText, setConnectionText] = useState('Conectando ao serviço local...');
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const simRef = useRef<SimulationEngine>(new SimulationEngine());
   const abortRef = useRef<AbortController | null>(null);
+  const sseSnapAbortRef = useRef<AbortController | null>(null);
+  const requestGenRef = useRef<number>(0);
+  const activeProjectRef = useRef<string>('');
+  const replayCursorRef = useRef<number | null>(null);
+  activeProjectRef.current = project;
+  replayCursorRef.current = replayCursor;
 
   const worldLayout = useMemo(() => {
     const pid = project || 'default';
@@ -125,16 +132,36 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const saveWorldLayoutSafe = useCallback(
+    async (targetProject: string, layout: WorldLayout, expectedRevision?: number, forceSeedReset = false) => {
+      if (replayCursorRef.current !== null || activeProjectRef.current !== targetProject) return;
+      try {
+        await dashboardApi.saveWorldLayout(targetProject, token, layout, expectedRevision, forceSeedReset);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && err.data.currentLayout) {
+          const serverLayout = err.data.currentLayout as WorldLayout;
+          setPersistedLayout(serverLayout);
+          saveLocalLayout(targetProject, serverLayout);
+          setErrorText(`Conflito de revisão de planta (revisão ${err.data.currentRevision}); planta sincronizada com a versão mais recente do servidor.`);
+        } else if (err instanceof Error && err.name !== 'AbortError') {
+          setErrorText(`Falha ao salvar planta: ${err.message}`);
+        }
+      }
+    },
+    [token]
+  );
+
   const loadProjectData = useCallback(async (targetProject: string, signal?: AbortSignal) => {
+    const reqGen = ++requestGenRef.current;
     const [cat, snap, know, chk, hist, srvLayout] = await Promise.all([
       dashboardApi.catalog(targetProject, token, signal),
       dashboardApi.snapshot(targetProject, token, undefined, signal),
       dashboardApi.knowledge(targetProject, '', token, signal),
-      dashboardApi.checkers(targetProject, token),
+      dashboardApi.checkers(targetProject, token, signal),
       dashboardApi.history(targetProject, 0, token, signal),
       dashboardApi.getWorldLayout(targetProject, token, signal).catch(() => ({ exists: false, layout: null }))
     ]);
-    if (signal?.aborted) return;
+    if (signal?.aborted || reqGen !== requestGenRef.current || activeProjectRef.current !== targetProject) return;
 
     const loadedCat = cat.agents ?? [];
     const baseLayout = srvLayout.layout ?? readLocalLayout(targetProject);
@@ -147,16 +174,19 @@ export const App: React.FC = () => {
     setHistory(hist);
     setPersistedLayout(nextLayout);
     setPreviewSeed(null);
-    saveLocalLayout(targetProject, nextLayout);
-    if (!srvLayout.exists || nextLayout.revision > (srvLayout.layout?.revision ?? 0)) {
-      dashboardApi.saveWorldLayout(targetProject, token, nextLayout).catch(() => {});
+
+    if (replayCursorRef.current === null) {
+      saveLocalLayout(targetProject, nextLayout);
+      if (!srvLayout.exists || nextLayout.revision > (srvLayout.layout?.revision ?? 0)) {
+        await saveWorldLayoutSafe(targetProject, nextLayout, srvLayout.layout?.revision);
+      }
     }
 
     if (initializedCameraForProjectRef.current !== targetProject) {
       initializedCameraForProjectRef.current = targetProject;
       setCamera(createInitialCamera(nextLayout, window.innerWidth - 360, window.innerHeight - 120));
     }
-  }, [token]);
+  }, [token, saveWorldLayoutSafe]);
 
   const init = useCallback(async () => {
     abortRef.current?.abort();
@@ -170,8 +200,10 @@ export const App: React.FC = () => {
       const list = st.projects.length ? st.projects : [st.demo ? 'demo' : 'default'];
       setProjects(list);
       const chosen = project && list.includes(project) ? project : list[0];
+      activeProjectRef.current = chosen;
       setProject(chosen);
       await loadProjectData(chosen, ac.signal);
+      if (ac.signal.aborted) return;
       setErrorText(null);
       setConnectionStatus('connected');
       setConnectionText('Serviço conectado');
@@ -191,20 +223,23 @@ export const App: React.FC = () => {
     return () => abortRef.current?.abort();
   }, []);
 
-  // Persist layout increments automatically when catalog expands
+  // Persist layout increments automatically when catalog expands (blocked in replayMode)
   useEffect(() => {
-    if (!project || previewSeed !== null || !persistedLayout) return;
+    if (!project || previewSeed !== null || !persistedLayout || replayCursor !== null) return;
     if (worldLayout.revision > persistedLayout.revision) {
+      const priorRev = persistedLayout.revision;
       setPersistedLayout(worldLayout);
       saveLocalLayout(project, worldLayout);
-      dashboardApi.saveWorldLayout(project, token, worldLayout).catch(() => {});
+      void saveWorldLayoutSafe(project, worldLayout, priorRev);
     }
-  }, [project, worldLayout, persistedLayout, previewSeed, token]);
+  }, [project, worldLayout, persistedLayout, previewSeed, replayCursor, saveWorldLayoutSafe]);
 
   useEffect(() => {
     if (!project || replayCursor !== null) return;
-    const stop = subscribeEventStream(project, snapshot.cursor, token, {
+    const subscribedProject = project;
+    const stop = subscribeEventStream(subscribedProject, snapshot.cursor, token, {
       onStatus: (status, msg) => {
+        if (activeProjectRef.current !== subscribedProject) return;
         setConnectionStatus(status);
         if (status === 'connected') {
           setConnectionText(`Serviço conectado · ${snapshot.unattributed ?? 0} sem atribuição`);
@@ -213,48 +248,89 @@ export const App: React.FC = () => {
         }
       },
       onEvent: async evt => {
+        if (activeProjectRef.current !== subscribedProject || replayCursorRef.current !== null) return;
         setHistory(prev => (prev.some(x => x.cursor === evt.cursor) ? prev : [...prev, evt]));
+        sseSnapAbortRef.current?.abort();
+        const snapAc = new AbortController();
+        sseSnapAbortRef.current = snapAc;
         try {
-          const next = await dashboardApi.snapshot(project, token);
+          const next = await dashboardApi.snapshot(subscribedProject, token, undefined, snapAc.signal);
+          if (snapAc.signal.aborted || activeProjectRef.current !== subscribedProject || replayCursorRef.current !== null) return;
           setSnapshot(next);
         } catch {
           // Next reconnect reconciles
         }
       }
     });
-    return stop;
+    return () => {
+      stop();
+      sseSnapAbortRef.current?.abort();
+    };
   }, [project, token, replayCursor]);
 
   const handleProjectChange = async (nextProj: string) => {
     abortRef.current?.abort();
+    sseSnapAbortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
+    activeProjectRef.current = nextProj;
+    replayCursorRef.current = null;
     setProject(nextProj);
     setReplayCursor(null);
+    setReplayLayoutHistorical(true);
     setSelectedTarget(null);
     setPreviewSeed(null);
     try {
       await loadProjectData(nextProj, ac.signal);
-      setErrorText(null);
+      if (!ac.signal.aborted) setErrorText(null);
     } catch (e) {
       if (!ac.signal.aborted) setErrorText(e instanceof Error ? e.message : String(e));
     }
   };
 
   const enterReplay = async (cursorVal: number) => {
+    const targetProject = activeProjectRef.current || project;
+    abortRef.current?.abort();
+    sseSnapAbortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const reqGen = ++requestGenRef.current;
+    replayCursorRef.current = cursorVal;
     try {
-      const snap = await dashboardApi.snapshot(project, token, cursorVal);
+      const [snap, layoutRes] = await Promise.all([
+        dashboardApi.snapshot(targetProject, token, cursorVal, ac.signal),
+        dashboardApi.getWorldLayout(targetProject, token, ac.signal, cursorVal).catch(() => ({ exists: false, historicalMatch: false, layout: null }))
+      ]);
+      if (ac.signal.aborted || reqGen !== requestGenRef.current || activeProjectRef.current !== targetProject) return;
       setReplayCursor(cursorVal);
       setSnapshot(snap);
+      if (layoutRes.layout) {
+        setPersistedLayout(layoutRes.layout);
+        setReplayLayoutHistorical(Boolean(layoutRes.historicalMatch));
+      } else {
+        setReplayLayoutHistorical(false);
+      }
     } catch (e) {
-      setErrorText(e instanceof Error ? e.message : String(e));
+      if (!ac.signal.aborted) {
+        replayCursorRef.current = null;
+        setErrorText(e instanceof Error ? e.message : String(e));
+      }
     }
   };
 
   const exitReplay = async () => {
+    const targetProject = activeProjectRef.current || project;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    replayCursorRef.current = null;
     setReplayCursor(null);
-    const snap = await dashboardApi.snapshot(project, token);
-    setSnapshot(snap);
+    setReplayLayoutHistorical(true);
+    try {
+      await loadProjectData(targetProject, ac.signal);
+    } catch (e) {
+      if (!ac.signal.aborted) setErrorText(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const handleSearchSelect = (item: SearchResultItem) => {
@@ -344,7 +420,10 @@ export const App: React.FC = () => {
       )}
       {replayCursor !== null && (
         <div className="status-strip replay">
-          <span>REPRODUÇÃO HISTÓRICA · crônica até evento #{replayCursor} (somente leitura)</span>
+          <span>
+            REPRODUÇÃO HISTÓRICA · crônica até evento #{replayCursor} (somente leitura ·{' '}
+            {replayLayoutHistorical ? 'planta histórica correspondente' : 'planta usando fallback atual'}; catálogo/dossiês/fundação refletem estado atual do repositório)
+          </span>
           <button type="button" className="btn-gold" onClick={exitReplay}>Voltar ao vivo</button>
         </div>
       )}
@@ -489,11 +568,14 @@ export const App: React.FC = () => {
             layout={worldLayout}
             onPreviewSeed={seed => setPreviewSeed(seed)}
             onCommitSeed={seed => {
-              const committed = buildLibraryWorld(project || 'default', catalog, snapshot, null, { seed });
+              if (replayCursor !== null) return;
+              const targetProj = project || 'default';
+              const committed = buildLibraryWorld(targetProj, catalog, snapshot, null, { seed });
+              const priorRev = persistedLayout?.revision;
               setPersistedLayout(committed);
               setPreviewSeed(null);
-              saveLocalLayout(project || 'default', committed);
-              dashboardApi.saveWorldLayout(project || 'default', token, committed).catch(() => {});
+              saveLocalLayout(targetProj, committed);
+              void saveWorldLayoutSafe(targetProj, committed, priorRev, true);
             }}
             onError={setErrorText}
           />

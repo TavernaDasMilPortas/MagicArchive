@@ -533,3 +533,93 @@ test('Stage D1: host discovery confirmation rejects zero IDs, unknown IDs, missi
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+
+test('Stage E1: HTTP server enforces world layout compare-and-swap (409), project validation and historical replay query', { timeout: 25000 }, async () => {
+  const data = makeTmpDir('cas');
+  const root = makeTmpDir('cas-root');
+  writeFiles(root, { 'package.json': JSON.stringify({ name: 'cas-proj' }) });
+
+  const srvSock = createServer();
+  srvSock.listen(0, '127.0.0.1');
+  await once(srvSock, 'listening');
+  const port = srvSock.address().port;
+  await new Promise(r => srvSock.close(r));
+
+  const projectId = 'project-abcdef1234567890';
+  const token = 'b'.repeat(64);
+  mkdirSync(join(data, 'projects'), { recursive: true });
+  const config = join(data, 'projects', `${projectId}.json`);
+  writeFileSync(config, JSON.stringify({ data, root, projectId, token, port }));
+  const env = { ...process.env, MAGICARCHIVE_DATA: data, MAGICARCHIVE_PORT: String(port), MAGICARCHIVE_CONFIG: config };
+  const child = spawn(process.execPath, ['apps/local-service/server.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', x => (output += x));
+  child.stderr.on('data', x => (output += x));
+
+  try {
+    for (let i = 0; i < 100 && !output.includes('http://'); i++) await new Promise(r => setTimeout(r, 50));
+    assert.ok(output.includes('http://'), output);
+    const admin = readFileSync(join(data, 'token'), 'utf8').trim();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const req = (path, key, body) =>
+      fetch(baseUrl + path, {
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        method: body ? 'POST' : 'GET',
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(4000)
+      });
+
+    // Reject wrong projectId in layout payload
+    const badProj = await req(`/api/world/layout?project=${projectId}`, admin, {
+      layout: { projectId: 'project-0000000000000000', version: 1, seed: 10, revision: 1, rooms: [] }
+    });
+    assert.equal(badProj.status, 400);
+
+    // Save rev 1 at cursor 0
+    const layout1 = { projectId, version: 1, seed: 10, revision: 1, rooms: [{ roomId: 'r1' }] };
+    const r1 = await req(`/api/world/layout?project=${projectId}`, admin, { layout: layout1 });
+    assert.equal(r1.status, 200);
+
+    // Append event cursor 1, then save rev 2
+    await req('/api/events', token, {
+      eventId: 'evt-cas-1',
+      eventType: 'run.started',
+      projectId,
+      sessionId: 's1',
+      runId: 'run1',
+      agentDefinitionId: 'guild.archmage',
+      source: 'agent',
+      payload: { title: 'Test' }
+    });
+    const layout2 = { projectId, version: 1, seed: 10, revision: 2, rooms: [{ roomId: 'r1' }, { roomId: 'r2' }] };
+    const r2 = await req(`/api/world/layout?project=${projectId}`, admin, { layout: layout2, expectedRevision: 1 });
+    assert.equal(r2.status, 200);
+
+    // Concurrent second tab trying to save with stale expectedRevision=1 must receive 409 Conflict
+    const staleTab = await req(`/api/world/layout?project=${projectId}`, admin, {
+      layout: { projectId, version: 1, seed: 10, revision: 2, rooms: [{ roomId: 'stale' }] },
+      expectedRevision: 1
+    });
+    assert.equal(staleTab.status, 409);
+    const conflictBody = await staleTab.json();
+    assert.equal(conflictBody.code, 'LAYOUT_REVISION_CONFLICT');
+    assert.equal(conflictBody.currentRevision, 2);
+
+    // Historical replay query at cursor 0 must return rev 1 layout!
+    const hist0 = await req(`/api/world/layout?project=${projectId}&through=0`, admin);
+    assert.equal(hist0.status, 200);
+    const histBody = await hist0.json();
+    assert.equal(histBody.historicalMatch, true);
+    assert.equal(histBody.revision, 1);
+    assert.equal(histBody.layout.rooms.length, 1);
+  } finally {
+    child.kill();
+    await once(child, 'close').catch(() => {});
+    rmSync(data, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
+  }
+});

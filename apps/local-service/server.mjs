@@ -49,6 +49,13 @@ const selWorldLayout = store.db.prepare('SELECT version, seed, revision, body, u
 const upsertWorldLayout = store.db.prepare(
   'INSERT INTO world_layouts(project_id, version, seed, revision, body, updated_at) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET version=excluded.version, seed=excluded.seed, revision=excluded.revision, body=excluded.body, updated_at=excluded.updated_at'
 );
+const selMaxEventCursor = store.db.prepare('SELECT COALESCE(MAX(cursor), 0) AS c FROM events WHERE project = ?');
+const upsertWorldLayoutHistory = store.db.prepare(
+  'INSERT INTO world_layout_history(project_id, revision, seed, cursor_at, body, saved_at) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, revision) DO UPDATE SET seed=excluded.seed, cursor_at=excluded.cursor_at, body=excluded.body, saved_at=excluded.saved_at'
+);
+const selWorldLayoutHistoryThrough = store.db.prepare(
+  'SELECT revision, seed, cursor_at, body, saved_at FROM world_layout_history WHERE project_id = ? AND cursor_at <= ? ORDER BY cursor_at DESC, revision DESC LIMIT 1'
+);
 
 const folder = fileURLToPath(new URL('../dashboard/', import.meta.url));
 const distFolder = join(folder, 'dist');
@@ -654,6 +661,38 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && u.pathname === '/api/world/layout') {
+      const throughParam = u.searchParams.get('through');
+      if (throughParam !== null) {
+        const through = Number(throughParam);
+        if (!Number.isSafeInteger(through) || through < 0) throw Error('Invalid through cursor');
+        const hist = selWorldLayoutHistoryThrough.get(project, through);
+        if (hist) {
+          return json(res, 200, {
+            exists: true,
+            historicalMatch: true,
+            fallbackCurrent: false,
+            cursorAt: hist.cursor_at,
+            projectId: project,
+            revision: hist.revision,
+            seed: hist.seed,
+            updatedAt: hist.saved_at,
+            layout: JSON.parse(hist.body)
+          });
+        }
+        const cur = selWorldLayout.get(project);
+        if (!cur) return json(res, 200, { exists: false, historicalMatch: false, fallbackCurrent: false, projectId: project, layout: null });
+        return json(res, 200, {
+          exists: true,
+          historicalMatch: false,
+          fallbackCurrent: true,
+          projectId: project,
+          version: cur.version,
+          seed: cur.seed,
+          revision: cur.revision,
+          updatedAt: cur.updated_at,
+          layout: JSON.parse(cur.body)
+        });
+      }
       const row = selWorldLayout.get(project);
       if (!row) return json(res, 200, { exists: false, projectId: project, layout: null });
       return json(res, 200, { exists: true, projectId: project, version: row.version, seed: row.seed, revision: row.revision, updatedAt: row.updated_at, layout: JSON.parse(row.body) });
@@ -662,12 +701,62 @@ const server = createServer(async (req, res) => {
       if (!actor.admin && !demo) return json(res, 403, { error: 'World layout updates require local user token' });
       const a = await body(req);
       const layout = a?.layout ?? a;
-      if (!layout || typeof layout !== 'object' || !Number.isInteger(layout.seed) || !Number.isInteger(layout.revision)) {
+      if (
+        !layout ||
+        typeof layout !== 'object' ||
+        !Number.isInteger(layout.seed) ||
+        !Number.isInteger(layout.revision) ||
+        !Array.isArray(layout.rooms)
+      ) {
         throw Error('Invalid world layout payload');
       }
+      if (layout.projectId !== undefined && layout.projectId !== project) {
+        throw Error(`Layout projectId mismatch (${layout.projectId} vs ${project})`);
+      }
+
       const nowIso = new Date().toISOString();
-      upsertWorldLayout.run(project, Number(layout.version ?? 1), layout.seed, layout.revision, JSON.stringify(layout), nowIso);
-      return json(res, 200, { saved: true, projectId: project, seed: layout.seed, revision: layout.revision, updatedAt: nowIso });
+      const layoutSchemaVer = Number(layout.version ?? 1);
+      const expectedRevision = a?.expectedRevision !== undefined && a?.expectedRevision !== null ? Number(a.expectedRevision) : undefined;
+      const forceSeedReset = a?.forceSeedReset === true;
+
+      store.db.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = selWorldLayout.get(project);
+        if (existing) {
+          if (expectedRevision !== undefined && existing.revision !== expectedRevision) {
+            store.db.exec('ROLLBACK');
+            return json(res, 409, {
+              error: `Layout revision conflict: expected ${expectedRevision}, current is ${existing.revision}`,
+              code: 'LAYOUT_REVISION_CONFLICT',
+              expectedRevision,
+              currentRevision: existing.revision,
+              currentLayout: JSON.parse(existing.body)
+            });
+          }
+          if (expectedRevision === undefined && !forceSeedReset && layout.revision < existing.revision) {
+            store.db.exec('ROLLBACK');
+            return json(res, 409, {
+              error: `Stale layout revision rejected (${layout.revision} < ${existing.revision})`,
+              code: 'LAYOUT_STALE_REVISION',
+              currentRevision: existing.revision,
+              currentLayout: JSON.parse(existing.body)
+            });
+          }
+        }
+        const serialized = JSON.stringify(layout);
+        const curCursor = Number(selMaxEventCursor.get(project)?.c ?? 0);
+        upsertWorldLayout.run(project, layoutSchemaVer, layout.seed, layout.revision, serialized, nowIso);
+        upsertWorldLayoutHistory.run(project, layout.revision, layout.seed, curCursor, serialized, nowIso);
+        store.db.exec('COMMIT');
+        return json(res, 200, { saved: true, projectId: project, seed: layout.seed, revision: layout.revision, cursorAt: curCursor, updatedAt: nowIso });
+      } catch (err) {
+        try {
+          store.db.exec('ROLLBACK');
+        } catch {
+          // ignore
+        }
+        throw err;
+      }
     }
 
     if (req.method === 'GET' && u.pathname === '/api/export') {

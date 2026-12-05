@@ -1,4 +1,4 @@
-export const LATEST_SCHEMA_VERSION = 5;
+export const LATEST_SCHEMA_VERSION = 6;
 
 const MIGRATIONS = [
   {
@@ -101,6 +101,23 @@ const MIGRATIONS = [
           stage TEXT NOT NULL,
           body TEXT NOT NULL,
           updated_at TEXT NOT NULL
+        );
+      `);
+    }
+  },
+  {
+    version: 6,
+    name: 'v6_world_layout_history',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS world_layout_history (
+          project_id TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          seed INTEGER NOT NULL,
+          cursor_at INTEGER NOT NULL DEFAULT 0,
+          body TEXT NOT NULL,
+          saved_at TEXT NOT NULL,
+          PRIMARY KEY(project_id, revision)
         );
       `);
     }

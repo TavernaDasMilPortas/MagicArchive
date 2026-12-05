@@ -19,6 +19,16 @@ export function getToken(): string {
   return sessionStorage.getItem('ma-token') ?? '';
 }
 
+export class ApiError extends Error {
+  status: number;
+  data: Record<string, unknown>;
+  constructor(message: string, status: number, data: Record<string, unknown>) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   token: string,
@@ -36,8 +46,8 @@ export async function apiFetch<T>(
     body: body ? JSON.stringify(body) : undefined,
     signal
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error ?? 'HTTP ' + res.status);
+  const data = (await res.json()) as Record<string, unknown>;
+  if (!res.ok) throw new ApiError(String(data.error ?? 'HTTP ' + res.status), res.status, data);
   return data as T;
 }
 
@@ -124,8 +134,8 @@ export const dashboardApi = {
     apiFetch<DiagnosticsReport>(`/api/diagnostics?project=${encodeURIComponent(project)}`, token),
   exportEvents: (project: string, token: string) =>
     apiFetch<unknown>(`/api/export?project=${encodeURIComponent(project)}`, token),
-  checkers: (project: string, token: string) =>
-    apiFetch<{ checkers: CheckerDefinition[] }>(`/api/checkers?project=${encodeURIComponent(project)}`, token),
+  checkers: (project: string, token: string, signal?: AbortSignal) =>
+    apiFetch<{ checkers: CheckerDefinition[] }>(`/api/checkers?project=${encodeURIComponent(project)}`, token, undefined, signal),
   runChecker: (project: string, id: string, token: string) =>
     apiFetch<CheckerRunResult>(`/api/checkers/run?project=${encodeURIComponent(project)}`, token, { id }),
   decision: (project: string, token: string, payload: Record<string, unknown>) =>
@@ -144,10 +154,19 @@ export const dashboardApi = {
     apiFetch<{ projectId: string; optIn: boolean }>(`/api/metrics/settings?project=${encodeURIComponent(project)}`, token, { optIn }),
   purgeTelemetry: (project: string, token: string) =>
     apiFetch<{ purgedOutcomes: number; purgedTelemetry: number }>(`/api/metrics/telemetry?project=${encodeURIComponent(project)}`, token, undefined, undefined, 'DELETE'),
-  getWorldLayout: (project: string, token: string, signal?: AbortSignal) =>
-    apiFetch<{ exists: boolean; layout: WorldLayout | null }>(`/api/world/layout?project=${encodeURIComponent(project)}`, token, undefined, signal),
-  saveWorldLayout: (project: string, token: string, layout: WorldLayout) =>
-    apiFetch<{ saved: boolean }>(`/api/world/layout?project=${encodeURIComponent(project)}`, token, { layout }),
+  getWorldLayout: (project: string, token: string, signal?: AbortSignal, through?: number) =>
+    apiFetch<{ exists: boolean; historicalMatch?: boolean; fallbackCurrent?: boolean; layout: WorldLayout | null }>(
+      `/api/world/layout?project=${encodeURIComponent(project)}${through !== undefined ? '&through=' + through : ''}`,
+      token,
+      undefined,
+      signal
+    ),
+  saveWorldLayout: (project: string, token: string, layout: WorldLayout, expectedRevision?: number, forceSeedReset = false) =>
+    apiFetch<{ saved: boolean; revision?: number }>(
+      `/api/world/layout?project=${encodeURIComponent(project)}`,
+      token,
+      { layout, ...(expectedRevision !== undefined ? { expectedRevision } : {}), ...(forceSeedReset ? { forceSeedReset: true } : {}) }
+    ),
   helpOpinion: (project: string, token: string, body: Record<string, unknown>) =>
     apiFetch<unknown>(`/api/help/opinion?project=${encodeURIComponent(project)}`, token, body),
   helpResolve: (project: string, token: string, body: Record<string, unknown>) =>
