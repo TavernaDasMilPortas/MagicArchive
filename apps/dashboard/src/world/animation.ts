@@ -43,3 +43,21 @@ export function animationBobOffset(state: MageVisualState, frame: number, reduce
   if (reducedMotion || state === 'idle' || state === 'waiting' || state === 'error') return 0;
   return Math.floor(frame / 2) % 2;
 }
+
+export function activeHighlightColor(state: MageVisualState, roleOrFamily?: string): string | null {
+  if (state === 'idle' || state === 'retiring') return null;
+  if (state === 'error') return '#ff6b7a';
+  if (state === 'waiting') return '#f2b857';
+  const key = (roleOrFamily ?? '').toLowerCase();
+  if (key.includes('coord') || key.includes('archmage') || key.includes('rainha')) return '#c9a6ff';
+  if (key.includes('build') || key.includes('artific') || key.includes('construtora') || key.includes('specialist')) return '#6be3b4';
+  if (key.includes('check') || key.includes('guard') || key.includes('combat') || key.includes('sentinela')) return '#6dc3ff';
+  if (key.includes('disc') || key.includes('council') || key.includes('mestra')) return '#f0c674';
+  if (key.includes('report') || key.includes('herald') || key.includes('relator') || key.includes('scribe') || key.includes('escriv') || key.includes('walkthrough') || key.includes('gdd') || key.includes('chronic') || key.includes('carto')) return '#ff9ec7';
+  return '#b6a1ee';
+}
+
+export function glowPulseAlpha(frame: number, reducedMotion: boolean): number {
+  if (reducedMotion) return 0.85;
+  return 0.55 + 0.45 * Math.abs(Math.sin(frame * 0.65));
+}

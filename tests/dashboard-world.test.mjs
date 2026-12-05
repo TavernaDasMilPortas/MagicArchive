@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { verifyAtlas } from '../packages/pixel-assets/verify-atlas.mjs';
 import { CHAMBERS, buildChamberLayout } from '../apps/dashboard/src/world/layout.ts';
-import { deriveMageVisualState, animationBobOffset } from '../apps/dashboard/src/world/animation.ts';
+import { deriveMageVisualState, animationBobOffset, activeHighlightColor, glowPulseAlpha } from '../apps/dashboard/src/world/animation.ts';
 import {
   MAX_ZOOM,
   MIN_ZOOM,
@@ -62,6 +62,12 @@ test('animation state machine derives from domain state and respects reduced mot
   assert.equal(deriveMageVisualState({ ...run, state: 'failed' }, []), 'error');
   assert.equal(animationBobOffset('reading', 2, true), 0);
   assert.equal(animationBobOffset('reading', 2, false), 1);
+  assert.equal(activeHighlightColor('idle', 'coordinator'), null);
+  assert.equal(activeHighlightColor('writing', 'coordinator'), '#c9a6ff');
+  assert.equal(activeHighlightColor('writing', 'artificer'), '#6be3b4');
+  assert.equal(activeHighlightColor('waiting', 'builder'), '#f2b857');
+  assert.equal(activeHighlightColor('error', 'checker'), '#ff6b7a');
+  assert.equal(glowPulseAlpha(10, true), 0.85);
 });
 
 test('dashboard production bundle contains no external CDN URLs and serves index.html', () => {

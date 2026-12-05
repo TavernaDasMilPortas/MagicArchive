@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CHAMBERS, buildChamberLayout, type DeskStation } from './layout';
-import { animationBobOffset, deriveMageVisualState } from './animation';
+import { activeHighlightColor, animationBobOffset, deriveMageVisualState, glowPulseAlpha } from './animation';
 import type { CatalogAgent, KnowledgeEntry, QuestionProjection, RoomId, RunProjection, CandidateProjection } from '../types';
 
 interface LibraryCanvasProps {
@@ -100,11 +100,60 @@ export const LibraryCanvas: React.FC<LibraryCanvasProps> = ({
     ctx.strokeStyle = '#ac8d65';
     ctx.strokeRect(144, 64, 96, 80);
 
+    const pulse = glowPulseAlpha(frame, reducedMotion);
+
+    const drawActiveHighlight = (
+      x: number,
+      y: number,
+      boxW: number,
+      boxH: number,
+      orbX: number,
+      orbY: number,
+      color: string
+    ) => {
+      // Colored outline with subtle glow
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = reducedMotion ? 4 : 5 + pulse * 5;
+      ctx.globalAlpha = 0.75 + pulse * 0.25;
+      ctx.strokeRect(x, y, boxW, boxH);
+      ctx.restore();
+
+      // Glowing bright orb ("bolinha brilhante") on the map
+      ctx.save();
+      const outerR = reducedMotion ? 5 : 4.5 + pulse * 2.5;
+      const grad = ctx.createRadialGradient(orbX, orbY, 0.5, orbX, orbY, outerR);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.45, color);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(orbX, orbY, outerR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(orbX, orbY, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(orbX - 1), Math.round(orbY - 1), 1.5, 1.5);
+      ctx.restore();
+    };
+
     // Stations
     for (const st of layout.stations) {
-      tile(3, st.x, st.y - 16);
       const visualState = deriveMageVisualState(st.activeRun, questions);
       const bob = animationBobOffset(visualState, frame, reducedMotion);
+      const highlight = activeHighlightColor(visualState, st.role);
+
+      if (highlight) {
+        drawActiveHighlight(st.x - 2, st.y - 18, 20, 36, st.x + 8, st.y - 23, highlight);
+      }
+
+      tile(3, st.x, st.y - 16);
       tile(st.spriteCell, st.x, st.y - bob);
 
       // Non-color-only silhouette/badge indicators
@@ -114,10 +163,6 @@ export const LibraryCanvas: React.FC<LibraryCanvasProps> = ({
       else if (st.badgeType === 'star') ctx.fillRect(st.x + 6, st.y - 5, 4, 2);
       else if (st.badgeType === 'scroll') tile(12, st.x + 12, st.y - 14);
 
-      if (st.activeRun) {
-        ctx.fillStyle = visualState === 'waiting' ? '#d6a05d' : visualState === 'error' ? '#d96b6b' : '#b6a1ee';
-        ctx.fillRect(st.x + 6, st.y - 20, 4, 4);
-      }
       if (visualState === 'waiting') {
         ctx.fillStyle = '#efdfb9';
         ctx.fillRect(st.x + 14, st.y - 22, 7, 6);
@@ -128,12 +173,24 @@ export const LibraryCanvas: React.FC<LibraryCanvasProps> = ({
 
     if (roomId === 'archive') {
       for (let i = 0; i < Math.min(18, knowledge.length); i++) {
-        tile(2, 40 + (i % 6) * 56, 80 + Math.floor(i / 6) * 40);
+        const x = 40 + (i % 6) * 56;
+        const y = 80 + Math.floor(i / 6) * 40;
+        const entry = knowledge[i];
+        if (entry?.needsReview === true) {
+          drawActiveHighlight(x - 2, y - 2, 20, 20, x + 8, y - 6, '#f2b857');
+        } else if (entry?.matchReason) {
+          drawActiveHighlight(x - 2, y - 2, 20, 20, x + 8, y - 6, '#6dc3ff');
+        }
+        tile(2, x, y);
       }
     } else if (roomId === 'academy') {
       candidates.slice(0, 12).forEach((cand, i) => {
         const x = 40 + (i % 6) * 56;
         const y = 90 + Math.floor(i / 6) * 48;
+        if (!['rejected', 'retired'].includes(cand.state)) {
+          const color = cand.state === 'activated' ? '#6be3b4' : cand.state === 'approved' ? '#f0c674' : '#c9a6ff';
+          drawActiveHighlight(x - 2, y - 18, 20, 36, x + 8, y - 23, color);
+        }
         tile(3, x, y - 16);
         tile(cand.state === 'activated' ? 4 : 5 + (i % 7), x, y);
       });
@@ -141,9 +198,11 @@ export const LibraryCanvas: React.FC<LibraryCanvasProps> = ({
       questions.slice(0, 12).forEach((q, i) => {
         const x = 40 + (i % 6) * 56;
         const y = 90 + Math.floor(i / 6) * 44;
+        if (['open', 'deferred', 'awaiting_delivery'].includes(q.state) && !q.stale) {
+          const color = q.state === 'awaiting_delivery' ? '#6be3b4' : '#f2b857';
+          drawActiveHighlight(x - 2, y - 2, 20, 20, x + 8, y - 6, color);
+        }
         tile(12, x, y);
-        ctx.fillStyle = q.state === 'open' ? '#d6a05d' : '#7fc89b';
-        ctx.fillRect(x + 12, y, 4, 4);
       });
     }
 

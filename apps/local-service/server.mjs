@@ -799,6 +799,7 @@ const server = createServer(async (req, res) => {
       let c = Number(req.headers['last-event-id'] ?? u.searchParams.get('cursor') ?? 0);
       if (!Number.isSafeInteger(c) || c < 0) throw Error('Invalid cursor');
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write(': connected\n\n');
       while (true) {
         const batch = store.list(project, c);
         if (!batch.length) break;

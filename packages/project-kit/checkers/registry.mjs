@@ -30,7 +30,7 @@ export const CHECKER_DEFINITIONS = [
   {
     checkerId: 'unity-contract-json',
     version: 1,
-    description: 'Validates ProjectSettings/ColmeiaRequiredReferences.json contract schema.',
+    description: 'Validates ProjectSettings/MagicArchiveRequiredReferences.json (or legacy ColmeiaRequiredReferences.json) contract schema.',
     category: 'references',
     applicability: ['ProjectSettings/', 'Assets/'],
     inputSchema: { type: 'object', properties: {} },

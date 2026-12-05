@@ -76,26 +76,30 @@ function runKnowledgeIntegrity(root) {
       }
     }
   }
+  const catalogRel = existsSync(join(root, 'docs/colmeia/catalogo.json'))
+    ? 'docs/colmeia/catalogo.json'
+    : 'docs/magicarchive/guild-catalog.json';
   try {
     const cat = loadCatalog(root);
+    const activeOrigin = cat.origin && cat.origin !== 'general' ? cat.origin : catalogRel;
     for (const w of cat.warnings ?? []) {
       findings.push({
         code: 'CATALOG_WARNING',
         severity: 'error',
-        path: 'docs/colmeia/catalogo.json',
+        path: activeOrigin,
         expected: 'All declared dossier paths exist inside workspace',
         observed: w,
-        suggestion: 'Restore missing dossier or update catalogo.json'
+        suggestion: `Restore missing dossier or update ${activeOrigin}`
       });
     }
   } catch (err) {
     findings.push({
       code: 'CATALOG_INVALID',
       severity: 'error',
-      path: 'docs/colmeia/catalogo.json',
+      path: catalogRel,
       expected: 'Valid catalog JSON',
       observed: err.message,
-      suggestion: 'Fix catalogo.json structure'
+      suggestion: `Fix ${catalogRel} structure`
     });
   }
   return { status: findings.length ? 'failed' : 'passed', findings, limitations: ['Static knowledge & catalog check'] };
@@ -148,29 +152,63 @@ function runUnityDuplicateGuid(root, deadline) {
 }
 
 function runUnityContractJson(root) {
-  const rel = 'ProjectSettings/ColmeiaRequiredReferences.json';
-  const full = join(root, rel);
-  if (!existsSync(full)) {
-    return { status: 'not_executed', findings: [], limitations: [`Contract file ${rel} not present`] };
+  const candidates = [
+    'ProjectSettings/MagicArchiveRequiredReferences.json',
+    'ProjectSettings/ColmeiaRequiredReferences.json'
+  ];
+  const rel = candidates.find(c => existsSync(join(root, c)));
+  if (!rel) {
+    return {
+      status: 'not_executed',
+      findings: [],
+      limitations: [`Contract file not present (${candidates.join(' or ')})`]
+    };
   }
   const findings = [];
   try {
     const obj = JSON.parse(readFileSync(safe(root, rel), 'utf8'));
     if (!obj || typeof obj !== 'object') {
       findings.push({ code: 'CONTRACT_INVALID', severity: 'error', path: rel, expected: 'JSON object', observed: typeof obj, suggestion: 'Provide contract object' });
-    } else if (Array.isArray(obj.contracts)) {
-      for (const [idx, c] of obj.contracts.entries()) {
-        if (!c || typeof c !== 'object' || !c.component || (!c.assetPath && !c.guid && !c.scene)) {
-          findings.push({
-            code: 'CONTRACT_ENTRY_INCOMPLETE',
-            severity: 'error',
-            path: rel,
-            location: `contracts[${idx}]`,
-            expected: 'component and target (assetPath/guid/scene)',
-            observed: JSON.stringify(c),
-            suggestion: 'Specify component and asset target'
-          });
+    } else {
+      if (Array.isArray(obj.contracts)) {
+        for (const [idx, c] of obj.contracts.entries()) {
+          if (!c || typeof c !== 'object' || !c.component || (!c.assetPath && !c.guid && !c.scene)) {
+            findings.push({
+              code: 'CONTRACT_ENTRY_INCOMPLETE',
+              severity: 'error',
+              path: rel,
+              location: `contracts[${idx}]`,
+              expected: 'component and target (assetPath/guid/scene)',
+              observed: JSON.stringify(c),
+              suggestion: 'Specify component and asset target'
+            });
+          }
         }
+      }
+      if (Array.isArray(obj.rules)) {
+        for (const [idx, r] of obj.rules.entries()) {
+          if (!r || typeof r !== 'object' || !r.type || !r.property || !r.reason) {
+            findings.push({
+              code: 'CONTRACT_ENTRY_INCOMPLETE',
+              severity: 'error',
+              path: rel,
+              location: `rules[${idx}]`,
+              expected: 'type, property and reason',
+              observed: JSON.stringify(r),
+              suggestion: 'Specify type, property and reason for each reference rule'
+            });
+          }
+        }
+      }
+      if (!Array.isArray(obj.contracts) && !Array.isArray(obj.rules)) {
+        findings.push({
+          code: 'CONTRACT_INVALID',
+          severity: 'error',
+          path: rel,
+          expected: 'contracts or rules array',
+          observed: Object.keys(obj).join(', ') || 'empty object',
+          suggestion: `Define rules[] or contracts[] in ${rel}`
+        });
       }
     }
   } catch (err) {
@@ -180,7 +218,7 @@ function runUnityContractJson(root) {
       path: rel,
       expected: 'Valid JSON',
       observed: err.message,
-      suggestion: 'Repair ColmeiaRequiredReferences.json'
+      suggestion: `Repair ${rel}`
     });
   }
   return {

@@ -1,5 +1,6 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { TILE_SIZE, type AgentAvatar, type CameraState, type WorldLayout } from '../../world/model';
+import { activeHighlightColor, glowPulseAlpha } from '../../world/animation';
 
 interface MiniMapProps {
   layout: WorldLayout;
@@ -19,6 +20,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   onJumpToWorld
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [pulseTick, setPulseTick] = useState(0);
   const mapW = 192;
   const mapH = 128;
 
@@ -30,11 +32,28 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   const ox = (mapW - worldW * scale) / 2;
   const oy = (mapH - worldH * scale) / 2;
 
+  const hasActiveEntities =
+    avatars.some(a => Boolean(a.activeRun && ['working', 'blocked', 'failed'].includes(a.activeRun.state)) || a.visualState !== 'idle') ||
+    layout.stations.some(s => Boolean(s.activeRun));
+
+  useEffect(() => {
+    if (!hasActiveEntities) return;
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    if (reduced) return;
+    const id = window.setInterval(() => {
+      if (!document.hidden) setPulseTick(t => t + 1);
+    }, 180);
+    return () => window.clearInterval(id);
+  }, [hasActiveEntities]);
+
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
+
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const pulse = glowPulseAlpha(pulseTick, reduced);
 
     ctx.fillStyle = '#e6d3aa';
     ctx.fillRect(0, 0, mapW, mapH);
@@ -69,12 +88,58 @@ export const MiniMap: React.FC<MiniMapProps> = ({
       }
     }
 
-    // Mages
+    const drawGlowingOrb = (mx: number, my: number, color: string) => {
+      ctx.save();
+      const outerR = reduced ? 6 : 5 + pulse * 3;
+      const grad = ctx.createRadialGradient(mx, my, 0.5, mx, my, outerR);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.45, color);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(mx, my, outerR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(mx, my, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(mx - 0.6, my - 0.6, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    // Active stations in use (glowing orb on minimap)
+    for (const st of layout.stations) {
+      if (!st.activeRun) continue;
+      const sx = ox + ((st.x + 0.5) * TILE_SIZE - worldMinX) * scale;
+      const sy = oy + ((st.y + 0.5) * TILE_SIZE - worldMinY) * scale;
+      const color = activeHighlightColor(
+        st.activeRun.state === 'blocked' ? 'waiting' : st.activeRun.state === 'failed' ? 'error' : 'writing',
+        st.role
+      ) ?? '#c9a6ff';
+      drawGlowingOrb(sx, sy, color);
+    }
+
+    // Mages (idle = subtle dot; active = glowing colored orb)
     for (const av of avatars) {
-      const mx = ox + (av.x * TILE_SIZE - worldMinX) * scale;
-      const my = oy + (av.y * TILE_SIZE - worldMinY) * scale;
-      ctx.fillStyle = av.visualState === 'waiting' ? '#e08b32' : av.activeRun?.state === 'working' ? '#2e573d' : '#241b11';
-      ctx.fillRect(mx - 1.5, my - 1.5, 3, 3);
+      const mx = ox + ((av.x + 0.5) * TILE_SIZE - worldMinX) * scale;
+      const my = oy + ((av.y + 0.5) * TILE_SIZE - worldMinY) * scale;
+      const isActive = Boolean(av.activeRun && ['working', 'blocked', 'failed'].includes(av.activeRun.state)) || av.visualState !== 'idle';
+      if (isActive) {
+        const color = activeHighlightColor(av.visualState === 'idle' ? 'writing' : av.visualState, av.family) ?? '#c9a6ff';
+        drawGlowingOrb(mx, my, color);
+      } else {
+        ctx.fillStyle = '#241b11';
+        ctx.fillRect(mx - 1.25, my - 1.25, 2.5, 2.5);
+      }
     }
 
     // Viewport rectangle
@@ -85,7 +150,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     ctx.strokeStyle = '#7c2939';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(vx, vy, vwWorld * scale, vhWorld * scale);
-  }, [layout, avatars, camera, viewportWidth, viewportHeight, scale, ox, oy, worldMinX, worldMinY]);
+  }, [layout, avatars, camera, viewportWidth, viewportHeight, scale, ox, oy, worldMinX, worldMinY, pulseTick]);
 
   const handlePointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

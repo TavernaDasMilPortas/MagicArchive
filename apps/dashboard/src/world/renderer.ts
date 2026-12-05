@@ -10,6 +10,7 @@ import {
   type WorldOverlayLayer
 } from './model.ts';
 import { mapVisualStateToAnim } from './simulation.ts';
+import { activeHighlightColor, glowPulseAlpha } from './animation.ts';
 
 export interface RenderContextData {
   layout: WorldLayout;
@@ -53,6 +54,48 @@ function drawSpriteDirect(
   }
   ctx.fillStyle = fallbackColor;
   ctx.fillRect(dx, dy, 16, 16);
+}
+
+function drawActiveOutlineAndOrb(
+  ctx: CanvasRenderingContext2D,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number,
+  orbX: number,
+  orbY: number,
+  color: string,
+  pulse: number,
+  reducedMotion: boolean
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = reducedMotion ? 4 : 5 + pulse * 6;
+  ctx.globalAlpha = 0.78 + pulse * 0.22;
+  ctx.strokeRect(boxX, boxY, boxW, boxH);
+  ctx.restore();
+
+  ctx.save();
+  const outerR = reducedMotion ? 5 : 4.5 + pulse * 3;
+  const grad = ctx.createRadialGradient(orbX, orbY, 0.5, orbX, orbY, outerR);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.45, color);
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(orbX, orbY, outerR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(orbX, orbY, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(Math.round(orbX - 1), Math.round(orbY - 1), 1.5, 1.5);
+  ctx.restore();
 }
 
 export class WorldRenderer {
@@ -183,10 +226,41 @@ export class WorldRenderer {
       });
     }
 
-    // Y-sorted Mages + state badges
+    // Y-sorted Mages + state badges + active station/object outlines & glowing orbs
     const lod: SemanticLod = getSemanticLod(camera.zoom);
     const frameTick = reducedMotion ? 0 : Math.floor(clockSec * 5);
+    const pulse = glowPulseAlpha(clockSec * 4, reducedMotion);
     const pendingQuestions = (snapshot.questions ?? []) as QuestionProjection[];
+
+    // Highlight active desks/workstations currently in use
+    for (const st of layout.stations) {
+      if (!st.activeRun) continue;
+      const sx = st.x * TILE_SIZE;
+      const sy = st.y * TILE_SIZE;
+      if (sx < visMinX || sx > visMaxX || sy < visMinY || sy > visMaxY) continue;
+      const stColor = activeHighlightColor(
+        st.activeRun.state === 'blocked' ? 'waiting' : st.activeRun.state === 'failed' ? 'error' : 'writing',
+        st.role
+      ) ?? '#c9a6ff';
+      drawActiveOutlineAndOrb(ctx, sx - 1.5, sy - 1.5, 19, 19, sx + 15, sy - 2, stColor, pulse, reducedMotion);
+    }
+
+    // Highlight active sector items (archive dossiers needing review, active academy candidates, open correspondence)
+    const hasPendingQuestion = pendingQuestions.some(q => !q.stale && ['open', 'deferred', 'awaiting_delivery'].includes(q.state));
+    const hasActiveCandidate = (snapshot.candidates ?? []).some(c => !['rejected', 'retired'].includes(c.state));
+    const hasStaleKnowledge = knowledge.some(k => k.needsReview === true);
+    for (const room of layout.rooms) {
+      const rx = (room.x + Math.floor(room.width / 2)) * TILE_SIZE;
+      const ry = (room.y + Math.floor(room.height / 2)) * TILE_SIZE;
+      if (rx < visMinX || rx > visMaxX || ry < visMinY || ry > visMaxY) continue;
+      if (room.sectorId === 'correspondence' && hasPendingQuestion) {
+        drawActiveOutlineAndOrb(ctx, rx - 10, ry - 10, 20, 20, rx, ry - 14, '#f2b857', pulse, reducedMotion);
+      } else if (room.sectorId === 'academy' && hasActiveCandidate) {
+        drawActiveOutlineAndOrb(ctx, rx - 10, ry - 10, 20, 20, rx, ry - 14, '#c9a6ff', pulse, reducedMotion);
+      } else if (room.sectorId === 'archive' && hasStaleKnowledge) {
+        drawActiveOutlineAndOrb(ctx, rx - 10, ry - 10, 20, 20, rx, ry - 14, '#6dc3ff', pulse, reducedMotion);
+      }
+    }
 
     for (const av of avatars) {
       const wx = av.x * TILE_SIZE;
@@ -199,22 +273,27 @@ export class WorldRenderer {
       const baseKey = `mage.${av.family}.v1.${animName}`;
       const seq = atlases?.manifest.animations[fullKey] ?? atlases?.manifest.animations[baseKey];
       const spriteId = seq ? seq.frames[frameTick % seq.frames.length] : `mage.${av.family}.v1.idle.01`;
+      const isActive = Boolean(av.activeRun && ['working', 'blocked', 'failed'].includes(av.activeRun.state)) || av.visualState !== 'idle';
+      const activeColor = isActive ? activeHighlightColor(av.visualState === 'idle' ? 'writing' : av.visualState, av.family) : null;
 
       yDrawables.push({
         sortY: wy + 15,
         draw: () => {
-          drawSpriteDirect(ctx, atlases, spriteId, Math.round(wx), Math.round(wy), '#8562b8');
+          const rx = Math.round(wx);
+          const ry = Math.round(wy);
+          if (activeColor) {
+            drawActiveOutlineAndOrb(ctx, rx - 2, ry - 2, 20, 20, rx + 8, ry - 7, activeColor, pulse, reducedMotion);
+          }
+
+          drawSpriteDirect(ctx, atlases, spriteId, rx, ry, '#8562b8');
 
           // Activity / Question / Alert indicator
           if (av.visualState === 'waiting') {
-            drawSpriteDirect(ctx, atlases, 'fx.alert.amber', Math.round(wx), Math.round(wy - 14), '#e68429');
+            drawSpriteDirect(ctx, atlases, 'fx.alert.amber', rx, ry - 16, '#e68429');
           } else if (av.visualState === 'error') {
-            drawSpriteDirect(ctx, atlases, 'fx.alert.crimson', Math.round(wx), Math.round(wy - 14), '#ad3e50');
+            drawSpriteDirect(ctx, atlases, 'fx.alert.crimson', rx, ry - 16, '#ad3e50');
           } else if (av.visualState === 'reviewing') {
-            drawSpriteDirect(ctx, atlases, 'fx.seal.review', Math.round(wx), Math.round(wy - 14), '#8562b8');
-          } else if (av.activeRun?.state === 'working') {
-            ctx.fillStyle = '#467a55';
-            ctx.fillRect(Math.round(wx + 5), Math.round(wy - 10), 6, 3);
+            drawSpriteDirect(ctx, atlases, 'fx.seal.review', rx, ry - 16, '#8562b8');
           }
 
           if (lod === 'near' && !av.isAmbientDecorative) {
@@ -327,6 +406,18 @@ export class WorldRenderer {
     }
     if (selectedTarget) {
       drawHighlight(selectedTarget, '#edd59f', false);
+      drawActiveOutlineAndOrb(
+        ctx,
+        selectedTarget.worldX - selectedTarget.width / 2 - 2,
+        selectedTarget.worldY - selectedTarget.height / 2 - 2,
+        selectedTarget.width + 4,
+        selectedTarget.height + 4,
+        selectedTarget.worldX,
+        selectedTarget.worldY - selectedTarget.height / 2 - 7,
+        '#f2d379',
+        pulse,
+        reducedMotion
+      );
     }
 
     // LOD-aware Room Title Banners & Aggregated Sector Counts
