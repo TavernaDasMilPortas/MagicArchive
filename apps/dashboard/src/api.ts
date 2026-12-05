@@ -152,12 +152,16 @@ export const dashboardApi = {
     apiFetch<unknown>(`/api/help/opinion?project=${encodeURIComponent(project)}`, token, body),
   helpResolve: (project: string, token: string, body: Record<string, unknown>) =>
     apiFetch<unknown>(`/api/help/resolve?project=${encodeURIComponent(project)}`, token, body),
-  foundationStatus: (project: string, token: string) =>
-    apiFetch<Record<string, unknown>>(`/api/foundation/status?project=${encodeURIComponent(project)}`, token),
+  foundationStatus: (project: string, token: string, signal?: AbortSignal) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/status?project=${encodeURIComponent(project)}`, token, undefined, signal),
+  foundationPreview: (project: string, token: string, signal?: AbortSignal) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/preview?project=${encodeURIComponent(project)}`, token, undefined, signal),
   foundationDiscover: (project: string, token: string, force = false) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/discover?project=${encodeURIComponent(project)}`, token, { force }),
   foundationPropose: (project: string, token: string, force = false) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/propose?project=${encodeURIComponent(project)}`, token, { force }),
+  foundationRevise: (project: string, token: string, payload: Record<string, unknown>) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/revise?project=${encodeURIComponent(project)}`, token, payload),
   foundationApprove: (project: string, token: string, payload: Record<string, unknown>) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/approve?project=${encodeURIComponent(project)}`, token, payload),
   foundationMaterialize: (project: string, token: string) =>

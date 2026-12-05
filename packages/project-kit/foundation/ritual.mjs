@@ -803,37 +803,53 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     }
 
     const existingCatalog = loadCatalog(absRoot);
+    const materializedDefinitions = [];
     for (const spec of selectedSpecialists) {
       const skillRel = ensureSafeFoundationRelPath(absRoot, `.agents/skills/${spec.id}/SKILL.md`);
       const { fullPath: skillTarget } = resolveSafeProjectPath(absRoot, skillRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
-      if (existsSync(skillTarget)) continue;
-      const prep = prepareCandidate(
-        dataDir,
-        projectId,
-        absRoot,
-        {
-          candidateId: spec.id,
-          role: spec.role,
-          targetKind: 'skill',
-          title: spec.title,
-          description: spec.objective,
-          competencies: spec.competencies,
-          paths: spec.paths,
-          acceptance: spec.acceptanceCriteria
-        },
-        existingCatalog.agents
-      );
-      if (typeof opts._beforeAcademyInstall === 'function') {
-        opts._beforeAcademyInstall(spec.id, 'skill', journal.operationId);
+      let matVersion = 1;
+      let matHash = null;
+      if (existsSync(skillTarget)) {
+        matHash = hash(readFileSync(skillTarget, 'utf8'));
+      } else {
+        const prep = prepareCandidate(
+          dataDir,
+          projectId,
+          absRoot,
+          {
+            candidateId: spec.id,
+            role: spec.role,
+            targetKind: 'skill',
+            title: spec.title,
+            description: spec.objective,
+            competencies: spec.competencies,
+            paths: spec.paths,
+            acceptance: spec.acceptanceCriteria
+          },
+          existingCatalog.agents
+        );
+        if (typeof opts._beforeAcademyInstall === 'function') {
+          opts._beforeAcademyInstall(spec.id, 'skill', journal.operationId);
+        }
+        const op = installCandidate(dataDir, projectId, absRoot, spec.id, {
+          version: prep.manifest.version,
+          expectedHash: prep.manifest.packageHash,
+          actor: session.approval.actor
+        });
+        recordJournalAcademyOp(dataDir, projectId, journal.operationId, op);
+        academyOps.push(op.operationId);
+        matVersion = prep.manifest.version;
+        matHash = prep.manifest.packageHash;
+        nextManagedHashes[skillRel] = hash(readFileSync(skillTarget, 'utf8'));
       }
-      const op = installCandidate(dataDir, projectId, absRoot, spec.id, {
-        version: prep.manifest.version,
-        expectedHash: prep.manifest.packageHash,
-        actor: session.approval.actor
+      materializedDefinitions.push({
+        id: spec.id,
+        title: spec.title,
+        targetKind: 'skill',
+        skillPath: skillRel,
+        version: matVersion,
+        packageHash: matHash
       });
-      recordJournalAcademyOp(dataDir, projectId, journal.operationId, op);
-      academyOps.push(op.operationId);
-      nextManagedHashes[skillRel] = hash(readFileSync(skillTarget, 'utf8'));
     }
 
     for (const dec of selectedDecrees) {
@@ -867,9 +883,82 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       nextManagedHashes[ruleRel] = hash(readFileSync(ruleTarget, 'utf8'));
     }
 
+    if (materializedDefinitions.length === 0) {
+      const coord = session.proposal.colmeiaPreserved
+        ? session.proposal.reusedDefinitions.find(r => r.role === 'coordinator') ?? { id: 'colmeia.rainha', title: 'Rainha da Colmeia' }
+        : { id: 'guild.archmage', title: 'Arquimago' };
+      materializedDefinitions.push({
+        id: coord.id,
+        title: coord.title,
+        targetKind: 'primary_agent_role',
+        skillPath: null,
+        version: proposalVersion,
+        packageHash: proposalHash
+      });
+    }
+
     finalizeFoundationJournal(dataDir, projectId, journal.operationId, 'completed', {
       writtenFiles,
-      academyOperations: academyOps
+      academyOperations: academyOps,
+      materializedDefinitions
+    });
+
+    // Invalidate prior host confirmations if definition version or hash changed
+    const priorConfirmMap = new Map(
+      (session.activation?.confirmations ?? []).map(c => [c.id, c])
+    );
+    const validConfirmations = materializedDefinitions
+      .map(def => {
+        const prev = priorConfirmMap.get(def.id);
+        if (prev && prev.confirmedVersion === def.version && prev.confirmedHash === def.packageHash) {
+          return prev;
+        }
+        return null;
+      })
+      .filter(Boolean);
+    const validConfirmedIds = new Set(validConfirmations.map(c => c.id));
+    const resetSpecialists = session.proposal.proposedSpecialists.map(s => ({
+      ...s,
+      hostAvailability: validConfirmedIds.has(s.id) ? 'confirmed_in_host' : 'registered_not_confirmed_in_host'
+    }));
+
+    const matResult = {
+      materializedAt: new Date().toISOString(),
+      journalOperationId: journal.operationId,
+      proposalVersion,
+      proposalHash,
+      writtenFiles,
+      academyOperations: academyOps,
+      totalDocsAndConfigs: plannedWrites.length,
+      managedFileHashes: nextManagedHashes,
+      materializedDefinitions
+    };
+    const nextStage = validConfirmations.length === 0
+      ? 'awaiting_host_discovery'
+      : validConfirmations.length < materializedDefinitions.length
+      ? 'partially_confirmed'
+      : 'completed';
+
+    return saveSession(db, {
+      ...session,
+      stage: nextStage,
+      proposal: { ...session.proposal, proposedSpecialists: resetSpecialists },
+      materialization: matResult,
+      activation: validConfirmations.length > 0
+        ? {
+            ...session.activation,
+            confirmedHostIds: validConfirmations.map(c => c.id),
+            confirmations: validConfirmations,
+            requiredCount: materializedDefinitions.length,
+            confirmedCount: validConfirmations.length,
+            coverageRatio: materializedDefinitions.length ? validConfirmations.length / materializedDefinitions.length : 0
+          }
+        : null,
+      rollbackConflicts: [],
+      stagesHistory: [
+        ...session.stagesHistory,
+        { stage: 'materialization', at: matResult.materializedAt, count: academyOps.length, journalOperationId: journal.operationId, nextStage }
+      ]
     });
   } catch (err) {
     const rb = rollbackFoundationJournal(dataDir, projectId, absRoot, journal.operationId, {
@@ -895,24 +984,6 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     }
     throw err;
   }
-
-  const matResult = {
-    materializedAt: new Date().toISOString(),
-    journalOperationId: journal.operationId,
-    proposalVersion,
-    proposalHash,
-    writtenFiles,
-    academyOperations: academyOps,
-    totalDocsAndConfigs: plannedWrites.length,
-    managedFileHashes: nextManagedHashes
-  };
-  return saveSession(db, {
-    ...session,
-    stage: 'activation',
-    materialization: matResult,
-    rollbackConflicts: [],
-    stagesHistory: [...session.stagesHistory, { stage: 'materialization', at: matResult.materializedAt, count: academyOps.length, journalOperationId: journal.operationId }]
-  });
 }
 
 export function confirmFoundationActivation(db, projectId, opts = {}) {
@@ -921,7 +992,101 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
   if (!['activation', 'awaiting_host_discovery', 'partially_confirmed', 'completed'].includes(session.stage)) {
     throw new Error(`Foundation must be materialized before activation (current stage: ${session.stage})`);
   }
-  const confirmedSet = new Set(Array.isArray(opts.confirmedHostIds) ? opts.confirmedHostIds : []);
+
+  const rawConfirmations = Array.isArray(opts.confirmations)
+    ? opts.confirmations
+    : Array.isArray(opts.confirmedHostIds)
+    ? opts.confirmedHostIds.map(hostId => ({
+        id: hostId,
+        evidence: opts.evidence,
+        hostType: opts.hostType
+      }))
+    : [];
+
+  if (rawConfirmations.length === 0) {
+    const err = new Error('Discovery confirmation requires at least one materialized definition ID and evidence (zero IDs cannot complete the ritual)');
+    err.code = 'EMPTY_CONFIRMATION';
+    throw err;
+  }
+
+  const requiredDefs = session.materialization?.materializedDefinitions ?? [];
+  const expectedMap = new Map();
+  for (const def of requiredDefs) expectedMap.set(def.id, def);
+  for (const uc of session.proposal.universalCore ?? []) {
+    if (!expectedMap.has(uc.id)) {
+      expectedMap.set(uc.id, {
+        id: uc.id,
+        title: uc.title,
+        targetKind: uc.executionMode ?? 'primary_agent_role',
+        version: 1,
+        packageHash: session.materialization?.proposalHash ?? session.proposal.proposalHash ?? null
+      });
+    }
+  }
+  for (const rd of session.proposal.reusedDefinitions ?? []) {
+    if (rd.entityKind !== 'skill_only' && !expectedMap.has(rd.id)) {
+      expectedMap.set(rd.id, {
+        id: rd.id,
+        title: rd.title,
+        targetKind: rd.executionMode ?? 'specialist_definition',
+        version: 1,
+        packageHash: null
+      });
+    }
+  }
+
+  const existingValid = new Map();
+  for (const prev of session.activation?.confirmations ?? []) {
+    const exp = expectedMap.get(prev.id);
+    if (exp && prev.confirmedVersion === exp.version && (!exp.packageHash || prev.confirmedHash === exp.packageHash)) {
+      existingValid.set(prev.id, prev);
+    }
+  }
+
+  for (const raw of rawConfirmations) {
+    const cid = String(raw?.id ?? '').trim();
+    if (!cid || !expectedMap.has(cid)) {
+      const err = new Error(`Unknown host definition ID cannot be confirmed: ${cid}`);
+      err.code = 'UNKNOWN_HOST_DEFINITION';
+      throw err;
+    }
+    const exp = expectedMap.get(cid);
+    const ev = String(raw.evidence ?? opts.evidence ?? '').trim();
+    if (!ev) {
+      const err = new Error(`Confirmation for "${cid}" requires observable host discovery evidence`);
+      err.code = 'EVIDENCE_REQUIRED';
+      throw err;
+    }
+    if (raw.version !== undefined && Number(raw.version) !== Number(exp.version)) {
+      const err = new Error(`Version mismatch confirming "${cid}": expected ${exp.version}, got ${raw.version}`);
+      err.code = 'VERSION_MISMATCH';
+      throw err;
+    }
+    if (raw.packageHash && exp.packageHash && raw.packageHash !== exp.packageHash) {
+      const err = new Error(`Hash mismatch confirming "${cid}"`);
+      err.code = 'HASH_MISMATCH';
+      throw err;
+    }
+    const hostType = String(raw.hostType ?? exp.targetKind ?? 'skill');
+    existingValid.set(cid, {
+      id: cid,
+      hostType,
+      skillConfirmedInHost: hostType === 'skill',
+      subagentConfirmed: hostType === 'subagent',
+      primaryAgentConfirmed: hostType === 'primary_agent_role',
+      confirmedVersion: exp.version,
+      confirmedHash: exp.packageHash ?? null,
+      evidence: ev,
+      confirmedAt: new Date().toISOString()
+    });
+  }
+
+  const confirmations = [...existingValid.values()];
+  const confirmedSet = new Set(confirmations.map(c => c.id));
+  const confirmedRequired = requiredDefs.filter(d => confirmedSet.has(d.id));
+  const allConfirmed = requiredDefs.length > 0 && confirmedRequired.length === requiredDefs.length;
+  const nextStage = allConfirmed ? 'completed' : 'partially_confirmed';
+
   const updatedSpecialists = session.proposal.proposedSpecialists.map(s => ({
     ...s,
     hostAvailability: confirmedSet.has(s.id) ? 'confirmed_in_host' : 'registered_not_confirmed_in_host'
@@ -929,13 +1094,22 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
   const activation = {
     at: new Date().toISOString(),
     confirmedHostIds: [...confirmedSet],
-    note: String(opts.note ?? (confirmedSet.size ? 'Discovery confirmado no Antigravity.' : 'Definições registradas localmente; discovery real no host pendente.'))
+    confirmations,
+    requiredCount: requiredDefs.length,
+    confirmedCount: confirmedRequired.length,
+    coverageRatio: requiredDefs.length ? confirmedRequired.length / requiredDefs.length : 0,
+    note: String(
+      opts.note ??
+        (allConfirmed
+          ? 'Todas as definições materializadas foram confirmadas no Antigravity com evidência.'
+          : `${confirmedRequired.length}/${requiredDefs.length} definição(ões) confirmada(s) no host; descoberta restante pendente.`)
+    )
   };
   return saveSession(db, {
     ...session,
-    stage: 'completed',
+    stage: nextStage,
     proposal: { ...session.proposal, proposedSpecialists: updatedSpecialists },
     activation,
-    stagesHistory: [...session.stagesHistory, { stage: 'completed', at: activation.at, confirmedCount: confirmedSet.size }]
+    stagesHistory: [...session.stagesHistory, { stage: nextStage, at: activation.at, confirmedCount: confirmedRequired.length, requiredCount: requiredDefs.length }]
   });
 }

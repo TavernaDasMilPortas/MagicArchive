@@ -625,7 +625,13 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/foundation/activate') {
       if (demo || !actor.admin) return json(res, 403, { error: 'Foundation activation requires local user token' });
       const a = await body(req);
-      const session = confirmFoundationActivation(store.db, project, { confirmedHostIds: a.confirmedHostIds, note: a.note });
+      const session = confirmFoundationActivation(store.db, project, {
+        confirmations: a.confirmations,
+        confirmedHostIds: a.confirmedHostIds,
+        evidence: a.evidence,
+        hostType: a.hostType,
+        note: a.note
+      });
       return json(res, 200, session);
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/architecture-map') {

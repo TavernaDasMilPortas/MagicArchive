@@ -461,3 +461,75 @@ test('Stage C2: Archmage reviseFoundationProposal fixes grouping, records eviden
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+import { confirmFoundationActivation } from '../packages/project-kit/foundation/ritual.mjs';
+
+test('Stage D1: host discovery confirmation rejects zero IDs, unknown IDs, missing evidence, version mismatch, separates partial/completed and skill vs subagent', () => {
+  const root = makeTmpDir('host-act');
+  const dataDir = makeTmpDir('host-act-data');
+  writeFiles(root, {
+    'package.json': JSON.stringify({ name: 'act-app' }),
+    'src/inventory/Bag.ts': 'export class Bag {}\n',
+    'src/inventory/Item.ts': 'export class Item {}\n',
+    'src/audio/Mixer.ts': 'export class Mixer {}\n',
+    'src/audio/Sfx.ts': 'export class Sfx {}\n'
+  });
+  const db = openTestDb(dataDir);
+  try {
+    startOrResumeFoundation(db, dataDir, 'proj-act', root);
+    approveFoundationProposal(db, 'proj-act');
+    const mat = materializeFoundation(db, dataDir, 'proj-act', root);
+    assert.equal(mat.stage, 'awaiting_host_discovery');
+    assert.ok(mat.materialization.materializedDefinitions.length >= 2);
+
+    // 1. Zero IDs cannot complete ritual
+    assert.throws(
+      () => confirmFoundationActivation(db, 'proj-act', { confirmedHostIds: [], evidence: 'none' }),
+      err => err.code === 'EMPTY_CONFIRMATION'
+    );
+    assert.equal(getFoundationStatus(db, 'proj-act').stage, 'awaiting_host_discovery');
+
+    // 2. Missing evidence rejected
+    assert.throws(
+      () => confirmFoundationActivation(db, 'proj-act', { confirmedHostIds: ['artifice-inventory'], evidence: '' }),
+      err => err.code === 'EVIDENCE_REQUIRED'
+    );
+
+    // 3. Unknown definition ID rejected
+    assert.throws(
+      () => confirmFoundationActivation(db, 'proj-act', { confirmedHostIds: ['artifice-ghost'], evidence: 'manual' }),
+      err => err.code === 'UNKNOWN_HOST_DEFINITION'
+    );
+
+    // 4. Version mismatch rejected
+    const invDef = mat.materialization.materializedDefinitions.find(d => d.id === 'artifice-inventory');
+    assert.throws(
+      () => confirmFoundationActivation(db, 'proj-act', { confirmations: [{ id: invDef.id, version: 999, evidence: 'stale' }] }),
+      err => err.code === 'VERSION_MISMATCH'
+    );
+
+    // 5. Confirming 1 of 2 definitions transitions to partially_confirmed, separating skill confirmation from subagent
+    const partial = confirmFoundationActivation(db, 'proj-act', {
+      confirmations: [
+        { id: 'artifice-inventory', version: invDef.version, packageHash: invDef.packageHash, hostType: 'skill', evidence: 'Listed in .agents/skills via agy plugin validate' }
+      ]
+    });
+    assert.equal(partial.stage, 'partially_confirmed');
+    assert.equal(partial.activation.confirmedCount, 1);
+    const invConf = partial.activation.confirmations.find(c => c.id === 'artifice-inventory');
+    assert.equal(invConf.skillConfirmedInHost, true);
+    assert.equal(invConf.subagentConfirmed, false);
+
+    // 6. Confirming remaining definitions reaches completed
+    const remaining = mat.materialization.materializedDefinitions.filter(d => d.id !== 'artifice-inventory');
+    const done = confirmFoundationActivation(db, 'proj-act', {
+      confirmations: remaining.map(d => ({ id: d.id, version: d.version, packageHash: d.packageHash, hostType: d.targetKind, evidence: 'Host scan confirmed' }))
+    });
+    assert.equal(done.stage, 'completed');
+    assert.equal(done.activation.coverageRatio, 1);
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

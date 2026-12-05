@@ -57,7 +57,7 @@ test('1. Empty project: compact universal guild, compact library, no arbitrary s
 
     approveFoundationProposal(db, 'proj-empty');
     const mat = materializeFoundation(db, dataDir, 'proj-empty', root);
-    assert.equal(mat.stage, 'activation');
+    assert.equal(mat.stage, 'awaiting_host_discovery');
 
     const catalog = loadCatalog(root);
     assert.equal(catalog.origin, 'docs/magicarchive/guild-catalog.json');
@@ -98,15 +98,26 @@ test('2. Small Unity project: detects engine/version, preserves gameplay code, a
     assert.ok(session.proposal.selectedGuardians.some(g => g.checkerId === 'unity-duplicate-guid'));
 
     approveFoundationProposal(db, 'proj-unity-small');
-    materializeFoundation(db, dataDir, 'proj-unity-small', root);
-    confirmFoundationActivation(db, 'proj-unity-small', { confirmedHostIds: [] });
+    const matUnity = materializeFoundation(db, dataDir, 'proj-unity-small', root);
+    assert.equal(matUnity.stage, 'awaiting_host_discovery');
+
+    // Zero IDs must NEVER conclude the ritual
+    assert.throws(
+      () => confirmFoundationActivation(db, 'proj-unity-small', { confirmedHostIds: [] }),
+      err => err.code === 'EMPTY_CONFIRMATION'
+    );
+    confirmFoundationActivation(db, 'proj-unity-small', {
+      confirmations: matUnity.materialization.materializedDefinitions.map(d => ({
+        id: d.id,
+        version: d.version,
+        packageHash: d.packageHash,
+        hostType: d.targetKind,
+        evidence: 'agy plugin validate --strict'
+      }))
+    });
 
     const finalSt = getFoundationStatus(db, 'proj-unity-small');
     assert.equal(finalSt.stage, 'completed');
-    assert.ok(
-      finalSt.session.proposal.proposedSpecialists.every(s => s.hostAvailability === 'registered_not_confirmed_in_host'),
-      'Must clearly distinguish local registration from confirmed host discovery'
-    );
     // Gameplay source code must remain untouched byte-for-byte
     assert.equal(readFileSync(join(root, 'Assets/Scripts/Player/PlayerMover.cs'), 'utf8'), priorPlayerBytes);
   } finally {
@@ -343,7 +354,7 @@ test('8. Interruption & Resume: SQLite persistence resumes interrupted session s
     assert.equal(resumed.session.approval.note, 'Saved before interruption');
 
     const mat = materializeFoundation(db2, dataDir, 'proj-resume', root);
-    assert.equal(mat.stage, 'activation');
+    assert.equal(mat.stage, 'awaiting_host_discovery');
   } finally {
     db2.close();
     rmSync(root, { recursive: true, force: true });
@@ -382,7 +393,7 @@ test('9. Failure & Rollback: mid-materialization exception rolls back written fi
     // Retry cleanly after rollback must succeed
     approveFoundationProposal(db, 'proj-rb');
     const okMat = materializeFoundation(db, dataDir, 'proj-rb', root);
-    assert.equal(okMat.stage, 'activation');
+    assert.equal(okMat.stage, 'awaiting_host_discovery');
     assert.equal(existsSync(join(root, 'docs/magicarchive/guild-catalog.json')), true);
   } finally {
     db.close();

@@ -24,12 +24,31 @@ interface ArchitectureEdge {
   evidence?: string;
 }
 
+interface PreviewFile {
+  relativePath: string;
+  kind: string;
+  action: string;
+  diffSummary: string;
+  customizedExternally?: boolean;
+}
+
+interface MaterializedDef {
+  id: string;
+  title?: string;
+  targetKind: string;
+  skillPath?: string | null;
+  version: number;
+  packageHash?: string | null;
+}
+
 interface FoundationSessionView {
   sessionId?: string;
   stage?: string;
   updatedAt?: string;
+  rollbackConflicts?: Array<{ relativePath?: string; reason?: string; kind?: string }>;
   discovery?: {
     isEmptyProject?: boolean;
+    completeness?: { truncated?: boolean; truncationReasons?: string[] };
     stack?: {
       languages?: string[];
       engines?: Array<{ name: string; version?: string | null }>;
@@ -40,10 +59,13 @@ interface FoundationSessionView {
     risksAndGaps?: Array<{ severity: string; id?: string; summary?: string }>;
   };
   proposal?: {
+    proposalVersion?: number;
+    proposalHash?: string;
+    revisions?: Array<{ version: number; author: string; summary: string; at: string }>;
     colmeiaPreserved?: boolean;
     libraryProfile?: string;
-    universalCore?: Array<{ id: string; title?: string; family?: string; objective?: string; reusedFromExisting?: boolean }>;
-    reusedDefinitions?: Array<{ id: string; title?: string; family?: string; scope?: string }>;
+    universalCore?: Array<{ id: string; title?: string; family?: string; executionMode?: string; objective?: string; reusedFromExisting?: boolean }>;
+    reusedDefinitions?: Array<{ id: string; title?: string; family?: string; entityKind?: string; scope?: string }>;
     proposedSpecialists?: Array<{
       id: string;
       title?: string;
@@ -51,6 +73,7 @@ interface FoundationSessionView {
       objective?: string;
       paths?: string[];
       evidence?: string[];
+      hostAvailability?: string;
     }>;
     selectedGuardians?: Array<{ checkerId: string; category?: string; reason?: string }>;
     proposedDecrees?: Array<{ id: string; title?: string; reason?: string }>;
@@ -60,6 +83,17 @@ interface FoundationSessionView {
       nodes?: ArchitectureNode[];
       edges?: ArchitectureEdge[];
     };
+  };
+  materialization?: {
+    materializedDefinitions?: MaterializedDef[];
+    journalOperationId?: string;
+  };
+  activation?: {
+    confirmedHostIds?: string[];
+    requiredCount?: number;
+    confirmedCount?: number;
+    coverageRatio?: number;
+    note?: string;
   };
   observableCosts?: {
     discoveryBytesRead?: number;
@@ -93,17 +127,19 @@ const STAGE_STEPS = [
   { id: 'composition', label: '3. Constituição' },
   { id: 'approval', label: '4. Aprovação' },
   { id: 'materialization', label: '5. Materialização' },
-  { id: 'completed', label: '6. Ativação' }
+  { id: 'awaiting_host_discovery', label: '6. Aguardando / Parcial' },
+  { id: 'completed', label: '7. Concluído' }
 ];
 
 function stageIndex(stage: string | undefined): number {
   if (!stage || stage === 'not_started') return -1;
   if (stage === 'discovery') return 0;
   if (stage === 'analysis') return 1;
-  if (stage === 'composition') return 2;
+  if (stage === 'composition' || stage === 'rolled_back' || stage === 'rollback_incomplete') return 2;
   if (stage === 'approval') return 3;
   if (stage === 'materialization' || stage === 'activation') return 4;
-  if (stage === 'completed') return 5;
+  if (stage === 'awaiting_host_discovery' || stage === 'partially_confirmed') return 5;
+  if (stage === 'completed') return 6;
   return 2;
 }
 
@@ -116,8 +152,11 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   onError
 }) => {
   const [statusData, setStatusData] = useState<{ exists: boolean; stage: string; session: FoundationSessionView | null } | null>(null);
+  const [previewData, setPreviewData] = useState<{ proposalVersion?: number; proposalHash?: string; hasConflicts?: boolean; files: PreviewFile[] } | null>(null);
   const [archMap, setArchMap] = useState<{ available: boolean; reviewedCommit?: string; nodes: ArchitectureNode[]; edges: ArchitectureEdge[] } | null>(null);
   const [recon, setRecon] = useState<ReconnaissanceResult | null>(null);
+  const [selectedConfirmIds, setSelectedConfirmIds] = useState<string[]>([]);
+  const [confirmEvidence, setConfirmEvidence] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
@@ -125,15 +164,17 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
 
   const reload = useCallback(async () => {
     if (!project) return;
+    const ac = new AbortController();
     try {
       const [st, map] = await Promise.all([
-        dashboardApi.foundationStatus(project, token),
+        dashboardApi.foundationStatus(project, token, ac.signal),
         dashboardApi.foundationArchitectureMap(project, token)
       ]);
+      const sessionObj = (st.session as FoundationSessionView | null) ?? null;
       setStatusData({
         exists: Boolean(st.exists),
         stage: String(st.stage ?? 'not_started'),
-        session: (st.session as FoundationSessionView | null) ?? null
+        session: sessionObj
       });
       setArchMap({
         available: Boolean(map.available),
@@ -141,10 +182,26 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         nodes: (map.nodes ?? []) as unknown as ArchitectureNode[],
         edges: (map.edges ?? []) as unknown as ArchitectureEdge[]
       });
+      if (sessionObj && !demo) {
+        try {
+          const prev = await dashboardApi.foundationPreview(project, token, ac.signal);
+          setPreviewData({
+            proposalVersion: Number(prev.proposalVersion ?? 1),
+            proposalHash: String(prev.proposalHash ?? ''),
+            hasConflicts: Boolean(prev.hasConflicts),
+            files: (prev.files ?? []) as PreviewFile[]
+          });
+        } catch {
+          setPreviewData(null);
+        }
+      } else {
+        setPreviewData(null);
+      }
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      if (!ac.signal.aborted) onError(e instanceof Error ? e.message : String(e));
     }
-  }, [project, token, onError]);
+    return () => ac.abort();
+  }, [project, token, demo, onError]);
 
   useEffect(() => {
     reload();
@@ -171,6 +228,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
 
   const nodes = proposal?.architectureMap?.nodes ?? archMap?.nodes ?? [];
   const edges = proposal?.architectureMap?.edges ?? archMap?.edges ?? [];
+  const matDefs = session?.materialization?.materializedDefinitions ?? [];
 
   const copyCommand = async () => {
     try {
@@ -182,15 +240,27 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
     }
   };
 
+  const toggleConfirmId = (id: string) => {
+    setSelectedConfirmIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
   return (
     <div style={{ display: 'grid', gap: 12 }}>
+      {replayMode && (
+        <div className="entry" style={{ borderColor: 'var(--gold)' }}>
+          <p className="meta" style={{ color: 'var(--gold-soft)' }}>
+            <strong>Aviso de Replay:</strong> O estado da Fundação reflete a configuração atual do repositório local (somente leitura), não o cursor histórico selecionado.
+          </p>
+        </div>
+      )}
+
       <div className="entry">
         <div className="entry-head">
           <strong>Ritual de Fundação da Biblioteca</strong>
           <span className="badge">{currentStage}</span>
         </div>
         <p className="meta">
-          Inventário determinístico, mapa arquitetônico, Guilda inicial adaptativa e materialização segura pela Academia.
+          Inventário determinístico, revisão semântica do Arquimago, preview com hash-base, journal durável e confirmação explícita do host.
         </p>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
@@ -207,6 +277,13 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             </span>
           ))}
         </div>
+
+        {(session?.rollbackConflicts?.length ?? 0) > 0 && (
+          <p className="meta" style={{ color: '#ff8a8a', marginTop: 8 }}>
+            <strong>Rollback incompleto:</strong> conflitos externos detectados em{' '}
+            {session?.rollbackConflicts?.map(c => c.relativePath ?? c.kind).join(', ')}. Resolva manualmente antes de prosseguir.
+          </p>
+        )}
 
         <div className="entry-actions" style={{ marginTop: 10 }}>
           <button
@@ -230,12 +307,14 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               onClick={() =>
                 runAction('approve', async () => {
                   await dashboardApi.foundationApprove(project, token, {
-                    note: 'Aprovado pelo usuário no Grimório Vivo'
+                    expectedProposalHash: proposal?.proposalHash,
+                    expectedVersion: proposal?.proposalVersion,
+                    note: 'Aprovado pelo usuário no Grimório Vivo após conferência de preview'
                   });
                 })
               }
             >
-              {busy === 'approve' ? 'Aprovando…' : 'Aprovar Proposta'}
+              {busy === 'approve' ? 'Aprovando…' : `Aprovar Proposta v${proposal?.proposalVersion ?? 1}`}
             </button>
           )}
 
@@ -243,7 +322,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <button
               type="button"
               className="btn-gold"
-              disabled={readOnly || Boolean(busy)}
+              disabled={readOnly || Boolean(busy) || Boolean(previewData?.hasConflicts)}
               onClick={() =>
                 runAction('materialize', async () => {
                   await dashboardApi.foundationMaterialize(project, token);
@@ -251,23 +330,6 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               }
             >
               {busy === 'materialize' ? 'Materializando…' : 'Materializar na Academia'}
-            </button>
-          )}
-
-          {session && currentStage === 'activation' && (
-            <button
-              type="button"
-              className="btn-gold"
-              disabled={readOnly || Boolean(busy)}
-              onClick={() =>
-                runAction('activate', async () => {
-                  await dashboardApi.foundationActivate(project, token, {
-                    note: 'Descoberta confirmada no Antigravity'
-                  });
-                })
-              }
-            >
-              {busy === 'activate' ? 'Confirmando…' : 'Confirmar Ativação no Host'}
             </button>
           )}
 
@@ -299,12 +361,106 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         )}
       </div>
 
+      {previewData && (
+        <div className="entry">
+          <div className="entry-head">
+            <strong>Preview & Diff de Materialização (v{previewData.proposalVersion})</strong>
+            <span className="badge">{previewData.hasConflicts ? 'Conflito detectado' : `${previewData.files.length} arquivos`}</span>
+          </div>
+          <p className="meta">
+            Hash da proposta: <code>{previewData.proposalHash?.slice(0, 14) ?? '—'}</code>
+          </p>
+          {previewData.files.map(f => (
+            <p key={f.relativePath} className="meta" style={{ color: f.customizedExternally ? '#ff9c9c' : undefined }}>
+              <code>[{f.action}]</code> {f.relativePath} — {f.diffSummary}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {session && ['activation', 'awaiting_host_discovery', 'partially_confirmed', 'completed'].includes(currentStage) && (
+        <div className="entry">
+          <div className="entry-head">
+            <strong>Discovery & Disponibilidade no Host</strong>
+            <span className="badge">
+              {session.activation?.confirmedCount ?? 0}/{matDefs.length} confirmados
+            </span>
+          </div>
+          <p className="meta">
+            {session.activation?.note ?? 'Aguardando confirmação explícita de discovery no Antigravity com evidência.'}
+          </p>
+          <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
+            {matDefs.map(def => {
+              const checked = selectedConfirmIds.includes(def.id);
+              const confirmed = session.activation?.confirmedHostIds?.includes(def.id);
+              return (
+                <label key={def.id} className="meta" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="checkbox"
+                    disabled={readOnly}
+                    checked={checked}
+                    onChange={() => toggleConfirmId(def.id)}
+                  />
+                  <span>
+                    <code>{def.id}</code> ({def.targetKind} v{def.version}) —{' '}
+                    <strong>{confirmed ? 'Descoberto no host' : 'Cadastrado localmente'}</strong>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+            <input
+              type="text"
+              disabled={readOnly}
+              placeholder="Evidência do host (ex.: agy plugin validate / skill listada)"
+              value={confirmEvidence}
+              onChange={e => setConfirmEvidence(e.target.value)}
+              style={{ flex: 1, padding: '6px 8px', background: '#140f21', color: '#efe4cf', border: '1px solid rgba(200,155,75,0.35)', borderRadius: 4 }}
+            />
+            <button
+              type="button"
+              className="btn-gold"
+              disabled={readOnly || Boolean(busy) || selectedConfirmIds.length === 0 || !confirmEvidence.trim()}
+              onClick={() =>
+                runAction('activate', async () => {
+                  const confirmations = selectedConfirmIds.map(id => {
+                    const def = matDefs.find(d => d.id === id);
+                    return {
+                      id,
+                      version: def?.version,
+                      packageHash: def?.packageHash,
+                      hostType: def?.targetKind,
+                      evidence: confirmEvidence.trim()
+                    };
+                  });
+                  await dashboardApi.foundationActivate(project, token, { confirmations });
+                })
+              }
+            >
+              {busy === 'activate' ? 'Confirmando…' : 'Confirmar Discovery'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {discovery && (
         <div className="entry">
           <div className="entry-head">
             <strong>Descoberta do Projeto</strong>
-            <span className="badge">{discovery.isEmptyProject ? 'Vazio / Inicial' : `Perfil ${proposal?.libraryProfile ?? 'standard'}`}</span>
+            <span className="badge">
+              {discovery.completeness?.truncated
+                ? 'Inventário parcial'
+                : discovery.isEmptyProject
+                ? 'Vazio / Inicial'
+                : `Perfil ${proposal?.libraryProfile ?? 'standard'}`}
+            </span>
           </div>
+          {discovery.completeness?.truncated && (
+            <p className="meta" style={{ color: 'var(--gold-soft)' }}>
+              Atenção: {(discovery.completeness.truncationReasons ?? []).join('; ')}
+            </p>
+          )}
           <p className="meta">
             Stack: {(discovery.stack?.languages ?? []).join(', ') || 'nenhuma detectada'} · Engines:{' '}
             {(discovery.stack?.engines ?? []).map(e => `${e.name}${e.version ? ' ' + e.version : ''}`).join(', ') || 'nenhuma'}
@@ -325,23 +481,30 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
       {proposal && (
         <div className="entry">
           <div className="entry-head">
-            <strong>Constituição Adaptativa da Guilda</strong>
+            <strong>Constituição Adaptativa da Guilda (v{proposal.proposalVersion ?? 1})</strong>
             <span className="badge">{proposal.proposedSpecialists?.length ?? 0} novo(s) especialista(s)</span>
           </div>
           <p className="meta">
             Núcleo universal ({proposal.universalCore?.length ?? 0}):{' '}
-            {(proposal.universalCore ?? []).map(u => `${u.title ?? u.id}${u.reusedFromExisting ? ' [reaproveitado]' : ''}`).join(', ') || '—'}
+            {(proposal.universalCore ?? [])
+              .map(u => `${u.title ?? u.id} [${u.executionMode ?? 'core'}]${u.reusedFromExisting ? ' [reaproveitado]' : ''}`)
+              .join(', ') || '—'}
           </p>
           {(proposal.reusedDefinitions?.length ?? 0) > 0 && (
             <p className="meta">
-              Definições importadas/preservadas: {proposal.reusedDefinitions?.map(r => r.id).join(', ')}
+              Definições importadas/preservadas: {proposal.reusedDefinitions?.map(r => `${r.id}${r.entityKind === 'skill_only' ? ' (skill_only)' : ''}`).join(', ')}
+            </p>
+          )}
+          {(proposal.revisions?.length ?? 0) > 0 && (
+            <p className="meta" style={{ color: 'var(--gold-soft)' }}>
+              Revisões do Arquimago: {proposal.revisions?.map(rv => `v${rv.version} (${rv.author}: ${rv.summary})`).join(' · ')}
             </p>
           )}
           {(proposal.proposedSpecialists ?? []).map(s => (
             <div key={s.id} style={{ padding: '6px 0', borderTop: '1px solid rgba(200,155,75,0.14)' }}>
               <div className="entry-head">
                 <strong>{s.title ?? s.id}</strong>
-                <span className="badge">{s.family}</span>
+                <span className="badge">{s.hostAvailability ?? s.family}</span>
               </div>
               <p className="meta">{s.objective}</p>
               <p className="meta">Caminhos: {(s.paths ?? []).join(', ') || '—'}</p>
