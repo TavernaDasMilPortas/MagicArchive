@@ -32,6 +32,8 @@ interface PreviewFile {
   action: string;
   diffSummary: string;
   customizedExternally?: boolean;
+  beforeText?: string | null;
+  afterText?: string | null;
 }
 
 interface MaterializedDef {
@@ -171,7 +173,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const [previewData, setPreviewData] = useState<{ proposalVersion?: number; proposalHash?: string; hasConflicts?: boolean; files: PreviewFile[] } | null>(null);
   const [archMap, setArchMap] = useState<{ available: boolean; reviewedCommit?: string; investigationState?: string; nodes: ArchitectureNode[]; edges: ArchitectureEdge[] } | null>(null);
   const [recon, setRecon] = useState<ReconnaissanceResult | null>(null);
-  const [regenPlan, setRegenPlan] = useState<{ planId?: string; projectId?: string; hasConflicts?: boolean; entityPlan?: Array<{ relativePath: string; action: string; reason: string }> } | null>(null);
+  const [regenPlan, setRegenPlan] = useState<{ planId?: string; projectId?: string; hasConflicts?: boolean; semanticReviewed?: boolean; proposalHash?: string; proposalVersion?: number; entityPlan?: Array<{ relativePath: string; action: string; reason: string; beforeText?: string|null; afterText?: string|null }> } | null>(null);
   const [regenChoices,setRegenChoices] = useState<Record<string,string>>({});
   useEffect(()=>{ setRegenPlan(null); setRegenChoices({}); },[project]);
   const [selectedConfirmIds, setSelectedConfirmIds] = useState<string[]>([]);
@@ -309,7 +311,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           <button
             type="button"
             className="btn-gold"
-            disabled={readOnly || Boolean(busy)}
+            disabled={readOnly || Boolean(busy) || ['activation','awaiting_host_discovery','partially_confirmed','completed'].includes(currentStage)}
             onClick={() =>
               runAction('propose', async () => {
                 await dashboardApi.foundationPropose(project, token, Boolean(session));
@@ -323,7 +325,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <button
               type="button"
               className="btn-gold"
-              disabled={readOnly || Boolean(busy)}
+              disabled={readOnly || Boolean(busy) || Boolean(proposal?.proposedSpecialists?.length && !proposal.revisions?.length)}
               onClick={() =>
                 runAction('approve', async () => {
                   await dashboardApi.foundationApprove(project, token, {
@@ -570,13 +572,17 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <span className="badge">{regenPlan.hasConflicts ? 'conflitos preservados' : 'pronto'}</span>
           </div>
           <p className="meta">Prévia isolada. Nenhum arquivo existente sem proveniência é substituído sem confirmação individual. Conflitos de catálogo/mapa não resolvidos bloqueiam a operação.</p>
+          <p className="meta">Revisão do Arquimago: {regenPlan.semanticReviewed ? 'registrada' : 'pendente'}. ID da candidata: <code>{regenPlan.planId}</code>.</p>
+          <button type="button" onClick={()=>runAction('regen-refresh',async()=>{const res=await fetch('/api/foundation/regenerate/plan?project='+encodeURIComponent(project),{headers:{Authorization:'Bearer '+token}});if(!res.ok)throw Error('Não foi possível consultar candidata');const data=await res.json();setRegenPlan(data.plan);setRegenChoices({});})}>Atualizar prévia da candidata</button>
+          {!regenPlan.semanticReviewed && <button type="button" onClick={async()=>{try{await navigator.clipboard.writeText('Revise a candidata de regeneração MagicArchive '+regenPlan.planId+' (hash '+regenPlan.proposalHash+', versão '+regenPlan.proposalVersion+'). Consulte o plano e registre a revisão semântica por revise_foundation_proposal com regenerationPlanId, baseProposalHash e evidências. Não materialize.');}catch{onError('Não foi possível copiar o comando.');}}}>Copiar pedido de revisão ao Arquimago</button>}
           {(regenPlan.entityPlan ?? []).map((ep, idx) => (
             <div key={idx} className="meta">
               <span className="badge">{ep.action}</span> <code>{ep.relativePath}</code> — {ep.reason}
+              {ep.afterText && <details><summary>Examinar conteúdo proposto</summary><p>Atual</p><pre style={{whiteSpace:'pre-wrap',maxHeight:240,overflow:'auto'}}>{ep.beforeText ?? '(novo arquivo)'}</pre><p>Proposto</p><pre style={{whiteSpace:'pre-wrap',maxHeight:240,overflow:'auto'}}>{ep.afterText}</pre></details>}
               {ep.action === 'conflict_customized' && <label style={{display:'block'}}><input type="checkbox" disabled={readOnly || Boolean(busy)} checked={regenChoices[ep.relativePath]==='upgrade'} onChange={e=>setRegenChoices(old=>{const next={...old}; if(e.target.checked)next[ep.relativePath]='upgrade';else delete next[ep.relativePath];return next;})}/> Autorizar substituição deste arquivo</label>}
             </div>
           ))}
-          <button type="button" className="btn-gold" disabled={readOnly || Boolean(busy) || !regenPlan.planId} onClick={()=>runAction('regen-apply',async()=>{
+          <button type="button" className="btn-gold" disabled={readOnly || Boolean(busy) || !regenPlan.planId || !regenPlan.semanticReviewed} onClick={()=>runAction('regen-apply',async()=>{
             if(!window.confirm('Aplicar esta regeneração? As substituições selecionadas serão registradas no journal.'))return;
             await dashboardApi.foundationRegenerateApply(project,token,{planId:regenPlan.planId,conflictResolutions:regenChoices});
             setRegenPlan(null);setRegenChoices({});

@@ -6,9 +6,9 @@ import {
   buildFoundationPreview,
   getFoundationStatus,
   materializeFoundation,
-  startOrResumeFoundation
+  startOrResumeFoundation,
+  reviseFoundationProposal
 } from './ritual.mjs';
-import { renderTemplate } from '../academy/templates.mjs';
 import { randomUUID } from 'node:crypto';
 import { resolveSafeProjectPath } from '../safe-path.mjs';
 
@@ -129,6 +129,9 @@ export function planFoundationRegeneration(db, dataDir, projectId, root, opts = 
   } finally {
     db.exec('ROLLBACK TO regeneration_preview; RELEASE regeneration_preview');
   }
+  return persistPlan(db,projectId,absRoot,priorStatus.session,nextSession,inspected);
+}
+function persistPlan(db,projectId,absRoot,priorSession,nextSession,inspected) {
   const preview = buildFoundationPreview(absRoot, nextSession);
   const inspectedMap = new Map(inspected.entities.map(e => [e.relativePath, e]));
 
@@ -150,25 +153,8 @@ export function planFoundationRegeneration(db, dataDir, projectId, root, opts = 
           action = 'upgrade';
           reason = `Atualização de ${prev.detectedVersion} para v0.8.0 com contratos completos.`;
         } else {
-          // Check rendered hash vs disk hash
-          const spec = fileEntry.kind === 'academy_skill'
-            ? (nextSession.proposal.proposedSkills ?? []).find(s => s.id === candidateId)
-            : (nextSession.proposal.proposedDecrees ?? []).find(d => d.id === candidateId);
-          if (spec) {
-            const rendered = renderTemplate(
-              fileEntry.kind === 'academy_skill'
-                ? { ...spec, candidateId, targetKind: 'skill', paths: spec.allowedScope?.paths ?? [] }
-                : { ...spec, candidateId, role: 'decree', targetKind: 'rule', description: spec.reason }
-            );
-            const nextSha = rendered.files[0]?.sha256;
-            if (nextSha && nextSha !== prev.actualHash) {
-              action = 'upgrade';
-              reason = 'Evidências ou definições atualizadas desde a materialização anterior.';
-            } else {
-              action = 'unchanged';
-              reason = 'Já alinhado à v0.8.0.';
-            }
-          }
+          action = fileEntry.nextHash !== prev.actualHash ? 'upgrade' : 'unchanged';
+          reason = action === 'upgrade' ? 'Evidências ou definições atualizadas desde a materialização anterior.' : 'Conteúdo já alinhado.';
         }
       } else {
         action = 'create';
@@ -191,7 +177,8 @@ export function planFoundationRegeneration(db, dataDir, projectId, root, opts = 
       action,
       reason,
       baseHash: fileEntry.baseHash,
-      nextHash: fileEntry.nextHash
+      nextHash: fileEntry.nextHash,
+      beforeText: fileEntry.beforeText, afterText: fileEntry.afterText
     };
     entityPlan.push(item);
     if (action === 'conflict_customized') conflicts.push(item);
@@ -217,6 +204,11 @@ export function planFoundationRegeneration(db, dataDir, projectId, root, opts = 
     proposalVersion: nextSession.proposal.proposalVersion,
     proposalHash: nextSession.proposal.proposalHash,
     qualityReport: nextSession.qualityReport,
+    proposedSpecialists: nextSession.proposal.proposedSpecialists,
+    proposedSkills: nextSession.proposal.proposedSkills,
+    architectureMap: nextSession.proposal.architectureMap,
+    evidenceIndex: (nextSession.discovery?.evidenceIndex?.evidences ?? []).slice(0,200),
+    semanticReviewed: (nextSession.proposal.revisions ?? []).length > 0 || nextSession.proposal.proposedSpecialists.length === 0,
     inspected,
     entityPlan,
     conflicts,
@@ -224,8 +216,31 @@ export function planFoundationRegeneration(db, dataDir, projectId, root, opts = 
     hasConflicts: conflicts.length > 0
   };
   ensurePlans(db);
-  db.prepare('INSERT INTO foundation_regeneration_plans(project_id,body) VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET body=excluded.body').run(projectId, JSON.stringify({plan, candidate:nextSession, baseSessionHash:sessionDigest(priorStatus.session)}));
+  db.prepare('INSERT INTO foundation_regeneration_plans(project_id,body) VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET body=excluded.body').run(projectId, JSON.stringify({plan, candidate:nextSession, baseSessionHash:sessionDigest(priorSession)}));
   return plan;
+}
+
+export function getRegenerationPlan(db,projectId) {
+  ensurePlans(db);
+  const row=db.prepare('SELECT body FROM foundation_regeneration_plans WHERE project_id=?').get(projectId);
+  return row ? JSON.parse(row.body).plan : null;
+}
+export function reviseRegenerationPlan(db,dataDir,projectId,root,input) {
+  const absRoot=realpathSync(resolve(root));
+  ensurePlans(db);
+  const row=db.prepare('SELECT body FROM foundation_regeneration_plans WHERE project_id=?').get(projectId);
+  if(!row)throw Error('Regeneration preview required');
+  const {plan,candidate,baseSessionHash}=JSON.parse(row.body);
+  const prior=getFoundationStatus(db,projectId,{dataDir,root:absRoot}).session;
+  if(input.regenerationPlanId!==plan.planId||input.baseProposalHash!==candidate.proposal.proposalHash||sessionDigest(prior)!==baseSessionHash)throw Error('Regeneration preview changed; inspect again');
+  for(const item of plan.entityPlan)if(readBaseHash(absRoot,item.relativePath)!==item.baseHash)throw Error('File changed since regeneration preview: '+item.relativePath);
+  let revised;
+  db.exec('SAVEPOINT regeneration_revision');
+  try {
+    db.prepare('INSERT INTO foundation_sessions(project_id,stage,body,updated_at) VALUES(?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET stage=excluded.stage,body=excluded.body,updated_at=excluded.updated_at').run(projectId,candidate.stage,JSON.stringify(candidate),candidate.updatedAt);
+    revised=reviseFoundationProposal(db,projectId,absRoot,input);
+  } finally {db.exec('ROLLBACK TO regeneration_revision; RELEASE regeneration_revision');}
+  return persistPlan(db,projectId,absRoot,prior,revised,inspectExistingFoundationEntities(absRoot,prior));
 }
 
 export function applyFoundationRegeneration(db, dataDir, projectId, root, opts = {}) {
@@ -235,6 +250,7 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
   if (!row) throw Error('Regeneration preview required');
   const {plan, candidate:session, baseSessionHash} = JSON.parse(row.body);
   if ((opts.planId ?? opts.plan?.planId) !== plan.planId) throw Error('Regeneration preview expired; inspect again');
+  if(opts.requireSemanticReview && !plan.semanticReviewed)throw Error('Execute a revisão semântica do Arquimago sobre a proposta candidata antes de aplicar.');
   const resolutions = opts.conflictResolutions ?? {};
   const statusBefore = getFoundationStatus(db, projectId, { dataDir, root: absRoot });
   if (sessionDigest(statusBefore.session) !== baseSessionHash) throw Error('Foundation changed since regeneration preview');

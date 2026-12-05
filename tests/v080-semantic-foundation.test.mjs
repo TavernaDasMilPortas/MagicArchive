@@ -239,6 +239,8 @@ test('S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual cust
   const db = openTestDb(dataDir);
   try {
     const plan1 = planFoundationRegeneration(db, dataDir, 'proj-regen', root);
+    assert.equal(getFoundationStatus(db,'proj-regen').stage,'not_started');
+    assert.ok(plan1.entityPlan.find(e=>e.relativePath.endsWith('SKILL.md')).nextHash);
     const skillItem = plan1.entityPlan.find(e => e.relativePath === '.agents/skills/artifice-combat/SKILL.md');
     assert.ok(skillItem);
     assert.equal(skillItem.previousVersion, '0.7.2');
@@ -274,10 +276,17 @@ test('S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual cust
     assert.ok(combatDos.propagationNote.includes('proporcional'));
 
     // Regeneration plan detects conflict and preserves manual customization by default
+    const prior = getFoundationStatus(db,'proj-regen').session;
     const plan2 = planFoundationRegeneration(db, dataDir, 'proj-regen', root);
+    assert.deepEqual(getFoundationStatus(db,'proj-regen').session,prior,'Preview must not replace installed session');
+    assert.throws(()=>applyFoundationRegeneration(db,dataDir,'proj-regen',root,{planId:'wrong'}),/expired/);
     assert.equal(plan2.hasConflicts, true);
     assert.ok(plan2.conflicts.some(c => c.relativePath === '.agents/skills/artifice-combat/SKILL.md'));
 
+    const beforeEdit = readFileSync(join(root,'.agents/skills/artifice-combat/SKILL.md'),'utf8');
+    writeFileSync(join(root,'.agents/skills/artifice-combat/SKILL.md'),beforeEdit+'\nnew edit');
+    assert.throws(()=>applyFoundationRegeneration(db,dataDir,'proj-regen',root,{plan:plan2}),/File changed/);
+    writeFileSync(join(root,'.agents/skills/artifice-combat/SKILL.md'),beforeEdit);
     const applied2 = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: plan2 });
     assert.ok(applied2.conflictsKept.includes('.agents/skills/artifice-combat/SKILL.md'));
     assert.ok(readFileSync(join(root, '.agents/skills/artifice-combat/SKILL.md'), 'utf8').includes('manual-author-note'));

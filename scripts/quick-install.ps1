@@ -13,6 +13,10 @@ $node=(Get-Command node -ErrorAction Stop).Source
 if ([version](& $node -p 'process.versions.node') -lt [version]'22.13.0') { throw 'Instale Node.js 22.13 ou superior.' }
 if (!(Test-Path (Join-Path $repo 'apps/dashboard/dist/index.html'))) { throw 'Bundle ausente: use release portátil ou compile o dashboard primeiro.' }
 $argsInstall=@{ProjectRoot=$ProjectRoot;MergeWorkspaceMcp=$true}
+if (!$InstallPlugin -and (Get-Command agy -ErrorAction SilentlyContinue) -and !$NoLaunch) {
+  Add-Type -AssemblyName System.Windows.Forms
+  if ([System.Windows.Forms.MessageBox]::Show('Instalar tambem o plugin nativo Antigravity?','MagicArchive','YesNo') -eq 'Yes') { $InstallPlugin=$true }
+}
 if ($InstallPlugin) { $argsInstall.InstallPlugin=$true }
 & (Join-Path $PSScriptRoot 'install.ps1') @argsInstall
 Write-Host 'Projeto registrado. No Antigravity, execute /magicarchive-bootstrap e revise a Fundação no painel.'

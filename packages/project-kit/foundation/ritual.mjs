@@ -10,6 +10,7 @@ import {
   listAcademyJournal
 } from '../academy/staging.mjs';
 import { loadCatalog } from '../importer.mjs';
+import { renderTemplate } from '../academy/templates.mjs';
 import { fingerprintAssociatedPaths } from '../knowledge.mjs';
 import { resolveSafeProjectPath, writeAtomicSafe } from '../safe-path.mjs';
 import { discoverProject } from './discovery.mjs';
@@ -310,6 +311,64 @@ function summarizeTextDiff(beforeText, afterText) {
   return `+${added} / -${removed} linha(s)`;
 }
 
+function skillTemplateSpec(spec, proposal) {
+  const skillContract = (proposal.proposedSkills ?? []).find(sk => sk.id === spec.id) ?? null;
+  return {
+            candidateId: spec.id,
+            role: spec.role,
+            targetKind: 'skill',
+            title: spec.title,
+            description: skillContract?.objective ?? spec.objective,
+            competencies: spec.competencies,
+            triggers: spec.triggers,
+            whenToUse: skillContract?.whenToUse ?? spec.triggers,
+            whenNotToUse: skillContract?.whenNotToUse ?? [],
+            exclusions: spec.boundaries,
+            systems: spec.systems,
+            keySymbols: skillContract?.allowedScope?.keySymbols ?? spec.symbols,
+            knowledgeToConsult: skillContract?.knowledgeToConsult ?? (spec.dossier ? [spec.dossier] : []),
+            preconditions: skillContract?.preconditions ?? [],
+            procedure: skillContract?.procedure ?? [],
+            concreteScenarios: skillContract?.concreteScenarios ?? [],
+            contractsToPreserve: skillContract?.contractsToPreserve ?? [],
+            requiredVerifications: skillContract?.requiredVerifications ?? spec.mandatoryCheckers,
+            limitationsAndEscalation: skillContract?.limitationsAndEscalation ?? [],
+            evidenceIds: skillContract?.evidenceIds ?? spec.evidenceIds ?? [],
+            dossier: spec.dossier,
+            paths: spec.paths,
+            acceptanceCriteria: skillContract?.acceptanceCriteria ?? spec.acceptanceCriteria,
+            acceptance: skillContract?.acceptanceCriteria ?? spec.acceptanceCriteria,
+            rollbackPlan: skillContract?.rollbackPlan
+          };
+}
+function ruleTemplateSpec(dec) {
+  return {
+          candidateId: dec.id,
+          role: 'decree',
+          targetKind: 'rule',
+          title: dec.title,
+          description: dec.reason,
+          rationale: dec.rationale ?? dec.reason,
+          trigger: dec.trigger,
+          hostTriggerMode: dec.hostTriggerMode ?? dec.trigger,
+          globs: dec.globs,
+          scopeText: dec.scope,
+          paths: dec.paths,
+          expectedBehavior: dec.expectedBehavior,
+          violations: dec.violations,
+          exceptions: dec.exceptions,
+          concreteExamples: dec.concreteExamples,
+          verification: dec.verification,
+          evidenceIds: dec.evidenceIds,
+          rollbackPlan: dec.rollbackPlan
+        };
+}
+function previewContent(text) {
+  if (text == null) return null;
+  // Local authenticated preview; bounded per artifact, never an arbitrary source file.
+  return text.length > 16000 ? text.slice(0,16000) + '\n[prévia truncada]' : text;
+}
+
 export function buildFoundationPreview(root, session, selection = {}) {
   const absRoot = realpathSync(resolve(root));
   const { plannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
@@ -349,7 +408,8 @@ export function buildFoundationPreview(root, session, selection = {}) {
       managedHash: knownManagedHash,
       nextHash,
       customizedExternally,
-      diffSummary: summarizeTextDiff(currentText, w.content)
+      diffSummary: summarizeTextDiff(currentText, w.content),
+      beforeText: previewContent(currentText), afterText: previewContent(w.content)
     };
     files.push(entry);
     if (customizedExternally) conflicts.push(entry);
@@ -360,6 +420,8 @@ export function buildFoundationPreview(root, session, selection = {}) {
     const { fullPath } = resolveSafeProjectPath(absRoot, rel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
     const existed = existsSync(fullPath);
     const baseHash = existed ? hash(readFileSync(fullPath, 'utf8')) : null;
+    const nextText = renderTemplate(skillTemplateSpec(spec, session.proposal)).files[0].content;
+    const nextHash = hash(nextText);
     const knownManaged = managedHashes[rel] ?? null;
     const customized = existed && ((knownManaged && baseHash !== knownManaged) || (!knownManaged && !priorAcademyOwned.has(rel)));
     baseHashes[rel] = baseHash;
@@ -370,9 +432,10 @@ export function buildFoundationPreview(root, session, selection = {}) {
       action: existed ? (customized ? 'preserve_existing_skill' : 'unchanged') : 'create',
       baseHash,
       managedHash: knownManaged,
-      nextHash: null,
+      nextHash,
       customizedExternally: false,
-      diffSummary: existed ? 'Skill já existente preservada' : 'Nova skill via Academia'
+      beforeText: previewContent(existed ? readFileSync(fullPath,'utf8') : null), afterText: previewContent(nextText),
+      diffSummary: existed ? 'Skill existente: regeneração pode atualizar após revisão' : 'Nova skill via Academia'
     });
   }
 
@@ -381,6 +444,8 @@ export function buildFoundationPreview(root, session, selection = {}) {
     const { fullPath } = resolveSafeProjectPath(absRoot, rel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
     const existed = existsSync(fullPath);
     const baseHash = existed ? hash(readFileSync(fullPath, 'utf8')) : null;
+    const nextText = renderTemplate(ruleTemplateSpec(dec)).files[0].content;
+    const nextHash = hash(nextText);
     baseHashes[rel] = baseHash;
     files.push({
       relativePath: rel,
@@ -389,15 +454,16 @@ export function buildFoundationPreview(root, session, selection = {}) {
       action: existed ? 'preserve_existing_rule' : 'create',
       baseHash,
       managedHash: managedHashes[rel] ?? null,
-      nextHash: null,
+      nextHash,
       customizedExternally: false,
-      diffSummary: existed ? 'Regra já existente preservada' : 'Nova regra via Academia'
+      beforeText: previewContent(existed ? readFileSync(fullPath,'utf8') : null), afterText: previewContent(nextText),
+      diffSummary: existed ? 'Regra existente: regeneração pode atualizar após revisão' : 'Nova regra via Academia'
     });
   }
 
   const proposalVersion = Number(session.proposal.proposalVersion ?? 1);
   const proposalHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
-  const previewHash = hash(JSON.stringify({ proposalVersion, proposalHash, files: files.map(f => [f.relativePath, f.nextHash, f.action]) }));
+  const previewHash = hash(JSON.stringify({ proposalVersion, proposalHash, files: files.map(f => [f.relativePath, f.baseHash, f.nextHash, f.action]) }));
 
   return {
     schemaVersion: 1,
@@ -511,7 +577,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
   const proposal = {
     ...rawProposal,
     proposalVersion: nextVersion,
-    revisions: existing?.proposal?.revisions ?? []
+    revisions: []
   };
   proposal.proposalHash = computeProposalHash(proposal);
   const qualityReport = evaluateFoundationQuality(absRoot, { discovery, proposal });
@@ -854,38 +920,11 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       if (existsSync(skillTarget) && !upgradeSkillSet.has(spec.id)) {
         matHash = hash(readFileSync(skillTarget, 'utf8'));
       } else {
-        const skillContract = (session.proposal.proposedSkills ?? []).find(sk => sk.id === spec.id) ?? null;
         const prep = prepareCandidate(
           dataDir,
           projectId,
           absRoot,
-          {
-            candidateId: spec.id,
-            role: spec.role,
-            targetKind: 'skill',
-            title: spec.title,
-            description: skillContract?.objective ?? spec.objective,
-            competencies: spec.competencies,
-            triggers: spec.triggers,
-            whenToUse: skillContract?.whenToUse ?? spec.triggers,
-            whenNotToUse: skillContract?.whenNotToUse ?? [],
-            exclusions: spec.boundaries,
-            systems: spec.systems,
-            keySymbols: skillContract?.allowedScope?.keySymbols ?? spec.symbols,
-            knowledgeToConsult: skillContract?.knowledgeToConsult ?? (spec.dossier ? [spec.dossier] : []),
-            preconditions: skillContract?.preconditions ?? [],
-            procedure: skillContract?.procedure ?? [],
-            concreteScenarios: skillContract?.concreteScenarios ?? [],
-            contractsToPreserve: skillContract?.contractsToPreserve ?? [],
-            requiredVerifications: skillContract?.requiredVerifications ?? spec.mandatoryCheckers,
-            limitationsAndEscalation: skillContract?.limitationsAndEscalation ?? [],
-            evidenceIds: skillContract?.evidenceIds ?? spec.evidenceIds ?? [],
-            dossier: spec.dossier,
-            paths: spec.paths,
-            acceptanceCriteria: skillContract?.acceptanceCriteria ?? spec.acceptanceCriteria,
-            acceptance: skillContract?.acceptanceCriteria ?? spec.acceptanceCriteria,
-            rollbackPlan: skillContract?.rollbackPlan
-          },
+          skillTemplateSpec(spec, session.proposal),
           existingCatalog.agents
         );
         if (typeof opts._beforeAcademyInstall === 'function') {
@@ -931,26 +970,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
         dataDir,
         projectId,
         absRoot,
-        {
-          candidateId: dec.id,
-          role: 'decree',
-          targetKind: 'rule',
-          title: dec.title,
-          description: dec.reason,
-          rationale: dec.rationale ?? dec.reason,
-          trigger: dec.trigger,
-          hostTriggerMode: dec.hostTriggerMode ?? dec.trigger,
-          globs: dec.globs,
-          scopeText: dec.scope,
-          paths: dec.paths,
-          expectedBehavior: dec.expectedBehavior,
-          violations: dec.violations,
-          exceptions: dec.exceptions,
-          concreteExamples: dec.concreteExamples,
-          verification: dec.verification,
-          evidenceIds: dec.evidenceIds,
-          rollbackPlan: dec.rollbackPlan
-        },
+        ruleTemplateSpec(dec),
         existingCatalog.agents
       );
       if (typeof opts._beforeAcademyInstall === 'function') {

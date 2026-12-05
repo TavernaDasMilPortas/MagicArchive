@@ -1,6 +1,7 @@
 param([string]$ZipPath='', [string]$ExpectedSha256='', [switch]$Apply)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if (Test-Path (Join-Path $repo '.git')) { throw 'Checkout Git detectado: atualize via Git, nao por ZIP.' }
 if (!$ZipPath) {
   Add-Type -AssemblyName System.Windows.Forms
   $dialog=New-Object System.Windows.Forms.OpenFileDialog

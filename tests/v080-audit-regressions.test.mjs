@@ -81,8 +81,8 @@ public class Hitbox : MonoBehaviour {
     const edges = session.proposal.architectureMap.edges;
     assert.ok(edges.length > 0, 'Must resolve symbol-based cross-system dependencies without namespaces');
     assert.ok(
-      edges.some(e => e.from === 'momo' && e.to === 'controles' && e.confidence === 'confirmed_semantic'),
-      'PlayerCore -> ManaControl/GerenciarVida must create confirmed_semantic edge momo -> controles'
+      edges.some(e => e.from === 'momo' && e.to === 'controles' && e.confidence === 'observed_structural'),
+      'PlayerCore -> ManaControl/GerenciarVida must create observed_structural edge momo -> controles'
     );
 
     // 2. Prioritized sampleFiles must include PlayerCore.cs and PLayer.cs (not purely alphabetical Andar/Fragmento)

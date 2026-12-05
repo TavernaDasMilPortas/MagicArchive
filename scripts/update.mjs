@@ -274,6 +274,7 @@ export async function applyUpdate({
   const staging = join(parentDir, `.ma-update-stage-${opId}`);
   const prevBackup = join(parentDir, `.ma-update-prev-${opId}`);
   const journalPath = join(parentDir, `.ma-update-journal-${opId}.json`);
+  let preserveRecovery = false;
 
   try {
     extractZipSafe(zipPath, staging);
@@ -320,13 +321,13 @@ export async function applyUpdate({
           rmSync(join(absTarget, rel), { force: true });
         }
       }
-      copyDirSafe(prevBackup, absTarget);
+      try {copyDirSafe(prevBackup, absTarget);}
+      catch (restoreError) { preserveRecovery=true; throw Error('Rollback incomplete; keep recovery at '+prevBackup+' / '+journalPath+': '+restoreError.message); }
       return { updated: false, rolledBack: true, error: err.message, sha256: verifiedHash, dataBackupDir };
     }
   } finally {
     rmSync(staging, { recursive: true, force: true });
-    rmSync(prevBackup, { recursive: true, force: true });
-    rmSync(journalPath, { force: true });
+    if(!preserveRecovery){rmSync(prevBackup, { recursive: true, force: true });rmSync(journalPath, { force: true });}
   }
 }
 
