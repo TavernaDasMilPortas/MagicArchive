@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1 — Consolidação semântica e experiência de instalação
+- Regeneração candidata isolada, autorização por arquivo, revisão de evidências e proteção contra prévias desatualizadas.
+- Prévia cartográfica de crescimento e visualização de conteúdo atual/proposto na Fundação.
+- Instalação rápida e atualização portátil verificável; CI gera pacote compilado.
+- Protocolo de evolução por incidentes e avaliações comparativas locais.
+
 ## 0.8.0 (2026-12-05) — Fundação Semântica, Evidências & Qualidade das Entidades
 - **S0–S1 (Motor de Evidências & Adaptadores):** Criados adaptadores estruturais sem dependências pesadas (`packages/project-kit/foundation/adapters/csharp-unity.mjs`, `js-ts.mjs`, `generic.mjs`) e índice incremental (`packages/project-kit/foundation/evidence-engine.mjs`) integrado ao `discovery.mjs`. Extrai símbolos, herança/interfaces, hooks de ciclo de vida, campos serializados, inicializações em runtime, invariantes observáveis, testes e referências cruzadas mesmo sem namespaces/`using`, diferenciando evidência estrutural/semântica de pistas heurísticas/ambíguas.
 - **S2 (Modelo Unificado de Conhecimento):** Criado `packages/project-kit/foundation/knowledge-model.mjs` com IDs persistentes, 8 tipos de relações arquitetônicas, estados explícitos de investigação (`complete`, `partial`, `not_analyzed`, `no_relations_in_scope`) e projeções únicas para mapa arquitetônico, dossiês, especialistas, skills, decretos e contratos. Ampliado `revise_foundation_proposal` (relações, skills, contratos, verificadores, decretos e decisões de design) com invalidação automática de aprovação prévia.

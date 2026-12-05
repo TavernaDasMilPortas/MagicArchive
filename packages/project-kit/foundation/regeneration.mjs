@@ -6,9 +6,26 @@ import {
   buildFoundationPreview,
   getFoundationStatus,
   materializeFoundation,
-  startOrResumeFoundation
+  startOrResumeFoundation,
+  reviseFoundationProposal
 } from './ritual.mjs';
-import { renderTemplate } from '../academy/templates.mjs';
+import { randomUUID } from 'node:crypto';
+import { resolveSafeProjectPath } from '../safe-path.mjs';
+import { semanticReviewCoverage } from './semantic-review.mjs';
+import { fingerprintAssociatedPaths } from '../knowledge.mjs';
+
+function ensurePlans(db) {
+  db.exec('CREATE TABLE IF NOT EXISTS foundation_regeneration_plans (project_id TEXT PRIMARY KEY, body TEXT NOT NULL)');
+}
+function sessionDigest(session) { return hash(JSON.stringify(session ?? null)); }
+function reviewedPaths(session) {
+  return [...new Set((session.discovery?.evidenceIndex?.evidences??[]).map(e=>e.path).filter(p=>typeof p==='string'&&!p.startsWith('.agents/')&&!p.startsWith('docs/magicarchive/')))].sort();
+}
+function sourceDigest(root,session){return fingerprintAssociatedPaths(root,reviewedPaths(session));}
+function readBaseHash(root, rel) {
+  const {fullPath} = resolveSafeProjectPath(root, rel, {allowedPrefixes: ['docs/magicarchive/', '.agents/']});
+  return existsSync(fullPath) ? hash(readFileSync(fullPath)) : null;
+}
 
 function detectArtifactVersion(relPath, content) {
   if (/generatorVersion:\s*["']?0\.8\.0/.test(content) || /"schemaVersion":\s*2/.test(content)) {
@@ -52,14 +69,15 @@ export function inspectExistingFoundationEntities(root, session = null) {
   const entities = [];
   for (const rel of candidates) {
     if (rel.startsWith('docs/magicarchive/dossier-reviews/') || rel.startsWith('docs/magicarchive/incidents/')) continue;
-    const content = readFileSync(join(absRoot, rel), 'utf8');
+    const {fullPath} = resolveSafeProjectPath(absRoot, rel, {allowedPrefixes: ['docs/magicarchive/', '.agents/']});
+    const content = readFileSync(fullPath, 'utf8');
     const actualHash = hash(content);
     const knownHash = managedHashes[rel] ?? null;
     const detectedVersion = detectArtifactVersion(rel, content);
     const isLegacyFoundation = detectedVersion === '0.7.2' || (detectedVersion === '0.7.1_or_custom' && /magicarchive|artifice-|decree-|dossier-|guild-catalog|architecture-map/i.test(rel + content));
     const customized = knownHash !== null
       ? actualHash !== knownHash
-      : !isLegacyFoundation && detectedVersion !== '0.8.0';
+      : true; // Unknown ownership is not authorization to replace a file.
 
     let entityKind = 'document';
     let entityId = rel;
@@ -105,12 +123,21 @@ export function planFoundationRegeneration(db, dataDir, projectId, root, opts = 
   const inspected = inspectExistingFoundationEntities(absRoot, priorStatus.session);
 
   // Re-run discovery & compose fresh v0.8.0 proposal (forceRediscover: true, isRegeneration: true)
-  const fresh = startOrResumeFoundation(db, dataDir, projectId, absRoot, {
-    ...opts,
-    forceRediscover: true,
-    isRegeneration: true
-  });
-  const nextSession = fresh.session;
+  if (priorStatus.stage === 'rollback_incomplete') throw Error('Resolve rollback conflicts before regeneration');
+  // Build a candidate without replacing the installed session. Recovery has already run above.
+  let nextSession;
+  db.exec('SAVEPOINT regeneration_preview');
+  try {
+    nextSession = startOrResumeFoundation(db, dataDir, projectId, absRoot, {
+      maxFiles: opts.maxFiles, maxTotalReadBytes: opts.maxTotalReadBytes, cacheFile: opts.cacheFile,
+      forceRediscover: true, isRegeneration: true
+    }).session;
+  } finally {
+    db.exec('ROLLBACK TO regeneration_preview; RELEASE regeneration_preview');
+  }
+  return persistPlan(db,projectId,absRoot,priorStatus.session,nextSession,inspected);
+}
+function persistPlan(db,projectId,absRoot,priorSession,nextSession,inspected) {
   const preview = buildFoundationPreview(absRoot, nextSession);
   const inspectedMap = new Map(inspected.entities.map(e => [e.relativePath, e]));
 
@@ -132,25 +159,8 @@ export function planFoundationRegeneration(db, dataDir, projectId, root, opts = 
           action = 'upgrade';
           reason = `Atualização de ${prev.detectedVersion} para v0.8.0 com contratos completos.`;
         } else {
-          // Check rendered hash vs disk hash
-          const spec = fileEntry.kind === 'academy_skill'
-            ? (nextSession.proposal.proposedSkills ?? []).find(s => s.id === candidateId)
-            : (nextSession.proposal.proposedDecrees ?? []).find(d => d.id === candidateId);
-          if (spec) {
-            const rendered = renderTemplate(
-              fileEntry.kind === 'academy_skill'
-                ? { ...spec, candidateId, targetKind: 'skill', paths: spec.allowedScope?.paths ?? [] }
-                : { ...spec, candidateId, role: 'decree', targetKind: 'rule', description: spec.reason }
-            );
-            const nextSha = rendered.files[0]?.sha256;
-            if (nextSha && nextSha !== prev.actualHash) {
-              action = 'upgrade';
-              reason = 'Evidências ou definições atualizadas desde a materialização anterior.';
-            } else {
-              action = 'unchanged';
-              reason = 'Já alinhado à v0.8.0.';
-            }
-          }
+          action = fileEntry.nextHash !== prev.actualHash ? 'upgrade' : 'unchanged';
+          reason = action === 'upgrade' ? 'Evidências ou definições atualizadas desde a materialização anterior.' : 'Conteúdo já alinhado.';
         }
       } else {
         action = 'create';
@@ -173,7 +183,8 @@ export function planFoundationRegeneration(db, dataDir, projectId, root, opts = 
       action,
       reason,
       baseHash: fileEntry.baseHash,
-      nextHash: fileEntry.nextHash
+      nextHash: fileEntry.nextHash,
+      beforeText: fileEntry.beforeText, afterText: fileEntry.afterText
     };
     entityPlan.push(item);
     if (action === 'conflict_customized') conflicts.push(item);
@@ -192,27 +203,70 @@ export function planFoundationRegeneration(db, dataDir, projectId, root, opts = 
       reason: 'Artefato existente fora da proposta atual nunca é removido automaticamente.'
     }));
 
-  return {
-    schemaVersion: 1,
+  const plan = {
+    schemaVersion: 2,
+    planId: randomUUID(),
     projectId,
     proposalVersion: nextSession.proposal.proposalVersion,
     proposalHash: nextSession.proposal.proposalHash,
     qualityReport: nextSession.qualityReport,
+    proposedSpecialists: nextSession.proposal.proposedSpecialists,
+    proposedSkills: nextSession.proposal.proposedSkills,
+    architectureMap: nextSession.proposal.architectureMap,
+    evidenceIndex: (nextSession.discovery?.evidenceIndex?.evidences ?? []).slice(0,200),
+    semanticReviewed: semanticReviewCoverage(nextSession.proposal).complete,
+    semanticReviewCoverage:semanticReviewCoverage(nextSession.proposal),
     inspected,
     entityPlan,
     conflicts,
     preservedCustomEntities,
     hasConflicts: conflicts.length > 0
   };
+  ensurePlans(db);
+  db.prepare('INSERT INTO foundation_regeneration_plans(project_id,body) VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET body=excluded.body').run(projectId, JSON.stringify({plan, candidate:nextSession, baseSessionHash:sessionDigest(priorSession), sourceHash:sourceDigest(absRoot,nextSession)}));
+  return plan;
+}
+
+export function getRegenerationPlan(db,projectId) {
+  ensurePlans(db);
+  const row=db.prepare('SELECT body FROM foundation_regeneration_plans WHERE project_id=?').get(projectId);
+  return row ? JSON.parse(row.body).plan : null;
+}
+export function reviseRegenerationPlan(db,dataDir,projectId,root,input) {
+  const absRoot=realpathSync(resolve(root));
+  ensurePlans(db);
+  const row=db.prepare('SELECT body FROM foundation_regeneration_plans WHERE project_id=?').get(projectId);
+  if(!row)throw Error('Regeneration preview required');
+  const {plan,candidate,baseSessionHash,sourceHash}=JSON.parse(row.body);
+  const prior=getFoundationStatus(db,projectId,{dataDir,root:absRoot}).session;
+  if(input.regenerationPlanId!==plan.planId||input.baseProposalHash!==candidate.proposal.proposalHash||sessionDigest(prior)!==baseSessionHash)throw Error('Regeneration preview changed; inspect again');
+  for(const item of plan.entityPlan)if(readBaseHash(absRoot,item.relativePath)!==item.baseHash)throw Error('File changed since regeneration preview: '+item.relativePath);
+  if(sourceDigest(absRoot,candidate)!==sourceHash)throw Error('Source evidence changed since regeneration preview');
+  let revised;
+  db.exec('SAVEPOINT regeneration_revision');
+  try {
+    db.prepare('INSERT INTO foundation_sessions(project_id,stage,body,updated_at) VALUES(?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET stage=excluded.stage,body=excluded.body,updated_at=excluded.updated_at').run(projectId,candidate.stage,JSON.stringify(candidate),candidate.updatedAt);
+    revised=reviseFoundationProposal(db,projectId,absRoot,input);
+  } finally {db.exec('ROLLBACK TO regeneration_revision; RELEASE regeneration_revision');}
+  return persistPlan(db,projectId,absRoot,prior,revised,inspectExistingFoundationEntities(absRoot,prior));
 }
 
 export function applyFoundationRegeneration(db, dataDir, projectId, root, opts = {}) {
   const absRoot = realpathSync(resolve(root));
-  const plan = opts.plan ?? planFoundationRegeneration(db, dataDir, projectId, absRoot, opts);
+  ensurePlans(db);
+  const row = db.prepare('SELECT body FROM foundation_regeneration_plans WHERE project_id=?').get(projectId);
+  if (!row) throw Error('Regeneration preview required');
+  const {plan, candidate:session, baseSessionHash,sourceHash} = JSON.parse(row.body);
+  if ((opts.planId ?? opts.plan?.planId) !== plan.planId) throw Error('Regeneration preview expired; inspect again');
+  if(opts.requireSemanticReview && !plan.semanticReviewed)throw Error('Execute a revisão semântica do Arquimago sobre a proposta candidata antes de aplicar.');
   const resolutions = opts.conflictResolutions ?? {};
   const statusBefore = getFoundationStatus(db, projectId, { dataDir, root: absRoot });
-  const session = statusBefore.session;
-  if (!session) throw new Error('Foundation session not found for regeneration');
+  if (sessionDigest(statusBefore.session) !== baseSessionHash) throw Error('Foundation changed since regeneration preview');
+  if(sourceDigest(absRoot,session)!==sourceHash)throw Error('Source evidence changed since regeneration preview');
+  for (const item of plan.entityPlan) {
+    if (readBaseHash(absRoot, item.relativePath) !== item.baseHash) throw Error('File changed since regeneration preview: ' + item.relativePath);
+  }
+  if (Object.keys(resolutions).some(p => !plan.conflicts.some(c => c.relativePath === p))) throw Error('Unknown conflict resolution');
 
   // Decide which skills/rules/dossiers are upgraded vs preserved
   const upgradeSkillIds = [];
@@ -220,7 +274,7 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
   let approvedDossiers = Array.isArray(opts.approvedDossiers)
     ? [...opts.approvedDossiers]
     : session.proposal.systemDossiers.map(d => d.systemId);
-  let overwriteDocConflicts = false;
+  const approvedDocConflicts = {};
 
   for (const item of plan.entityPlan) {
     const res = resolutions[item.relativePath];
@@ -228,7 +282,7 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
       if (res === 'upgrade') {
         if (item.entityKind === 'academy_skill') upgradeSkillIds.push(item.entityId);
         else if (item.entityKind === 'academy_rule') upgradeRuleIds.push(item.entityId);
-        else overwriteDocConflicts = true;
+        else approvedDocConflicts[item.relativePath] = item.baseHash;
       } else {
         // Default: preserve manual customization!
         if (item.relativePath.startsWith('docs/magicarchive/dossiers/')) {
@@ -239,10 +293,15 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
     } else if (item.action === 'upgrade') {
       if (item.entityKind === 'academy_skill') upgradeSkillIds.push(item.entityId);
       else if (item.entityKind === 'academy_rule') upgradeRuleIds.push(item.entityId);
-      else if (item.entityKind === 'document_or_config') overwriteDocConflicts = true;
+      // Known managed documents can update without a conflict override.
     }
   }
 
+  // Keep an unapproved document conflict blocked, rather than publishing an inconsistent catalog/map.
+  const unresolvedDocs = plan.conflicts.filter(c => c.entityKind === 'document_or_config' && !c.relativePath.startsWith('docs/magicarchive/dossiers/') && resolutions[c.relativePath] !== 'upgrade');
+  if (unresolvedDocs.length) throw Error('Review document conflicts individually: ' + unresolvedDocs.map(c=>c.relativePath).join(', '));
+  db.prepare('INSERT INTO foundation_sessions(project_id,stage,body,updated_at) VALUES(?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET stage=excluded.stage,body=excluded.body,updated_at=excluded.updated_at').run(projectId,session.stage,JSON.stringify(session),session.updatedAt);
+  try {
   approveFoundationProposal(db, projectId, {
     approvedSpecialistIds: opts.approvedSpecialists,
     approvedDossierIds: approvedDossiers,
@@ -254,11 +313,12 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
   });
 
   const materialized = materializeFoundation(db, dataDir, projectId, absRoot, {
-    overwriteConflicts: overwriteDocConflicts,
+    approvedDocConflicts,
     upgradeSkillIds,
     upgradeRuleIds
   });
 
+  db.prepare('DELETE FROM foundation_regeneration_plans WHERE project_id=?').run(projectId);
   return {
     regenerated: true,
     upgradedSkills: upgradeSkillIds,
@@ -267,4 +327,15 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
     conflictsKept: plan.conflicts.filter(c => resolutions[c.relativePath] !== 'upgrade').map(c => c.relativePath),
     session: materialized
   };
+  } catch (error) {
+    // Materializer owns recovery of any interrupted writes. Restore the prior active session only when no recovery is pending.
+    const failed = getFoundationStatus(db, projectId);
+    if (failed.stage !== 'rollback_incomplete') {
+      if (statusBefore.session) {
+        const prior = statusBefore.session;
+        db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=?').run(prior.stage,JSON.stringify(prior),prior.updatedAt,projectId);
+      } else db.prepare('DELETE FROM foundation_sessions WHERE project_id=?').run(projectId);
+    }
+    throw error;
+  }
 }

@@ -202,8 +202,8 @@ public class BaseUnit : MonoBehaviour {
       },
       postAction: (db, dataDir, root) => {
         const plan = planFoundationRegeneration(db, dataDir, 'proj-scen', root);
-        assert.ok(plan.entityPlan.some(e => e.relativePath === '.agents/skills/artifice-craft/SKILL.md' && e.action === 'upgrade'));
-        applyFoundationRegeneration(db, dataDir, 'proj-scen', root, { plan });
+        assert.ok(plan.entityPlan.some(e => e.relativePath === '.agents/skills/artifice-craft/SKILL.md' && e.action === 'conflict_customized'));
+        applyFoundationRegeneration(db, dataDir, 'proj-scen', root, { plan, conflictResolutions:Object.fromEntries(plan.conflicts.map(c=>[c.relativePath,'upgrade'])) });
         const upgraded = readFileSync(join(root, '.agents/skills/artifice-craft/SKILL.md'), 'utf8');
         assert.match(upgraded, /generatorVersion:\s*0\.8\.0/);
       }
@@ -301,9 +301,9 @@ public class PLayer : PlayerCore {
   }
 });
 
-const FRAGMENTOS_REPO = 'C:/Users/Rubens/Documents/GitHub/fragmentos-tcc';
+const FRAGMENTOS_REPO = process.env.MAGICARCHIVE_FRAGMENTOS_REPO || '';
 test('S8 Real Case Study (isolated read-only export of Fragmentos migracao-magicarchive): controlled regeneration & v0.7.2 vs v0.8.0 comparison', {
-  skip: !existsSync(join(FRAGMENTOS_REPO, '.git'))
+  skip: !FRAGMENTOS_REPO || !existsSync(join(FRAGMENTOS_REPO, '.git'))
 }, () => {
   const root = makeTmpDir('frag-real');
   const dataDir = makeTmpDir('frag-real-data');

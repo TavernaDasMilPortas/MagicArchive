@@ -34,6 +34,14 @@ function normalizeRelationKind(kind) {
   return 'inferred_unconfirmed';
 }
 
+function representativeProcedureHints(contracts) {
+  const hints=[];
+  const collections=contracts.filter(c=>c.kind==='collection_non_empty');
+  const runtime=contracts.filter(c=>c.bindingMode==='runtime_initialized');
+  if(collections.length) hints.push('Verificar os caminhos de coleção vazia/curta e elementos ausentes nos candidatos: '+collections.slice(0,3).map(c=>c.component+'.'+c.property).join(', ')+'.');
+  if(runtime.length) hints.push('Inspecionar a ordem de inicialização e uso em runtime: '+runtime.slice(0,3).map(c=>c.component+'.'+c.property).join(', ')+'.');
+  return hints;
+}
 function buildContextualSkillContract(spec, sys, modelContext) {
   const { systemsById, typedRelations, contractsBySys, docs, isUnity } = modelContext;
   const sysName = sys?.name ?? spec.title;
@@ -81,23 +89,35 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     ...(sysContracts.some(c => c.bindingMode === 'inspector_required')
       ? ['Preservar campos obrigatórios no Inspector e evitar promover campos inicializados em runtime para obrigatórios sem evidência.']
       : ['Preservar assinaturas públicas, campos serializados e inicialização de ciclo de vida existentes.']),
+    ...representativeProcedureHints(sysContracts),
     `Executar os verificadores aplicáveis (${(spec.mandatoryCheckers ?? ['knowledge-integrity']).join(', ')}) após a edição e registrar evidências reais.`
   ];
 
   const concreteScenarios = [];
-  if (firstContract) {
+  const representativeContracts = [];
+  const contractKinds = new Set();
+  for (const c of sysContracts) {
+    const key = c.kind + ':' + c.bindingMode;
+    if (!contractKinds.has(key)) { contractKinds.add(key); representativeContracts.push(c); }
+  }
+  for (const c of representativeContracts.slice(0,4)) {
     concreteScenarios.push({
-      situation: `Alteração em ${firstContract.component} (${firstContract.path}) envolvendo ${firstContract.property}`,
-      validAction: `Preservar invariante "${firstContract.kind}" (${firstContract.bindingMode}): ${firstContract.reason}`,
-      invalidAction: `Quebrar ou ignorar ${firstContract.component}.${firstContract.property} sem atualizar contrato e verificação.`
+      situation: `Alteração em ${c.component} (${c.path}) envolvendo ${c.property}`,
+      validAction: c.kind === 'collection_non_empty'
+        ? `Inspecionar inicialização e testar comprimento mínimo ${c.minLength ?? 1}, elementos nulos e fluxo de falha: ${c.reason}`
+        : c.bindingMode === 'runtime_initialized'
+        ? `Verificar ordem de inicialização e consumidores de ${c.component}.${c.property}; não exigir Inspector sem evidência: ${c.reason}`
+        : `Inspecionar atribuições e consumidores de ${c.component}.${c.property}; testar condição válida e inválida: ${c.reason}`,
+      invalidAction: `Quebrar ou ignorar ${c.component}.${c.property} sem revisar o contrato candidato e sua cobertura.`
     });
-  } else if (firstSymbol && firstOutTarget) {
+  }
+  if (firstSymbol && firstOutTarget) {
     concreteScenarios.push({
       situation: `Alteração em ${firstSymbol} (${firstFile}) com dependência sobre ${firstOutTarget}`,
       validAction: `Atualizar ${firstSymbol} mantendo o contrato com ${firstOutTarget} e verificar consumidores (${incomingRels.map(r => r.from).join(', ') || 'nenhum externo'}).`,
       invalidAction: `Modificar ${firstSymbol} alterando comportamento esperado por ${firstOutTarget} sem revisar dossiê nem rodar verificador.`
     });
-  } else {
+  } else if (!concreteScenarios.length) {
     concreteScenarios.push({
       situation: `Edição modular em ${firstFile}`,
       validAction: `Aplicar mudança escopada em ${sysRoot}, atualizar ${spec.dossier ?? 'dossiê do sistema'} se contratos mudarem e rodar ${(spec.mandatoryCheckers ?? ['knowledge-integrity'])[0]}.`,
@@ -825,7 +845,6 @@ export function projectArchitectureMap(model) {
     keySymbols: (s.keySymbols ?? []).slice(0, 8).map(k => k.qualifiedName ?? k.name)
   }));
   const edges = (model.dependencies ?? [])
-    .filter(e => !e.from || !e.to || sysById.has(e.from) || model.systems.length === 0 || true)
     .map(e => ({ ...e }));
 
   return {

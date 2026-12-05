@@ -10,7 +10,7 @@ try {
  $target=Join-Path $agents 'mcp_config.json'
  $existing='{"mcpServers":{"other":{"command":"example","args":["preserve"]}}}'
  [IO.File]::WriteAllText($target,$existing)
- & "$PSScriptRoot/../scripts/install.ps1" -ProjectRoot $root -MergeWorkspaceMcp
+ & "$PSScriptRoot/../scripts/quick-install.ps1" -ProjectRoot $root -NoLaunch
  $first=Get-Content -Raw -Encoding UTF8 $target | ConvertFrom-Json
  if($first.mcpServers.other.command -ne 'example' -or !$first.mcpServers.magicarchive){throw 'Install did not preserve config'}
  $config=$first.mcpServers.magicarchive.env.MAGICARCHIVE_CONFIG

@@ -147,12 +147,16 @@ export function verifyExtractedManifest(stagingDir) {
     .filter(Boolean);
   if (!lines.length) throw new Error('Internal SHA256SUMS.txt is empty');
 
+  const listed = new Set();
   for (const line of lines) {
     const m = line.match(/^([a-f0-9]{64})\s+(.+)$/i);
     if (!m) throw new Error(`Invalid SHA256SUMS line: ${line}`);
     const [, expectedHash, relPath] = m;
-    validateZipEntryPath(relPath);
-    const full = join(stagingDir, relPath);
+    const normalized=validateZipEntryPath(relPath);
+    const key=process.platform==='win32'?normalized.toLowerCase():normalized;
+    if(listed.has(key))throw Error('Duplicate manifest path: '+relPath);
+    listed.add(key);
+    const full = join(stagingDir, normalized);
     if (!existsSync(full)) {
       throw new Error(`Missing file listed in internal SHA256SUMS.txt: ${relPath}`);
     }
@@ -160,6 +164,11 @@ export function verifyExtractedManifest(stagingDir) {
     if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
       throw new Error(`Internal SHA-256 mismatch for ${relPath}`);
     }
+  }
+  for(const rel of listRelativeFiles(stagingDir)){
+    if(rel==='SHA256SUMS.txt')continue;
+    const key=process.platform==='win32'?rel.toLowerCase():rel;
+    if(!listed.has(key))throw Error('Unlisted file in release manifest: '+rel);
   }
 }
 
@@ -274,6 +283,7 @@ export async function applyUpdate({
   const staging = join(parentDir, `.ma-update-stage-${opId}`);
   const prevBackup = join(parentDir, `.ma-update-prev-${opId}`);
   const journalPath = join(parentDir, `.ma-update-journal-${opId}.json`);
+  let preserveRecovery = false;
 
   try {
     extractZipSafe(zipPath, staging);
@@ -320,19 +330,32 @@ export async function applyUpdate({
           rmSync(join(absTarget, rel), { force: true });
         }
       }
-      copyDirSafe(prevBackup, absTarget);
+      try {copyDirSafe(prevBackup, absTarget);}
+      catch (restoreError) { preserveRecovery=true; throw Error('Rollback incomplete; keep recovery at '+prevBackup+' / '+journalPath+': '+restoreError.message); }
       return { updated: false, rolledBack: true, error: err.message, sha256: verifiedHash, dataBackupDir };
     }
   } finally {
     rmSync(staging, { recursive: true, force: true });
-    rmSync(prevBackup, { recursive: true, force: true });
-    rmSync(journalPath, { force: true });
+    if(!preserveRecovery){rmSync(prevBackup, { recursive: true, force: true });rmSync(journalPath, { force: true });}
   }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   const getArg = k => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+  if (args.includes('--preview')) {
+    const zipPath = args[0];
+    const verifiedHash = verifyPackageHash(zipPath, getArg('--sha256'));
+    const stage = join(tmpdir(), 'ma-preview-' + randomUUID());
+    try {
+      extractZipSafe(zipPath, stage);
+      verifyExtractedManifest(stage);
+      const pkg = JSON.parse(readFileSync(join(stage,'package.json'),'utf8'));
+      const target = getArg('--target') ?? process.cwd();
+      const installed = JSON.parse(readFileSync(join(target,'package.json'),'utf8'));
+      console.log(JSON.stringify({preview:true,currentVersion:installed.version,newVersion:pkg.version,sha256:verifiedHash,files:listRelativeFiles(stage).length,releaseNotes:readFileSync(join(stage,'RELEASE_NOTES.md'),'utf8')},null,2));
+    } finally { rmSync(stage,{recursive:true,force:true}); }
+  } else {
   const res = await applyUpdate({
     zipPath: args.find(a => !a.startsWith('--')),
     expectedSha256: getArg('--sha256'),
@@ -341,4 +364,5 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
   });
   console.log(JSON.stringify(res, null, 2));
   if (!res.updated) process.exitCode = 1;
+  }
 }

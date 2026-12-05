@@ -693,6 +693,7 @@ test('Stage G1: synthetic Fragmentos E2E pipeline preserves Colmeia and gameplay
         baseProposalHash: propRes.session.proposal.proposalHash,
         summary: 'Validado sistema Audio em Assets/Scripts/Audio preservando Colmeia e jogabilidade.',
         evidenceRefs: ['Assets/Scripts/Audio/AudioMixer.cs'],
+        semanticReviews: propRes.session.proposal.proposedSpecialists.map(sp=>({entityId:sp.id,status:'limited',summary:'Fixture de integração: revisão de escopo',scenarios:['Inspecionar mudanças dentro do escopo'],gaps:['Fixture sintética não executa Unity'],evidenceRefs:sp.paths.slice(0,1)})),
         specialistOverrides: [
           {
             id: 'artifice-audio',

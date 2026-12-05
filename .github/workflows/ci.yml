@@ -27,3 +27,15 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tests/install-smoke.ps1
+      - name: Build tested portable ZIP
+        if: runner.os == 'Windows'
+        run: node scripts/release/build-release.mjs --out ./portable-release
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: MagicArchive-Windows-portable
+          path: |
+            portable-release/*.zip
+            portable-release/SHA256SUMS.txt
+            portable-release/RELEASE_NOTES.md
+          if-no-files-found: error

@@ -26,3 +26,6 @@ description: Registre missões de programação, procure contexto curado, coorde
 8. **Modo degradado:** Se o MCP estiver indisponível, siga as regras do workspace, declare perda de cobertura e nunca contorne permissões, leia tokens ou edite SQLite diretamente.
 
 Não utilize executores externos nem APIs de inferência paralelas. Nunca registre prompts completos, pensamentos internos ou segredos em eventos.
+
+## Aperfeiçoamento por evidência
+Ao encerrar uma missão, se houver falha comprovada ou melhoria reutilizável, consulte incidentes/dossiês antes de propor uma nova skill. Registre causa, contexto, teste que reproduz a falha, correção e limites. Diferencie reflexão do agente e evidência independente. Proponha alterações pequenas na Academia, mantendo versão anterior como baseline. Compare versões em tarefas equivalentes (inclua casos negativos e casos reservados), use verificações determinísticas e revisão humana; não promova melhoria apenas por autodeclaração. Limite a duas iterações de correção e não delegue se o custo superar a utilidade. Consulte `docs/agent-evolution.md` na instalação do MagicArchive para o protocolo completo; nunca faça chamadas de inferência externas.

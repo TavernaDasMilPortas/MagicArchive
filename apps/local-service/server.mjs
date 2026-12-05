@@ -28,7 +28,8 @@ import {
   recoverPendingFoundationJournals
 } from '../../packages/project-kit/foundation/ritual.mjs';
 import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
-import { planFoundationRegeneration, applyFoundationRegeneration } from '../../packages/project-kit/foundation/regeneration.mjs';
+import { semanticReviewCoverage } from '../../packages/project-kit/foundation/semantic-review.mjs';
+import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan } from '../../packages/project-kit/foundation/regeneration.mjs';
 import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
 import { acquireServiceLock } from '../../scripts/service-lock.mjs';
 
@@ -604,13 +605,19 @@ const server = createServer(async (req, res) => {
       if (demo) return json(res, 403, { error: 'Demo mode cannot revise project foundation' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
-      const session = reviseFoundationProposal(store.db, project, conf.root, a);
+      const session = a.regenerationPlanId
+        ? reviseRegenerationPlan(store.db,data,project,conf.root,a)
+        : reviseFoundationProposal(store.db, project, conf.root, a);
       return json(res, 200, session);
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/approve') {
       if (demo || !actor.admin) return json(res, 403, { error: 'Foundation approval requires local user token' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
+      const pending = getFoundationStatus(store.db,project).session;
+      if (pending?.proposal && !semanticReviewCoverage(pending.proposal).complete) {
+        return json(res,409,{error:'Revisão semântica do Arquimago necessária antes da aprovação.'});
+      }
       const session = approveFoundationProposal(store.db, project, {
         approvedSpecialistIds: a.approvedSpecialistIds,
         approvedDossierIds: a.approvedDossierIds,
@@ -627,7 +634,7 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       const session = materializeFoundation(store.db, data, project, conf.root, {
-        overwriteConflicts: a?.overwriteConflicts === true
+        approvedDocConflicts: {}
       });
       return json(res, 200, session);
     }
@@ -658,22 +665,25 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
-      const report = st.session.qualityReport ?? evaluateFoundationQuality(conf.root, st.session, { checkDiskDivergence: true });
+      const report = evaluateFoundationQuality(conf.root, st.session, { checkDiskDivergence: true });
       return json(res, 200, report);
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/regenerate/plan') {
+      return json(res,200,{plan:getRegenerationPlan(store.db,project)});
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/regenerate/plan') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot plan foundation regeneration' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
-      const plan = planFoundationRegeneration(store.db, data, project, conf.root, { ...a, cacheFile });
+      const plan = planFoundationRegeneration(store.db, data, project, conf.root, { maxFiles:a.maxFiles, maxTotalReadBytes:a.maxTotalReadBytes, cacheFile });
       return json(res, 200, plan);
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/regenerate/apply') {
       if (demo || !actor.admin) return json(res, 403, { error: 'Foundation regeneration apply requires local user token' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
-      const result = applyFoundationRegeneration(store.db, data, project, conf.root, { ...a, actor: 'local-user' });
+      const result = applyFoundationRegeneration(store.db, data, project, conf.root, { planId:a.planId, conflictResolutions:a.conflictResolutions, requireSemanticReview:true, actor: 'local-user' });
       return json(res, 200, result);
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/reconnaissance') {
@@ -817,7 +827,7 @@ const server = createServer(async (req, res) => {
         if (st.session) {
           const evMap = new Map((snap.entityEvidence ?? []).map(e => [e.entityId, { ...e }]));
           const ensure = (entityId, ver, h, mode) => {
-            if (!evMap.has(entityId)) {
+            if (!evMap.has(entityId) || (h && evMap.get(entityId).entityHash !== h) || (ver != null && evMap.get(entityId).entityVersion !== ver)) {
               evMap.set(entityId, {
                 entityId,
                 entityVersion: ver ?? 1,
@@ -835,7 +845,8 @@ const server = createServer(async (req, res) => {
             return evMap.get(entityId);
           };
           for (const sp of st.session.proposal?.proposedSpecialists ?? []) {
-            const ee = ensure(sp.id, st.session.proposal?.proposalVersion, st.session.proposal?.proposalHash, sp.executionMode);
+            const installed = st.session.materialization?.materializedDefinitions?.find(d => d.id === sp.id);
+            const ee = ensure(sp.id, installed?.version ?? st.session.proposal?.proposalVersion, installed?.packageHash ?? st.session.proposal?.proposalHash, sp.executionMode);
             ee.proposed = true;
             if ((st.session.approval?.approvedSpecialists ?? []).includes(sp.id)) ee.approved = true;
           }

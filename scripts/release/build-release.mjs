@@ -8,6 +8,8 @@ const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
 const INCLUDE_PATHS = [
   'package.json',
+  'Install-MagicArchive.cmd',
+  'Update-MagicArchive.cmd',
   'README.md',
   'AGENTS.md',
   'CHANGELOG.md',
