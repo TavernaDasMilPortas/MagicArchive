@@ -17,6 +17,7 @@ import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
 import { applyModelRevision, projectProposalFromModel } from './knowledge-model.mjs';
 import { evaluateFoundationQuality } from './quality-gates.mjs';
+import { validateSemanticReviews } from './semantic-review.mjs';
 import {
   createFoundationJournal,
   finalizeFoundationJournal,
@@ -716,6 +717,7 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
       }
     ];
   }
+  nextProposal.semanticReviewRecords = validateSemanticReviews(root ? realpathSync(resolve(root)) : session.projectRoot,nextProposal,session.discovery,input.semanticReviews ?? []);
   nextProposal.proposalHash = computeProposalHash(nextProposal);
   const absRoot = root ? realpathSync(resolve(root)) : session.projectRoot;
   const qualityReport = evaluateFoundationQuality(absRoot, { discovery: session.discovery, proposal: nextProposal });

@@ -147,12 +147,16 @@ export function verifyExtractedManifest(stagingDir) {
     .filter(Boolean);
   if (!lines.length) throw new Error('Internal SHA256SUMS.txt is empty');
 
+  const listed = new Set();
   for (const line of lines) {
     const m = line.match(/^([a-f0-9]{64})\s+(.+)$/i);
     if (!m) throw new Error(`Invalid SHA256SUMS line: ${line}`);
     const [, expectedHash, relPath] = m;
-    validateZipEntryPath(relPath);
-    const full = join(stagingDir, relPath);
+    const normalized=validateZipEntryPath(relPath);
+    const key=process.platform==='win32'?normalized.toLowerCase():normalized;
+    if(listed.has(key))throw Error('Duplicate manifest path: '+relPath);
+    listed.add(key);
+    const full = join(stagingDir, normalized);
     if (!existsSync(full)) {
       throw new Error(`Missing file listed in internal SHA256SUMS.txt: ${relPath}`);
     }
@@ -160,6 +164,11 @@ export function verifyExtractedManifest(stagingDir) {
     if (actualHash.toLowerCase() !== expectedHash.toLowerCase()) {
       throw new Error(`Internal SHA-256 mismatch for ${relPath}`);
     }
+  }
+  for(const rel of listRelativeFiles(stagingDir)){
+    if(rel==='SHA256SUMS.txt')continue;
+    const key=process.platform==='win32'?rel.toLowerCase():rel;
+    if(!listed.has(key))throw Error('Unlisted file in release manifest: '+rel);
   }
 }
 

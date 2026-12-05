@@ -28,6 +28,7 @@ import {
   recoverPendingFoundationJournals
 } from '../../packages/project-kit/foundation/ritual.mjs';
 import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
+import { semanticReviewCoverage } from '../../packages/project-kit/foundation/semantic-review.mjs';
 import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan } from '../../packages/project-kit/foundation/regeneration.mjs';
 import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
 import { acquireServiceLock } from '../../scripts/service-lock.mjs';
@@ -614,7 +615,7 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       const pending = getFoundationStatus(store.db,project).session;
-      if (pending?.proposal?.proposedSpecialists?.length && !(pending.proposal.revisions ?? []).length) {
+      if (pending?.proposal && !semanticReviewCoverage(pending.proposal).complete) {
         return json(res,409,{error:'Revisão semântica do Arquimago necessária antes da aprovação.'});
       }
       const session = approveFoundationProposal(store.db, project, {

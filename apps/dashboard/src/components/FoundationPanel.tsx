@@ -1,7 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { dashboardApi } from '../api';
+import { FoundationMapPreview } from './foundation/FoundationMapPreview';
+import type { WorldLayout } from '../world/model';
+import type { CatalogAgent, SnapshotState } from '../types';
 
 interface FoundationPanelProps {
+  currentLayout: WorldLayout;
+  currentCatalog: CatalogAgent[];
+  snapshot: SnapshotState;
   project: string;
   token: string;
   demo: boolean;
@@ -74,6 +80,7 @@ interface FoundationSessionView {
       id: string;
       title?: string;
       family?: string;
+      role?: string;
       objective?: string;
       paths?: string[];
       evidence?: string[];
@@ -99,6 +106,7 @@ interface FoundationSessionView {
     semanticReview?: {
       status?: string;
       certifiesIntellectualQuality?: boolean;
+      complete?: boolean;
       revisionCount?: number;
     };
   };
@@ -162,6 +170,7 @@ function stageIndex(stage: string | undefined): number {
 }
 
 export const FoundationPanel: React.FC<FoundationPanelProps> = ({
+  currentLayout,currentCatalog,snapshot,
   project,
   token,
   demo,
@@ -173,7 +182,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const [previewData, setPreviewData] = useState<{ proposalVersion?: number; proposalHash?: string; hasConflicts?: boolean; files: PreviewFile[] } | null>(null);
   const [archMap, setArchMap] = useState<{ available: boolean; reviewedCommit?: string; investigationState?: string; nodes: ArchitectureNode[]; edges: ArchitectureEdge[] } | null>(null);
   const [recon, setRecon] = useState<ReconnaissanceResult | null>(null);
-  const [regenPlan, setRegenPlan] = useState<{ planId?: string; projectId?: string; hasConflicts?: boolean; semanticReviewed?: boolean; proposalHash?: string; proposalVersion?: number; entityPlan?: Array<{ relativePath: string; action: string; reason: string; beforeText?: string|null; afterText?: string|null }> } | null>(null);
+  const [regenPlan, setRegenPlan] = useState<{ planId?: string; projectId?: string; hasConflicts?: boolean; semanticReviewed?: boolean; proposedSpecialists?: Array<{id:string;title?:string;role?:string;family?:string}>; proposalHash?: string; proposalVersion?: number; entityPlan?: Array<{ relativePath: string; action: string; reason: string; beforeText?: string|null; afterText?: string|null }> } | null>(null);
   const [regenChoices,setRegenChoices] = useState<Record<string,string>>({});
   useEffect(()=>{ setRegenPlan(null); setRegenChoices({}); },[project]);
   const [selectedConfirmIds, setSelectedConfirmIds] = useState<string[]>([]);
@@ -325,7 +334,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <button
               type="button"
               className="btn-gold"
-              disabled={readOnly || Boolean(busy) || Boolean(proposal?.proposedSpecialists?.length && !proposal.revisions?.length)}
+              disabled={readOnly || Boolean(busy) || Boolean(proposal?.proposedSpecialists?.length && !session?.qualityReport?.semanticReview?.complete)}
               onClick={() =>
                 runAction('approve', async () => {
                   await dashboardApi.foundationApprove(project, token, {
@@ -398,6 +407,10 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         )}
       </div>
 
+      {!replayMode && !demo && (regenPlan?.projectId === project || proposal) && currentLayout.projectId === project && (
+        <FoundationMapPreview project={project} current={currentLayout} catalog={currentCatalog} snapshot={snapshot}
+          proposed={regenPlan?.projectId === project ? regenPlan.proposedSpecialists ?? [] : proposal?.proposedSpecialists ?? []}/>
+      )}
       {previewData && (
         <div className="entry">
           <div className="entry-head">
@@ -408,9 +421,11 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             Hash da proposta: <code>{previewData.proposalHash?.slice(0, 14) ?? '—'}</code>
           </p>
           {previewData.files.map(f => (
-            <p key={f.relativePath} className="meta" style={{ color: f.customizedExternally ? '#ff9c9c' : undefined }}>
-              <code>[{f.action}]</code> {f.relativePath} — {f.diffSummary}
-            </p>
+            <details key={f.relativePath} className="meta" style={{ color: f.customizedExternally ? '#ff9c9c' : undefined }}>
+              <summary><code>[{f.action}]</code> {f.relativePath} — {f.diffSummary}</summary>
+              <p>Atual</p><pre style={{whiteSpace:'pre-wrap',maxHeight:180,overflow:'auto'}}>{f.beforeText ?? '(novo arquivo)'}</pre>
+              <p>Proposto</p><pre style={{whiteSpace:'pre-wrap',maxHeight:240,overflow:'auto'}}>{f.afterText ?? '(sem conteúdo de prévia)'}</pre>
+            </details>
           ))}
         </div>
       )}

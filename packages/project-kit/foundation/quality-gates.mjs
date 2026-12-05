@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listCheckers } from '../checkers/registry.mjs';
 import { stale } from '../knowledge.mjs';
+import { semanticReviewCoverage } from './semantic-review.mjs';
 
 const GENERIC_BOILERPLATE_PATTERNS = [
   /Contrato completo com evidências independentes\./i,
@@ -391,6 +392,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   const warningCount = findings.filter(f => f.classification === 'warning').length;
   const acceptableGapCount = findings.filter(f => f.classification === 'acceptable_gap').length;
   const revisions = proposal.revisions ?? [];
+  const coverage=semanticReviewCoverage(proposal);
 
   return {
     schemaVersion: 1,
@@ -403,7 +405,8 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
       findings
     },
     semanticReview: {
-      status: revisions.length > 0 ? 'reviewed' : 'pending_archmage_review',
+      status: coverage.complete && coverage.requiredCount>0 ? (coverage.limited.length?'reviewed_with_gaps':'reviewed') : coverage.requiredCount===0?'not_required':'pending_archmage_review',
+      ...coverage,
       certifiesIntellectualQuality: false,
       note: 'Validação determinística verifica estrutura, referências, contratos e consistência; não certifica qualidade intelectual sem revisão semântica do Arquimago.',
       revisionCount: revisions.length,

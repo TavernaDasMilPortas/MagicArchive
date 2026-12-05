@@ -574,6 +574,9 @@ export const App: React.FC = () => {
         )}
         {activeDrawer === 'foundation' && (
           <FoundationPanel
+            currentLayout={worldLayout}
+            currentCatalog={catalog}
+            snapshot={snapshot}
             project={project}
             token={token}
             demo={demo}
