@@ -1,28 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, rmSync, lstatSync, realpathSync } from 'node:fs';
-import { join, dirname, resolve, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, rmSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash, id } from '../../domain/index.mjs';
+import { resolveSafeProjectPath } from '../safe-path.mjs';
 import { renderTemplate } from './templates.mjs';
 
 function resolveTarget(projectRoot, relPath) {
-  if (typeof relPath !== 'string' || !relPath.length || relPath.includes('..') || relPath.startsWith('/') || relPath.startsWith('\\') || /^[a-zA-Z]:/.test(relPath)) {
-    throw new Error('Invalid target relative path');
-  }
-  const rootReal = realpathSync(projectRoot);
-  const full = resolve(rootReal, relPath);
-  if (full !== rootReal && !full.startsWith(rootReal + sep)) {
-    throw new Error('Target path escapes project root');
-  }
-  const parts = relative(rootReal, full).split(sep).filter(Boolean);
-  let cur = rootReal;
-  for (const part of parts) {
-    cur = join(cur, part);
-    if (existsSync(cur)) {
-      const st = lstatSync(cur);
-      if (st.isSymbolicLink()) throw new Error('Symlink detected in target path');
-    }
-  }
-  return full;
+  return resolveSafeProjectPath(projectRoot, relPath).fullPath;
 }
 
 function writeAtomic(targetPath, content) {

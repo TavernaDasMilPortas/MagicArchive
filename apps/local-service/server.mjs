@@ -20,9 +20,11 @@ import { discoverProject, getDiscoveryStage } from '../../packages/project-kit/f
 import {
   getFoundationStatus,
   startOrResumeFoundation,
+  buildFoundationPreview,
   approveFoundationProposal,
   materializeFoundation,
-  confirmFoundationActivation
+  confirmFoundationActivation,
+  recoverPendingFoundationJournals
 } from '../../packages/project-kit/foundation/ritual.mjs';
 import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
 import { acquireServiceLock } from '../../scripts/service-lock.mjs';
@@ -543,8 +545,15 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && u.pathname === '/api/foundation/status') {
-      const st = getFoundationStatus(store.db, project);
+      const st = getFoundationStatus(store.db, project, conf ? { dataDir: data, root: conf.root } : {});
       return json(res, 200, st);
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/preview') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot preview project foundation' });
+      if (!conf) throw Error('Project not registered');
+      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
+      if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
+      return json(res, 200, buildFoundationPreview(conf.root, st.session));
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/discover') {
       if (demo) return json(res, 403, { error: 'Demo mode uses synthetic data; discovery disabled' });
@@ -570,6 +579,8 @@ const server = createServer(async (req, res) => {
         approvedSpecialistIds: a.approvedSpecialistIds,
         approvedDossierIds: a.approvedDossierIds,
         approvedDecreeIds: a.approvedDecreeIds,
+        expectedProposalHash: a.expectedProposalHash,
+        expectedVersion: a.expectedVersion,
         note: a.note,
         actor: 'local-user'
       });
@@ -578,7 +589,10 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/foundation/materialize') {
       if (demo || !actor.admin) return json(res, 403, { error: 'Foundation materialization requires local user token' });
       if (!conf) throw Error('Project not registered');
-      const session = materializeFoundation(store.db, data, project, conf.root);
+      const a = await body(req);
+      const session = materializeFoundation(store.db, data, project, conf.root, {
+        overwriteConflicts: a?.overwriteConflicts === true
+      });
       return json(res, 200, session);
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/activate') {
@@ -709,6 +723,15 @@ process.on('SIGTERM', () => {
 
 server.listen(port, '127.0.0.1', () => {
   lockHandle = acquireServiceLock(data, { demo, port });
+  if (!demo) {
+    for (const c of configs()) {
+      try {
+        recoverPendingFoundationJournals(store.db, data, c.projectId, c.root);
+      } catch {
+        // recovery conflicts recorded on session
+      }
+    }
+  }
   console.log('MagicArchive ' + (demo ? 'DEMO ' : '') + 'http://127.0.0.1:' + port + '/#' + token);
 });
 server.on('error', e => {

@@ -1,23 +1,39 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash, id } from '../../domain/index.mjs';
-import { prepareCandidate, installCandidate, rollbackCandidate } from '../academy/staging.mjs';
+import {
+  prepareCandidate,
+  installCandidate,
+  rollbackCandidate,
+  recoverPendingAcademyJournal
+} from '../academy/staging.mjs';
 import { loadCatalog } from '../importer.mjs';
+import { resolveSafeProjectPath, writeAtomicSafe } from '../safe-path.mjs';
 import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
+import {
+  createFoundationJournal,
+  finalizeFoundationJournal,
+  listPendingFoundationJournals,
+  markJournalFileApplied,
+  recordJournalAcademyOp,
+  rollbackFoundationJournal
+} from './journal.mjs';
 
 const ALLOWED_WRITE_PREFIXES = ['docs/magicarchive/', '.agents/'];
 
-function ensureSafeFoundationRelPath(relPath) {
-  const norm = String(relPath ?? '').replaceAll('\\', '/');
-  if (!norm || norm.includes('..') || norm.startsWith('/') || /^[a-zA-Z]:/.test(norm)) {
-    throw new Error(`Unsafe foundation write path: ${relPath}`);
-  }
-  if (!ALLOWED_WRITE_PREFIXES.some(p => norm.startsWith(p))) {
-    throw new Error(`Foundation writes restricted to config/docs/definitions (${ALLOWED_WRITE_PREFIXES.join(', ')}); refused ${norm}`);
-  }
-  return norm;
+function ensureSafeFoundationRelPath(projectRoot, relPath) {
+  const { normalizedRel } = resolveSafeProjectPath(projectRoot, relPath, {
+    allowedPrefixes: ALLOWED_WRITE_PREFIXES
+  });
+  return normalizedRel;
+}
+
+export function computeProposalHash(proposal) {
+  if (!proposal || typeof proposal !== 'object') return null;
+  const { generatedAt: _g, proposalHash: _h, ...stable } = proposal;
+  return hash(JSON.stringify(stable));
 }
 
 export function ensureFoundationTable(db) {
@@ -75,7 +91,241 @@ function formatDossierMarkdown(draft) {
   ].join('\n');
 }
 
-export function getFoundationStatus(db, projectId) {
+function computePlannedDocWrites(absRoot, session, selection = {}) {
+  const { proposal } = session;
+  const approvedSpecIds = Array.isArray(selection.approvedSpecialists)
+    ? selection.approvedSpecialists
+    : proposal.proposedSpecialists.map(s => s.id);
+  const approvedDossierIds = Array.isArray(selection.approvedDossiers)
+    ? selection.approvedDossiers
+    : proposal.systemDossiers.map(d => d.systemId);
+  const approvedDecreeIds = Array.isArray(selection.approvedDecrees)
+    ? selection.approvedDecrees
+    : proposal.proposedDecrees.map(d => d.id);
+
+  const selectedSpecialists = proposal.proposedSpecialists.filter(s => approvedSpecIds.includes(s.id));
+  const selectedDossiers = proposal.systemDossiers.filter(d => approvedDossierIds.includes(d.systemId));
+  const selectedDecrees = proposal.proposedDecrees.filter(d => approvedDecreeIds.includes(d.id));
+
+  const plannedWrites = [];
+  plannedWrites.push({
+    relativePath: ensureSafeFoundationRelPath(absRoot, 'docs/magicarchive/architecture-map.json'),
+    content: JSON.stringify(proposal.architectureMap, null, 2) + '\n'
+  });
+
+  for (const draft of selectedDossiers) {
+    plannedWrites.push({
+      relativePath: ensureSafeFoundationRelPath(absRoot, draft.dossierPath),
+      content: formatDossierMarkdown(draft)
+    });
+  }
+
+  if (!proposal.colmeiaPreserved) {
+    const rawAgents = [
+      ...proposal.reusedDefinitions.filter(d => !d.origin.startsWith('.agents/')),
+      ...proposal.universalCore,
+      ...selectedSpecialists
+    ];
+    const seenAgentIds = new Set();
+    const combinedAgents = rawAgents
+      .filter(d => {
+        if (seenAgentIds.has(d.id)) return false;
+        seenAgentIds.add(d.id);
+        return true;
+      })
+      .map(d => ({
+        id: d.id,
+        family: d.family,
+        role: d.role,
+        title: d.title,
+        scope: d.scope,
+        description: d.objective,
+        competencies: d.competencies,
+        paths: d.paths,
+        dependencies: d.dependencies,
+        tests: d.mandatoryCheckers,
+        dossier: d.dossier,
+        hostAvailability: d.hostAvailability
+      }));
+
+    plannedWrites.push({
+      relativePath: ensureSafeFoundationRelPath(absRoot, 'docs/magicarchive/guild-catalog.json'),
+      content: JSON.stringify({
+        schemaVersion: 1,
+        generatedBy: 'magicarchive-foundation',
+        libraryProfile: proposal.libraryProfile,
+        reviewedCommit: proposal.architectureMap.reviewedCommit,
+        agents: combinedAgents
+      }, null, 2) + '\n'
+    });
+  }
+
+  return { plannedWrites, selectedSpecialists, selectedDossiers, selectedDecrees };
+}
+
+function summarizeTextDiff(beforeText, afterText) {
+  if (beforeText === null) {
+    const lines = afterText.split(/\r?\n/).length;
+    return `+${lines} linhas (novo arquivo)`;
+  }
+  if (beforeText === afterText) return 'sem alterações';
+  const beforeLines = new Set(beforeText.split(/\r?\n/));
+  const afterLines = new Set(afterText.split(/\r?\n/));
+  let added = 0;
+  let removed = 0;
+  for (const l of afterLines) if (!beforeLines.has(l)) added++;
+  for (const l of beforeLines) if (!afterLines.has(l)) removed++;
+  return `+${added} / -${removed} linha(s)`;
+}
+
+export function buildFoundationPreview(root, session, selection = {}) {
+  const absRoot = realpathSync(resolve(root));
+  const { plannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
+  const managedHashes = session.materialization?.managedFileHashes ?? {};
+  const priorAcademyOwned = new Set(Object.keys(managedHashes));
+
+  const baseHashes = {};
+  const files = [];
+  const conflicts = [];
+
+  for (const w of plannedWrites) {
+    const { fullPath, normalizedRel } = resolveSafeProjectPath(absRoot, w.relativePath, {
+      allowedPrefixes: ALLOWED_WRITE_PREFIXES
+    });
+    const existed = existsSync(fullPath);
+    const currentText = existed ? readFileSync(fullPath, 'utf8') : null;
+    const baseHash = currentText !== null ? hash(currentText) : null;
+    const nextHash = hash(w.content);
+    baseHashes[normalizedRel] = baseHash;
+
+    const knownManagedHash = managedHashes[normalizedRel] ?? null;
+    const customizedExternally =
+      existed &&
+      ((knownManagedHash !== null && baseHash !== knownManagedHash && baseHash !== nextHash) ||
+        (knownManagedHash === null && baseHash !== nextHash));
+
+    let action = 'unchanged';
+    if (!existed) action = 'create';
+    else if (customizedExternally) action = 'conflict_customized';
+    else if (baseHash !== nextHash) action = 'update';
+
+    const entry = {
+      relativePath: normalizedRel,
+      kind: 'document_or_config',
+      action,
+      baseHash,
+      managedHash: knownManagedHash,
+      nextHash,
+      customizedExternally,
+      diffSummary: summarizeTextDiff(currentText, w.content)
+    };
+    files.push(entry);
+    if (customizedExternally) conflicts.push(entry);
+  }
+
+  for (const spec of selectedSpecialists) {
+    const rel = ensureSafeFoundationRelPath(absRoot, `.agents/skills/${spec.id}/SKILL.md`);
+    const { fullPath } = resolveSafeProjectPath(absRoot, rel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+    const existed = existsSync(fullPath);
+    const baseHash = existed ? hash(readFileSync(fullPath, 'utf8')) : null;
+    const knownManaged = managedHashes[rel] ?? null;
+    const customized = existed && ((knownManaged && baseHash !== knownManaged) || (!knownManaged && !priorAcademyOwned.has(rel)));
+    baseHashes[rel] = baseHash;
+    files.push({
+      relativePath: rel,
+      kind: 'academy_skill',
+      candidateId: spec.id,
+      action: existed ? (customized ? 'preserve_existing_skill' : 'unchanged') : 'create',
+      baseHash,
+      managedHash: knownManaged,
+      nextHash: null,
+      customizedExternally: false,
+      diffSummary: existed ? 'Skill já existente preservada' : 'Nova skill via Academia'
+    });
+  }
+
+  for (const dec of selectedDecrees) {
+    const rel = ensureSafeFoundationRelPath(absRoot, `.agents/rules/${dec.id}.md`);
+    const { fullPath } = resolveSafeProjectPath(absRoot, rel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+    const existed = existsSync(fullPath);
+    const baseHash = existed ? hash(readFileSync(fullPath, 'utf8')) : null;
+    baseHashes[rel] = baseHash;
+    files.push({
+      relativePath: rel,
+      kind: 'academy_rule',
+      candidateId: dec.id,
+      action: existed ? 'preserve_existing_rule' : 'create',
+      baseHash,
+      managedHash: managedHashes[rel] ?? null,
+      nextHash: null,
+      customizedExternally: false,
+      diffSummary: existed ? 'Regra já existente preservada' : 'Nova regra via Academia'
+    });
+  }
+
+  const proposalVersion = Number(session.proposal.proposalVersion ?? 1);
+  const proposalHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
+  const previewHash = hash(JSON.stringify({ proposalVersion, proposalHash, files: files.map(f => [f.relativePath, f.nextHash, f.action]) }));
+
+  return {
+    schemaVersion: 1,
+    projectId: session.projectId,
+    proposalVersion,
+    proposalHash,
+    previewHash,
+    baseHashes,
+    files,
+    conflicts,
+    hasConflicts: conflicts.length > 0
+  };
+}
+
+export function recoverPendingFoundationJournals(db, dataDir, projectId, root) {
+  if (!dataDir || !root || !existsSync(root)) return { recoveredFoundation: [], recoveredAcademy: [], conflicts: [] };
+  const absRoot = realpathSync(resolve(root));
+  const recoveredAcademy = recoverPendingAcademyJournal(dataDir, projectId, absRoot);
+  const pending = listPendingFoundationJournals(dataDir, projectId);
+  if (!pending.length) {
+    return { recoveredFoundation: [], recoveredAcademy, conflicts: [] };
+  }
+
+  const recoveredFoundation = [];
+  const allConflicts = [];
+  for (const j of pending) {
+    const rb = rollbackFoundationJournal(dataDir, projectId, absRoot, j.operationId, {
+      rollbackAcademyOp: opId => rollbackCandidate(dataDir, projectId, absRoot, opId, { reason: 'Recovering interrupted foundation journal', force: false })
+    });
+    recoveredFoundation.push(rb);
+    if (!rb.completed) allConflicts.push(...rb.conflicts);
+  }
+
+  const session = loadSession(db, projectId);
+  if (session) {
+    const allCompleted = allConflicts.length === 0;
+    const nextStage = allCompleted ? 'rolled_back' : 'rollback_incomplete';
+    saveSession(db, {
+      ...session,
+      stage: nextStage,
+      rollbackConflicts: allConflicts,
+      stagesHistory: [
+        ...session.stagesHistory,
+        {
+          stage: nextStage,
+          at: new Date().toISOString(),
+          recoveredFromCrash: true,
+          conflictsCount: allConflicts.length
+        }
+      ]
+    });
+  }
+
+  return { recoveredFoundation, recoveredAcademy, conflicts: allConflicts };
+}
+
+export function getFoundationStatus(db, projectId, opts = {}) {
+  if (opts.dataDir && opts.root) {
+    recoverPendingFoundationJournals(db, opts.dataDir, projectId, opts.root);
+  }
   const session = loadSession(db, projectId);
   if (!session) {
     return {
@@ -95,31 +345,45 @@ export function getFoundationStatus(db, projectId) {
 
 export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {}) {
   id(projectId, 'projectId');
+  const absRoot = realpathSync(resolve(root));
+  const recovery = recoverPendingFoundationJournals(db, dataDir, projectId, absRoot);
   const existing = loadSession(db, projectId);
-  if (existing && !opts.forceRediscover && ['composition', 'approval', 'materialization', 'activation', 'completed'].includes(existing.stage)) {
-    return { resumed: true, session: existing };
+  if (
+    existing &&
+    !opts.forceRediscover &&
+    ['composition', 'approval', 'materialization', 'activation', 'awaiting_host_discovery', 'partially_confirmed', 'completed', 'rollback_incomplete'].includes(existing.stage)
+  ) {
+    return { resumed: true, recovery, session: existing };
   }
 
-  const discovery = discoverProject(root, opts);
-  const existingCatalog = loadCatalog(root);
-  const proposal = composeGuildProposal(discovery, existingCatalog, opts);
+  const discovery = discoverProject(absRoot, opts);
+  const existingCatalog = loadCatalog(absRoot);
+  const rawProposal = composeGuildProposal(discovery, existingCatalog, opts);
+  const nextVersion = existing?.proposal?.proposalVersion ? existing.proposal.proposalVersion + 1 : 1;
+  const proposal = {
+    ...rawProposal,
+    proposalVersion: nextVersion,
+    revisions: existing?.proposal?.revisions ?? []
+  };
+  proposal.proposalHash = computeProposalHash(proposal);
 
   const session = {
     schemaVersion: 1,
     sessionId: existing?.sessionId ?? ('fnd-' + randomUUID().slice(0, 12)),
     projectId,
-    projectRoot: resolve(root),
+    projectRoot: absRoot,
     stage: 'composition',
     stagesHistory: [
       { stage: 'discovery', at: discovery.discoveredAt, contextBytesRead: discovery.metrics.contextBytesRead, durationMs: discovery.metrics.durationMs },
       { stage: 'analysis', at: discovery.discoveredAt },
-      { stage: 'composition', at: proposal.generatedAt }
+      { stage: 'composition', at: proposal.generatedAt, proposalVersion: proposal.proposalVersion, proposalHash: proposal.proposalHash }
     ],
     discovery,
     proposal,
-    approval: existing?.approval ?? null,
+    approval: null,
     materialization: existing?.materialization ?? null,
     activation: existing?.activation ?? null,
+    rollbackConflicts: [],
     observableCosts: {
       discoveryBytesRead: discovery.metrics.contextBytesRead,
       discoveryDurationMs: discovery.metrics.durationMs,
@@ -131,7 +395,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
   };
 
   const saved = saveSession(db, session);
-  return { resumed: false, session: saved };
+  return { resumed: false, recovery, session: saved };
 }
 
 export function approveFoundationProposal(db, projectId, opts = {}) {
@@ -139,6 +403,19 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
   if (!session) throw new Error('Foundation session not found; run discovery/composition first');
   if (!['composition', 'approval', 'rolled_back'].includes(session.stage)) {
     throw new Error(`Cannot approve proposal from stage ${session.stage}`);
+  }
+
+  const currentVersion = Number(session.proposal.proposalVersion ?? 1);
+  const currentHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
+  if (opts.expectedProposalHash && opts.expectedProposalHash !== currentHash) {
+    const err = new Error('Proposal changed since preview; review refreshed proposal before approving');
+    err.code = 'PROPOSAL_HASH_MISMATCH';
+    throw err;
+  }
+  if (opts.expectedVersion !== undefined && Number(opts.expectedVersion) !== currentVersion) {
+    const err = new Error('Proposal version mismatch; refresh proposal before approving');
+    err.code = 'PROPOSAL_VERSION_MISMATCH';
+    throw err;
   }
 
   const allSpecIds = session.proposal.proposedSpecialists.map(s => s.id);
@@ -149,16 +426,27 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     ? opts.approvedSpecialistIds.filter(x => allSpecIds.includes(x))
     : allSpecIds;
   const approvedDossiers = Array.isArray(opts.approvedDossierIds)
-    ? opts.approvedDossierIds.filter(x => allDossierIds.includes(x))
+    ? opts.approvedDossiers.filter(x => allDossierIds.includes(x))
     : allDossierIds;
   const approvedDecrees = Array.isArray(opts.approvedDecreeIds)
     ? opts.approvedDecreeIds.filter(x => allDecreeIds.includes(x))
     : allDecreeIds;
 
+  const targetRoot = opts.projectRoot ?? session.projectRoot;
+  const preview = buildFoundationPreview(targetRoot, session, {
+    approvedSpecialists,
+    approvedDossiers,
+    approvedDecrees
+  });
+
   const approval = {
     approvedAt: new Date().toISOString(),
     actor: opts.actor ?? 'local-user',
     note: String(opts.note ?? 'Aprovação inicial da Guilda e Biblioteca'),
+    proposalVersion: currentVersion,
+    proposalHash: currentHash,
+    previewHash: preview.previewHash,
+    baseHashes: preview.baseHashes,
     approvedSpecialists,
     approvedDossiers,
     approvedDecrees
@@ -168,191 +456,213 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     ...session,
     stage: 'approval',
     approval,
-    stagesHistory: [...session.stagesHistory, { stage: 'approval', at: approval.approvedAt, actor: approval.actor }]
+    rollbackConflicts: [],
+    stagesHistory: [...session.stagesHistory, { stage: 'approval', at: approval.approvedAt, actor: approval.actor, proposalVersion: currentVersion }]
   });
   return next;
 }
 
 export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
+  const absRoot = realpathSync(resolve(root));
+  const recovery = recoverPendingFoundationJournals(db, dataDir, projectId, absRoot);
+  if (recovery.conflicts.length > 0) {
+    const err = new Error('Previous interrupted foundation has unresolved rollback conflicts');
+    err.code = 'ROLLBACK_INCOMPLETE';
+    err.conflicts = recovery.conflicts;
+    throw err;
+  }
+
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found');
-  if (!session.approval || !['approval', 'materialization', 'activation', 'completed'].includes(session.stage)) {
+  if (session.stage === 'rollback_incomplete') {
+    const err = new Error('Foundation has incomplete rollback conflicts that require manual inspection before retrying');
+    err.code = 'ROLLBACK_INCOMPLETE';
+    throw err;
+  }
+  if (!session.approval || !['approval', 'materialization', 'activation', 'awaiting_host_discovery', 'partially_confirmed', 'completed'].includes(session.stage)) {
     throw new Error('Foundation proposal must be explicitly approved before materialization');
   }
 
-  const absRoot = resolve(root);
-  const { proposal, approval } = session;
-  const selectedSpecialists = proposal.proposedSpecialists.filter(s => approval.approvedSpecialists.includes(s.id));
-  const selectedDossiers = proposal.systemDossiers.filter(d => approval.approvedDossiers.includes(d.systemId));
-  const selectedDecrees = proposal.proposedDecrees.filter(d => approval.approvedDecrees.includes(d.id));
+  const proposalVersion = Number(session.proposal.proposalVersion ?? 1);
+  const proposalHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
+  if (session.approval.proposalHash && session.approval.proposalHash !== proposalHash) {
+    const err = new Error('Approved proposal hash does not match current proposal');
+    err.code = 'PROPOSAL_HASH_MISMATCH';
+    throw err;
+  }
+  if (session.approval.proposalVersion !== undefined && Number(session.approval.proposalVersion) !== proposalVersion) {
+    const err = new Error('Approved proposal version does not match current proposal');
+    err.code = 'PROPOSAL_VERSION_MISMATCH';
+    throw err;
+  }
 
-  const plannedWrites = [];
+  const selection = {
+    approvedSpecialists: session.approval.approvedSpecialists,
+    approvedDossiers: session.approval.approvedDossiers,
+    approvedDecrees: session.approval.approvedDecrees
+  };
+  const { plannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
+  const preview = buildFoundationPreview(absRoot, session, selection);
 
-  // 1. Architecture dependency map
-  plannedWrites.push({
-    relativePath: ensureSafeFoundationRelPath('docs/magicarchive/architecture-map.json'),
-    content: JSON.stringify(proposal.architectureMap, null, 2) + '\n'
+  if (preview.hasConflicts && opts.overwriteConflicts !== true) {
+    const err = new Error(
+      'Customization conflict detected on managed foundation files: ' +
+        preview.conflicts.map(c => c.relativePath).join(', ')
+    );
+    err.code = 'CUSTOMIZATION_CONFLICT';
+    err.conflicts = preview.conflicts;
+    throw err;
+  }
+
+  const journal = createFoundationJournal(dataDir, projectId, absRoot, {
+    plannedWrites,
+    proposalVersion,
+    proposalHash
   });
 
-  // 2. System dossiers
-  for (const draft of selectedDossiers) {
-    plannedWrites.push({
-      relativePath: ensureSafeFoundationRelPath(draft.dossierPath),
-      content: formatDossierMarkdown(draft)
-    });
-  }
-
-  // 3. Project Guild Catalog (only if Colmeia does not exist; never overwrite Colmeia!)
-  if (!proposal.colmeiaPreserved) {
-    const rawAgents = [
-      ...proposal.reusedDefinitions.filter(d => !d.origin.startsWith('.agents/')),
-      ...proposal.universalCore,
-      ...selectedSpecialists
-    ];
-    const seenAgentIds = new Set();
-    const combinedAgents = rawAgents
-      .filter(d => {
-        if (seenAgentIds.has(d.id)) return false;
-        seenAgentIds.add(d.id);
-        return true;
-      })
-      .map(d => ({
-      id: d.id,
-      family: d.family,
-      role: d.role,
-      title: d.title,
-      scope: d.scope,
-      description: d.objective,
-      competencies: d.competencies,
-      paths: d.paths,
-      dependencies: d.dependencies,
-      tests: d.mandatoryCheckers,
-      dossier: d.dossier,
-      hostAvailability: d.hostAvailability
-    }));
-
-    plannedWrites.push({
-      relativePath: ensureSafeFoundationRelPath('docs/magicarchive/guild-catalog.json'),
-      content: JSON.stringify({
-        schemaVersion: 1,
-        generatedBy: 'magicarchive-foundation',
-        libraryProfile: proposal.libraryProfile,
-        reviewedCommit: proposal.architectureMap.reviewedCommit,
-        agents: combinedAgents
-      }, null, 2) + '\n'
-    });
-  }
-
-  // Backup prior state for full rollback on failure
-  const fileBackups = [];
   const academyOps = [];
   const writtenFiles = [];
+  const nextManagedHashes = { ...(session.materialization?.managedFileHashes ?? {}) };
 
   try {
     for (let i = 0; i < plannedWrites.length; i++) {
       const w = plannedWrites[i];
-      const full = resolve(absRoot, w.relativePath);
-      if (!full.startsWith(absRoot + sep)) throw new Error('Path escape detected');
-      const existed = existsSync(full);
-      const priorBytes = existed ? readFileSync(full) : null;
+      const { fullPath, normalizedRel } = resolveSafeProjectPath(absRoot, w.relativePath, {
+        allowedPrefixes: ALLOWED_WRITE_PREFIXES
+      });
+      const priorBytes = existsSync(fullPath) ? readFileSync(fullPath) : null;
       const priorHash = priorBytes ? hash(priorBytes) : null;
       const nextHash = hash(w.content);
 
-      fileBackups.push({ relativePath: w.relativePath, full, existed, priorBytes });
       if (priorHash !== nextHash) {
-        mkdirSync(dirname(full), { recursive: true });
-        writeFileSync(full, w.content, 'utf8');
-        writtenFiles.push(w.relativePath);
+        writeAtomicSafe(absRoot, normalizedRel, w.content, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+        markJournalFileApplied(dataDir, projectId, journal.operationId, normalizedRel);
+        writtenFiles.push(normalizedRel);
       }
+      nextManagedHashes[normalizedRel] = nextHash;
+
       if (typeof opts._afterWriteFile === 'function') {
-        opts._afterWriteFile(w.relativePath, i);
+        opts._afterWriteFile(normalizedRel, i, journal.operationId);
       }
     }
 
-    // 4. Materialize approved specialists & decrees via Academy staging/install
     const existingCatalog = loadCatalog(absRoot);
     for (const spec of selectedSpecialists) {
-      const skillTarget = join(absRoot, '.agents', 'skills', spec.id, 'SKILL.md');
-      if (existsSync(skillTarget)) continue; // idempotent: already materialized
-      const prep = prepareCandidate(dataDir, projectId, absRoot, {
-        candidateId: spec.id,
-        role: spec.role,
-        targetKind: 'skill',
-        title: spec.title,
-        description: spec.objective,
-        competencies: spec.competencies,
-        paths: spec.paths,
-        acceptance: spec.acceptanceCriteria
-      }, existingCatalog.agents);
+      const skillRel = ensureSafeFoundationRelPath(absRoot, `.agents/skills/${spec.id}/SKILL.md`);
+      const { fullPath: skillTarget } = resolveSafeProjectPath(absRoot, skillRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+      if (existsSync(skillTarget)) continue;
+      const prep = prepareCandidate(
+        dataDir,
+        projectId,
+        absRoot,
+        {
+          candidateId: spec.id,
+          role: spec.role,
+          targetKind: 'skill',
+          title: spec.title,
+          description: spec.objective,
+          competencies: spec.competencies,
+          paths: spec.paths,
+          acceptance: spec.acceptanceCriteria
+        },
+        existingCatalog.agents
+      );
+      if (typeof opts._beforeAcademyInstall === 'function') {
+        opts._beforeAcademyInstall(spec.id, 'skill', journal.operationId);
+      }
       const op = installCandidate(dataDir, projectId, absRoot, spec.id, {
         version: prep.manifest.version,
         expectedHash: prep.manifest.packageHash,
-        actor: approval.actor
+        actor: session.approval.actor
       });
+      recordJournalAcademyOp(dataDir, projectId, journal.operationId, op);
       academyOps.push(op.operationId);
+      nextManagedHashes[skillRel] = hash(readFileSync(skillTarget, 'utf8'));
     }
 
     for (const dec of selectedDecrees) {
-      const ruleTarget = join(absRoot, '.agents', 'rules', `${dec.id}.md`);
-      if (existsSync(ruleTarget)) continue; // idempotent
-      const prep = prepareCandidate(dataDir, projectId, absRoot, {
-        candidateId: dec.id,
-        role: 'decree',
-        targetKind: 'rule',
-        title: dec.title,
-        description: dec.reason,
-        paths: dec.paths
-      }, existingCatalog.agents);
+      const ruleRel = ensureSafeFoundationRelPath(absRoot, `.agents/rules/${dec.id}.md`);
+      const { fullPath: ruleTarget } = resolveSafeProjectPath(absRoot, ruleRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+      if (existsSync(ruleTarget)) continue;
+      const prep = prepareCandidate(
+        dataDir,
+        projectId,
+        absRoot,
+        {
+          candidateId: dec.id,
+          role: 'decree',
+          targetKind: 'rule',
+          title: dec.title,
+          description: dec.reason,
+          paths: dec.paths
+        },
+        existingCatalog.agents
+      );
+      if (typeof opts._beforeAcademyInstall === 'function') {
+        opts._beforeAcademyInstall(dec.id, 'rule', journal.operationId);
+      }
       const op = installCandidate(dataDir, projectId, absRoot, dec.id, {
         version: prep.manifest.version,
         expectedHash: prep.manifest.packageHash,
-        actor: approval.actor
+        actor: session.approval.actor
       });
+      recordJournalAcademyOp(dataDir, projectId, journal.operationId, op);
       academyOps.push(op.operationId);
+      nextManagedHashes[ruleRel] = hash(readFileSync(ruleTarget, 'utf8'));
     }
+
+    finalizeFoundationJournal(dataDir, projectId, journal.operationId, 'completed', {
+      writtenFiles,
+      academyOperations: academyOps
+    });
   } catch (err) {
-    // Full transactional rollback: undo Academy installs & revert all written files
-    for (const opId of academyOps.reverse()) {
-      try {
-        rollbackCandidate(dataDir, projectId, absRoot, opId, { reason: 'Foundation materialization rollback', force: true });
-      } catch {
-        // best effort rollback
-      }
-    }
-    for (const bak of fileBackups.reverse()) {
-      if (bak.existed && bak.priorBytes) {
-        mkdirSync(dirname(bak.full), { recursive: true });
-        writeFileSync(bak.full, bak.priorBytes);
-      } else if (!bak.existed && existsSync(bak.full)) {
-        rmSync(bak.full, { force: true });
-      }
-    }
+    const rb = rollbackFoundationJournal(dataDir, projectId, absRoot, journal.operationId, {
+      rollbackAcademyOp: opId =>
+        rollbackCandidate(dataDir, projectId, absRoot, opId, {
+          reason: 'Foundation materialization rollback',
+          force: false
+        })
+    });
+    const nextStage = rb.completed ? 'rolled_back' : 'rollback_incomplete';
     saveSession(db, {
       ...session,
-      stage: 'rolled_back',
-      stagesHistory: [...session.stagesHistory, { stage: 'rolled_back', at: new Date().toISOString(), error: err.message }]
+      stage: nextStage,
+      rollbackConflicts: rb.conflicts,
+      stagesHistory: [
+        ...session.stagesHistory,
+        { stage: nextStage, at: new Date().toISOString(), error: err.message, conflictsCount: rb.conflicts.length }
+      ]
     });
+    if (!rb.completed) {
+      err.rollbackIncomplete = true;
+      err.rollbackConflicts = rb.conflicts;
+    }
     throw err;
   }
 
   const matResult = {
     materializedAt: new Date().toISOString(),
+    journalOperationId: journal.operationId,
+    proposalVersion,
+    proposalHash,
     writtenFiles,
     academyOperations: academyOps,
-    totalDocsAndConfigs: plannedWrites.length
+    totalDocsAndConfigs: plannedWrites.length,
+    managedFileHashes: nextManagedHashes
   };
   return saveSession(db, {
     ...session,
     stage: 'activation',
     materialization: matResult,
-    stagesHistory: [...session.stagesHistory, { stage: 'materialization', at: matResult.materializedAt, count: academyOps.length }]
+    rollbackConflicts: [],
+    stagesHistory: [...session.stagesHistory, { stage: 'materialization', at: matResult.materializedAt, count: academyOps.length, journalOperationId: journal.operationId }]
   });
 }
 
 export function confirmFoundationActivation(db, projectId, opts = {}) {
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found');
-  if (!['activation', 'completed'].includes(session.stage)) {
+  if (!['activation', 'awaiting_host_discovery', 'partially_confirmed', 'completed'].includes(session.stage)) {
     throw new Error(`Foundation must be materialized before activation (current stage: ${session.stage})`);
   }
   const confirmedSet = new Set(Array.isArray(opts.confirmedHostIds) ? opts.confirmedHostIds : []);
