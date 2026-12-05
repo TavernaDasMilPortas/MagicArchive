@@ -3,36 +3,46 @@ import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { importAndInventorySources } from './source-importer.mjs';
+import { harmonizeExtractedSources } from './source-harmonizer.mjs';
 import { generateAllAssets } from './pixel-generators.mjs';
 import { validateForgeAssets } from './validator.mjs';
 import { packMultipageAtlases } from './atlas-packer.mjs';
 import { generateContactSheets } from './contact-sheets.mjs';
 
-const pixelAssetsRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const repoRoot = resolve(pixelAssetsRoot, '../..');
+const defaultPixelAssetsRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const defaultRepoRoot = resolve(defaultPixelAssetsRoot, '../..');
 
-export function runArcaneAssetForge({ seed = 7071 } = {}) {
+export function runArcaneAssetForge({
+  seed = 7071,
+  pixelAssetsRoot = defaultPixelAssetsRoot,
+  dashboardAtlasesDir = join(defaultRepoRoot, 'apps', 'dashboard', 'public', 'atlases')
+} = {}) {
   const sourceReport = importAndInventorySources(pixelAssetsRoot);
+  const derivedExternal = harmonizeExtractedSources(pixelAssetsRoot, sourceReport);
   const generated = generateAllAssets({ seed });
-  const validation = validateForgeAssets(generated.assets, generated.animations);
+  const combinedAssets = [...generated.assets, ...derivedExternal];
+  const validation = validateForgeAssets(combinedAssets, generated.animations);
 
   const atlasesDir = join(pixelAssetsRoot, 'generated', 'atlases');
   const previewsDir = join(pixelAssetsRoot, 'generated', 'previews');
   const catalogDir = join(pixelAssetsRoot, 'catalog');
-  const dashboardAtlasesDir = join(repoRoot, 'apps', 'dashboard', 'public', 'atlases');
   mkdirSync(atlasesDir, { recursive: true });
   mkdirSync(previewsDir, { recursive: true });
   mkdirSync(catalogDir, { recursive: true });
-  mkdirSync(dashboardAtlasesDir, { recursive: true });
+  if (dashboardAtlasesDir) mkdirSync(dashboardAtlasesDir, { recursive: true });
 
-  const packed = packMultipageAtlases(generated.assets, generated.animations, atlasesDir, { pageSize: 512, padding: 2 });
+  const packed = packMultipageAtlases(combinedAssets, generated.animations, atlasesDir, { pageSize: 512, padding: 2 });
   const sheets = generateContactSheets(generated.assets, previewsDir);
 
   const coreManifest = {
     schemaVersion: 2,
-    forgeVersion: '0.7.1',
+    forgeVersion: '0.7.2',
     seed,
-    stats: generated.stats,
+    stats: {
+      ...generated.stats,
+      derivedExternalSprites: derivedExternal.length,
+      totalPackedSprites: combinedAssets.length
+    },
     families: generated.families,
     pages: packed.pages,
     sprites: packed.sprites,
@@ -55,17 +65,18 @@ export function runArcaneAssetForge({ seed = 7071 } = {}) {
 
   const manifestJson = JSON.stringify(manifest, null, 2) + '\n';
   writeFileSync(join(atlasesDir, 'manifest.json'), manifestJson);
-  writeFileSync(join(dashboardAtlasesDir, 'manifest.json'), manifestJson);
-
-  for (const page of packed.pages) {
-    copyFileSync(join(atlasesDir, page.file), join(dashboardAtlasesDir, page.file));
+  if (dashboardAtlasesDir) {
+    writeFileSync(join(dashboardAtlasesDir, 'manifest.json'), manifestJson);
+    for (const page of packed.pages) {
+      copyFileSync(join(atlasesDir, page.file), join(dashboardAtlasesDir, page.file));
+    }
   }
 
-  // Write semantic catalog (without heavy buffers)
   const semanticCatalog = {
     schemaVersion: 2,
     seed,
-    totalSprites: generated.assets.length,
+    totalSprites: combinedAssets.length,
+    derivedExternalSprites: derivedExternal.length,
     families: generated.families,
     sprites: Object.values(packed.sprites)
   };
@@ -75,10 +86,11 @@ export function runArcaneAssetForge({ seed = 7071 } = {}) {
   mkdirSync(creditsDir, { recursive: true });
   writeFileSync(join(creditsDir, 'provenance.json'), JSON.stringify({
     schemaVersion: 2,
-    forgeVersion: '0.7.1',
+    forgeVersion: '0.7.2',
     seed,
     manifestSha256,
     originalsSeparated: true,
+    derivedExternalCount: derivedExternal.length,
     packs: sourceReport.packs,
     sheets
   }, null, 2) + '\n');
@@ -86,7 +98,7 @@ export function runArcaneAssetForge({ seed = 7071 } = {}) {
   return {
     seed,
     validation,
-    stats: generated.stats,
+    stats: manifest.stats,
     pages: packed.pages,
     sheets,
     manifestSha256

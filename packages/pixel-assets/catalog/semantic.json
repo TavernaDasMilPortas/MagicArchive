@@ -2,6 +2,7 @@
   "schemaVersion": 2,
   "seed": 7071,
   "totalSprites": 890,
+  "derivedExternalSprites": 0,
   "families": [
     "archmage",
     "mistress",

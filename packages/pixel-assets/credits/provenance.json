@@ -1,9 +1,10 @@
 {
   "schemaVersion": 2,
-  "forgeVersion": "0.7.1",
+  "forgeVersion": "0.7.2",
   "seed": 7071,
-  "manifestSha256": "1a0e82040ee261143ec730eefe198b6756fb044225e5358bbc1cf32cfcbb7f8c",
+  "manifestSha256": "0ded0d8060cca14fcd99fd39815a6610663270afc2e054cf717da73f77e03745",
   "originalsSeparated": true,
+  "derivedExternalCount": 0,
   "packs": [
     {
       "packId": "0x72-dungeon-ii",
