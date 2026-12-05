@@ -199,6 +199,15 @@ function serializeAgentForCatalog(d) {
   };
 }
 
+function mergeExistingCatalog(absRoot,rel,generated){
+ const {fullPath}=resolveSafeProjectPath(absRoot,rel,{allowedPrefixes:ALLOWED_WRITE_PREFIXES});
+ if(!existsSync(fullPath))return generated;
+ const old=JSON.parse(readFileSync(fullPath,'utf8'));
+ if(!Array.isArray(old.agents))throw Error('Existing catalog cannot be safely merged: '+rel);
+ const incoming=new Map(generated.agents.map(a=>[a.id,a]));
+ const agents=old.agents.map(a=>{const next=incoming.get(a.id);incoming.delete(a.id);return next?{...a,...next}:a;});
+ return {...old,...generated,agents:[...agents,...incoming.values()]};
+}
 function computePlannedDocWrites(absRoot, session, selection = {}) {
   const { proposal } = session;
   const approvedSpecIds = Array.isArray(selection.approvedSpecialists)
@@ -245,13 +254,13 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
 
     plannedWrites.push({
       relativePath: ensureSafeFoundationRelPath(absRoot, 'docs/magicarchive/guild-catalog.json'),
-      content: JSON.stringify({
+      content: JSON.stringify(mergeExistingCatalog(absRoot,'docs/magicarchive/guild-catalog.json',{
         schemaVersion: 1,
         generatedBy: 'magicarchive-foundation',
         libraryProfile: proposal.libraryProfile,
         reviewedCommit: proposal.architectureMap.reviewedCommit,
         agents: combinedAgents
-      }, null, 2) + '\n'
+      }), null, 2) + '\n'
     });
   } else {
     const extAgentsRaw = [
@@ -269,14 +278,14 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
         .map(serializeAgentForCatalog);
       plannedWrites.push({
         relativePath: ensureSafeFoundationRelPath(absRoot, 'docs/magicarchive/guild-extensions.json'),
-        content: JSON.stringify({
+        content: JSON.stringify(mergeExistingCatalog(absRoot,'docs/magicarchive/guild-extensions.json',{
           schemaVersion: 1,
           generatedBy: 'magicarchive-foundation-extensions',
           preservesBaseCatalog: 'docs/colmeia/catalogo.json',
           libraryProfile: proposal.libraryProfile,
           reviewedCommit: proposal.architectureMap.reviewedCommit,
           agents: extAgents
-        }, null, 2) + '\n'
+        }), null, 2) + '\n'
       });
     }
   }
@@ -920,7 +929,11 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       let matVersion = 1;
       let matHash = null;
       if (existsSync(skillTarget) && !upgradeSkillSet.has(spec.id)) {
-        matHash = hash(readFileSync(skillTarget, 'utf8'));
+        const actual=hash(readFileSync(skillTarget, 'utf8'));
+        const previous=session.materialization?.materializedDefinitions?.find(d=>d.id===spec.id);
+        const trusted=session.materialization?.managedFileHashes?.[skillRel]===actual;
+        matVersion=trusted&&previous?previous.version:1;
+        matHash=trusted&&previous?previous.packageHash:actual;
       } else {
         const prep = prepareCandidate(
           dataDir,

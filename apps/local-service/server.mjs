@@ -29,7 +29,8 @@ import {
 } from '../../packages/project-kit/foundation/ritual.mjs';
 import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
 import { semanticReviewCoverage } from '../../packages/project-kit/foundation/semantic-review.mjs';
-import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan } from '../../packages/project-kit/foundation/regeneration.mjs';
+import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan, readRegenerationLearning, reviewRegenerationLearning } from '../../packages/project-kit/foundation/regeneration.mjs';
+import { listLearningArchives, readLearningArchive } from '../../packages/project-kit/foundation/learning-continuity.mjs';
 import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
 import { acquireServiceLock } from '../../scripts/service-lock.mjs';
 
@@ -667,6 +668,22 @@ const server = createServer(async (req, res) => {
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
       const report = evaluateFoundationQuality(conf.root, st.session, { checkDiskDivergence: true });
       return json(res, 200, report);
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/regenerate/learning') {
+      if(demo||!conf)throw Error('Project required');
+      return json(res,200,readRegenerationLearning(store.db,project,conf.root,u.searchParams.get('path'),Number(u.searchParams.get('offset')??0)));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/regenerate/review-learning') {
+      if(demo||!conf)throw Error('Project required');
+      return json(res,200,reviewRegenerationLearning(store.db,project,conf.root,await body(req)));
+    }
+    if(req.method==='GET'&&u.pathname==='/api/foundation/learning-archives'){
+      if(demo||!conf)throw Error('Project required');
+      return json(res,200,{archives:listLearningArchives(store.db,project)});
+    }
+    if(req.method==='GET'&&u.pathname==='/api/foundation/learning-archive'){
+      if(demo||!conf)throw Error('Project required');
+      return json(res,200,readLearningArchive(store.db,project,u.searchParams.get('archiveId'),u.searchParams.get('path'),Number(u.searchParams.get('offset')??0)));
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/regenerate/plan') {
       return json(res,200,{plan:getRegenerationPlan(store.db,project)});
