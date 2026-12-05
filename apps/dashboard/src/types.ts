@@ -119,6 +119,7 @@ export interface SnapshotState {
   runs: RunProjection[];
   questions: QuestionProjection[];
   helpRequests?: HelpRequestProjection[];
+  relations?: Array<{ type: string; from: string; to: string; helpId?: string; taskId?: string }>;
   candidates: CandidateProjection[];
   decrees: Array<Record<string, unknown>>;
   incidents: Array<Record<string, unknown>>;

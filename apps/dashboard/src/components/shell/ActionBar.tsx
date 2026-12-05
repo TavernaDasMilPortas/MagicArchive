@@ -1,0 +1,52 @@
+import React from 'react';
+
+export type DrawerKind = 'inbox' | 'missions' | 'grimoires' | 'academy' | 'guardians' | 'chronicle' | 'diagnostics';
+
+interface ActionBarProps {
+  activeDrawer: DrawerKind | null;
+  onToggleDrawer: (drawer: DrawerKind) => void;
+  inboxCount: number;
+  missionsCount: number;
+  academyCount: number;
+  staleGrimoiresCount: number;
+  historyCount: number;
+}
+
+export const ActionBar: React.FC<ActionBarProps> = ({
+  activeDrawer,
+  onToggleDrawer,
+  inboxCount,
+  missionsCount,
+  academyCount,
+  staleGrimoiresCount,
+  historyCount
+}) => {
+  const items: Array<{ id: DrawerKind; label: string; count?: number; warn?: boolean }> = [
+    { id: 'inbox', label: 'Correspondência', count: inboxCount, warn: inboxCount > 0 },
+    { id: 'missions', label: 'Missões', count: missionsCount },
+    { id: 'grimoires', label: 'Grimórios', count: staleGrimoiresCount, warn: staleGrimoiresCount > 0 },
+    { id: 'academy', label: 'Academia', count: academyCount },
+    { id: 'guardians', label: 'Guardiões' },
+    { id: 'chronicle', label: 'Crônica & Replay', count: historyCount },
+    { id: 'diagnostics', label: 'Diagnóstico & Seed' }
+  ];
+
+  return (
+    <nav className="action-bar" aria-label="Inventário Arcano de Ferramentas">
+      {items.map(item => (
+        <button
+          key={item.id}
+          type="button"
+          className="action-slot"
+          aria-expanded={activeDrawer === item.id}
+          onClick={() => onToggleDrawer(item.id)}
+        >
+          <span>{item.label}</span>
+          {item.count !== undefined && (
+            <span className={`count-chip ${item.warn ? 'warn' : ''}`}>{item.count}</span>
+          )}
+        </button>
+      ))}
+    </nav>
+  );
+};

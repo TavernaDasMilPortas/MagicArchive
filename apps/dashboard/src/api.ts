@@ -7,6 +7,7 @@ import type {
   KnowledgeEntry,
   SnapshotState
 } from './types';
+import type { WorldLayout } from './world/model';
 
 export function getToken(): string {
   const fromHash = location.hash.slice(1);
@@ -18,9 +19,16 @@ export function getToken(): string {
   return sessionStorage.getItem('ma-token') ?? '';
 }
 
-export async function apiFetch<T>(path: string, token: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function apiFetch<T>(
+  path: string,
+  token: string,
+  body?: unknown,
+  signal?: AbortSignal,
+  methodOverride?: 'GET' | 'POST' | 'DELETE'
+): Promise<T> {
+  const method = methodOverride ?? (body ? 'POST' : 'GET');
   const res = await fetch(path, {
-    method: body ? 'POST' : 'GET',
+    method,
     headers: {
       Authorization: 'Bearer ' + token,
       ...(body ? { 'Content-Type': 'application/json' } : {})
@@ -130,6 +138,16 @@ export const dashboardApi = {
     apiFetch<unknown>(`/api/academy/rollback?project=${encodeURIComponent(project)}`, token, { operationId, reason }),
   metrics: (project: string, token: string) =>
     apiFetch<Record<string, unknown>>(`/api/metrics?project=${encodeURIComponent(project)}`, token),
+  metricsSettings: (project: string, token: string) =>
+    apiFetch<{ projectId: string; optIn: boolean }>(`/api/metrics/settings?project=${encodeURIComponent(project)}`, token),
+  setMetricsSettings: (project: string, token: string, optIn: boolean) =>
+    apiFetch<{ projectId: string; optIn: boolean }>(`/api/metrics/settings?project=${encodeURIComponent(project)}`, token, { optIn }),
+  purgeTelemetry: (project: string, token: string) =>
+    apiFetch<{ purgedOutcomes: number; purgedTelemetry: number }>(`/api/metrics/telemetry?project=${encodeURIComponent(project)}`, token, undefined, undefined, 'DELETE'),
+  getWorldLayout: (project: string, token: string, signal?: AbortSignal) =>
+    apiFetch<{ exists: boolean; layout: WorldLayout | null }>(`/api/world/layout?project=${encodeURIComponent(project)}`, token, undefined, signal),
+  saveWorldLayout: (project: string, token: string, layout: WorldLayout) =>
+    apiFetch<{ saved: boolean }>(`/api/world/layout?project=${encodeURIComponent(project)}`, token, { layout }),
   helpOpinion: (project: string, token: string, body: Record<string, unknown>) =>
     apiFetch<unknown>(`/api/help/opinion?project=${encodeURIComponent(project)}`, token, body),
   helpResolve: (project: string, token: string, body: Record<string, unknown>) =>
