@@ -205,12 +205,15 @@ export function composeGuildProposal(discovery, existingCatalog, _opts = {}) {
 
   // 3. Adaptive project-specific specialists justified by real discovered systems (no fixed count, no narrative by default)
   const significantSystems = discovery.systems.filter(s => s.fileCount >= 2 || Boolean(s.asmdef));
+  const maxSpecialists = Math.min(64, Math.max(1, Number(_opts.maxSpecialists ?? 24) || 24));
   const mergedCatalogForSimilarity = [...reusedDefinitions, ...universalCore];
+  const omittedSystems = [];
 
-  for (const sys of significantSystems.slice(0, 12)) {
-    const slug = slugifyId(sys.name);
+  for (let i = 0; i < significantSystems.length; i++) {
+    const sys = significantSystems[i];
+    const slug = slugifyId(sys.id ?? sys.name);
     const candidateId = `artifice-${slug}`;
-    if (reusedDefinitions.some(d => d.id === candidateId || (d.paths ?? []).some(p => p.toLowerCase().includes(sys.rootPath.toLowerCase())))) {
+    if (reusedDefinitions.some(d => d.id === candidateId || (d.paths ?? []).some(p => p.toLowerCase() === sys.rootPath.toLowerCase()))) {
       continue;
     }
 
@@ -221,6 +224,11 @@ export function composeGuildProposal(discovery, existingCatalog, _opts = {}) {
       paths: [sys.rootPath]
     });
     if (similar.some(m => m.score >= 6)) continue;
+
+    if (proposedSpecialists.length >= maxSpecialists) {
+      omittedSystems.push({ id: sys.id, name: sys.name, rootPath: sys.rootPath, reason: `Limite maxSpecialists (${maxSpecialists}) atingido` });
+      continue;
+    }
 
     const sysCheckers = suggestCheckersWithReasons(sys.sampleFiles, { closing: false }).map(c => c.checkerId);
     const specialist = buildFullDefinition({
@@ -297,7 +305,7 @@ export function composeGuildProposal(discovery, existingCatalog, _opts = {}) {
   // 5. Generate initial system dossier drafts separating facts, intentions & hypotheses
   const reviewedCommit = discovery.git.headCommit ?? 'nogit';
   const systemDossiers = significantSystems.map(sys => {
-    const slug = slugifyId(sys.name);
+    const slug = slugifyId(sys.id ?? sys.name);
     const incoming = discovery.dependencyGraph.edges.filter(e => e.to === sys.id).map(e => e.from);
     const outgoing = discovery.dependencyGraph.edges.filter(e => e.from === sys.id).map(e => e.to);
     return {
@@ -345,6 +353,8 @@ export function composeGuildProposal(discovery, existingCatalog, _opts = {}) {
     selectedGuardians: suggestedGuardians,
     proposedDecrees,
     systemDossiers,
+    omittedSystems,
+    completeness: discovery.completeness,
     architectureMap: {
       reviewedCommit,
       stack: discovery.stack,

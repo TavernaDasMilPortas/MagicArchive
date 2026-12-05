@@ -41,16 +41,26 @@ export function evaluateReconnaissance(root, baselineSession, opts = {}) {
     }
   }
 
-  // 2. Removed systems -> evaluate retirement of obsolete specialists
+  // 2. Removed systems -> evaluate retirement ONLY when neither current nor baseline scan was truncated!
   const currentSystemIds = new Set(current.systems.map(s => s.id));
-  for (const [oldId, oldSys] of prevSystems.entries()) {
-    if (!currentSystemIds.has(oldId)) {
-      recommendations.push({
-        action: 'retire_definition',
-        targetId: `artifice-${oldId}`,
-        reason: `Sistema "${oldSys.name}" não foi mais encontrado em ${oldSys.rootPath}.`,
-        evidence: [oldSys.rootPath]
-      });
+  const eitherTruncated = Boolean(current.completeness?.truncated || baselineSession?.discovery?.completeness?.truncated);
+  if (eitherTruncated) {
+    recommendations.push({
+      action: 'partial_inventory_notice',
+      targetId: 'discovery',
+      reason: 'Varredura atual ou anterior foi truncada; sistemas ausentes na amostra não serão recomendados para aposentadoria.',
+      evidence: current.completeness?.truncationReasons ?? []
+    });
+  } else {
+    for (const [oldId, oldSys] of prevSystems.entries()) {
+      if (!currentSystemIds.has(oldId)) {
+        recommendations.push({
+          action: 'retire_definition',
+          targetId: `artifice-${oldId}`,
+          reason: `Sistema "${oldSys.name}" não foi mais encontrado em ${oldSys.rootPath}.`,
+          evidence: [oldSys.rootPath]
+        });
+      }
     }
   }
 

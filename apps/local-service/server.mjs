@@ -21,6 +21,7 @@ import {
   getFoundationStatus,
   startOrResumeFoundation,
   buildFoundationPreview,
+  reviseFoundationProposal,
   approveFoundationProposal,
   materializeFoundation,
   confirmFoundationActivation,
@@ -559,17 +560,43 @@ const server = createServer(async (req, res) => {
       if (demo) return json(res, 403, { error: 'Demo mode uses synthetic data; discovery disabled' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
-      const report = discoverProject(conf.root, { maxFiles: a.maxFiles, maxTotalReadBytes: a.maxTotalReadBytes });
+      const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
+      const report = discoverProject(conf.root, {
+        maxFiles: a.maxFiles,
+        maxBytesPerFile: a.maxBytesPerFile,
+        maxTotalReadBytes: a.maxTotalReadBytes,
+        useCache: a.useCache !== false,
+        cacheFile
+      });
       metrics.recordContextBytes(project, 'foundation_discover', report.metrics.contextBytesRead);
-      return json(res, 200, a.stage ? { stage: a.stage, slice: getDiscoveryStage(report, a.stage), metrics: report.metrics } : report);
+      return json(
+        res,
+        200,
+        a.stage
+          ? { stage: a.stage, slice: getDiscoveryStage(report, a.stage, { page: a.page, pageSize: a.pageSize }), completeness: report.completeness, metrics: report.metrics }
+          : report
+      );
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/propose') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot run project foundation' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
-      const resFound = startOrResumeFoundation(store.db, data, project, conf.root, { forceRediscover: a.force === true });
+      const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
+      const resFound = startOrResumeFoundation(store.db, data, project, conf.root, {
+        forceRediscover: a.force === true,
+        cacheFile,
+        maxFiles: a.maxFiles,
+        maxTotalReadBytes: a.maxTotalReadBytes
+      });
       metrics.recordContextBytes(project, 'foundation_propose', resFound.session.observableCosts.discoveryBytesRead);
       return json(res, 200, resFound);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/revise') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot revise project foundation' });
+      if (!conf) throw Error('Project not registered');
+      const a = await body(req);
+      const session = reviseFoundationProposal(store.db, project, conf.root, a);
+      return json(res, 200, session);
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/approve') {
       if (demo || !actor.admin) return json(res, 403, { error: 'Foundation approval requires local user token' });

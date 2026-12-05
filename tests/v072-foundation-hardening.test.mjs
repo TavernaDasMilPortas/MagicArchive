@@ -306,3 +306,158 @@ test('Stage B2: dossier YAML frontmatter populates paths, reviewedCommit, depend
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+import { discoverProject, getDiscoveryStage } from '../packages/project-kit/foundation/discovery.mjs';
+import { evaluateReconnaissance } from '../packages/project-kit/foundation/reconnaissance.mjs';
+import { reviseFoundationProposal } from '../packages/project-kit/foundation/ritual.mjs';
+
+test('Stage C1: discovery disambiguates homonymous systems, honors nested/glob gitignore, limits physical reads, paginates 14+ systems and avoids false retirements when truncated', () => {
+  const root = makeTmpDir('disc-c1');
+  const dataDir = makeTmpDir('disc-c1-data');
+  const bigContent = '// ' + 'X'.repeat(600000) + '\n';
+  const files = {
+    '.gitignore': 'src/private/**\n*.secret.ts\n!src/private/public-api.ts\n',
+    'src/private/hidden.ts': 'export const leaked = "SHOULD_NOT_SCAN";\n',
+    'src/private/deep/also-hidden.ts': 'export const leaked2 = true;\n',
+    'src/private/public-api.ts': 'export const ok = true;\n',
+    'src/core/.gitignore': 'local-only/\n',
+    'src/core/local-only/scratch.ts': 'export const s = 1;\n',
+    'src/core/Engine.ts': 'export class Engine {}\n',
+    'src/core/Loop.ts': 'export class Loop {}\n',
+    'packages/core/Shared.ts': 'export class Shared {}\n',
+    'packages/core/Types.ts': 'export type Id = string;\n',
+    'src/big/Huge.ts': bigContent,
+    'src/big/Small.ts': 'export const small = 1;\n'
+  };
+  for (let i = 1; i <= 14; i++) {
+    files[`src/mod${i}/Index.ts`] = `export const mod${i} = ${i};\n`;
+    files[`src/mod${i}/Helper.ts`] = `export const helper${i} = ${i};\n`;
+  }
+  writeFiles(root, files);
+
+  const cacheFile = join(dataDir, 'disc-cache.json');
+  try {
+    assert.throws(() => discoverProject(root, { maxFiles: 0 }), /Invalid discovery budget/);
+
+    const report = discoverProject(root, { maxBytesPerFile: 256, maxTotalReadBytes: 4096, cacheFile });
+    assert.equal(JSON.stringify(report.systems).includes('hidden.ts'), false, 'src/private/** must be ignored');
+    assert.equal(JSON.stringify(report.systems).includes('scratch.ts'), false, 'nested .gitignore must be honored');
+    assert.ok(report.metrics.contextBytesRead <= 4096, `Physical bytes read (${report.metrics.contextBytesRead}) exceeded budget`);
+    assert.equal(report.completeness.truncated, true);
+
+    const coreSystems = report.systems.filter(s => s.rootPath.endsWith('/core'));
+    assert.equal(coreSystems.length, 2, 'Homonymous src/core and packages/core must stay distinct');
+    assert.notEqual(coreSystems[0].id, coreSystems[1].id);
+    assert.ok(coreSystems.some(s => s.id === 'src-core'));
+    assert.ok(coreSystems.some(s => s.id === 'packages-core'));
+
+    // Full scan without truncation sees all 14+ systems and paginates properly
+    const full = discoverProject(root, { maxFiles: 4000, cacheFile });
+    assert.ok(full.systems.length >= 16);
+    const p1 = getDiscoveryStage(full, 'systems', { page: 1, pageSize: 10 });
+    const p2 = getDiscoveryStage(full, 'systems', { page: 2, pageSize: 10 });
+    assert.equal(p1.systems.length, 10);
+    assert.equal(p2.systems.length, full.systems.length - 10);
+    assert.equal(full.metrics.cacheHits > 0, true, 'Second scan must reuse cached file metadata selectively');
+
+    // Truncated reconnaissance must NOT recommend false retirements
+    const partialScan = discoverProject(root, { maxFiles: 3 });
+    assert.equal(partialScan.completeness.truncated, true);
+    const recon = evaluateReconnaissance(root, { discovery: full }, { maxFiles: 3 });
+    assert.equal(recon.recommendations.some(r => r.action === 'retire_definition'), false);
+    assert.ok(recon.recommendations.some(r => r.action === 'partial_inventory_notice'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Stage C2: Archmage reviseFoundationProposal fixes grouping, records evidence/version, blocks duplicate coordinator and narrative', () => {
+  const root = makeTmpDir('arch-rev');
+  const dataDir = makeTmpDir('arch-rev-data');
+  writeFiles(root, {
+    'package.json': JSON.stringify({ name: 'rev-app' }),
+    'src/net-client/Client.ts': 'export class Client {}\n',
+    'src/net-client/Socket.ts': 'export class Socket {}\n',
+    'src/net-server/Server.ts': 'import "../net-client/Client";\nexport class Server {}\n',
+    'src/net-server/Room.ts': 'export class Room {}\n'
+  });
+  const db = openTestDb(dataDir);
+  try {
+    const start = startOrResumeFoundation(db, dataDir, 'proj-rev', root);
+    const v1Hash = start.session.proposal.proposalHash;
+    assert.equal(start.session.proposal.proposalVersion, 1);
+
+    // Blocks narrative specialist by default
+    assert.throws(
+      () =>
+        reviseFoundationProposal(db, 'proj-rev', root, {
+          baseProposalHash: v1Hash,
+          summary: 'Teste narrativo indevido',
+          evidenceRefs: ['README.md'],
+          specialistOverrides: [{ id: 'artifice-narrativa', action: 'add', role: 'narrative', justification: 'Não precisa', evidence: ['x'] }]
+        }),
+      err => err.code === 'NARRATIVE_SPECIALIST_BLOCKED'
+    );
+
+    // Blocks second coordinator
+    assert.throws(
+      () =>
+        reviseFoundationProposal(db, 'proj-rev', root, {
+          baseProposalHash: v1Hash,
+          summary: 'Teste segundo coordenador',
+          evidenceRefs: ['package.json'],
+          specialistOverrides: [{ id: 'extra-coord', action: 'add', role: 'coordinator', justification: 'Extra', evidence: ['x'] }]
+        }),
+      err => err.code === 'DUPLICATE_COORDINATOR_BLOCKED'
+    );
+
+    // Archmage merges net-server + net-client into a unified networking specialist with justification
+    const revised = reviseFoundationProposal(db, 'proj-rev', root, {
+      author: 'guild.archmage',
+      baseProposalHash: v1Hash,
+      baseProposalVersion: 1,
+      summary: 'Unificar net-client e net-server sob um único especialista de rede após leitura dos contratos.',
+      evidenceRefs: ['src/net-server/Server.ts'],
+      systemRefinements: [
+        { systemId: 'net-client', action: 'merge', targetSystemId: 'net-server' }
+      ],
+      specialistOverrides: [
+        {
+          id: 'artifice-net-server',
+          action: 'update',
+          title: 'Artífice · Rede Compartilhada',
+          justification: 'Cliente e servidor compartilham protocolo de mensagens.',
+          evidence: ['src/net-server/Server.ts', 'src/net-client/Client.ts'],
+          boundaries: ['Não alterar regras de lobby fora de net-client/net-server.']
+        }
+      ]
+    });
+
+    assert.equal(revised.proposal.proposalVersion, 2);
+    assert.notEqual(revised.proposal.proposalHash, v1Hash);
+    assert.equal(revised.proposal.revisions.length, 1);
+    assert.equal(revised.proposal.revisions[0].author, 'guild.archmage');
+    const mergedSpec = revised.proposal.proposedSpecialists.find(s => s.id === 'artifice-net-server');
+    assert.equal(mergedSpec.title, 'Artífice · Rede Compartilhada');
+    assert.ok(mergedSpec.paths.includes('src/net-client'));
+    assert.equal(revised.proposal.proposedSpecialists.some(s => s.id === 'artifice-net-client'), false);
+
+    // Stale approval hash from v1 must fail; approving v2 reaches materialization cleanly
+    assert.throws(
+      () => approveFoundationProposal(db, 'proj-rev', { expectedProposalHash: v1Hash }),
+      err => err.code === 'PROPOSAL_HASH_MISMATCH'
+    );
+    approveFoundationProposal(db, 'proj-rev', { expectedProposalHash: revised.proposal.proposalHash });
+    const mat = materializeFoundation(db, dataDir, 'proj-rev', root);
+    const cat = loadCatalog(root);
+    const finalAgent = cat.agents.find(a => a.id === 'artifice-net-server');
+    assert.ok(finalAgent);
+    assert.equal(finalAgent.title, 'Artífice · Rede Compartilhada');
+    assert.ok(mat.materialization.writtenFiles.includes('docs/magicarchive/architecture-map.json'));
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

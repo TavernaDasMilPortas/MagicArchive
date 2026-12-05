@@ -454,6 +454,206 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
   return { resumed: false, recovery, session: saved };
 }
 
+export function reviseFoundationProposal(db, projectId, root, input = {}) {
+  const session = loadSession(db, projectId);
+  if (!session) throw new Error('Foundation session not found; run discovery/composition first');
+  if (!['composition', 'approval', 'rolled_back'].includes(session.stage)) {
+    throw new Error(`Cannot revise proposal from stage ${session.stage}`);
+  }
+
+  const currentVersion = Number(session.proposal.proposalVersion ?? 1);
+  const currentHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
+  if (input.baseProposalHash && input.baseProposalHash !== currentHash) {
+    const err = new Error('Base proposal hash mismatch; fetch latest proposal before revising');
+    err.code = 'PROPOSAL_HASH_MISMATCH';
+    throw err;
+  }
+  if (input.baseProposalVersion !== undefined && Number(input.baseProposalVersion) !== currentVersion) {
+    const err = new Error('Base proposal version mismatch; fetch latest proposal before revising');
+    err.code = 'PROPOSAL_VERSION_MISMATCH';
+    throw err;
+  }
+
+  const summary = String(input.summary ?? '').trim();
+  if (!summary) {
+    throw new Error('Semantic revision requires a non-empty summary rationale');
+  }
+  const evidenceRefs = Array.isArray(input.evidenceRefs)
+    ? input.evidenceRefs.map(x => String(x).trim()).filter(Boolean)
+    : [];
+  if (!evidenceRefs.length) {
+    throw new Error('Semantic revision requires at least one evidenceRef');
+  }
+
+  const nextProposal = JSON.parse(JSON.stringify(session.proposal));
+  const author = String(input.author ?? (nextProposal.colmeiaPreserved ? 'colmeia.rainha' : 'guild.archmage'));
+
+  // 1. System groupings/merges/ignores
+  for (const ref of Array.isArray(input.systemRefinements) ? input.systemRefinements : []) {
+    const sysId = String(ref.systemId ?? '');
+    if (!sysId) continue;
+    if (ref.action === 'ignore') {
+      nextProposal.architectureMap.nodes = nextProposal.architectureMap.nodes.filter(n => n.id !== sysId);
+      nextProposal.architectureMap.edges = nextProposal.architectureMap.edges.filter(e => e.from !== sysId && e.to !== sysId);
+      nextProposal.systemDossiers = nextProposal.systemDossiers.filter(d => d.systemId !== sysId);
+      nextProposal.proposedSpecialists = nextProposal.proposedSpecialists.filter(
+        s => !((s.systems ?? []).includes(sysId) && s.id === `artifice-${sysId}`)
+      );
+    } else if (ref.action === 'merge' && ref.targetSystemId) {
+      const targetId = String(ref.targetSystemId);
+      const sourceDos = nextProposal.systemDossiers.find(d => d.systemId === sysId);
+      const targetDos = nextProposal.systemDossiers.find(d => d.systemId === targetId);
+      if (sourceDos && targetDos) {
+        targetDos.paths = [...new Set([...(targetDos.paths ?? []), ...(sourceDos.paths ?? [])])];
+        targetDos.sampleFiles = [...new Set([...(targetDos.sampleFiles ?? []), ...(sourceDos.sampleFiles ?? [])])].slice(0, 12);
+        targetDos.observedFacts = [...new Set([...(targetDos.observedFacts ?? []), ...(sourceDos.observedFacts ?? []), `Fundido por análise do Arquimago com "${sysId}"`])];
+      }
+      const targetSpec = nextProposal.proposedSpecialists.find(s => s.id === `artifice-${targetId}` || (s.systems ?? []).includes(targetId));
+      if (targetSpec && sourceDos) {
+        targetSpec.paths = [...new Set([...(targetSpec.paths ?? []), ...(sourceDos.paths ?? [])])];
+        targetSpec.systems = [...new Set([...(targetSpec.systems ?? []), sysId])];
+      }
+      nextProposal.architectureMap.nodes = nextProposal.architectureMap.nodes.filter(n => n.id !== sysId);
+      nextProposal.architectureMap.edges = nextProposal.architectureMap.edges
+        .map(e => ({
+          ...e,
+          from: e.from === sysId ? targetId : e.from,
+          to: e.to === sysId ? targetId : e.to
+        }))
+        .filter(e => e.from !== e.to);
+      nextProposal.systemDossiers = nextProposal.systemDossiers.filter(d => d.systemId !== sysId);
+      nextProposal.proposedSpecialists = nextProposal.proposedSpecialists.filter(s => s.id !== `artifice-${sysId}`);
+    } else if (ref.action === 'update') {
+      const node = nextProposal.architectureMap.nodes.find(n => n.id === sysId);
+      if (node && ref.name) node.label = String(ref.name);
+      const dos = nextProposal.systemDossiers.find(d => d.systemId === sysId);
+      if (dos) {
+        if (Array.isArray(ref.paths)) dos.paths = ref.paths.map(String);
+        if (Array.isArray(ref.dependencies)) dos.dependencies.outgoing = ref.dependencies.map(String);
+      }
+    }
+  }
+
+  // 2. Specialist overrides (reuse, update, add, remove)
+  for (const ov of Array.isArray(input.specialistOverrides) ? input.specialistOverrides : []) {
+    const specId = String(ov.id ?? '').trim();
+    const action = String(ov.action ?? 'update');
+    if (!specId) continue;
+
+    if (action === 'remove' || action === 'reuse') {
+      nextProposal.proposedSpecialists = nextProposal.proposedSpecialists.filter(s => s.id !== specId);
+      if (action === 'reuse' && ov.reuseExistingId) {
+        const reused = nextProposal.reusedDefinitions.find(r => r.id === ov.reuseExistingId);
+        if (reused && Array.isArray(ov.paths)) {
+          reused.paths = [...new Set([...(reused.paths ?? []), ...ov.paths.map(String)])];
+        }
+      }
+      continue;
+    }
+
+    const justification = String(ov.justification ?? '').trim();
+    const ev = Array.isArray(ov.evidence) ? ov.evidence.map(String).filter(Boolean) : [];
+    if (!justification || !ev.length) {
+      throw new Error(`Specialist revision for "${specId}" requires justification and evidence`);
+    }
+
+    if (action === 'add') {
+      if (ov.role === 'coordinator') {
+        const err = new Error('Cannot add a second coordinator via foundation revision');
+        err.code = 'DUPLICATE_COORDINATOR_BLOCKED';
+        throw err;
+      }
+      if ((ov.role === 'narrative' || /narrat/i.test(specId)) && ov.allowNarrative !== true) {
+        const err = new Error('Narrative specialist blocked by default unless explicitly justified and allowed');
+        err.code = 'NARRATIVE_SPECIALIST_BLOCKED';
+        throw err;
+      }
+      if (!nextProposal.proposedSpecialists.some(s => s.id === specId)) {
+        nextProposal.proposedSpecialists.push({
+          id: specId,
+          family: String(ov.family ?? 'artifice'),
+          role: String(ov.role ?? 'builder'),
+          title: String(ov.title ?? `Artífice · ${specId}`),
+          scope: 'project',
+          origin: 'archmage-revision',
+          entityKind: 'agent_definition',
+          executionMode: 'specialist_definition',
+          skillPath: `.agents/skills/${specId}/SKILL.md`,
+          objective: justification,
+          responsibilities: Array.isArray(ov.responsibilities) ? ov.responsibilities.map(String) : [justification],
+          boundaries: Array.isArray(ov.boundaries) ? ov.boundaries.map(String) : ['Atuar exclusivamente nos caminhos aprovados.'],
+          competencies: Array.isArray(ov.competencies) ? ov.competencies.map(String) : [specId],
+          systems: Array.isArray(ov.systems) ? ov.systems.map(String) : [],
+          paths: Array.isArray(ov.paths) ? ov.paths.map(String) : [],
+          dependencies: Array.isArray(ov.dependencies) ? ov.dependencies.map(String) : [],
+          relatedSkills: [specId],
+          relatedDecrees: [],
+          delegationCriteria: String(ov.delegationCriteria ?? 'Delegar quando escopo envolver arquivos do sistema.'),
+          mandatoryCheckers: Array.isArray(ov.mandatoryCheckers) ? ov.mandatoryCheckers.map(String) : ['knowledge-integrity'],
+          acceptanceCriteria: Array.isArray(ov.acceptanceCriteria) ? ov.acceptanceCriteria.map(String) : ['Verificadores aplicáveis executados após edição.'],
+          dossier: ov.dossier ?? `docs/magicarchive/dossiers/${slugForDossierId(specId)}.md`,
+          evidence: ev,
+          hostAvailability: 'registered_not_confirmed_in_host',
+          reusedFromExisting: false
+        });
+      }
+    } else if (action === 'update') {
+      const target = nextProposal.proposedSpecialists.find(s => s.id === specId);
+      if (!target) throw new Error(`Unknown specialist in proposal: ${specId}`);
+      if (ov.title) target.title = String(ov.title);
+      if (ov.objective) target.objective = String(ov.objective);
+      else target.objective = justification;
+      if (Array.isArray(ov.responsibilities)) target.responsibilities = ov.responsibilities.map(String);
+      if (Array.isArray(ov.boundaries)) target.boundaries = ov.boundaries.map(String);
+      if (Array.isArray(ov.dependencies)) target.dependencies = ov.dependencies.map(String);
+      if (Array.isArray(ov.paths)) target.paths = ov.paths.map(String);
+      if (Array.isArray(ov.competencies)) target.competencies = ov.competencies.map(String);
+      target.evidence = [...new Set([...(target.evidence ?? []), ...ev])];
+      target.revisionJustification = justification;
+    }
+  }
+
+  // 3. Dossier semantic refinements
+  for (const dr of Array.isArray(input.dossierRefinements) ? input.dossierRefinements : []) {
+    const dos = nextProposal.systemDossiers.find(d => d.systemId === dr.systemId);
+    if (!dos) continue;
+    if (Array.isArray(dr.observedFacts)) dos.observedFacts = dr.observedFacts.map(String);
+    if (Array.isArray(dr.documentedIntentions)) dos.documentedIntentions = dr.documentedIntentions.map(String);
+    if (Array.isArray(dr.hypotheses)) dos.hypotheses = dr.hypotheses.map(String);
+    if (dr.dependencies && typeof dr.dependencies === 'object') {
+      if (Array.isArray(dr.dependencies.outgoing)) dos.dependencies.outgoing = dr.dependencies.outgoing.map(String);
+      if (Array.isArray(dr.dependencies.incoming)) dos.dependencies.incoming = dr.dependencies.incoming.map(String);
+    }
+  }
+
+  nextProposal.proposalVersion = currentVersion + 1;
+  nextProposal.revisions = [
+    ...(nextProposal.revisions ?? []),
+    {
+      version: nextProposal.proposalVersion,
+      baseProposalVersion: currentVersion,
+      baseProposalHash: currentHash,
+      author,
+      summary,
+      evidenceRefs,
+      at: new Date().toISOString()
+    }
+  ];
+  nextProposal.proposalHash = computeProposalHash(nextProposal);
+
+  return saveSession(db, {
+    ...session,
+    projectRoot: root ? realpathSync(resolve(root)) : session.projectRoot,
+    stage: 'composition',
+    proposal: nextProposal,
+    approval: null,
+    stagesHistory: [
+      ...session.stagesHistory,
+      { stage: 'archmage_revision', at: new Date().toISOString(), author, proposalVersion: nextProposal.proposalVersion }
+    ]
+  });
+}
+
 export function approveFoundationProposal(db, projectId, opts = {}) {
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found; run discovery/composition first');
