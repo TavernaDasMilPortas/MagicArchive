@@ -92,7 +92,7 @@ test('cooperative leases enforce max 2 workers, overlapping write/compound asset
     }, { now: 2000 }), /Maximum of 2 active delegated workers/);
 
     // Depth > 1 and corrections > 2 denied
-    del.releaseTask(projectId, 'd2', d2.leaseId, { state: 'cancelled' });
+    del.releaseTask(projectId, 'd2', d2.leaseId, { state: 'cancelled', now: 2000, fencingEpoch: d2.fencingEpoch, expectedRevision: d2.revision });
     assert.throws(() => del.reserveTask(root, {
       ...base,
       delegationId: 'd-deep',
@@ -111,7 +111,7 @@ test('cooperative leases enforce max 2 workers, overlapping write/compound asset
     }, { now: 2100 }), /two corrections/i);
 
     // Release d1 and verify two concurrent readers on the same read-only path are allowed
-    del.releaseTask(projectId, 'd1', d1.leaseId, { state: 'validated' });
+    del.releaseTask(projectId, 'd1', d1.leaseId, { state: 'review', now: 2500, fencingEpoch: d1.fencingEpoch, expectedRevision: d1.revision });
     const r1 = del.reserveTask(root, {
       ...base,
       delegationId: 'r1',
@@ -137,33 +137,27 @@ test('cooperative leases enforce max 2 workers, overlapping write/compound asset
     const afterExpiry = del.listDelegations(projectId, { now: 10000 });
     assert.equal(afterExpiry.filter(x => x.state === 'expired').length, 2);
 
-    // High-risk task requires independent reviewer
+    // T-F02: only a live owner with matching revision can report; review is not validation.
     const hr = del.reserveTask(root, {
-      ...base,
-      delegationId: 'hr1',
-      taskId: 't6',
-      specialistId: 'construtora-a',
-      risk: 'high',
-      paths: ['Assets/Scripts/Core.cs'],
-      writeScope: ['Assets/Scripts/Core.cs']
+      ...base, delegationId: 'hr1', taskId: 't6', specialistId: 'construtora-a',
+      risk: 'high', paths: ['Assets/Scripts/Core.cs']
     }, { now: 11000, ttlMs: 10000 });
+    const lease = { leaseId: hr.leaseId, fencingEpoch: hr.fencingEpoch, expectedRevision: hr.revision };
     assert.throws(() => del.recordTaskResult(projectId, 'hr1', {
-      leaseId: hr.leaseId,
-      state: 'validated',
-      evidenceRefs: ['test-1'],
-      reviewer: 'construtora-a'
-    }, { now: 11500 }), /independent or human reviewer/);
-
-    const validated = del.recordTaskResult(projectId, 'hr1', {
-      leaseId: hr.leaseId,
-      state: 'validated',
-      evidenceRefs: ['test-1'],
-      reviewer: 'relatora-qa'
-    }, { now: 11500 });
-    assert.equal(validated.state, 'validated');
-
+      ...lease, state: 'validated', evidenceRefs: ['nonexistent:evidence'], reviewer: 'invented-reviewer'
+    }, { now: 11500 }), /independent acceptance gate/);
+    assert.throws(() => del.releaseTask(projectId, 'hr1', hr.leaseId, {
+      ...lease, state: 'validated', now: 11500
+    }), /Invalid release target/);
+    assert.throws(() => del.recordTaskResult(projectId, 'hr1', {state:'review'}, {now:11500}), /Lease/);
+    assert.throws(() => del.recordTaskResult(projectId, 'hr1', {...lease, fencingEpoch:0,state:'review'}, {now:11500}), /fencing/);
+    assert.throws(() => del.reserveTask(root, {...base,projectId:'other',delegationId:'hr1',taskId:'x',specialistId:'x'}, {now:11500}), /ID already exists/);
+    const renewed=del.renewLease(projectId,'hr1',hr.leaseId,{...lease,now:11500,ttlMs:5000});
+    assert.throws(() => del.recordTaskResult(projectId,'hr1',{...lease,state:'review'},{now:11600}),/revision/);
+    assert.throws(() => del.recordTaskResult(projectId,'hr1',{...lease,expectedRevision:renewed.revision,state:'review'},{now:16501}),/inactive/);
     const closure = del.buildClosureReport(projectId, 'mission-1', { archmage: 'recorded', reporter: 'recorded' });
-    assert.equal(closure.highRiskIndependentReviewMet, true);
+    assert.equal(closure.highRiskIndependentReviewMet, false);
+    assert.equal(closure.validatedCount, 0);
 
     // Traversal rejected
     assert.throws(() => normalizeScopedPath('../outside', root), /Unsafe delegation path/);

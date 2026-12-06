@@ -85,3 +85,7 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 - Ingress HTTP de relatos e fila observacional com allowlists. Recibos de checker e decisões de usuário marcados pelo serviço; replay legado não conta checker não verificado como validação independente. Decisão humana distinta de prova técnica.
 - Store compara corpo canônico no retry e usa BEGIN IMMEDIATE para dedup, validação e append. Conflito de ID retorna HTTP 409.
 - Testes T-F01/T-F20 dirigidos adicionados. Ainda não é o gate de aceitação completo: faltam schema v2, binding de critérios imutáveis, cobertura, receipts normalizados, outbox e fronteira OS. A06 e F01/F20 permanecem IN_PROGRESS; BL01/BL06 não resolvidos.
+
+## A08.1 / F02 — containment (implemented, CI pending)
+- Agent result/release can no longer write validated. Live lease, fencing epoch and expectedRevision required for renew/result/release; cross-project/reused delegation IDs rejected. Waiting retains ownership. Legacy validation retained as history, not closure evidence.
+- New negative/positive regression tests; MCP definitions and native mission skill updated. This is a fail-closed containment, not full evaluateAcceptance. Missing: durable late_report, version-bound acceptance gate, persisted evidence registry, transport parity for nested schemas, replan/mission integration. F02/A08/A09 remain IN_PROGRESS. Existing leases without fencing require expiry/reconciliation; no auto-promotion enabled.

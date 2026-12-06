@@ -414,11 +414,11 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {
       const a = await body(req);
-      return json(res, 200, delegations.renewLease(project, a.delegationId, a.leaseId));
+      return json(res, 200, delegations.renewLease(project, a.delegationId, a.leaseId, { fencingEpoch: a.fencingEpoch, expectedRevision: a.expectedRevision }));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/release') {
       const a = await body(req);
-      return json(res, 200, delegations.releaseTask(project, a.delegationId, a.leaseId, { state: a.state, reason: a.reason }));
+      return json(res, 200, delegations.releaseTask(project, a.delegationId, a.leaseId, { state: a.state, reason: a.reason, fencingEpoch: a.fencingEpoch, expectedRevision: a.expectedRevision }));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/result') {
       const a = await body(req);

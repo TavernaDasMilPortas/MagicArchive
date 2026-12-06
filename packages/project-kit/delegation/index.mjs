@@ -9,7 +9,14 @@ export const DELEGATION_STATES = new Set([
   'waiting', 'review', 'validated', 'failed', 'cancelled', 'expired'
 ]);
 
-const ACTIVE_STATES = new Set(['reserved', 'running_declared']);
+const ACTIVE_STATES = new Set(['reserved', 'running_declared', 'waiting']);
+const hasLiveLease = (d, now) => ACTIVE_STATES.has(d.state) && Number.isFinite(d.leaseExpiresAt) && d.leaseExpiresAt > now;
+function requireLease(d, leaseId, opts, now) {
+  if (!hasLiveLease(d, now) || typeof leaseId !== 'string' || d.leaseId !== leaseId) throw Error('Lease is inactive or mismatched');
+  if (!Number.isSafeInteger(opts.fencingEpoch) || opts.fencingEpoch !== d.fencingEpoch || !Number.isSafeInteger(opts.expectedRevision) || opts.expectedRevision !== d.revision) throw Error('Stale or missing lease fencing/revision');
+}
+function nextRevision(d) { d.revision = (d.revision ?? 0) + 1; }
+
 const COMPOUND_ASSET_EXTS = ['.prefab', '.unity', '.asset', '.mat', '.controller', '.anim', '.cs', '.asmdef', '.shader'];
 
 export const COOPERATIVE_BOUNDARY_NOTE =
@@ -153,6 +160,7 @@ export function openDelegations(dbOrPath) {
 
   const selProject = db.prepare('SELECT body FROM delegations WHERE project_id = ? ORDER BY updated_at ASC');
   const selOne = db.prepare('SELECT body FROM delegations WHERE project_id = ? AND delegation_id = ?');
+  const selAny = db.prepare('SELECT project_id FROM delegations WHERE delegation_id = ?');
   const upsert = db.prepare(`
     INSERT INTO delegations(delegation_id, project_id, mission_id, plan_version, task_id, specialist_id, state, body, updated_at)
     VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -169,6 +177,7 @@ export function openDelegations(dbOrPath) {
     for (const d of rows) {
       if (ACTIVE_STATES.has(d.state) && typeof d.leaseExpiresAt === 'number' && d.leaseExpiresAt <= now) {
         d.state = 'expired';
+        nextRevision(d);
         d.updatedAt = now;
         d.expiredAt = new Date(now).toISOString();
         upsert.run(d.delegationId, d.projectId, d.missionId, d.planVersion, d.taskId, d.specialistId, d.state, JSON.stringify(d), now);
@@ -180,7 +189,10 @@ export function openDelegations(dbOrPath) {
 
   function listDelegations(projectId, filters = {}) {
     id(projectId, 'projectId');
-    expireStaleLeases(projectId, filters.now ?? Date.now());
+    // Serialise expiry writes with reservation/renewal in other connections.
+    db.exec('BEGIN IMMEDIATE');
+    try { expireStaleLeases(projectId, filters.now ?? Date.now()); db.exec('COMMIT'); }
+    catch (err) { db.exec('ROLLBACK'); throw err; }
     return selProject.all(projectId)
       .map(r => JSON.parse(r.body))
       .filter(d => (!filters.state || d.state === filters.state) && (!filters.missionId || d.missionId === filters.missionId));
@@ -212,8 +224,9 @@ export function openDelegations(dbOrPath) {
     db.exec('BEGIN IMMEDIATE');
     try {
       expireStaleLeases(projectId, now);
+      if (selAny.get(delegationId)) throw Error('Delegation ID already exists; reserve a new ID for a retry');
       const current = selProject.all(projectId).map(r => JSON.parse(r.body));
-      const active = current.filter(d => ACTIVE_STATES.has(d.state) && d.delegationId !== delegationId);
+      const active = current.filter(d => hasLiveLease(d, now));
 
       if (active.length >= 2) {
         throw new Error('Maximum of 2 active delegated workers per project/mission reached');
@@ -236,7 +249,7 @@ export function openDelegations(dbOrPath) {
         }
       }
 
-      const leaseId = 'lease-' + randomUUID().slice(0, 12);
+      const leaseId = 'lease-' + randomUUID();
       const record = {
         delegationId,
         projectId,
@@ -258,6 +271,8 @@ export function openDelegations(dbOrPath) {
         depth,
         state: 'reserved',
         leaseId,
+        fencingEpoch: 1, // Immutable ID; each retry gets a different delegation and lease.
+        revision: 1,
         leaseExpiresAt: now + ttlMs,
         updatedAt: now,
         cooperativeNotice: COOPERATIVE_BOUNDARY_NOTE
@@ -281,9 +296,8 @@ export function openDelegations(dbOrPath) {
       const row = selOne.get(id(projectId, 'projectId'), id(delegationId, 'delegationId'));
       if (!row) throw new Error('Unknown delegation');
       const d = JSON.parse(row.body);
-      if (!ACTIVE_STATES.has(d.state) || d.leaseId !== leaseId) {
-        throw new Error('Lease is inactive or mismatched');
-      }
+      requireLease(d, leaseId, opts, now);
+      nextRevision(d);
       d.leaseExpiresAt = now + ttlMs;
       d.updatedAt = now;
       upsert.run(d.delegationId, d.projectId, d.missionId, d.planVersion, d.taskId, d.specialistId, d.state, JSON.stringify(d), now);
@@ -298,7 +312,7 @@ export function openDelegations(dbOrPath) {
   function releaseTask(projectId, delegationId, leaseId, opts = {}) {
     const now = opts.now ?? Date.now();
     const targetState = opts.state ?? 'cancelled';
-    if (!DELEGATION_STATES.has(targetState) || ACTIVE_STATES.has(targetState)) {
+    if (!['review', 'failed', 'cancelled'].includes(targetState)) {
       throw new Error('Invalid release target state');
     }
     db.exec('BEGIN IMMEDIATE');
@@ -306,7 +320,8 @@ export function openDelegations(dbOrPath) {
       const row = selOne.get(id(projectId, 'projectId'), id(delegationId, 'delegationId'));
       if (!row) throw new Error('Unknown delegation');
       const d = JSON.parse(row.body);
-      if (d.leaseId && leaseId && d.leaseId !== leaseId) throw new Error('Lease mismatch');
+      requireLease(d, leaseId, opts, now);
+      nextRevision(d);
       d.state = targetState;
       d.releaseReason = opts.reason ?? 'Released';
       d.leaseExpiresAt = null;
@@ -323,8 +338,8 @@ export function openDelegations(dbOrPath) {
   function recordTaskResult(projectId, delegationId, result = {}, opts = {}) {
     const now = opts.now ?? Date.now();
     const nextState = result.state;
-    if (!['running_declared', 'waiting', 'review', 'validated', 'failed', 'cancelled'].includes(nextState)) {
-      throw new Error('Invalid task result state');
+    if (!['running_declared', 'waiting', 'review', 'failed', 'cancelled'].includes(nextState)) {
+      throw new Error('Invalid task result state; validated requires the independent acceptance gate');
     }
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -332,23 +347,19 @@ export function openDelegations(dbOrPath) {
       const row = selOne.get(id(projectId, 'projectId'), id(delegationId, 'delegationId'));
       if (!row) throw new Error('Unknown delegation');
       const d = JSON.parse(row.body);
-      if (result.leaseId && d.leaseId !== result.leaseId) throw new Error('Lease mismatch');
+      requireLease(d, result.leaseId, result, now);
       const corrections = result.correctionCount ?? d.correctionCount ?? 0;
       if (!Number.isInteger(corrections) || corrections < 0 || corrections > 2) {
         throw new Error('Replan required after two corrections');
       }
-      if (nextState === 'validated') {
-        if (!Array.isArray(result.evidenceRefs) || !result.evidenceRefs.length) {
-          throw new Error('Evidence references required for validated result');
-        }
-        if (d.risk === 'high' && (!result.reviewer || result.reviewer === d.specialistId)) {
-          throw new Error('High-risk delegation requires independent or human reviewer');
-        }
-      }
+      if (result.evidenceRefs !== undefined && (!Array.isArray(result.evidenceRefs) || result.evidenceRefs.length > 30 || result.evidenceRefs.some(x => typeof x !== 'string' || x.length > 500))) throw Error('Invalid evidence references');
+      if (corrections < (d.correctionCount ?? 0)) throw Error('Correction counter cannot decrease');
+      nextRevision(d);
       d.state = nextState;
       d.correctionCount = corrections;
       d.evidenceRefs = result.evidenceRefs ?? d.evidenceRefs ?? [];
-      d.reviewer = result.reviewer ?? d.reviewer ?? null;
+      // Reviewer names/evidence IDs are claims, not acceptance receipts.
+      d.reviewerClaim = result.reviewer ?? d.reviewerClaim ?? null;
       d.summary = result.summary ?? d.summary ?? null;
       if (!ACTIVE_STATES.has(nextState)) d.leaseExpiresAt = null;
       d.updatedAt = now;
@@ -366,12 +377,13 @@ export function openDelegations(dbOrPath) {
     const hasHighRisk = items.some(d => d.risk === 'high');
     const independentReviewed = items
       .filter(d => d.risk === 'high')
-      .every(d => d.reviewer && d.reviewer !== d.specialistId);
+      .every(() => false); // No independent delegation gate in this slice.
     return {
       projectId,
       missionId,
       delegationCount: items.length,
-      validatedCount: items.filter(d => d.state === 'validated').length,
+      validatedCount: 0, // Legacy validated states were self-reported; retain as history only.
+      legacyUnverifiedCount: items.filter(d => d.state === 'validated').length,
       failedOrExpiredCount: items.filter(d => ['failed', 'expired'].includes(d.state)).length,
       hasHighRisk,
       highRiskIndependentReviewMet: !hasHighRisk || independentReviewed,
