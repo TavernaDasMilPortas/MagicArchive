@@ -3,6 +3,7 @@ import { join, resolve, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {releaseProvenance} from './provenance.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
@@ -111,8 +112,8 @@ export function buildRelease({
     }
   }
 
-  const pkg = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8'));
-  const version = pkg.version;
+  const provenance=releaseProvenance(rootDir,{dryRun});
+  const version=provenance.version;
   const stageName = `magicarchive-${version}-win-portable`;
   const stageDir = join(outDir, stageName);
 
@@ -151,6 +152,7 @@ export function buildRelease({
   ].join('\n');
   writeFileSync(join(stageDir, 'RELEASE_NOTES.md'), notes);
 
+  writeFileSync(join(stageDir,'RELEASE_MANIFEST.json'),JSON.stringify(provenance,null,2)+'\n');
   const files = walkFiles(stageDir).sort();
   const sums = files.map(f => {
     const h = createHash('sha256').update(readFileSync(f)).digest('hex');
@@ -159,6 +161,7 @@ export function buildRelease({
   });
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'RELEASE_NOTES.md'), notes);
+  writeFileSync(join(outDir,'RELEASE_MANIFEST.json'),JSON.stringify(provenance,null,2)+'\n');
   writeFileSync(join(stageDir, 'SHA256SUMS.txt'), sums.join('\n') + '\n');
 
   let zipPath = null;
@@ -170,7 +173,7 @@ export function buildRelease({
     writeFileSync(join(outDir, 'SHA256SUMS.txt'), `${zipSha256}  ${stageName}.zip\n`);
   }
 
-  return { version, stageDir, fileCount: files.length, zipPath, zipSha256 };
+  return { version, stageDir, fileCount: files.length, zipPath, zipSha256, provenance };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {

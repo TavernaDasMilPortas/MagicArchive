@@ -18,6 +18,8 @@
     "forge:build": "node packages/pixel-assets/forge/build-forge.mjs",
     "forge:studio": "node packages/pixel-assets/forge/forge-studio.mjs",
     "update:verified": "node scripts/update.mjs",
-    "eval:compare": "node scripts/compare-evals.mjs"
+    "eval:compare": "node scripts/compare-evals.mjs",
+    "backup:library": "node scripts/library-snapshot.mjs",
+    "recover": "node scripts/recover.mjs"
   }
 }

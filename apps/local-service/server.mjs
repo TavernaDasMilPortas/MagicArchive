@@ -52,6 +52,7 @@ const installRoot=fileURLToPath(new URL('../..',import.meta.url));
 const currentVersion=installedVersion(installRoot);
 const bootJob=updateStatus(data);
 const bootMaintenance=maintenanceState(data);
+if(existsSync(join(data,'restore-recovery.json')))throw Error('Restore recovery is pending; do not open the active database until reconciled');
 if(existsSync(join(data,'updates','update.lock'))&&(demo||!bootJob?.id||bootMaintenance.jobId!==bootJob.id||process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id))throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
 // Own the data directory before opening/migrating SQLite or creating tokens.
 const lockHandle = acquireServiceLock(data, { demo, port });

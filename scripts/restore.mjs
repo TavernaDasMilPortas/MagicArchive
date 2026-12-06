@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, copyFileSync, rmSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, copyFileSync, rmSync, readFileSync, renameSync,writeFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -105,6 +105,8 @@ export function restoreBackup({
       }
     }
 
+    const recoveryMarker=join(absData,'restore-recovery.json');
+    writeFileSync(recoveryMarker,JSON.stringify({schemaVersion:1,preSwap,staging,files:savedOriginals.map(x=>({name:x.fileName,sha256:sha256File(x.savedPath)})),createdAt:new Date().toISOString()}),{flag:'wx',mode:0o600});
     preserveRecovery=true;
     try {
       for (let i = 0; i < sqliteEntries.length; i++) {
@@ -132,9 +134,12 @@ export function restoreBackup({
       for (const item of savedOriginals) {
         copyFileSync(item.savedPath, item.origPath);
       }
+      for(const item of savedOriginals)if(sha256File(item.origPath)!==sha256File(item.savedPath))throw Error('Restore rollback verification failed');
+      rmSync(recoveryMarker);
       preserveRecovery=false;
       throw err;
     }
+    rmSync(recoveryMarker);
     preserveRecovery=false;
 
     return { restored: true, dryRun: false, preRestoreBackup, preview };
