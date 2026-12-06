@@ -55,6 +55,13 @@ try{
  for(const label of ['Entidades','Fundação','Corresp\\.','Missões','Grimórios','Grande Biblioteca','Scriptorium','Academia','Guardiões','Crônica','Diagnóstico']){
   const panel=await open(label);assert(await panel.getByRole('heading',{level:2}).count()===1,'Drawer title missing');await close();
  }
+ // The catalog separates definitions from observed execution and scene decor.
+ let entityPanel=await open('Entidades');
+ await entityPanel.getByLabel('Composição da biblioteca').waitFor();
+ await entityPanel.getByRole('region',{name:'Catálogo de definições'}).waitFor();
+ await entityPanel.getByLabel('Filtrar entidades').fill('nonexistent-fixture-name');
+ await entityPanel.getByText('Nenhuma entidade corresponde aos filtros atuais.').waitFor();
+ await close();
  // Foundation must explain why an incomplete proposal cannot be installed.
  const foundationPanel=await open('Fundação');
  await foundationPanel.getByRole('button',{name:'Iniciar Fundação',exact:true}).click();
@@ -63,13 +70,25 @@ try{
  mcp('submit_foundation_guidance',{guidanceId:guide.guidanceId,expectedGuidanceHash:guide.guidanceHash,inventoryHash:guide.inventory.inventoryHash,rootScopes:[{path:'src',classification:'authored_candidate',reason:'Fixture project sources',evidenceRefs:['src/main.ts'],systemName:'Fixture Core'}],focusPaths:['src'],summary:'Scope fixture source'});
  await foundationPanel.getByRole('button',{name:'Compor proposta guiada'}).click();
  const approveButton=foundationPanel.getByRole('button',{name:/Aprovar Proposta/});await approveButton.waitFor({state:'visible'});assert.equal(await approveButton.isDisabled(),true);
+ await foundationPanel.getByRole('navigation',{name:'Seções da Fundação'}).getByRole('button',{name:'Guilda e revisão'}).click();
+ await foundationPanel.getByLabel('Buscar entidade').fill('nonexistent-fixture-review');
+ await foundationPanel.getByText('Nenhuma entidade corresponde aos filtros.').waitFor();
+ await foundationPanel.getByLabel('Buscar entidade').fill('');
+ await foundationPanel.getByLabel('Estado da revisão').selectOption('pending');
  const pending=mcp('get_foundation_status',{}).session;
  const rejected=await api('/api/foundation/revise',agent,{baseProposalHash:pending.proposal.proposalHash,summary:'invalid synthetic revision',evidenceRefs:['src/main.ts'],systemRefinements:[{action:'upsert',system:{id:'bad'}}]});assert.equal(rejected.status,400);assert.equal(rejected.payload.code,'REVISION_SCHEMA_INVALID');
  const review={baseProposalHash:pending.proposal.proposalHash,summary:'Synthetic browser fixture review',evidenceRefs:['src/main.ts'],semanticReviews:pending.qualityReport.semanticReview.requiredEntities.map(entity=>({entityId:entity.entityId,status:'limited',summary:'Synthetic static fixture inspected',evidenceRefs:['src/main.ts'],scenarios:['Preserve source during preview'],gaps:['Host runtime unavailable in this fixture']}))};
  async function revisionJob(revision){const queued=mcp('queue_foundation_revision',{requestKey:randomUUID(),revision});for(let i=0;i<80;i++){const result=mcp('get_foundation_revision_job',{jobId:queued.jobId,includeResult:true});if(result.state==='completed')return result;assert(['queued','running'].includes(result.state),JSON.stringify(result.error));await delay(150);}throw Error('Revision job did not complete');}
  const dry=await revisionJob({...review,dryRun:true});assert.equal(dry.result.dryRun,true);assert.equal(mcp('get_foundation_status',{}).session.proposal.proposalVersion,pending.proposal.proposalVersion);
  await revisionJob(review);await foundationPanel.getByText('Revisão persistente',{exact:true}).waitFor();await page.getByRole('button',{name:/Aprovar Proposta/}).waitFor({state:'visible'});await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent?.includes('Aprovar Proposta')&&!b.disabled),{},{timeout:15000});assert.equal(await page.getByRole('button',{name:/Aprovar Proposta/}).isEnabled(),true);await close();
- for(const viewport of [{width:1440,height:900},{width:800,height:700}]){await page.setViewportSize(viewport);await page.getByRole('button',{name:'Ajustar Tudo',exact:true}).click();if(process.env.MA_SCREENSHOT_DIR){mkdirSync(process.env.MA_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:join(process.env.MA_SCREENSHOT_DIR,'library-'+viewport.width+'.png')});}}
+ for(const viewport of [{width:1440,height:900},{width:800,height:700},{width:390,height:844}]){
+ await page.setViewportSize(viewport);await page.getByRole('button',{name:'Ajustar Tudo',exact:true}).click();
+ const labels=page.getByRole('button',{name:'Rótulos',exact:true});const previous=await labels.getAttribute('aria-pressed');await labels.click();assert.notEqual(await labels.getAttribute('aria-pressed'),previous);await labels.click();
+ const canvas=await page.locator('.world-canvas').boundingBox(),dock=await nav.boundingBox();assert(canvas&&dock&&canvas.y+canvas.height<=dock.y+1,'Tool dock must not cover canvas');
+ if(process.env.MA_SCREENSHOT_DIR){mkdirSync(process.env.MA_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:join(process.env.MA_SCREENSHOT_DIR,'library-'+viewport.width+'.png')});}
+ const ui=await open('Fundação');await ui.getByRole('navigation',{name:'Seções da Fundação'}).waitFor();const bounds=await ui.locator('.drawer-panel').boundingBox();assert(bounds&&bounds.width<=viewport.width+1&&bounds.height<=viewport.height+1);
+ if(process.env.MA_SCREENSHOT_DIR)await page.screenshot({path:join(process.env.MA_SCREENSHOT_DIR,'foundation-'+viewport.width+'.png')});await close();
+ }
  await page.setViewportSize({width:1440,height:900});
  // A real mission from the UI is read and planned over actual stdio MCP.
  let panel=await open('Missões');

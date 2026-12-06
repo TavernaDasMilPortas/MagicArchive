@@ -80,10 +80,13 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
   const atlasesRef = useRef<LoadedForgeAtlases | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
   const [isDragging, setIsDragging] = useState(false);
-  const [showCompactMinimap, setShowCompactMinimap] = useState(false);
   const [navigationId, setNavigationId] = useState('');
+  const [showLabels,setShowLabels]=useState(true);
+  const [navigationQuery,setNavigationQuery]=useState('');
+  const [showMinimap,setShowMinimap]=useState(()=>window.innerWidth>960);
   const navigationTargets = worldNavigationTargets(layout, avatars);
   const selectedNavigation = navigationTargets.find(t => t.id === navigationId);
+  const shownNavigation=navigationTargets.filter(t=>!navigationQuery||[t.label,t.roomId,t.id].join(' ').toLowerCase().includes(navigationQuery.toLowerCase()));
 
   const viewportSizeRef = useRef(viewportSize);
   viewportSizeRef.current = viewportSize;
@@ -134,7 +137,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     replayMode,
     demoMode,
     reducedMotion,
-    highContrast
+    highContrast,showLabels
   });
   latestRef.current = {
     layout,
@@ -149,7 +152,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
     replayMode,
     demoMode,
     reducedMotion,
-    highContrast
+    highContrast,showLabels
   };
 
   useEffect(() => {
@@ -261,6 +264,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
             demoMode: cur.demoMode,
             reducedMotion: cur.reducedMotion,
             highContrast: cur.highContrast,
+            showLabels:cur.showLabels,
             clockSec: now / 1000
           });
         }
@@ -603,13 +607,14 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
           <button
             type="button"
             className="pill-btn minimap-toggle-btn"
-            aria-pressed={showCompactMinimap}
+            aria-pressed={showMinimap}
             aria-label="Alternar minimapa"
             title="Mostrar/ocultar minimapa"
-            onClick={() => setShowCompactMinimap(v => !v)}
+            onClick={() => setShowMinimap(v => !v)}
           >
             Mapa
           </button>
+          <button type="button" className="pill-btn" aria-pressed={showLabels} onClick={()=>setShowLabels(v=>!v)}>Rótulos</button>
         </div>
       </div>
 
@@ -634,14 +639,16 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
         onKeyDown={handleCanvasKeyDown}
       />
 
+      <div className="world-legend" aria-label="Legenda do mapa"><span>✦ Trabalho observado</span><span>! Aguardando ou falha</span><span>Repouso não comprova execução</span></div>
       <details className="world-navigation">
         <summary>Navegar por entidades</summary>
+        <label>Buscar no mapa<input type="search" value={navigationQuery} onChange={e=>{setNavigationQuery(e.target.value);setNavigationId('');}} placeholder="Nome, sala ou ID"/></label>
         <label htmlFor="world-navigation-target">Entidade no mapa</label>
         <select id="world-navigation-target" value={selectedNavigation?.id ?? ''} onChange={e => setNavigationId(e.target.value)}>
           <option value="">Selecionar entidade</option>
           {(['room','mage','station','decor'] as const).map(kind => (
             <optgroup key={kind} label={{room:'Salas',mage:'Magos',station:'Estações',decor:'Artefatos'}[kind]}>
-              {navigationTargets.filter(t=>t.kind===kind).map(t=>(
+              {shownNavigation.filter(t=>t.kind===kind).map(t=>(
                 <option key={t.id} value={t.id}>{t.label} · {t.roomId}{t.kind==='mage' ? ' · '+(avatars.find(av=>av.agentId===t.agentId)?.stateLabel??'estado desconhecido') : ''}</option>
               ))}
             </optgroup>
@@ -675,7 +682,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
         </div>
       )}
 
-      <div className={`minimap-wrapper ${showCompactMinimap ? 'compact-open' : ''}`}>
+      {showMinimap&&<div className="minimap-wrapper compact-open">
         <MiniMap
           layout={layout}
           avatars={avatars}
@@ -688,7 +695,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
             onCameraChange(c => focusWorldPoint(c, wx, wy));
           }}
         />
-      </div>
+      </div>}
 
       <Tooltip
         target={tooltipState.target}

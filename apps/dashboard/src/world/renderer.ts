@@ -27,6 +27,7 @@ export interface RenderContextData {
   reducedMotion: boolean;
   highContrast: boolean;
   clockSec: number;
+  showLabels?:boolean;
 }
 
 function getSpriteDrawPos(
@@ -338,7 +339,7 @@ export class WorldRenderer {
       if (sx < visMinX || sx > visMaxX || sy < visMinY || sy > visMaxY) continue;
       const isSelectedSt = selectedTarget?.kind === 'station' && selectedTarget.stationId === st.stationId;
       const isHoveredSt = !isSelectedSt && hoveredTarget?.kind === 'station' && hoveredTarget.stationId === st.stationId;
-      const stColor = st.activeRun
+      const stColor = st.activeRun && ['working','blocked','failed','reported_finished'].includes(st.activeRun.state)
         ? (activeHighlightColor(
             st.activeRun.state === 'blocked' ? 'waiting' : st.activeRun.state === 'failed' ? 'error' : 'writing',
             st.role
@@ -386,7 +387,7 @@ export class WorldRenderer {
       const baseKey = `mage.${av.family}.v1.${animName}`;
       const seq = atlases?.manifest.animations[fullKey] ?? atlases?.manifest.animations[baseKey];
       const spriteId = seq ? seq.frames[frameTick % seq.frames.length] : `mage.${av.family}.v1.idle.01`;
-      const isActive = Boolean(av.activeRun && ['working', 'blocked', 'failed'].includes(av.activeRun.state)) || av.visualState !== 'idle';
+      const isActive = !av.isStaleUnknown&&!av.isAmbientDecorative&&Boolean(av.activeRun && ['working', 'blocked', 'failed','reported_finished'].includes(av.activeRun.state));
       const activeColor = isActive ? activeHighlightColor(av.visualState === 'idle' ? 'writing' : av.visualState, av.family) : null;
       const isSelectedMage = selectedTarget?.kind === 'mage' && selectedTarget.agentId === av.agentId;
       const isHoveredMage = !isSelectedMage && hoveredTarget?.kind === 'mage' && hoveredTarget.agentId === av.agentId;
@@ -411,24 +412,15 @@ export class WorldRenderer {
           }
 
           // Activity / Question / Alert indicator
-          if (av.visualState === 'waiting') {
+          if (isActive&&av.visualState === 'waiting') {
             drawSpriteDirect(ctx, atlases, 'fx.alert.amber', rx, ry - 16, '#e68429');
-          } else if (av.visualState === 'error') {
+          } else if (isActive&&av.visualState === 'error') {
             drawSpriteDirect(ctx, atlases, 'fx.alert.crimson', rx, ry - 16, '#ad3e50');
-          } else if (av.visualState === 'reviewing') {
+          } else if (isActive&&av.visualState === 'reviewing') {
             drawSpriteDirect(ctx, atlases, 'fx.seal.review', rx, ry - 16, '#8562b8');
           }
 
-          if (lod === 'near' && !av.isAmbientDecorative) {
-            ctx.font = 'bold 8px system-ui, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillStyle = 'rgba(20, 22, 30, 0.85)';
-            const shortName = av.title.slice(0, 18);
-            const tw = ctx.measureText(shortName).width + 6;
-            ctx.fillRect(Math.round(wx + 8 - tw / 2), Math.round(wy + 16), tw, 10);
-            ctx.fillStyle = '#f2e2be';
-            ctx.fillText(shortName, Math.round(wx + 8), Math.round(wy + 24));
-          }
+
         }
       });
     }
@@ -531,46 +523,38 @@ export class WorldRenderer {
       drawRoomHighlight(selectedTarget, '#edd59f', false);
     }
 
-    // LOD-aware Room Title Banners & Aggregated Sector Counts
-    for (const room of layout.rooms) {
-      const rx = (room.x + room.width / 2) * TILE_SIZE;
-      const ry = room.y * TILE_SIZE - 6;
-      if (rx < visMinX - 120 || rx > visMaxX + 120 || ry < visMinY - 40 || ry > visMaxY + 40) continue;
-
-      const occupants = avatars.filter(a => a.homeRoomId === room.roomId);
-      const activeCount = occupants.filter(a => a.activeRun?.state === 'working').length;
-      const pendingCount = pendingQuestions.filter(q => !q.stale && ['open', 'awaiting_delivery'].includes(q.state) && occupants.some(o => o.activeRun?.id === q.runId)).length;
-
-      if (lod === 'far' || lod === 'mid') {
-        const badgeText = pendingCount > 0
-          ? `${room.title} (${occupants.length} · !${pendingCount})`
-          : activeCount > 0
-            ? `${room.title} (${activeCount}/${occupants.length})`
-            : `${room.title} (${occupants.length})`;
-        ctx.font = 'bold 10px Georgia, serif';
-        ctx.textAlign = 'center';
-        const w = ctx.measureText(badgeText).width + 14;
-        ctx.fillStyle = 'rgba(20, 22, 30, 0.9)';
-        ctx.fillRect(rx - w / 2, ry - 12, w, 15);
-        ctx.strokeStyle = pendingCount > 0 ? '#e68429' : '#c9ad76';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(rx - w / 2, ry - 12, w, 15);
-        ctx.fillStyle = '#f2e2be';
-        ctx.fillText(badgeText, rx, ry - 1);
-      } else {
-        ctx.font = 'bold 9px Georgia, serif';
-        ctx.textAlign = 'center';
-        const w = ctx.measureText(room.title).width + 12;
-        ctx.fillStyle = 'rgba(20, 22, 30, 0.85)';
-        ctx.fillRect(rx - w / 2, ry - 11, w, 13);
-        ctx.strokeStyle = '#9c7a40';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(rx - w / 2, ry - 11, w, 13);
-        ctx.fillStyle = '#eae4d5';
-        ctx.fillText(room.title, rx, ry - 1);
-      }
+    ctx.restore();
+    // Screen-space captions: stay legible regardless of world zoom. Reserve space
+    // for selected entities first, then occupied rooms; suppress overlapping labels.
+    if(data.showLabels===false)return;
+    const candidates:Array<{x:number;y:number;text:string;priority:number;accent:string}>=[];
+    const point=(x:number,y:number)=>({x:(x-camera.centerX)*camera.zoom+vw/2,y:(y-camera.centerY)*camera.zoom+vh/2});
+    for(const room of layout.rooms){
+      const occupants=avatars.filter(a=>a.homeRoomId===room.roomId);
+      const active=occupants.filter(a=>!a.isStaleUnknown&&a.activeRun?.state==='working').length;
+      const pending=pendingQuestions.filter(q=>!q.stale&&['open','awaiting_delivery'].includes(q.state)&&occupants.some(o=>o.activeRun?.id===q.runId)).length;
+      const selected=selectedTarget?.roomId===room.roomId;
+      const pos=point((room.x+room.width/2)*TILE_SIZE,room.y*TILE_SIZE);
+      candidates.push({...pos,text:room.title+(active?' · '+active+' em trabalho':'')+(pending?' · !'+pending:''),priority:selected?90:pending?70:active?60:30,accent:pending?'#e68429':'#c9ad76'});
     }
-
+    for(const av of avatars){
+      const selected=selectedTarget?.agentId===av.agentId;
+      const working=!av.isStaleUnknown&&!av.isAmbientDecorative&&av.activeRun?.state==='working';
+      if(!selected&&!(lod==='near'&&(working||!av.isAmbientDecorative)))continue;
+      candidates.push({...point(av.x*TILE_SIZE+8,av.y*TILE_SIZE+25),text:av.title,priority:selected?100:working?50:10,accent:selected?'#f2d379':'#9c7a40'});
+    }
+    ctx.save();ctx.font='600 12px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+    const occupied:Array<{x:number;y:number;w:number;h:number}>=[];
+    for(const c of candidates.sort((a,b)=>b.priority-a.priority||a.y-b.y||a.x-b.x)){
+      if(c.x<0||c.x>vw||c.y<36||c.y>vh-28)continue;
+      let label=c.text;const max=Math.min(220,vw-20);
+      while(label.length>4&&ctx.measureText(label).width>max-16)label=label.slice(0,-2)+'…';
+      const w=ctx.measureText(label).width+14,h=23,x=Math.max(5,Math.min(vw-w-5,c.x-w/2)),y=c.y-h-3;
+      if(occupied.some(r=>x<r.x+r.w+4&&x+w+4>r.x&&y<r.y+r.h+3&&y+h+3>r.y))continue;
+      occupied.push({x,y,w,h});
+      ctx.fillStyle='rgba(20,22,30,.96)';ctx.fillRect(x,y,w,h);ctx.strokeStyle=c.accent;ctx.lineWidth=1;ctx.strokeRect(x+.5,y+.5,w-1,h-1);
+      ctx.fillStyle='#f2e2be';ctx.fillText(label,x+w/2,y+h/2);
+    }
     ctx.restore();
   }
 }

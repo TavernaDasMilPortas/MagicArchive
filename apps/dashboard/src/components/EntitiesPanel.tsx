@@ -258,7 +258,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
 
   return (
     <div className="entities-panel">
-      <div className="foundation-metrics" aria-label="Composição da biblioteca">{[['Definições no catálogo',catalog.length],['Magos representados',avatars.filter(a=>!a.isAmbientDecorative).length],['Host confirmado',catalog.filter(c=>entityEvidence.some(e=>e.entityId===c.id&&e.hostDiscovered.confirmed)).length],['Execuções em trabalho',avatars.filter(a=>!a.isAmbientDecorative&&!a.isStaleUnknown&&a.activeRun?.state==='working').length],['Verificadores',checkers.length],['Artefatos de cenário',artifacts.length]].map(([label,value])=><div key={label}><b>{value}</b><span>{label}</span></div>)}</div>
+      <div className="foundation-metrics" aria-label="Composição da biblioteca">{[['Definições no catálogo',catalog.length],['Magos representados',avatars.length],['Host confirmado',catalog.filter(c=>entityEvidence.some(e=>e.entityId===c.id&&e.hostDiscovered.confirmed)).length],['Execuções em trabalho',avatars.filter(a=>!a.isAmbientDecorative&&!a.isStaleUnknown&&a.activeRun?.state==='working').length],['Verificadores',checkers.length],['Artefatos de cenário',artifacts.length]].map(([label,value])=><div key={label}><b>{value}</b><span>{label}</span></div>)}</div>
       <p className="meta">A contagem do catálogo não equivale à de magos, objetos ou execuções. Confirmações refletem evidência registrada, não um novo teste do host.</p>
       {/* KPI Summary Strip */}
       <div className="entities-kpi-row" role="group" aria-label="Filtrar por estado de atividade">
@@ -364,7 +364,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
 
       {groupFilter==='catalog'&&<section className="entities-section" aria-label="Catálogo de definições">
         <div className="entities-collection grid">{filteredCatalog.map(c=>{
-          const e=entityEvidence.find(e=>e.entityId===c.id),mage=avatars.find(a=>a.agentId===c.id&&!a.isAmbientDecorative);
+          const e=entityEvidence.find(e=>e.entityId===c.id),mage=avatars.find(a=>a.agentId===c.id);
           return <article key={c.id} className="entity-card catalog-entry"><strong>{c.title||c.id}</strong><p className="meta">{c.entityKind??'definição'} · {c.role} · {c.executionMode??'modo não informado'}</p><p>{c.description??'Descrição não registrada.'}</p><p className="meta">Instalação: {e?.materialized?'registrada':'sem recibo confirmado'} · Host: {e?.hostDiscovered.confirmed?'confirmação registrada':'não confirmado'}</p><p className="meta">Execuções observadas: {e?.usedInMission.count??0} · validações independentes: {e?.independentlyValidated.count??0}</p><details><summary>Identidade e escopo</summary><code>{c.id}</code><p>{c.paths?.join(', ')||'Escopo não declarado'}</p></details>{mage&&<button type="button" onClick={()=>selectMage(mage)}>Localizar mago</button>}</article>;
         })}</div>
       </section>}

@@ -413,7 +413,7 @@ export const App: React.FC = () => {
   const primaryRun = snapshot.runs.find(r => ['working', 'blocked'].includes(r.state)) ?? snapshot.runs[0];
   const inboxCount = snapshot.questions.filter(q => ['open', 'awaiting_delivery'].includes(q.state) && !q.stale).length;
   const staleGrimoiresCount = knowledge.dossiers.filter(d => d.needsReview).length;
-  const representedMages=avatars.filter(a=>!a.isAmbientDecorative);
+  const representedMages=avatars;
   const activeEntitiesCount=representedMages.filter(a=>!a.isStaleUnknown&&a.activeRun?.state==='working').length;
   const totalEntitiesCount = catalog.length;
   const confirmedHostCount=catalog.filter(c=>snapshot.entityEvidence?.some(e=>e.entityId===c.id&&e.hostDiscovered.confirmed)).length;
