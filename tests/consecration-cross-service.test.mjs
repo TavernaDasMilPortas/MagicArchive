@@ -28,6 +28,10 @@ test('Cross-wave integration: actual service, mission context, Codex, research, 
   const created=await req('/api/v1/missions',token,{objective:'Inspect fixture',scope:{included:['Assets'],excluded:['Assets/Private']}},{key:'cross-create'});assert.equal(created.status,201,JSON.stringify(created.body));const mid=created.body.missionId;
   const planned=await req('/api/v1/missions/'+mid+'/plans',token,{expectedRevision:0,expectedVersion:0,reason:'Fixture plan',plan:{tasks:[{id:'t',title:'Inspect',weight:1,dependsOn:[],criteria:[{id:'c',type:'human',description:'Creator reviews report'}]}]}},{key:'cross-plan'});assert.equal(planned.status,200,JSON.stringify(planned.body));
   const pack=await req('/api/v1/context-pack',token,{paths:['Assets'],missionId:mid,maxBytes:24000});assert.equal(pack.status,200,JSON.stringify(pack.body));assert.equal(pack.body.pack.status,'ready',JSON.stringify(pack.body));assert(pack.body.pack.selected.some(x=>x.kind==='creator_context'&&x.mandatory));assert(pack.body.pack.selected.some(x=>x.kind==='mission_plan'));
+  const verifyInput={paths:['Assets'],missionId:mid,maxBytes:24000,expectedPackHash:pack.body.pack.packHash};
+  const verified=await req('/api/v1/context-pack/verify',token,verifyInput);assert.equal(verified.status,200,JSON.stringify(verified.body));assert.equal(verified.body.status,'matches_bounded_snapshot');assert.equal(verified.body.executionAuthorized,false);
+  assert.equal((await req('/api/v1/context-pack/verify',token,{...verifyInput,expectedPackHash:'invalid'})).status,400);
+  assert.equal((await req('/api/v1/context-pack/verify',token2,verifyInput,{project:p2})).status,404);
   assert.equal((await req('/api/v1/context-pack',token,{paths:['Assets/Private'],missionId:mid})).status,403);
   assert.equal((await req('/api/v1/context-pack',token2,{paths:['Assets'],missionId:mid},{project:p2})).status,404);
   const preview=await req('/api/v1/orchestration?missionId='+mid);assert.equal(preview.status,200,JSON.stringify(preview.body));assert.equal(preview.body.executionAuthorized,false);assert.equal(preview.body.strategy,'direct');
@@ -39,7 +43,11 @@ test('Cross-wave integration: actual service, mission context, Codex, research, 
   const learning=await req('/api/v1/learning?missionId='+mid);assert.equal(learning.status,200);assert.equal(learning.body.items.length,0);
   assert.equal((await req('/api/v1/evaluations')).status,403);
   const disabled=await req('/api/v1/codex',admin,{...pref,expectedRevision:1,state:'disabled'});assert.equal(disabled.status,200);
+  assert.equal((await req('/api/v1/context-pack/verify',token,verifyInput)).status,409);
   const next=await req('/api/v1/context-pack',token,{paths:['Assets'],missionId:mid,maxBytes:24000});assert.equal(next.status,200,JSON.stringify(next.body));assert(!next.body.pack.selected.some(x=>x.kind==='creator_context'));
+  const afterDisable={...verifyInput,expectedPackHash:next.body.pack.packHash};
+  const source=join(root,'Assets','Scripts','GoodComponent.cs');writeFileSync(source,readFileSync(source,'utf8')+'\n// external edit\n');
+  assert.equal((await req('/api/v1/context-pack/verify',token,afterDisable)).status,409);
  }finally{
   if(proc.exitCode===null){proc.kill();await once(proc,'exit')}
   rmSync(data,{recursive:true,force:true});

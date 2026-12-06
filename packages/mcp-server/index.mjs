@@ -14,6 +14,7 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};const d
  inspect_unity_assets:[object({maxFiles:num,maxBytes:num},[]),'Bounded static Unity scene/prefab script-reference inspection; no Editor verification'],
  analyze_impact:[object({paths:{type:'array',items:str},missionId:str},['paths']),'Oracle: bounded observed change impact, uncertainty and specialist relevance; no write authorization'],
  build_context_pack:[object({paths:{type:'array',items:str},missionId:str,maxBytes:num},['paths']),'Tear Arcano: selected evidence and mandatory mission plan within byte budget'],
+ verify_context_pack:[object({paths:{type:'array',items:str},missionId:str,maxBytes:num,expectedPackHash:str},['paths','expectedPackHash']),'Recompute bounded context and reject stale pack hashes; not execution permission'],
  list_missions:[object({cursor:str,limit:num}),'List durable project missions, independent of chat runs'],
  create_mission:[object({objective:str,scope:object({included:{type:'array',items:str},excluded:{type:'array',items:str}},['included','excluded']),idempotencyKey:str},['objective','scope','idempotencyKey']),'Create durable mission; server observes Git baseline; not permission to edit'],
  read_mission:[object({missionId:str},['missionId']),'Read persistent mission and immutable current plan'],
@@ -104,6 +105,7 @@ case 'list_learning':return api('/api/v1/learning'+projectQuery+(a.missionId?'&m
 case 'inspect_unity_assets':return api('/api/v1/unity/inspect'+projectQuery,a);
 case 'analyze_impact':return api('/api/v1/oracle'+projectQuery,a);
 case 'build_context_pack':return api('/api/v1/context-pack'+projectQuery,a);
+ case 'verify_context_pack':return api('/api/v1/context-pack/verify'+projectQuery,a);
 case 'list_missions':return api('/api/v1/missions'+projectQuery+(a.cursor?'&cursor='+encodeURIComponent(a.cursor):'')+(a.limit!==undefined?'&limit='+encodeURIComponent(a.limit):''));
 case 'create_mission':return api('/api/v1/missions'+projectQuery,{objective:a.objective,scope:a.scope},a.idempotencyKey);
 case 'read_mission':return api(missionPath(a.missionId)+projectQuery);

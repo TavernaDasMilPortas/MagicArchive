@@ -1,7 +1,7 @@
 import {digest,fail} from '../../domain/commands.mjs';
 const size=o=>Buffer.byteLength(JSON.stringify(o),'utf8');
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
-export function buildContextPack({report,impact,mission=null,activeContracts=[],creatorContext=[],maxBytes=24000}){
+export function buildContextPack({report,impact,mission=null,activeContracts=[],creatorContext=[],maxBytes=24000,projectId=null}){
  if(!Number.isSafeInteger(maxBytes)||maxBytes<512||maxBytes>128000)fail('INVALID_INPUT','Context byte budget must be 512–128000');
  const affected=new Map(impact.affected.map(a=>[a.systemId,a.distance])),sources=[];
  function add(id,kind,data,mandatory,score,reason){data=JSON.parse(JSON.stringify(data));const hash=digest(data);sources.push({id,kind,version:1,hash,mandatory,score,reason,bytes:size(data),data})}
@@ -28,9 +28,18 @@ export function buildContextPack({report,impact,mission=null,activeContracts=[],
  // Measure the actual serialized selected entries including envelope and metadata.
  const entry=s=>({id:s.id,kind:s.kind,version:s.version,hash:s.hash,reason:s.reason,mandatory:s.mandatory,bytes:s.bytes,data:s.data});
  const mandatory=ordered.filter(s=>s.mandatory),mandatoryBytes=size(mandatory.map(entry));
- const common={schemaVersion:1,impactHash:impact.impactHash,indexRevision:impact.indexRevision,baseline:impact.baseline,coverage:impact.coverage,maxBytes,mandatoryContracts:activeContracts.map(c=>c.id),mandatoryBytes,sourceCount:ordered.length,limitations:['Byte budget covers serialized selected array; manifest metadata is reported separately.','Candidate contracts are not active validation.','Freshness applies to bounded observed sources only.']};
- if(mandatoryBytes>maxBytes)return {...common,status:'CONTEXT_BUDGET_INSUFFICIENT',selected:[],bytesUsed:0,omitted:ordered.map(s=>({id:s.id,reason:'mandatory_budget_exceeded'})),suggestion:'Increase budget or subdivide task; mandatory criteria may not be dropped.'};
+ const binding={projectId,missionId:mission?.missionId??null,scopeHash:mission?.scope?digest(mission.scope):null,planVersion:mission?.plan?.version??null,planHash:mission?.plan?.hash??(mission?.plan?digest(mission.plan):null)};
+ const common={schemaVersion:1,binding,impactHash:impact.impactHash,indexRevision:impact.indexRevision,baseline:impact.baseline,coverage:impact.coverage,maxBytes,mandatoryContracts:activeContracts.map(c=>c.id),mandatoryBytes,sourceCount:ordered.length,limitations:['Byte budget covers serialized selected array; manifest metadata is reported separately.','Candidate contracts are not active validation.','Freshness applies to bounded observed sources only.']};
+ if(mandatoryBytes>maxBytes){const result={...common,status:'CONTEXT_BUDGET_INSUFFICIENT',selected:[],sourceManifest:[],bytesUsed:0,omitted:ordered.map(s=>({id:s.id,reason:'mandatory_budget_exceeded'})),suggestion:'Increase budget or subdivide task; mandatory criteria may not be dropped.'};return {...result,packHash:digest(result)};}
  const selected=[],omitted=[];for(const s of ordered){const next=[...selected,entry(s)];if(size(next)<=maxBytes)selected.push(entry(s));else omitted.push({id:s.id,reason:'byte_budget'})}
- const result={...common,status:'ready',selected,omitted,bytesUsed:size(selected)};
+ const sourceManifest=selected.map(({id,kind,version,hash,bytes,reason,mandatory})=>({id,kind,version,hash,bytes,reason,mandatory}));
+ const result={...common,status:'ready',selected,sourceManifest,omitted,bytesUsed:size(selected)};
  return {...result,packHash:digest(result)};
+}
+
+// Compare a newly computed server-owned pack, not an agent assertion.
+export function verifyContextPack(pack,expectedPackHash){
+ if(typeof expectedPackHash!=='string'||! /^[a-f0-9]{64}$/.test(expectedPackHash))fail('INVALID_INPUT','Expected a SHA-256 context pack hash');
+ if(pack.packHash!==expectedPackHash)fail('CONTEXT_STALE','Context pack changed; rebuild before relying on it',409);
+ return {status:'matches_bounded_snapshot',packStatus:pack.status,packHash:pack.packHash,indexRevision:pack.indexRevision,binding:pack.binding,coverage:pack.coverage,executionAuthorized:false,limitations:['Only recomputed bounded observations and selected context were compared.','Unobserved bytes, subsequent edits and host state are not certified.']};
 }

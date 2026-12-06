@@ -33,7 +33,7 @@ import { openMetrics } from '../../packages/project-kit/metrics/index.mjs';
 import {inspectUnityAssets} from '../../packages/portal-unity/inspect.mjs';
 import {scopeAllows} from '../../packages/domain/missions.mjs';
 import {analyzeImpact,rankSpecialists,impactPaths} from '../../packages/project-kit/context/impact.mjs';
-import {buildContextPack} from '../../packages/project-kit/context/select.mjs';
+import {buildContextPack,verifyContextPack} from '../../packages/project-kit/context/select.mjs';
 import { discoverProject, getDiscoveryStage } from '../../packages/project-kit/foundation/discovery.mjs';
 import {
   getFoundationStatus,
@@ -756,9 +756,11 @@ const server = createServer(async (req, res) => {
       const a=assertShape(await body(req),['maxFiles','maxBytes'],[]);
       return json(res,200,inspectUnityAssets(conf.root,a));
     }
-    if(req.method==='POST'&&['/api/v1/oracle','/api/v1/context-pack'].includes(u.pathname)){
+    if(req.method==='POST'&&['/api/v1/oracle','/api/v1/context-pack','/api/v1/context-pack/verify'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
-      const a=assertShape(await body(req),['paths','missionId','maxBytes'],['paths']);
+      const verify=u.pathname==='/api/v1/context-pack/verify';
+      const a=assertShape(await body(req),verify?['paths','missionId','maxBytes','expectedPackHash']:['paths','missionId','maxBytes'],verify?['paths','expectedPackHash']:['paths']);
+      if(verify&&(typeof a.expectedPackHash!=='string'||! /^[a-f0-9]{64}$/.test(a.expectedPackHash)))throw new CommandError('INVALID_INPUT','Expected a SHA-256 context pack hash',400);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
       const mission=a.missionId?missions.read(ctx,a.missionId):null;
       const requestedPaths=impactPaths(a.paths);
@@ -769,7 +771,8 @@ const server = createServer(async (req, res) => {
       if(u.pathname==='/api/v1/oracle')return json(res,200,{impact,ranking});
       const creator=codex.list(ctx,{limit:200});
       if(creator.truncated)throw new CommandError('INSUFFICIENT_EVIDENCE','Creator context exceeds bounded inventory; review Codex before packing',422);
-      const pack=buildContextPack({report,impact,mission,creatorContext:creator.items,maxBytes:a.maxBytes??24000});
+      const pack=buildContextPack({report,impact,mission,creatorContext:creator.items,maxBytes:a.maxBytes??24000,projectId:project});
+      if(verify)return json(res,200,verifyContextPack(pack,a.expectedPackHash));
       metrics.recordContextBytes(project,'context_pack',pack.bytesUsed);
       return json(res,200,{impact,ranking,pack,creatorConflicts:creator.possibleConflicts,contractActivation:'not_available_pending_independent_review'});
     }
