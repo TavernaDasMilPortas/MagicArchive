@@ -17,7 +17,8 @@ import {migrateV22} from './migration-v22.mjs';
 import {migrateV23} from './migration-v23.mjs';
 import {migrateV24} from './migration-v24.mjs';
 import {migrateV25} from './migration-v25.mjs';
-export const LATEST_SCHEMA_VERSION = 25;
+import {migrateV26} from './migration-v26.mjs';
+export const LATEST_SCHEMA_VERSION = 26;
 
 const MIGRATIONS = [
   {
@@ -159,7 +160,8 @@ const MIGRATIONS = [
   { version: 22, name: 'v22_academy_experiments', up: migrateV22 },
   { version: 23, name: 'v23_managed_worktrees', up: migrateV23 },
   { version: 24, name: 'v24_experiment_chambers', up: migrateV24 },
-  { version: 25, name: 'v25_entity_evolution', up: migrateV25 }
+  { version: 25, name: 'v25_entity_evolution', up: migrateV25 },
+  { version: 26, name: 'v26_core_improvements', up: migrateV26 }
 ];
 
 export function getSchemaVersion(db) {

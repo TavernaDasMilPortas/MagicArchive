@@ -21,6 +21,7 @@ import {openGlobalGuild} from './services/global-guild.mjs';
 import {openToolForge} from './services/tool-forge.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
 import {openScriptorium} from '../../packages/scriptorium/index.mjs';
+import {openCoreImprovements} from './services/core-improvements.mjs';
 import {captureMissionBaseline} from './services/mission-baseline.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
 import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
@@ -96,6 +97,7 @@ const contractCandidates=openContractCandidates(store.db);
 const toolForge=openToolForge(store.db);
 const codex=openCreatorCodex(store.db);
 const scriptorium=openScriptorium(store.db);
+const coreImprovements=openCoreImprovements(store.db,{installRoot,scriptorium});
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
 const startupHealth=bootMaintenance.frozen?maintenanceHealth(store.db):null;
 if(startupHealth&&(!startupHealth.integrity||startupHealth.foreignKeys!==0))throw Error('Maintenance database integrity check failed');
@@ -704,6 +706,15 @@ const server = createServer(async (req, res) => {
       if(u.pathname==='/api/v1/tool-forge/history'&&req.method==='GET')return json(res,200,toolForge.history(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
       if(u.pathname==='/api/v1/tool-forge/source'&&req.method==='GET')return json(res,200,toolForge.source(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version')),u.searchParams.get('path')));
       return json(res,404,{error:'Tool Forge route not found; execution unavailable'});
+    }
+    if(u.pathname==='/api/v1/core-improvements'||u.pathname.startsWith('/api/v1/core-improvements/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Core improvement review requires local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/core-improvements')return json(res,200,coreImprovements.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/core-improvements')return json(res,201,coreImprovements.propose(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/core-improvements/review')return json(res,200,coreImprovements.review(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/core-improvements/read')return json(res,200,coreImprovements.read(ctx,u.searchParams.get('proposalId')));
+      return json(res,404,{error:'Core mutation unavailable'});
     }
     if(u.pathname==='/api/v1/research'||u.pathname.startsWith('/api/v1/research/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
