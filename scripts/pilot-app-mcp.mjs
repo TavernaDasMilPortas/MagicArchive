@@ -2,7 +2,7 @@
 // No project token or fixed project binding is written into the global configuration.
 import {existsSync,lstatSync,readFileSync,writeFileSync,realpathSync,unlinkSync} from 'node:fs';
 import {resolve,join,dirname,basename} from 'node:path';
-import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
+import {createHash,randomBytes,timingSafeEqual,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {ensureSafeDirectory,resolveSafeProjectPath,writeAtomicSafe} from '../packages/project-kit/safe-path.mjs';
 import {validatePilotReceipt,readPilotJson} from './pilot-resume.mjs';
@@ -27,28 +27,47 @@ function hostRead(path){
 function receiptFile(parent){return resolveSafeProjectPath(parent,'app-mcp-install.json').fullPath;}
 function same(a,b){return hash(JSON.stringify(a))===hash(JSON.stringify(b));}
 function ensureRegistry(parent){return canonicalDir(parent);}
-export function registerAppMcp({home=process.env.USERPROFILE,dataParent=defaultParent(),installRoot=core,confirm=false}={}){
+function privateJson(path,max=2*1024*1024){const st=lstatSync(path);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>max)throw Error('UNSAFE_APP_RECEIPT');return {raw:readFileSync(path,'utf8'),value:JSON.parse(readFileSync(path,'utf8'))};}
+function validateRecord(r,target){if(r.schemaVersion!==1||r.target!==target.path||hash(r.original??'')!==r.originalHash||!/^[a-f0-9]{64}$/.test(r.managedHash??'')||!/^[a-f0-9]{64}$/.test(r.writtenHash??''))throw Error('APP_MCP_RECEIPT_MISMATCH');return r;}
+function finishPending(parent,target){
+ const pending=resolveSafeProjectPath(parent,'app-mcp-pending.json').fullPath;if(!existsSync(pending))return false;
+ const {value:p}=privateJson(pending),receipt=receiptFile(parent);if(p.schemaVersion!==1||p.target!==target.path||hash(p.next)!==p.record.writtenHash||hash(p.before??'')!==p.beforeHash)throw Error('APP_MCP_PENDING_MISMATCH');validateRecord(p.record,target);
+ const current=hostRead(target.path).raw,currentReceipt=existsSync(receipt)?privateJson(receipt).raw:null,nextReceipt=JSON.stringify(p.record);
+ if(current!==p.before&&current!==p.next||currentReceipt!==p.previousReceipt&&currentReceipt!==nextReceipt)throw Error('APP_MCP_PENDING_CONFLICT: preserve backups and inspect local config');
+ if(current!==p.next)writeAtomicSafe(target.root,target.rel,p.next);
+ if(currentReceipt!==nextReceipt)writeAtomicSafe(parent,'app-mcp-install.json',nextReceipt);
+ unlinkSync(pending);return true;
+}
+export function registerAppMcp({home=process.env.USERPROFILE,dataParent=defaultParent(),installRoot=core,confirm=false,upgradeVerified=false}={}){
  if(confirm!==true)throw Error('APP_MCP_EXPLICIT_OPT_IN_REQUIRED');
  const parent=ensureRegistry(dataParent),install=canonicalDir(installRoot),target=hostFile(home,true);
+ finishPending(parent,target);
  const {raw,value}=hostRead(target.path);
  const managed={command:process.execPath,args:[join(install,'packages/mcp-server/pilot-app-bridge.mjs')],env:{MAGICARCHIVE_PILOT_DATA_PARENT:parent},tools:{get_foundation_status:{eager:true},get_catalog:{eager:true},get_companion_capabilities:{eager:true}}};
  const receipt=receiptFile(parent);
- if(Object.hasOwn(value.mcpServers??{},KEY)){
-  if(!same(value.mcpServers[KEY],managed)||!existsSync(receipt))throw Error('APP_MCP_EXISTING_ENTRY_CONFLICT: restore the previous bridge first');
-  const saved=readPilotJson(receipt);
-  if(saved.schemaVersion!==1||saved.target!==target.path||saved.managedHash!==hash(JSON.stringify(managed)))throw Error('APP_MCP_RECEIPT_MISMATCH');
-  return {registered:true,alreadyRegistered:true,legacyEntryPresent:Object.hasOwn(value.mcpServers??{},'magicarchive'),hostDiscovery:'not_tested'};
+ const hasEntry=Object.hasOwn(value.mcpServers??{},KEY),prior=existsSync(receipt)?privateJson(receipt):null;
+ if(hasEntry&&(!prior||hash(JSON.stringify(value.mcpServers[KEY]))!==prior.value.managedHash))throw Error('APP_MCP_EXISTING_ENTRY_CONFLICT: not an exact managed entry');
+ if(prior)validateRecord(prior.value,target);
+ if(hasEntry&&same(value.mcpServers[KEY],managed))return {registered:true,alreadyRegistered:true,legacyEntryPresent:Object.hasOwn(value.mcpServers??{},'magicarchive'),hostDiscovery:'not_tested'};
+ if((hasEntry||prior)&&upgradeVerified!==true)throw Error('APP_MCP_UPGRADE_OPT_IN_REQUIRED: authorize replacement of the verified managed gateway');
+ if(hasEntry){
+   const previous=value.mcpServers[KEY];
+   if(previous.command!==process.execPath||previous.args?.length!==1||typeof previous.args[0]!=='string'||!previous.args[0].replaceAll('\\','/').endsWith('/packages/mcp-server/pilot-app-bridge.mjs')||previous.env?.MAGICARCHIVE_PILOT_DATA_PARENT!==parent||Object.keys(previous.env).length!==1)throw Error('APP_MCP_OLD_BRIDGE_UNRECOGNIZED');
  }
- if(existsSync(receipt))throw Error('APP_MCP_OLD_RECEIPT_PRESENT: restore or inspect before registering again');
+ let baseline=raw;
+ if(hasEntry){if(hash(raw)===prior.value.writtenHash)baseline=prior.value.original;else{const clean=structuredClone(value);delete clean.mcpServers[KEY];baseline=JSON.stringify(clean,null,2)+'\n';}}
  const next=JSON.stringify({...value,mcpServers:{...(value.mcpServers??{}),[KEY]:managed}},null,2)+'\n';
- const record={schemaVersion:1,target:target.path,managedHash:hash(JSON.stringify(managed)),writtenHash:hash(next),original:raw,originalHash:hash(raw??'')};
- writeFileSync(receipt,JSON.stringify(record),{flag:'wx',mode:0o600});
- if(hostRead(target.path).raw!==raw)throw Error('HOST_CONFIG_CHANGED: backup preserved');
- writeAtomicSafe(target.root,target.rel,next);
- return {registered:true,alreadyRegistered:false,legacyEntryPresent:Object.hasOwn(value.mcpServers??{},'magicarchive'),hostDiscovery:'not_tested'};
+ const record={schemaVersion:1,target:target.path,managedHash:hash(JSON.stringify(managed)),writtenHash:hash(next),original:baseline,originalHash:hash(baseline??'')};
+ if(prior){ensureSafeDirectory(parent,'app-mcp-history');writeFileSync(resolveSafeProjectPath(parent,'app-mcp-history/'+randomUUID()+'.json').fullPath,JSON.stringify({previousReceipt:prior.value,before:raw}),{flag:'wx',mode:0o600});}
+ const pending={schemaVersion:1,target:target.path,before:raw,beforeHash:hash(raw??''),previousReceipt:prior?.raw??null,next,record};
+ writeFileSync(resolveSafeProjectPath(parent,'app-mcp-pending.json').fullPath,JSON.stringify(pending),{flag:'wx',mode:0o600});
+ finishPending(parent,target);
+ return {registered:true,alreadyRegistered:false,upgraded:Boolean(prior),legacyEntryPresent:Object.hasOwn(value.mcpServers??{},'magicarchive'),hostDiscovery:'not_tested'};
 }
 export function restoreAppMcp({home=process.env.USERPROFILE,dataParent=defaultParent()}={}){
- const parent=ensureRegistry(dataParent),receipt=receiptFile(parent),r=readPilotJson(receipt),target=hostFile(home);
+ const parent=ensureRegistry(dataParent),receipt=receiptFile(parent),target=hostFile(home);
+ if(existsSync(resolveSafeProjectPath(parent,'app-mcp-pending.json').fullPath))throw Error('APP_MCP_PENDING: reconcile with explicit register before restore');
+ const r=privateJson(receipt).value;
  if(r.schemaVersion!==1||r.target!==target.path||hash(r.original??'')!==r.originalHash)throw Error('APP_MCP_RECEIPT_MISMATCH');
  const {raw,value}=hostRead(target.path);
  if(!Object.hasOwn(value.mcpServers??{},KEY)||hash(JSON.stringify(value.mcpServers[KEY]))!==r.managedHash)throw Error('APP_MCP_ENTRY_CHANGED: no overwrite');
@@ -94,7 +113,7 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{
   const [mode,receipt,flag]=process.argv.slice(2);
   let result;
-  if(mode==='register')result=registerAppMcp({confirm:receipt==='--confirm-app'});
+  if(mode==='register')result=registerAppMcp({confirm:receipt==='--confirm-app',upgradeVerified:flag==='--upgrade-verified'});
   else if(mode==='restore')result=restoreAppMcp();
   else if(mode==='issue')result=issueAppBinding(receipt,{confirm:flag==='--confirm-app'});
   else if(mode==='revoke')result=revokeAppBinding(receipt);

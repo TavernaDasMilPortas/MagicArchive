@@ -1,4 +1,4 @@
-param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp)
+param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp,[switch]$ReplaceVerifiedPilot,[switch]$UpgradeAppMcp)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source
@@ -7,6 +7,7 @@ function Assert-PilotPortAvailable([int]$RequestedPort) {
  $listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,$RequestedPort)
  try{$listener.Start()}catch{throw 'Pilot port occupied. Choose a different port. No foreign process will be stopped.'}finally{$listener.Stop()}
 }
+$parent=Join-Path $env:LOCALAPPDATA 'MagicArchive-Pilots'
 if ($ResumeReceipt) {
  if ($ProjectRoot) { throw 'Select either a new project or an existing receipt, not both' }
  $raw=& $node (Join-Path $PSScriptRoot 'pilot-resume.mjs') $ResumeReceipt
@@ -28,9 +29,20 @@ if (!$ConfirmDisposable){
 if(!$PrepareOnly){Assert-PilotPortAvailable $Port}
 $parent=Join-Path $env:LOCALAPPDATA 'MagicArchive-Pilots'
 New-Item -ItemType Directory -Force $parent | Out-Null
-$raw=& $node (Join-Path $PSScriptRoot 'pilot.mjs') $ProjectRoot $parent $Port --confirm-disposable
-if($LASTEXITCODE -ne 0){throw 'Pilot preparation failed. Check the diagnostic; do not overwrite the existing project entry.'}
-$pilot=$raw|ConvertFrom-Json
+$workspaceConfig=Join-Path $ProjectRoot '.agents/mcp_config.json'
+if((Test-Path -LiteralPath $workspaceConfig) -and !$ReplaceVerifiedPilot -and !$ConfirmDisposable){
+ $existing=Get-Content -Raw -LiteralPath $workspaceConfig|ConvertFrom-Json
+ if($existing.mcpServers.magicarchive){
+  Add-Type -AssemblyName System.Windows.Forms
+  $ReplaceVerifiedPilot=([System.Windows.Forms.MessageBox]::Show('Replace the verified previous pilot MCP entry? The old pilot database is preserved, a private config backup is created, and a NEW isolated pilot is prepared. Close the old service first.','MagicArchive - Safe reinstall','YesNo') -eq 'Yes')
+  if(!$ReplaceVerifiedPilot){return}
+ }
+}
+$replaceArgs=@()
+if($ReplaceVerifiedPilot){$replaceArgs+= '--replace-verified-pilot'}
+$raw=& $node (Join-Path $PSScriptRoot 'pilot.mjs') $ProjectRoot $parent $Port --confirm-disposable @replaceArgs 2>&1
+if($LASTEXITCODE -ne 0){throw ('Pilot preparation failed: '+($raw -join ' '))}
+$pilot=($raw -join "`n")|ConvertFrom-Json
 }
 Write-Host "Pilot data: $($pilot.data)"
 Write-Host "Project configuration: $($pilot.config)"
@@ -66,9 +78,15 @@ if (!$RegisterAppMcp -and !$NoBrowser -and !$ConfirmDisposable) {
  $RegisterAppMcp=([System.Windows.Forms.MessageBox]::Show('Register the native Antigravity App MCP automatically? This adds an isolated pilot gateway to your global MCP config, preserving other servers. Project access requires a temporary capability.','MagicArchive - Antigravity App','YesNo') -eq 'Yes')
 }
 if($RegisterAppMcp){
- $registration=& $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') register --confirm-app
- if($LASTEXITCODE -ne 0){throw 'App MCP registration failed; workspace config, service and data preserved. Inspect the conflict before retrying.'}
- $registered=$registration|ConvertFrom-Json
+ if(!$UpgradeAppMcp -and !$NoBrowser -and !$ConfirmDisposable -and (Test-Path -LiteralPath (Join-Path $parent 'app-mcp-install.json'))){
+  Add-Type -AssemblyName System.Windows.Forms
+  $UpgradeAppMcp=([System.Windows.Forms.MessageBox]::Show('Update a previously verified MagicArchive App gateway to this distribution if needed? Other servers and previous pilot databases will be preserved. Restart Antigravity after installation.','MagicArchive - App gateway update','YesNo') -eq 'Yes')
+ }
+ $upgradeArgs=@()
+ if($UpgradeAppMcp){$upgradeArgs+='--upgrade-verified'}
+ $registration=& $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') register --confirm-app @upgradeArgs 2>&1
+ if($LASTEXITCODE -ne 0){throw ('App MCP registration failed; service and data preserved: '+($registration -join ' '))}
+ $registered=($registration -join "`n")|ConvertFrom-Json
  $binding=& $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') issue (Join-Path $pilot.data 'pilot-receipt.json') --confirm-app
  if($LASTEXITCODE -ne 0){throw 'App MCP binding issuance failed; data preserved.'}
  $bound=$binding|ConvertFrom-Json
