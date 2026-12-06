@@ -1,4 +1,5 @@
 import {assertRevisionSchema} from './revision-schema.mjs';
+import {bindRevisionFiles} from './revision-evidence.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -663,12 +664,29 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
   const operations=[];
 
   if (session.proposal.knowledgeModel) {
-    for(const ref of input.systemRefinements??[]) if(ref.action==='add') for(const file of ref.files??[]) {const checked=resolveSafeProjectPath(root??session.projectRoot,file,{allowMissingLeaf:false});if(!existsSync(checked.fullPath))throw new Error('Unresolved system evidence file: '+file);}
     let nextModel = session.proposal.knowledgeModel;
     for(const key of ['systemRefinements','specialistOverrides','dossierRefinements','relationRefinements','skillRefinements','contractRefinements','verifierRefinements','decreeRefinements','designDecisions']){
       for(const [index,operation] of (input[key]??[]).entries()){
         const before=hash(JSON.stringify(nextModel));
         nextModel=applyModelRevision(nextModel,{[key]:[operation],evidenceRefs:input.evidenceRefs});
+        if(key==='systemRefinements'){
+          const sourceRoot=root??session.projectRoot;
+          if(operation.action==='add'||(operation.action==='update'&&operation.files)){
+            const system=nextModel.systems.find(s=>s.id===operation.systemId);
+            system.semanticSourceHashes=bindRevisionFiles(sourceRoot,system.files);
+          }else if(operation.action==='split'){
+            for(const part of operation.parts??[]){
+              const system=nextModel.systems.find(s=>s.id===part.systemId);
+              system.semanticSourceHashes=bindRevisionFiles(sourceRoot,system.files);
+            }
+          }else if(operation.action==='merge'){
+            const system=nextModel.systems.find(s=>s.id===operation.targetSystemId);
+            if(system.semanticSourceHashes||system.discoveryMethod==='archmage_semantic_review'){
+              // A merge does not refresh old source evidence implicitly; explicit review/update is required.
+              system.semanticSourceHashes=system.semanticSourceHashes??null;
+            }
+          }
+        }
         operations.push({path:key+'['+index+']',action:operation.action??'update',status:before===hash(JSON.stringify(nextModel))?'no_change':'applied'});
       }
     }
@@ -738,8 +756,18 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
       }
     ];
   }
-  nextProposal.semanticReviewRecords = input.semanticReviews !== undefined ? validateSemanticReviews(root ? realpathSync(resolve(root)) : session.projectRoot,nextProposal,session.discovery,input.semanticReviews) : hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel)) ? (session.proposal.semanticReviewRecords??[]) : [];
-  if(hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel))&&hash(JSON.stringify(nextProposal.semanticReviewRecords??[]))===hash(JSON.stringify(session.proposal.semanticReviewRecords??[])))return {...session,revisionReceipt:{status:'no_change',operations,baseProposalHash:currentHash}};
+  const sameModel=hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel));
+  const priorReviews=sameModel?(session.proposal.semanticReviewRecords??[]):[];
+  const newReviews=input.semanticReviews!==undefined?validateSemanticReviews(root?realpathSync(resolve(root)):session.projectRoot,nextProposal,session.discovery,input.semanticReviews):[];
+  // Review in batches without silently refreshing evidence for unchanged records.
+  const combined=new Map(priorReviews.map(record=>[record.entityId,record]));
+  for(const record of newReviews)combined.set(record.entityId,record);
+  nextProposal.semanticReviewRecords=[...combined.values()];
+  if(sameModel&&hash(JSON.stringify(nextProposal.semanticReviewRecords))===hash(JSON.stringify(session.proposal.semanticReviewRecords??[]))){
+    const revisionReceipt={status:'no_change',operations,baseProposalHash:currentHash,proposalHash:currentHash,modelHash:hash(JSON.stringify(session.proposal.knowledgeModel)),previewHash:buildFoundationPreview(root??session.projectRoot,session).previewHash};
+    if(input.dryRun)return {dryRun:true,revisionReceipt,proposal:session.proposal,qualityReport:evaluateFoundationQuality(root??session.projectRoot,session),preview:buildFoundationPreview(root??session.projectRoot,session)};
+    return {...session,revisionReceipt};
+  }
   nextProposal.proposalHash = computeProposalHash(nextProposal);
   const absRoot = root ? realpathSync(resolve(root)) : session.projectRoot;
   const qualityReport = evaluateFoundationQuality(absRoot, { discovery: session.discovery, proposal: nextProposal });
@@ -747,8 +775,8 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
   const revisionReceipt={status:input.dryRun?'validated_not_persisted':'applied',operations,baseProposalHash:currentHash,proposalHash:nextProposal.proposalHash,modelHash:hash(JSON.stringify(nextProposal.knowledgeModel)),previewHash:buildFoundationPreview(absRoot,{...session,proposal:nextProposal}).previewHash};
   if (input.dryRun) return {dryRun:true, revisionReceipt, proposal:nextProposal, qualityReport, preview:buildFoundationPreview(absRoot,{...session,proposal:nextProposal})};
   const revisedSession = {
-    revisionReceipt,
     ...session,
+    revisionReceipt,
     projectRoot: absRoot,
     stage: 'composition',
     proposal: nextProposal,

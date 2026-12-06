@@ -21,6 +21,7 @@ Se a descoberta nativa falhar mas o agente tiver acesso ao terminal local, use o
 
 ```powershell
 # Execute no diretório raiz do projeto, substituindo o caminho da distribuição.
+node "C:\caminho\magicarchive-0.8.2-win-portable\scripts\pilot-foundation.mjs" list_tools
 node "C:\caminho\magicarchive-0.8.2-win-portable\scripts\pilot-foundation.mjs" get_foundation_status
 node "C:\caminho\magicarchive-0.8.2-win-portable\scripts\pilot-foundation.mjs" discover_project
 # Para revisões, passe o JSON canônico da ferramenta como argumento ou via stdin com "-".

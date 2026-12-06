@@ -18,3 +18,21 @@ test('split partitions ownership, merge rewires references and invalid partition
 
 test('reviewed evidence changes invalidate approval and repeated no-change does not increment version',()=>{const f=fixture();try{const spec=f.session.proposal.proposedSpecialists[0];const input={baseProposalHash:f.session.proposal.proposalHash,summary:'Inspect exact synthetic files',evidenceRefs:['src/core/a.js'],semanticReviews:[{entityId:spec.id,status:'reviewed',summary:'Inspected public class',scenarios:['Edit public class and review consumers'],evidenceRefs:['src/core/a.js']}]};const reviewed=reviseFoundationProposal(f.db,'fixture',f.root,input);const unchanged=reviseFoundationProposal(f.db,'fixture',f.root,{...input,baseProposalHash:reviewed.proposal.proposalHash});assert.equal(unchanged.revisionReceipt.status,'no_change');assert.equal(unchanged.proposal.proposalVersion,reviewed.proposal.proposalVersion);write(f.root,'src/core/a.js','export class Changed {}');assert.throws(()=>approveFoundationProposal(f.db,'fixture'),/approval blocked/);}finally{f.close();}});
 test('focused discovery rejects outside paths and observes requested root under strict budget',()=>{const f=fixture();try{write(f.root,'z/backend/main.js','export class Focused {}');const report=discoverProject(f.root,{focusPaths:['z/backend'],maxTotalReadBytes:128,useCache:false});assert.ok(report.evidenceIndex.evidences.some(e=>e.path==='z/backend/main.js'));assert.throws(()=>discoverProject(f.root,{focusPaths:['../outside']}));}finally{f.close();}});
+
+test('system evidence rejects directories and sensitive files, hashes real files and blocks stale data',()=>{const f=fixture();try{
+ write(f.root,'backend/order.js','export class Order {}');write(f.root,'backend/.env','SYNTHETIC_SECRET');
+ const base={baseProposalHash:f.session.proposal.proposalHash,summary:'Observed backend',evidenceRefs:['backend/order.js']};
+ const add=files=>({...base,systemRefinements:[{action:'add',systemId:'order-system',name:'Orders',rootPath:'backend',files}]});
+ assert.throws(()=>reviseFoundationProposal(f.db,'fixture',f.root,add(['backend'])),/regular file/);
+ assert.throws(()=>reviseFoundationProposal(f.db,'fixture',f.root,add(['backend/.env'])),/Unsafe/);
+ const next=reviseFoundationProposal(f.db,'fixture',f.root,add(['backend/order.js']));
+ const first=next.proposal.knowledgeModel.systems.find(s=>s.id==='order-system');assert.match(first.semanticSourceHashes['backend/order.js'],/^[0-9a-f]{64}$/);
+ write(f.root,'backend/order.js','export class OrderChanged {}');
+ assert.throws(()=>approveFoundationProposal(f.db,'fixture'),/approval blocked/);
+ const second=reviseFoundationProposal(f.db,'fixture',f.root,{...base,baseProposalHash:next.proposal.proposalHash,systemRefinements:[{action:'update',systemId:'order-system',files:['backend/order.js']}]});
+ assert.notEqual(second.revisionReceipt.proposalHash,next.revisionReceipt.proposalHash);
+ assert.equal(second.revisionReceipt.proposalHash,second.proposal.proposalHash);
+ assert.equal(second.qualityReport.deterministicValidation.findings.some(x=>x.code==='STALE_SYSTEM_EVIDENCE'),false);
+ const dry=reviseFoundationProposal(f.db,'fixture',f.root,{...base,baseProposalHash:second.proposal.proposalHash,dryRun:true});
+ assert.equal(dry.dryRun,true);assert.equal(dry.revisionReceipt.status,'no_change');
+}finally{f.close();}});

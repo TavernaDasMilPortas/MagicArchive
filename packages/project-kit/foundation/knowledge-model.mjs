@@ -1000,6 +1000,11 @@ export function applyModelRevision(model, input = {}) {
       if (sourceSys && targetSys) {
         targetSys.files = [...new Set([...(targetSys.files ?? []), ...(sourceSys.files ?? [])])];
         targetSys.fileCount = targetSys.files.length;
+        if(sourceSys.semanticSourceHashes||targetSys.semanticSourceHashes){
+          const sourceHashes=sourceSys.semanticSourceHashes??{},targetHashes=targetSys.semanticSourceHashes??{};
+          for(const path of Object.keys(sourceHashes))if(targetHashes[path]&&sourceHashes[path]!==targetHashes[path])throw Error('Merge contains conflicting semantic evidence: '+path);
+          targetSys.semanticSourceHashes={...sourceHashes,...targetHashes};
+        }
         targetSys.sampleFiles = [...new Set([...(targetSys.sampleFiles ?? []), ...(sourceSys.sampleFiles ?? [])])].slice(0, 12);
         targetSys.keySymbols = [...(targetSys.keySymbols ?? []), ...(sourceSys.keySymbols ?? [])].slice(0, 25);
       }

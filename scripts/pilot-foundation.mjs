@@ -9,7 +9,7 @@ import {resolveSafeProjectPath} from '../packages/project-kit/safe-path.mjs';
 const core=fileURLToPath(new URL('..',import.meta.url));
 const allowed=new Set(['get_catalog','get_companion_capabilities','get_foundation_status','discover_project','propose_foundation','get_architecture_map','get_foundation_quality','get_foundation_preview','revise_foundation_proposal']);
 export function foundationTerminal({name,args={},cwd=process.cwd(),installRoot=core,dataParent,verify,runner=spawnSync}={}){
- if(!allowed.has(name))throw Error('FOUNDATION_TERMINAL_TOOL_DENIED');
+ if(name!=='list_tools'&&!allowed.has(name))throw Error('FOUNDATION_TERMINAL_TOOL_DENIED');
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('FOUNDATION_TERMINAL_ARGS_INVALID');
  const root=realpathSync.native(cwd),entry=readPilotJson(resolveSafeProjectPath(root,'.agents/mcp_config.json',{allowMissingLeaf:false}).fullPath).mcpServers?.magicarchive;
  if(!entry?.env?.MAGICARCHIVE_CONFIG)throw Error('PILOT_WORKSPACE_ENTRY_MISSING');
@@ -17,12 +17,12 @@ export function foundationTerminal({name,args={},cwd=process.cwd(),installRoot=c
  const p=validatePilotReceipt(receipt,{installRoot,dataParent,verify});
  if(p.root!==root||p.config!==entry.env.MAGICARCHIVE_CONFIG)throw Error('PILOT_WORKSPACE_BINDING_MISMATCH');
  const env={...process.env,MAGICARCHIVE_CONFIG:p.config};delete env.MAGICARCHIVE_DIAGNOSTIC_UNTIL;
- const input=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})+'\n';
+ const input=JSON.stringify(name==='list_tools'?{jsonrpc:'2.0',id:1,method:'tools/list',params:{}}:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})+'\n';
  if(Buffer.byteLength(input)>512000)throw Error('FOUNDATION_TERMINAL_INPUT_LIMIT');
  const child=runner(process.execPath,[join(installRoot,'packages/mcp-server/index.mjs')],{cwd:root,env,input,encoding:'utf8',timeout:30000,maxBuffer:8*1024*1024,windowsHide:true,shell:false});
  if(child.status!==0)throw Error('FOUNDATION_TERMINAL_MCP_FAILED');
  const response=JSON.parse(child.stdout.trim());if(response.error||response.result?.isError)throw Error(response.result?.content?.[0]?.text??'MCP request failed');
- return {transport:'local_terminal_stdio',hostDiscovery:'not_tested',tool:name,result:JSON.parse(response.result.content[0].text)};
+ return {transport:'local_terminal_stdio',hostDiscovery:'not_tested',tool:name,result:name==='list_tools'?{tools:response.result.tools.filter(t=>allowed.has(t.name))}:JSON.parse(response.result.content[0].text)};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{const [name,json,...rest]=process.argv.slice(2);if(rest.length)throw Error('Use TOOL [JSON] or TOOL - (JSON on stdin)');let raw=json==='-'?readFileSync(0,'utf8'):json??'{}';if(Buffer.byteLength(raw)>512000)throw Error('FOUNDATION_TERMINAL_INPUT_LIMIT');console.log(JSON.stringify(foundationTerminal({name,args:JSON.parse(raw.replace(/^\uFEFF/,''))}),null,2));}catch(e){console.error(e.message);process.exitCode=1;}

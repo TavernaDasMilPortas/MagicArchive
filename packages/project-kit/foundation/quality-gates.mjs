@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { listCheckers } from '../checkers/registry.mjs';
 import { stale } from '../knowledge.mjs';
 import { semanticReviewCoverage,staleSemanticReviews } from './semantic-review.mjs';
+import {staleRevisionSystems} from './revision-evidence.mjs';
 
 const GENERIC_BOILERPLATE_PATTERNS = [
   /Contrato completo com evidências independentes\./i,
@@ -398,6 +399,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     addFinding(findings,byEntity,'discovery','inventory',{code:'INVENTORY_UNIVERSE_UNKNOWN',classification:'blocking',message:'Limite de inventário atingido; raízes adicionais podem estar ausentes.'});
   const model=proposal.knowledgeModel;
   if(model){
+    for(const systemId of staleRevisionSystems(root,model))addFinding(findings,byEntity,systemId,'system',{code:'STALE_SYSTEM_EVIDENCE',classification:'blocking',message:'Evidência de sistema adicionada por revisão ausente ou alterada; revise arquivos novamente.'});
     const systems=new Set(model.systems.map(s=>s.id));
     for(const spec of model.specialists)for(const systemId of spec.systems??[])if(!systems.has(systemId))addFinding(findings,byEntity,spec.id,'specialist',{code:'UNKNOWN_SYSTEM_REF',classification:'blocking',message:'Referência interna inexistente: '+systemId});
     for(const contract of model.contracts??[])if(contract.systemId&&!systems.has(contract.systemId))addFinding(findings,byEntity,contract.id,'contract',{code:'UNKNOWN_SYSTEM_REF',classification:'blocking',message:'Contrato referencia sistema inexistente: '+contract.systemId});

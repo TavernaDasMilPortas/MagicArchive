@@ -2,6 +2,7 @@ import {validateSchema, semanticReviewSchema} from './revision-schema.mjs';
 import { existsSync,readFileSync,lstatSync } from 'node:fs';
 import {createHash} from 'node:crypto';
 import { resolveSafeProjectPath } from '../safe-path.mjs';
+import {isSensitiveRelPath} from './discovery.mjs';
 export function validateSemanticReviews(root,proposal,discovery,records=[]){
  const specs=new Map((proposal.proposedSpecialists??[]).map(s=>[s.id,s]));
  const evidence=new Map((discovery?.evidenceIndex?.evidences??[]).map(e=>[e.id,e]));
@@ -22,6 +23,7 @@ export function validateSemanticReviews(root,proposal,discovery,records=[]){
    for(const ref of refs){
      const ev=evidence.get(ref);
      const rel=ev?.path??ref;
+     if(isSensitiveRelPath(rel))throw Error('Sensitive review evidence denied: '+rel);
      let exists=false;
      try{exists=existsSync(resolveSafeProjectPath(root,rel).fullPath);}catch{}
      if(!exists)throw Error('Unresolved review evidence: '+ref);

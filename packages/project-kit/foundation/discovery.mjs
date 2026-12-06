@@ -41,7 +41,7 @@ const BINARY_EXTS = new Set([
 const CODE_EXTS = new Set(['.cs', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py', '.rs', '.go', '.cpp', '.h', '.java', '.gd']);
 const DOC_EXTS = new Set(['.md', '.txt', '.rst', '.adoc']);
 
-function isSensitiveRelPath(relPath) {
+export function isSensitiveRelPath(relPath) {
   const norm = String(relPath).replaceAll('\\', '/');
   if (isExcludedRelPath(norm)) return true;
   const lower = norm.toLowerCase();
