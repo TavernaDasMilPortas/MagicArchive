@@ -1,3 +1,4 @@
+import {boundaryStale,BOUNDARY_CHECKER} from './boundary-contracts.mjs';
 import { hash } from '../../domain/index.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -403,6 +404,11 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     addFinding(findings,byEntity,'discovery','inventory',{code:'INVENTORY_UNIVERSE_UNKNOWN',classification:'blocking',message:'Limite de inventário atingido; raízes adicionais podem estar ausentes.'});
   const model=proposal.knowledgeModel;
   if(model){
+    for(const c of model.boundaryContracts??[]){
+      if(boundaryStale(root,c,model.systems))addFinding(findings,byEntity,c.id,'boundary_contract',{code:'BOUNDARY_EVIDENCE_STALE',classification:'blocking',message:'Contrato de fronteira sem evidência atual ou endpoints válidos: '+c.name});
+      if(c.verification.kind!=='manual_runtime'&&!model.verifiers.some(v=>v.checkerId===BOUNDARY_CHECKER))addFinding(findings,byEntity,c.id,'boundary_contract',{code:'BOUNDARY_CHECKER_MISSING',classification:'blocking',message:'Verificador estático obrigatório ausente'});
+      if(c.state!=='observed_static'||c.verification.kind==='manual_runtime')addFinding(findings,byEntity,c.id,'boundary_contract',{code:'BOUNDARY_RUNTIME_UNVERIFIED',classification:'acceptable_gap',message:'Contrato não comprovado em runtime: '+c.name});
+    }
     for(const systemId of staleRevisionSystems(root,model))addFinding(findings,byEntity,systemId,'system',{code:'STALE_SYSTEM_EVIDENCE',classification:'blocking',message:'Evidência de sistema adicionada por revisão ausente ou alterada; revise arquivos novamente.'});
     const systems=new Set(model.systems.map(s=>s.id));
     for(const spec of model.specialists)for(const systemId of spec.systems??[])if(!systems.has(systemId))addFinding(findings,byEntity,spec.id,'specialist',{code:'UNKNOWN_SYSTEM_REF',classification:'blocking',message:'Referência interna inexistente: '+systemId});

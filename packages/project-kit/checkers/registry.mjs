@@ -1,4 +1,5 @@
 export const CHECKER_DEFINITIONS = [
+  {checkerId:'boundary-contract-static',version:1,description:'Checks declared cross-system JSON fixture shapes and C# field signals; no runtime proof.',category:'boundary',applicability:['docs/magicarchive/boundary-contracts.json'],inputSchema:{type:'object',properties:{}},allowedRoots:['docs/magicarchive'],runner:'node:boundary-contract-static',timeoutMs:15000,sideEffects:'read-only',requiredCapabilities:['node'],outputSchema:'magicarchive.checker.result.v1'},
   {
     checkerId: 'knowledge-integrity',
     version: 1,
@@ -133,6 +134,7 @@ export function suggestCheckersWithReasons(paths = [], opts = {}) {
       { checkerId: 'unity-lifecycle-signals', category: 'lifecycle', priority: 3, reason: 'C# event lifecycle check' }
     );
   }
+  if(cleanPaths.some(p=>p==='docs/magicarchive/boundary-contracts.json'))out.push({checkerId:'boundary-contract-static',category:'boundary',priority:2,reason:'Explicit cross-system contract document affected'});
   if (opts.closing || opts.risk === 'high' || cleanPaths.some(p => p.includes('incident'))) {
     out.push({ checkerId: 'regression-incidents', category: 'regression', priority: 2, reason: 'High-risk or mission closing review' });
   }

@@ -503,6 +503,7 @@ export function analyzeCSharpUnityFile(relPath, rawContent, systemId = null) {
       symbols.push({
         ...typeMeta,
         serializedFields: analysis.serializedFields,
+        declaredFields:analysis.allFields,
         lifecycleHooks: analysis.lifecycleHooks,
         methods: analysis.methods
       });

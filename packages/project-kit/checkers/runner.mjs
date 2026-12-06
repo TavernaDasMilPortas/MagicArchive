@@ -1,3 +1,4 @@
+import {runBoundaryStatic} from './boundary-static.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -398,7 +399,8 @@ export async function runChecker(root, checkerId, opts = {}) {
 
   try {
     let raw;
-    if (def.runner === 'node:knowledge-integrity') raw = runKnowledgeIntegrity(root);
+    if (def.runner === 'node:boundary-contract-static') raw=runBoundaryStatic(root,deadline);
+    else if (def.runner === 'node:knowledge-integrity') raw = runKnowledgeIntegrity(root);
     else if (def.runner === 'node:unity-duplicate-guid') raw = runUnityDuplicateGuid(root, deadline);
     else if (def.runner === 'node:unity-contract-json') {
       try {

@@ -1,3 +1,4 @@
+import {bindBoundaryContract,boundaryDescription,BOUNDARY_FILE} from './boundary-contracts.mjs';
 import {assertRevisionSchema} from './revision-schema.mjs';
 import {bindRevisionFiles} from './revision-evidence.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -144,6 +145,7 @@ function formatDossierMarkdown(draft, absRoot = null) {
       ? contracts.map(c => `- \`${c.component}.${c.property}\` [\`${c.kind}\`, \`${c.bindingMode}\`]: ${c.reason} (${c.path})`)
       : ['- (nenhum invariante serializado automático proposto para este escopo)']),
     '',
+    ...(draft.boundaryContracts?.length?['## Contratos entre Sistemas',...draft.boundaryContracts.map(c=>'- '+boundaryDescription(c)),'']:[]),
     '## Fatos Observados',
     ...(draft.observedFacts.length ? draft.observedFacts.map(x => `- ${x}`) : ['- (nenhum fato adicional)']),
     '',
@@ -305,6 +307,7 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
     });
   }
 
+  if((proposal.proposedBoundaryContracts??[]).length||existsSync(join(absRoot,BOUNDARY_FILE)))plannedWrites.push({relativePath:ensureSafeFoundationRelPath(absRoot,BOUNDARY_FILE),content:JSON.stringify({schemaVersion:1,generatedBy:'magicarchive-foundation',note:'Contratos de fronteira revisáveis; evidência estática não comprova transporte/serialização em runtime.',contracts:proposal.proposedBoundaryContracts??[]},null,2)+'\n'});
   return { plannedWrites, selectedSpecialists, selectedDossiers, selectedDecrees };
 }
 
@@ -588,6 +591,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
   const nextVersion = existing?.proposal?.proposalVersion ? existing.proposal.proposalVersion + 1 : 1;
   const proposal = {
     ...rawProposal,
+    ...(opts.guidance?{semanticReviewPolicy:'guided_entities_v1'}:{}),
     proposalVersion: nextVersion,
     revisions: []
   };
@@ -669,10 +673,10 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
 
   if (session.proposal.knowledgeModel) {
     let nextModel = session.proposal.knowledgeModel;
-    for(const key of ['systemRefinements','specialistOverrides','dossierRefinements','relationRefinements','skillRefinements','contractRefinements','verifierRefinements','decreeRefinements','designDecisions']){
+    for(const key of ['systemRefinements','specialistOverrides','dossierRefinements','relationRefinements','skillRefinements','contractRefinements','boundaryContractRefinements','verifierRefinements','decreeRefinements','designDecisions']){
       for(const [index,operation] of (input[key]??[]).entries()){
         const before=hash(JSON.stringify(nextModel));
-        const entityIds=model=>Object.fromEntries(['systems','specialists','skills','dossiers'].map(k=>[k,new Set((model[k]??[]).map(e=>e.id))]));
+        const entityIds=model=>Object.fromEntries(['systems','specialists','skills','dossiers','boundaryContracts'].map(k=>[k,new Set((model[k]??[]).map(e=>e.id))]));
         const priorIds=entityIds(nextModel);
         nextModel=applyModelRevision(nextModel,{[key]:[operation],evidenceRefs:input.evidenceRefs});
         if(key==='systemRefinements'){
@@ -693,6 +697,7 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
             }
           }
         }
+        if(key==='boundaryContractRefinements'&&operation.action!=='remove'){const idx=nextModel.boundaryContracts.findIndex(c=>c.id===operation.id);nextModel.boundaryContracts[idx]=bindBoundaryContract(root??session.projectRoot,nextModel.boundaryContracts[idx],nextModel.systems);}
         const afterIds=entityIds(nextModel),effects=Object.fromEntries(Object.keys(priorIds).map(k=>[k,{removed:[...priorIds[k]].filter(id=>!afterIds[k].has(id)),added:[...afterIds[k]].filter(id=>!priorIds[k].has(id))}]).filter(([,v])=>v.removed.length||v.added.length));
         operations.push({path:key+'['+index+']',action:operation.action??'update',status:before===hash(JSON.stringify(nextModel))?'no_change':'applied',effects});
       }

@@ -3,8 +3,20 @@ import { existsSync,readFileSync,lstatSync } from 'node:fs';
 import {createHash} from 'node:crypto';
 import { resolveSafeProjectPath } from '../safe-path.mjs';
 import {isSensitiveRelPath} from './discovery.mjs';
+function reviewTargets(proposal){
+ const targets=new Map((proposal?.proposedSpecialists??[]).map(s=>[s.id,{...s,entityKind:'specialist'}]));
+ if(proposal?.semanticReviewPolicy!=='guided_entities_v1')return targets;
+ const add=(key,kind,paths,evidenceIds=[])=>targets.set(key,{id:key,entityKind:kind,paths,evidenceIds});
+ for(const sk of proposal.proposedSkills??[])add('skill:'+sk.id,'skill',sk.allowedScope?.paths??[],sk.evidenceIds);
+ for(const d of proposal.systemDossiers??[])add('dossier:'+d.systemId,'dossier',d.paths??[],d.evidenceIds);
+ for(const d of proposal.proposedDecrees??[])add('decree:'+d.id,'decree',d.paths?.length?d.paths:['.'],d.evidenceIds);
+ for(const c of proposal.proposedContracts??[])if(c.status!=='rejected')add('contract:'+c.id,'unity_contract',c.path?[c.path]:['.'],c.evidenceIds);
+ for(const c of proposal.proposedBoundaryContracts??[])add('boundary:'+c.id,'boundary_contract',[c.producer.path,c.consumer.path,...c.evidenceRefs,...(c.verification.kind==='json_fixture_shape'?[c.verification.producerFixture,c.verification.consumerFixture]:[])]);
+ for(const v of proposal.selectedGuardians??[])add('verifier:'+v.checkerId,'verifier',['.']);
+ return targets;
+}
 export function validateSemanticReviews(root,proposal,discovery,records=[]){
- const specs=new Map((proposal.proposedSpecialists??[]).map(s=>[s.id,s]));
+ const specs=reviewTargets(proposal);
  const evidence=new Map((discovery?.evidenceIndex?.evidences??[]).map(e=>[e.id,e]));
  const out=[];const seen=new Set();
  for(const record of records){
@@ -18,7 +30,7 @@ export function validateSemanticReviews(root,proposal,discovery,records=[]){
    const scenarios=Array.isArray(record.scenarios)?record.scenarios.map(String).filter(x=>x.trim()):[];
    const gaps=Array.isArray(record.gaps)?record.gaps.map(String).filter(x=>x.trim()):[];
    const refs=Array.isArray(record.evidenceRefs)?[...new Set(record.evidenceRefs.map(String).filter(Boolean))]:[];
-   if(!['reviewed','limited'].includes(status)||!summary||!scenarios.length||(!refs.length&&status==='reviewed')||(status==='limited'&&!gaps.length))throw Error('Review needs status reviewed|limited, summary, scenarios, and evidenceRefs (reviewed) or gaps (limited): '+record.entityId);
+   if(!['reviewed','limited'].includes(status)||!summary||!scenarios.length||(!refs.length&&(status==='reviewed'||proposal.semanticReviewPolicy==='guided_entities_v1'))||(status==='limited'&&!gaps.length))throw Error('Review needs status reviewed|limited, summary, scenarios, and evidenceRefs (reviewed) or gaps (limited): '+record.entityId);
    const evidenceHashes={};
    for(const ref of refs){
      const ev=evidence.get(ref);
@@ -37,11 +49,12 @@ export function validateSemanticReviews(root,proposal,discovery,records=[]){
  return out;
 }
 export function semanticReviewCoverage(proposal){
- const required=(proposal?.proposedSpecialists??[]).map(s=>s.id);
+ const targets=reviewTargets(proposal);
+ const required=[...targets.keys()];
  const records=proposal?.semanticReviewRecords??[];
  const reviewed=new Set(records.map(r=>r.entityId));
  const missing=required.filter(id=>!reviewed.has(id));
- return {complete:missing.length===0,requiredCount:required.length,reviewedCount:required.length-missing.length,missing,limited:records.filter(r=>r.status==='limited').map(r=>r.entityId)};
+ return {complete:missing.length===0,requiredCount:required.length,reviewedCount:required.length-missing.length,missing,requiredEntities:[...targets.values()].map(t=>({entityId:t.id,entityKind:t.entityKind,paths:t.paths??[]})),limited:records.filter(r=>r.status==='limited').map(r=>r.entityId)};
 }
 
 export function staleSemanticReviews(root,proposal){

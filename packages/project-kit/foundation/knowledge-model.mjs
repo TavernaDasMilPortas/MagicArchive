@@ -1,3 +1,4 @@
+import {applyBoundaryRefinement,boundaryDescription,BOUNDARY_CHECKER,BOUNDARY_FILE} from './boundary-contracts.mjs';
 import {expandSplitParts} from './split-partition.mjs';
 import { hash } from '../../domain/index.mjs';
 import { findSimilarSpecialists } from '../academy/staging.mjs';
@@ -46,15 +47,21 @@ function representativeProcedureHints(contracts) {
 }
 function buildContextualSkillContract(spec, sys, modelContext) {
   const { systemsById, typedRelations, contractsBySys, docs, isUnity } = modelContext;
-  const sysName = sys?.name ?? spec.title;
-  const sysRoot = sys?.rootPath ?? spec.paths?.[0] ?? '.';
-  const keySymbols = (sys?.keySymbols ?? []).map(k => k.qualifiedName ?? k.name);
-  const sampleFiles = sys?.sampleFiles ?? [];
-  const outgoingRels = typedRelations.filter(r => r.from === sys?.id && r.kind !== 'inferred_unconfirmed');
-  const incomingRels = typedRelations.filter(r => r.to === sys?.id && r.kind !== 'inferred_unconfirmed');
-  const sysContracts = contractsBySys.get(sys?.id) ?? [];
+  const scopedSystems=(spec.systems??[]).map(id=>systemsById?.get(id)).filter(Boolean);
+  const systems=scopedSystems.length?scopedSystems:(sys?[sys]:[]);
+  const systemIds=new Set(systems.map(s=>s.id));
+  const sysName = systems.length>1?systems.map(s=>s.name).join(' + '):sys?.name??systems[0]?.name??spec.title;
+  const sysRoot = (spec.paths?.length?spec.paths:systems.map(s=>s.rootPath)).join(', ')||'.';
+  const allSymbols=systems.flatMap(s=>s.keySymbols??[]);
+  const keySymbols = [...new Set(allSymbols.map(k=>k.qualifiedName??k.name))];
+  const sampleFiles = [...new Set(systems.flatMap(s=>s.sampleFiles??[]))].slice(0,24);
+  const outgoingRels = typedRelations.filter(r => systemIds.has(r.from) && r.kind !== 'inferred_unconfirmed');
+  const incomingRels = typedRelations.filter(r => systemIds.has(r.to) && r.kind !== 'inferred_unconfirmed');
+  const sysContracts = systems.flatMap(s=>contractsBySys.get(s.id)??[]).filter(c=>c.status!=='rejected');
+  const boundaries=(modelContext.boundaryContracts??[]).filter(c=>systemIds.has(c.producer.systemId)||systemIds.has(c.consumer.systemId));
   const relatedDocs = [
     ...(spec.dossier ? [{ id: `dossier-${slugifyId(sys?.id ?? spec.id)}`, path: spec.dossier, hint: 'Ler seções relevantes via MCP ler_conhecimento ou get_system_context.' }] : []),
+    ...(boundaries.length?[{id:'boundary-contracts',path:BOUNDARY_FILE,hint:'Consultar contratos entre sistemas, estado de evidência e verificações antes de alterar a fronteira.'}]:[]),
     ...docs.filter(d => !d.path.startsWith('docs/magicarchive/dossiers/')).slice(0, 2).map(d => ({
       id: d.path,
       path: d.path,
@@ -64,11 +71,11 @@ function buildContextualSkillContract(spec, sys, modelContext) {
 
   const firstSymbol = keySymbols[0] ?? null;
   const firstFile = sampleFiles[0] ?? sysRoot;
-  const relevantSymbols=(sys?.keySymbols??[]).filter(k=>k.path&&keySymbols.includes(k.qualifiedName??k.name)).slice(0,6);
+  const relevantSymbols=allSymbols.filter(k=>k.path&&keySymbols.includes(k.qualifiedName??k.name)).slice(0,6);
   const incomingNames=[...new Set(incomingRels.map(r=>systemsById.get(r.from)?.name??r.from))].slice(0,6);
   const outgoingNames=[...new Set(outgoingRels.map(r=>systemsById.get(r.to)?.name??r.to))].slice(0,6);
-  const observedTests=(sys?.testFiles??[]).slice(0,6);
-  const unresolved=typedRelations.filter(r=>(r.from===sys?.id||r.to===sys?.id)&&r.kind==='inferred_unconfirmed');
+  const observedTests=[...new Set(systems.flatMap(s=>s.testFiles??[]))].slice(0,6);
+  const unresolved=typedRelations.filter(r=>(systemIds.has(r.from)||systemIds.has(r.to))&&(r.kind==='inferred_unconfirmed'||r.resolution==='external_unresolved'));
   const firstContract = sysContracts[0] ?? null;
   const firstOutTarget = outgoingRels[0] ? (systemsById.get(outgoingRels[0].to)?.name ?? outgoingRels[0].to) : null;
 
@@ -97,6 +104,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
       ? ['Preservar campos obrigatórios no Inspector e evitar promover campos inicializados em runtime para obrigatórios sem evidência.']
       : ['Preservar assinaturas públicas, campos serializados e inicialização de ciclo de vida existentes.']),
     ...representativeProcedureHints(sysContracts),
+    ...boundaries.slice(0,6).map(c=>'Preservar fronteira: '+boundaryDescription(c)),
     ...relevantSymbols.map(k=>`Localizar a declaração de ${k.qualifiedName??k.name} em ${k.path}; conferir assinatura, chamadores e cobertura antes de propor mudança.`),
     ...(incomingNames.length?[`Verificar regressões nos consumidores observados: ${incomingNames.join(', ')}. Separar impacto confirmado de hipótese.`]:[]),
     ...(outgoingNames.length?[`Conferir contratos das dependências observadas: ${outgoingNames.join(', ')}. Não editar outro domínio por delegação implícita.`]:[]),
@@ -140,9 +148,8 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     });
   }
 
-  const contractsToPreserve = sysContracts.length
-    ? sysContracts.map(c => `${c.component}.${c.property} [${c.kind}, ${c.bindingMode}]: ${c.reason}`)
-    : [`Contratos e fronteiras de ${sysRoot} registrados em ${spec.dossier ?? 'docs/magicarchive/'}`];
+  const contractsToPreserve = [...sysContracts.map(c => `${c.component}.${c.property} [${c.kind}, ${c.bindingMode}]: ${c.reason}`),...boundaries.map(boundaryDescription)];
+  if(!contractsToPreserve.length)contractsToPreserve.push(`Contratos e fronteiras de ${sysRoot} registrados em ${spec.dossier ?? 'docs/magicarchive/'}`);
 
   const acceptanceCriteria = [
     `Verificadores executados com resultado real (${(spec.mandatoryCheckers ?? ['knowledge-integrity']).join(', ')}), sem forjar validação quando ambiente estiver ausente.`,
@@ -178,7 +185,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     procedure,
     concreteScenarios,
     contractsToPreserve,
-    requiredVerifications: spec.mandatoryCheckers ?? ['knowledge-integrity'],
+    requiredVerifications: [...new Set([...(spec.mandatoryCheckers??['knowledge-integrity']),...(boundaries.some(c=>c.verification.kind!=='manual_runtime')?[BOUNDARY_CHECKER]:[])])],
     acceptanceCriteria,
     exclusions: spec.boundaries ?? [],
     limitationsAndEscalation,
@@ -214,7 +221,7 @@ function buildRichDossier(sys, modelContext) {
   const flowsAndLifecycle = [
     ...((sys.lifecycleHooks ?? []).length
       ? [`Hooks de ciclo de vida observados: ${sys.lifecycleHooks.join(', ')}.`]
-      : ['Nenhum hook explícito de ciclo de vida Unity detectado na amostra analisada.']),
+      : ['Nenhum hook explícito de ciclo de vida detectado na amostra analisada; não prova ausência de fluxo.']),
     ...((sys.runtimeInits ?? []).slice(0, 6).map(r => `Inicialização/evento em runtime: ${r.summary} (${r.path}).`))
   ];
 
@@ -240,7 +247,7 @@ function buildRichDossier(sys, modelContext) {
 
   const risks = [];
   if ((sys.testFiles?.length ?? 0) === 0 && sysTestCases.length === 0) {
-    risks.push('Ausência de testes automatizados locais para o sistema.');
+    risks.push('Nenhum teste automatizado foi localizado na amostra; cobertura de testes ainda não confirmada.');
   }
   if (sysContracts.some(c => c.bindingMode === 'inspector_required')) {
     risks.push('Presença de referências ou coleções obrigatórias no Inspector sujeitas a NullReference/IndexOutOfRange se não vinculadas em prefab/cena.');
@@ -856,6 +863,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     dependencies: typedRelations,
     evidences,
     contracts,
+    boundaryContracts:[],
     verifiers: selectedGuardians,
     universalCore,
     reusedDefinitions,
@@ -879,6 +887,7 @@ export function projectArchitectureMap(model) {
     label: s.name,
     rootPath: s.rootPath,
     fileCount: s.fileCount,
+    classification:s.classification??'unknown',
     investigationState: model.systemInvestigationStates?.[s.id] ?? s.investigationState ?? 'not_analyzed',
     keySymbols: (s.keySymbols ?? []).slice(0, 8).map(k => k.qualifiedName ?? k.name)
   }));
@@ -902,6 +911,7 @@ export function projectSystemDossiers(model) {
     const unconfirmed = (model.dependencies ?? []).filter(r => (r.from === d.systemId || r.to === d.systemId) && r.kind === 'inferred_unconfirmed');
     return {
       ...d,
+      boundaryContracts:(model.boundaryContracts??[]).filter(c=>c.producer.systemId===d.systemId||c.consumer.systemId===d.systemId),
       dependencies: {
         incoming: [...new Set(incoming.map(r => r.from))],
         outgoing: [...new Set(outgoing.map(r => r.to))],
@@ -927,6 +937,7 @@ export function projectProposalFromModel(model) {
     selectedGuardians: model.verifiers,
     proposedDecrees: model.decrees,
     proposedContracts: model.contracts,
+    proposedBoundaryContracts:model.boundaryContracts??[],
     systemDossiers: projectSystemDossiers(model),
     omittedSystems: model.omittedSystems ?? [],
     completeness: model.completeness,
@@ -1121,7 +1132,7 @@ export function applyModelRevision(model, input = {}) {
           entityKind: 'agent_definition',
           executionMode: 'specialist_definition',
           skillPath: `.agents/skills/${specId}/SKILL.md`,
-          objective: justification,
+          objective: ov.objective??justification,
           responsibilities: Array.isArray(ov.responsibilities) ? ov.responsibilities.map(String) : [justification],
           boundaries: Array.isArray(ov.boundaries) ? ov.boundaries.map(String) : ['Atuar exclusivamente nos caminhos aprovados.'],
           competencies: Array.isArray(ov.competencies) ? ov.competencies.map(String) : [specId],
@@ -1156,6 +1167,8 @@ export function applyModelRevision(model, input = {}) {
       const target = next.specialists.find(s => s.id === specId);
       if (!target) throw new Error(`Unknown specialist in proposal: ${specId}`);
       if (ov.title) target.title = String(ov.title);
+      for(const key of ['family','role'])if(ov[key])target[key]=String(ov[key]);
+      if(Array.isArray(ov.evidenceIds))target.evidenceIds=[...new Set([...(target.evidenceIds??[]),...ov.evidenceIds])];
       for(const key of ['systems','relatedDecrees','risks'])if(Array.isArray(ov[key]))target[key]=ov[key].map(String);
       for(const key of ['delegationCriteria','dossier'])if(ov[key])target[key]=String(ov[key]);
       target.objective = ov.objective ? String(ov.objective) : justification;
@@ -1315,6 +1328,10 @@ export function applyModelRevision(model, input = {}) {
     }
   }
 
+  // Cross-system contracts use their own evidence and verification model.
+  for(const ref of input.boundaryContractRefinements??[])applyBoundaryRefinement(next,ref);
+  if((next.boundaryContracts??[]).some(c=>c.verification.kind!=='manual_runtime')&&!next.verifiers.some(v=>v.checkerId===BOUNDARY_CHECKER))next.verifiers.push({checkerId:BOUNDARY_CHECKER,category:'boundary',priority:2,reason:'Verificação estática explícita de fronteiras entre sistemas; não comprova runtime'});
+
   // 7. Verifier refinements
   for (const vr of Array.isArray(input.verifierRefinements) ? input.verifierRefinements : []) {
     const cid = String(vr.checkerId ?? '').trim();
@@ -1354,6 +1371,9 @@ export function applyModelRevision(model, input = {}) {
       if (Array.isArray(decr.violations)) existing.violations = decr.violations.map(String);
       if (Array.isArray(decr.exceptions)) existing.exceptions = decr.exceptions.map(String);
       if (decr.verification) existing.verification = String(decr.verification);
+      for(const key of ['trigger','hostTriggerMode','scope'])if(decr[key])existing[key]=String(decr[key]);
+      for(const key of ['globs','evidenceIds'])if(Array.isArray(decr[key]))existing[key]=decr[key].map(String);
+      if(decr.concreteExamples)existing.concreteExamples=decr.concreteExamples;
     } else {
       next.decrees.push({
         id: decId,
@@ -1397,12 +1417,12 @@ export function applyModelRevision(model, input = {}) {
   }
 
   // Reproject derived context after any semantic operation; explicit skill edits remain separate.
-  if(['systemRefinements','specialistOverrides','relationRefinements','contractRefinements','skillRefinements'].some(k=>input[k]?.length)){
+  if(['systemRefinements','specialistOverrides','relationRefinements','contractRefinements','boundaryContractRefinements','skillRefinements'].some(k=>input[k]?.length)){
     const contractsBySys=new Map();for(const c of next.contracts??[])if(c.status!=='rejected'){if(!contractsBySys.has(c.systemId))contractsBySys.set(c.systemId,[]);contractsBySys.get(c.systemId).push(c);}
     next.skills=next.skills.map(previous=>{
       const spec=next.specialists.find(s=>s.id===previous.id);if(!spec)return previous;
       const sys=next.systems.find(s=>(spec.systems??[]).includes(s.id));
-      const generated=buildContextualSkillContract(spec,sys,{systemsById:new Map(next.systems.map(s=>[s.id,s])),typedRelations:next.dependencies,contractsBySys,docs:[],isUnity:next.stack?.engines?.some(e=>e.name==='unity')});
+      const generated=buildContextualSkillContract(spec,sys,{systemsById:new Map(next.systems.map(s=>[s.id,s])),typedRelations:next.dependencies,contractsBySys,boundaryContracts:next.boundaryContracts??[],docs:[],isUnity:next.stack?.engines?.some(e=>e.name==='unity')});
       return {...generated,knowledgeToConsult:[...new Map([...(previous.knowledgeToConsult??[]),...generated.knowledgeToConsult].map(d=>[d.path,d])).values()],...(previous.semanticOverrides??{}),...(previous.semanticOverrides?{semanticOverrides:previous.semanticOverrides}:{})};
     });
   }
