@@ -1,0 +1,26 @@
+# V4 — checkpoint de implementação
+
+Base confirmada: `magicarchive-post-pilot-v3` em `9c2645d`; a `main` em `4446df1` é ancestral. Branch de trabalho: `magicarchive-post-pilot-v4`. Este documento não representa piloto executado nem aceite da V4.
+
+## Implementado neste checkpoint
+
+- M5, fatia de referências tipadas: revisão semântica rejeita IDs de checker desconhecidos no campo `requiredVerifications`; propostas legadas com decreto nesse campo recebem finding bloqueante na avaliação determinística. O registro existente de checkers é a fonte de IDs, sem fingir que um decreto executa código.
+- Testes novos `v4-verification-types.test.mjs` cobrem ID válido, decreto, ID inexistente e gate de proposta legada. O teste integrado existente `boundary-contracts.test.mjs` também passou.
+- M0/M9, rastreabilidade individual em `V4_DISTANCE_TO_CONSECRATION.md`, sem certificar nenhum dos 108 requisitos.
+
+## Não executado / bloqueios
+
+- M1–M4 e M6–M9 não estão integralmente implementados; M8 físico, Antigravity App, Unity, dois PCs Windows, transporte TLS, pareamento e migração V3 real não foram exercitados. Não chamar esta branch de `V4_BUILD_READY` ou `V4_PILOT_ACCEPTED`.
+- Sem instalação, pacote candidato V4, CI no SHA ou teste de host real. BL01–BL06 permanecem abertos. Não iniciar V5 por inferência a partir destes testes.
+
+## Próximas fatias e dependências
+
+1. M1: instância, broker de credencial seguro por OS e binding inequívoco de workspace; prova host App/IDE/CLI separada.
+2. M2: manifesto UUID, Core único e transporte TLS auditado antes de habilitar escrita entre PCs; cenário offline limitado e fencing.
+3. M3–M4: ledger cumulativo de evidência e plano de guilda com owner dos sistemas críticos antes de compor.
+4. M5–M7: contracts, reviews seletivos, preview por snapshot e UI com aprovação local transacional.
+5. M8 preparação/M9 pacote e CI, depois PP4-01–PP4-10 nas cópias descartáveis. Reavaliar os 108 IDs e provas C somente com recibos específicos.
+
+## Roteiro do quarto piloto, após pacote pronto
+
+Usar o protocolo PP4-01–PP4-10 do Plano de Execução V4 Revisão 2: fixar SHA/hashes e cópias A limpa/B migração; testar instalação/reinícios/revogação; Fundação guiada; cobertura e cinco skills por Q1–Q6; fronteiras e negativos; preview/materialização com workspace dirty; diagnóstico read-only; retomada e conflitos em dois PCs; migração; UI/recuperação. Registrar para cada prova ambiente, baseline, resultado, hashes, intervenções, chamadas, tempo e limitações. Não alterar Celestial Cross oficial nem sincronizar SQLite em uso.

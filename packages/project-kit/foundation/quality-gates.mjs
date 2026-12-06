@@ -94,6 +94,12 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
 
   const specialists = proposal.proposedSpecialists ?? [];
   const skills = proposal.proposedSkills ?? [];
+  for (const skill of skills) for (const checkerId of skill.requiredVerifications ?? []) {
+    if (!registeredCheckers.has(checkerId)) addFinding(findings, byEntity, skill.id, 'skill', {
+      code: 'INVALID_CHECKER_REFERENCE', classification: 'blocking',
+      message: `Verificação ${checkerId} não é um checker registrado; decretos e políticas exigem referências próprias.`
+    });
+  }
   const dossiers = proposal.systemDossiers ?? [];
   const decrees = proposal.proposedDecrees ?? [];
   const contracts = proposal.proposedContracts ?? proposal.knowledgeModel?.contracts ?? [];

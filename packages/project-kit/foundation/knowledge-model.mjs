@@ -4,6 +4,7 @@ import { hash } from '../../domain/index.mjs';
 import { findSimilarSpecialists } from '../academy/staging.mjs';
 import { normalizeSafeRelPath } from '../safe-path.mjs';
 import { listCheckers, suggestCheckersWithReasons } from '../checkers/registry.mjs';
+import {validateVerificationReferences} from './verification-references.mjs';
 
 export const RELATION_KINDS = new Set([
   'static_code_dependency',
@@ -1283,7 +1284,10 @@ export function applyModelRevision(model, input = {}) {
     if (Array.isArray(sr.procedure)) sk.procedure = sr.procedure.map(String);
     if (Array.isArray(sr.concreteScenarios)) sk.concreteScenarios = sr.concreteScenarios;
     if (Array.isArray(sr.contractsToPreserve)) sk.contractsToPreserve = sr.contractsToPreserve.map(String);
-    if (Array.isArray(sr.requiredVerifications)) sk.requiredVerifications = sr.requiredVerifications.map(String);
+    if (Array.isArray(sr.requiredVerifications)) {
+      validateVerificationReferences([{id:skillId,requiredVerifications:sr.requiredVerifications}]);
+      sk.requiredVerifications = [...new Set(sr.requiredVerifications)];
+    }
     if (Array.isArray(sr.acceptanceCriteria)) sk.acceptanceCriteria = sr.acceptanceCriteria.map(String);
     if (Array.isArray(sr.limitationsAndEscalation)) sk.limitationsAndEscalation = sr.limitationsAndEscalation.map(String);
   }
