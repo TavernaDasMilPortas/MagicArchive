@@ -831,6 +831,8 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
       if(req.method==='GET'&&u.pathname==='/api/v1/worktrees')return json(res,200,managedWorktrees.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/worktrees')return json(res,201,managedWorktrees.create(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/integration')return json(res,201,managedWorktrees.createIntegration(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/integration/review-branch')return json(res,201,managedWorktrees.publishIntegrationReview(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/unity-tests')return json(res,200,await managedWorktrees.testUnity(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/remove')return json(res,200,managedWorktrees.remove(ctx,await body(req)));
       if(req.method==='GET'&&u.pathname==='/api/v1/worktrees/read')return json(res,200,managedWorktrees.read(ctx,u.searchParams.get('resourceId')));
