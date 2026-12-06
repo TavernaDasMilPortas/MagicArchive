@@ -9,6 +9,8 @@ import {openStore} from '../apps/local-service/store.mjs';
 import {openMissions} from '../apps/local-service/services/missions.mjs';
 import {captureMissionBaseline} from '../apps/local-service/services/mission-baseline.mjs';
 import {openLearning} from '../apps/local-service/services/learning.mjs';
+import {openDelegations} from '../packages/project-kit/delegation/index.mjs';
+import {planStrategy} from '../packages/project-kit/delegation/strategy.mjs';
 import {evaluateAcceptance} from '../apps/local-service/services/acceptance.mjs';
 const ctx=p=>({projectId:p,kind:'project_agent',principalId:'agent:'+p});
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -124,5 +126,31 @@ test('T-M10/F10: creator-only decision, exact version, cross-chat ACK and depend
   assert.throws(()=>svc.answerQuestion(user,stale.questionId,{expectedRevision:0,planVersion:1,action:'choose',choiceId:'a'},'old-answer'),error('REVISION_CONFLICT'));
   const all=svc.questions(ctx('p'),mid).items;assert(all.filter(q=>q.planVersion===1).every(q=>q.stale));assert(all.filter(q=>q.planVersion===2).every(q=>!q.stale&&q.state==='open'&&q.supersedesQuestionId));assert.deepEqual(svc.resume(ctx('p'),mid).blockingTaskIds,['dependent','t']);
   assert.equal(st.db.prepare('SELECT COUNT(*) AS n FROM mission_answers').get().n,2);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});
+
+test('O03/O10/O11: replan retains failed attempt, refuses live leases, records strategy and resumes without ownership',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-replan-'));let st=openStore(join(dir,'db'));
+ const options={baselineFor:()=>baseline,inspectFile:()=>({path:'Assets/Player.cs',sha256:hash('good')})};
+ try{
+  let svc=openMissions(st.db,options),del=openDelegations(st.db),m=svc.create(ctx('p'),create,'c'),mid=m.missionId;
+  m=svc.revise(ctx('p'),mid,{expectedRevision:0,expectedVersion:0,reason:'initial',plan},'p');
+  m=svc.transition(ctx('p'),mid,{expectedRevision:m.revision,targetState:'executing',reason:'start'},'start');
+  const d=del.reserveTask(dir,{projectId:'p',missionId:mid,planVersion:1,taskId:'t',specialistId:'mage',goal:'First approach',acceptance:'exact',paths:[],readScope:[],writeScope:[]});
+  const fence={expectedRevision:d.revision,fencingEpoch:d.fencingEpoch,leaseId:d.leaseId};
+  m=svc.transition(ctx('p'),mid,{expectedRevision:m.revision,targetState:'review',reason:'inspect'},'review');
+  assert.throws(()=>del.renewLease('p',d.delegationId,d.leaseId,fence),/plan\/state changed/);
+  const changed={tasks:[{...plan.tasks[0],title:'Second approach: inspect before modification'}]};
+  const req={expectedRevision:m.revision,expectedVersion:1,plan:changed,reason:'Retry after failed first approach',failedDelegationId:d.delegationId};
+  assert.throws(()=>svc.revise(ctx('p'),mid,req,'replan'),error('RECOVERY_REQUIRED'));
+  del.releaseTask('p',d.delegationId,d.leaseId,{...fence,state:'failed',reason:'approach failed'});
+  m=svc.revise(ctx('p'),mid,req,'replan');assert.equal(m.plan.version,2);assert.equal(m.plan.replan.failedDelegationId,d.delegationId);assert.deepEqual(m.plan.tasks[0].criteria,plan.tasks[0].criteria);
+  const resume=svc.resume(ctx('p'),mid),strategy=planStrategy(resume,svc.results(ctx('p'),mid),resume.leaseReconciliation);
+  const record=svc.recordStrategy(ctx('p'),mid,{expectedRevision:m.revision,expectedStrategyHash:strategy.strategyHash,reason:'Use sequential review'},'strategy');
+  assert.equal(record.executionAuthorized,false);assert.equal(svc.recordStrategy(ctx('p'),mid,{expectedRevision:m.revision,expectedStrategyHash:strategy.strategyHash,reason:'Use sequential review'},'strategy').eventId,record.eventId);
+  assert.throws(()=>svc.recordStrategy(ctx('p'),mid,{expectedRevision:m.revision,expectedStrategyHash:'wrong',reason:'stale'},'wrong'),error('REVISION_CONFLICT'));
+  st.close();st=openStore(join(dir,'db'));svc=openMissions(st.db,options);
+  const after=svc.resume(ctx('p'),mid);assert.equal(after.leaseReconciliation[0].state,'failed');assert.equal(after.leaseReconciliation[0].ownershipGranted,false);assert(!JSON.stringify(after.leaseReconciliation).includes(d.leaseId));
+  assert(svc.strategyHistory(ctx('p'),mid).items.some(x=>x.eventId===record.eventId));assert.throws(()=>svc.strategyHistory(ctx('q'),mid),error('NOT_FOUND'));
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });

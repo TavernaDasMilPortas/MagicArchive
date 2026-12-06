@@ -13,7 +13,7 @@ test('O01/O02/O08: deterministic strategy, no fake acceptance or parallelism',()
 test('O04/M07: durable cooperative reservation respects plan, blockers, compound scope and closed write gate',()=>{
  const c={planVersion:1,taskId:'producer',paths:['Assets/a.cs'],readScope:['Assets/a.cs'],writeScope:[]};
  assert.equal(guardMissionLease(resume,c,planStrategy(resume)),true);
- for(const bad of [{...c,planVersion:2},{...c,taskId:'consumer'},{...c,paths:['Assets/a.prefab']},{...c,paths:['../private']},{...c,writeScope:['Assets/a.cs']}])assert.throws(()=>guardMissionLease(resume,bad,planStrategy(resume)));
+ for(const bad of [{...c,writeScope:undefined},{...c,readScope:undefined},{...c,planVersion:2},{...c,taskId:'consumer'},{...c,paths:['Assets/a.prefab']},{...c,paths:['../private']},{...c,writeScope:['Assets/a.cs']}])assert.throws(()=>guardMissionLease(resume,bad,planStrategy(resume)));
  const blocked={...resume,blockingTaskIds:['producer']};assert.throws(()=>guardMissionLease(blocked,c,planStrategy(blocked)),/awaiting_decision/);
  assert.throws(()=>guardMissionLease({...resume,baselineChanged:true},c,planStrategy(resume)),/baseline/);
 });

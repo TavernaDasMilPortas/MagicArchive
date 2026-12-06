@@ -25,7 +25,9 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};const d
  create_mission:[object({objective:str,scope:object({included:{type:'array',items:str},excluded:{type:'array',items:str}},['included','excluded']),idempotencyKey:str},['objective','scope','idempotencyKey']),'Create durable mission; server observes Git baseline; not permission to edit'],
  read_mission:[object({missionId:str},['missionId']),'Read persistent mission and immutable current plan'],
  resume_mission:[object({missionId:str},['missionId']),'Read mission, explicit bindings, current baseline and change warning; no implicit rebind'],
- revise_mission_plan:[object({missionId:str,expectedRevision:num,expectedVersion:num,plan:obj,reason:str,idempotencyKey:str},['missionId','expectedRevision','expectedVersion','plan','reason','idempotencyKey']),'Register immutable weighted DAG and criteria; existing criteria cannot be dropped or changed'],
+ revise_mission_plan:[object({missionId:str,expectedRevision:num,expectedVersion:num,plan:obj,reason:str,failedDelegationId:str,idempotencyKey:str},['missionId','expectedRevision','expectedVersion','plan','reason','idempotencyKey']),'Register immutable weighted DAG and criteria; existing criteria cannot be dropped or changed'],
+ record_mission_strategy:[object({missionId:str,expectedRevision:num,expectedStrategyHash:str,reason:str,idempotencyKey:str},['missionId','expectedRevision','expectedStrategyHash','reason','idempotencyKey']),'Journal a current orchestration preview; no dispatch or write authorization'],
+ list_mission_strategy:[object({missionId:str,cursor:num,limit:num},['missionId']),'Read bounded strategy and replan timeline'],
  bind_mission_session:[object({missionId:str,expectedRevision:num,sessionId:str,runId:str,replacePrimary:{type:'boolean'},expectedPrimaryVersion:num,idempotencyKey:str},['missionId','expectedRevision','sessionId','idempotencyKey']),'Explicitly bind session and optionally run; no host-observation inference'],
  branch_mission:[object({missionId:str,objective:str,scope:obj,idempotencyKey:str},['missionId','objective','scope','idempotencyKey']),'Create child mission with independent scope; not a Git worktree'],
  transition_mission:[object({missionId:str,expectedRevision:num,targetState:str,reason:str,idempotencyKey:str},['missionId','expectedRevision','targetState','reason','idempotencyKey']),'Declare mission state; validated is not a client transition'],
@@ -128,6 +130,8 @@ case 'open_mission_question':return api('/api/v1/questions'+projectQuery,a.quest
 case 'list_mission_answers':return api('/api/v1/questions'+projectQuery+'&missionId='+encodeURIComponent(a.missionId)+(a.cursor?'&cursor='+encodeURIComponent(a.cursor):'')+(a.limit!==undefined?'&limit='+encodeURIComponent(a.limit):''));
 case 'acknowledge_mission_answer':{const {questionId,idempotencyKey,...body}=a;return api('/api/v1/questions/'+encodeURIComponent(questionId)+'/ack'+projectQuery,body,idempotencyKey)}
 case 'revise_mission_plan':return missionWrite('plans');
+case 'record_mission_strategy':return missionWrite('strategy');
+case 'list_mission_strategy':return api(missionPath(a.missionId)+'/strategy'+projectQuery+'&cursor='+encodeURIComponent(a.cursor??0)+'&limit='+encodeURIComponent(a.limit??50));
 case 'bind_mission_session':return missionWrite('bindings');
 case 'branch_mission':return missionWrite('branches');
 case 'transition_mission':return missionWrite('transitions');

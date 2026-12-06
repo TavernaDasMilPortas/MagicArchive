@@ -315,17 +315,19 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];
       if(u.pathname==='/api/v1/missions'&&req.method==='POST')return json(res,201,missions.create(ctx,await body(req),key));
       if(u.pathname==='/api/v1/missions'&&req.method==='GET')return json(res,200,missions.list(ctx,{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
-      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|criteria|results))?$/);
+      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|criteria|results|strategy))?$/);
       if(match){
        const [,mid,action]=match;
        if(req.method==='GET'){
         if(!action)return json(res,200,missions.read(ctx,mid));
         if(action==='resume')return json(res,200,missions.resume(ctx,mid));
         if(action==='results')return json(res,200,{items:missions.results(ctx,mid)});
+        if(action==='strategy')return json(res,200,missions.strategyHistory(ctx,mid,{cursor:Number(u.searchParams.get('cursor')??0),limit:Number(u.searchParams.get('limit')??50)}));
        }
        if(req.method==='POST'){
         const a=await body(req);
         if(action==='plans')return json(res,200,missions.revise(ctx,mid,a,key));
+        if(action==='strategy')return json(res,201,missions.recordStrategy(ctx,mid,a,key));
         if(action==='bindings')return json(res,200,missions.bind(ctx,mid,a,key));
         if(action==='branches')return json(res,201,missions.create(ctx,a,key,mid));
         if(action==='transitions')return json(res,200,missions.transition(ctx,mid,a,key));
@@ -498,7 +500,7 @@ const server = createServer(async (req, res) => {
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
       const mid=u.searchParams.get('missionId'),resume=missions.resume(ctx,mid);
-      return json(res,200,planStrategy(resume,missions.results(ctx,mid),delegations.listDelegations(project,{missionId:mid})));
+      return json(res,200,planStrategy(resume,missions.results(ctx,mid),resume.leaseReconciliation));
     }
     if (req.method === 'GET' && u.pathname === '/api/delegations') {
       return json(res, 200, delegations.listDelegations(project, { state: u.searchParams.get('state') ?? undefined, missionId: u.searchParams.get('missionId') ?? undefined }));
@@ -516,7 +518,7 @@ const server = createServer(async (req, res) => {
         if(durable.project_id!==project)throw new CommandError('SCOPE_DENIED','Mission belongs to another project',403);
         const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
         const resume=missions.resume(ctx,a.missionId);
-        guardMissionLease(resume,a,planStrategy(resume,missions.results(ctx,a.missionId),delegations.listDelegations(project,{missionId:a.missionId})));
+        guardMissionLease(resume,a,planStrategy(resume,missions.results(ctx,a.missionId),resume.leaseReconciliation));
       }
       return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project }));
     }

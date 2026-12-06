@@ -290,6 +290,11 @@ export function openDelegations(dbOrPath) {
     }
   }
 
+  function requireCurrentDurablePlan(d){
+    if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='missions'").get())return;
+    const m=db.prepare('SELECT project_id,current_plan_version,state FROM missions WHERE mission_id=?').get(d.missionId);
+    if(m&&(m.project_id!==d.projectId||m.current_plan_version!==d.planVersion||m.state!=='executing'))throw Error('Durable mission plan/state changed; release or reconcile stale lease');
+  }
   function renewLease(projectId, delegationId, leaseId, opts = {}) {
     const now = opts.now ?? Date.now();
     const ttlMs = Math.min(3600_000, Math.max(5_000, Number(opts.ttlMs ?? 300_000)));
@@ -300,6 +305,7 @@ export function openDelegations(dbOrPath) {
       if (!row) throw new Error('Unknown delegation');
       const d = JSON.parse(row.body);
       requireLease(d, leaseId, opts, now);
+      requireCurrentDurablePlan(d);
       nextRevision(d);
       d.leaseExpiresAt = now + ttlMs;
       d.updatedAt = now;
@@ -351,6 +357,7 @@ export function openDelegations(dbOrPath) {
       if (!row) throw new Error('Unknown delegation');
       const d = JSON.parse(row.body);
       requireLease(d, result.leaseId, result, now);
+      requireCurrentDurablePlan(d);
       const corrections = result.correctionCount ?? d.correctionCount ?? 0;
       if (!Number.isInteger(corrections) || corrections < 0 || corrections > 2) {
         throw new Error('Replan required after two corrections');

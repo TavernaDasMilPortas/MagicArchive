@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 73/108 requisitos funcionais IN_PROGRESS, 35/108 TODO, 0 com aceite integral declarado. Último código verificado: `1de9c280eabd8e30296e962170e70ae292c5486d`, [CI 47599349608](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47599349608) — 142 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 16 verificado apenas em fixtures; schema 17 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 76/108 requisitos funcionais IN_PROGRESS, 32/108 TODO, 0 com aceite integral declarado. Último código verificado: `1de9c280eabd8e30296e962170e70ae292c5486d`, [CI 47599349608](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47599349608) — 142 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 16 verificado apenas em fixtures; schema 17 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -20,7 +20,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | B01–B05/B07/B09–B12 | IN_PROGRESS | recibos, classificação e arquivo de versões | curadoria/evolução/genealogia/continuidade, gate de promoção |
 | AC01–AC04/AC06/AC09–AC12 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
-| O01/O02/O04/O08/O12 | IN_PROGRESS | preview DAG e guarda de lease | replanejar, worktrees, integração, evidências de host |
+| O01–O04/O08/O10–O12 | IN_PROGRESS | preview DAG, replanejamento e guarda de lease | replanejar, worktrees, integração, evidências de host |
 | UI01–UI06/UI09/UI10/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
 | RC01–RC06/V101–V105 | TODO | nenhuma prova C final | implementação restante e gates |
  
@@ -34,8 +34,8 @@ branch: magicarchive-v0.9.0-companion
 lastVerifiedCommit: 1de9c280eabd8e30296e962170e70ae292c5486d
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 73
-requirementsTodo: 35
+requirementsInProgress: 76
+requirementsTodo: 32
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
 migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only,16-test-fixtures-only]
@@ -262,3 +262,7 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 ## AC10/AC12.1 — cota assistida e categoria de tarefa (CI pendente)
 - CI anterior 47599349608 verde, 142 pass/0 fail/1 skip por SO. Schema 17 registra transcrições explícitas de observação de UI local, por grupo de modelos e projeto, com revisão CAS, origem, versão declarada, instante, expiração, hash e purge. Apenas usuário local acessa quota; não consulta TUI/API, não atribui consumo a missão, não exporta dados de conta ao MCP. Quota antiga é expired. Dados de conta não entram no inventário de aprendizado/contexto.
 - Recomendação por categoria/risco/complexidade (economic/balanced/strategic) sem selecionar modelo ou ranking; sample declarado não é prova. HTTP, interface de consulta/registro e testes. AC10/AC12 IN_PROGRESS; BL03 continua, ausência de evidência real e métricas controladas. CI pendente.
+
+## O03/O10/O11.1 — replanejamento e reconciliação de reservas (CI pendente)
+- Corrigida falha transversal: omitir writeScope não pode conceder reserva de escrita por default legado. Durable mission exige readScope explícito e writeScope vazio. Revisão de plano bloqueia reserva ativa/ambígua; renovação e resultado de reserva durável exigem plano/estado executing atual. Release ainda permite encerrar tentativa. Sem auto-reaquisição; resumo de resume omite segredo de lease e distingue expiração observada.
+- Replan vincula tentativa falha/expirada da versão anterior, requer mudança explícita de abordagem (título/dependências), preserva IDs, critérios, resultados e evidências declaradas; versão e CAS existentes. Journal de estratégia derivado de preview hash-bound e razão explícita, timeline paginada HTTP/MCP. Testes de bloqueio, restart, replay e escopo. O03/O10/O11 IN_PROGRESS: não despacha host, não redistribui agentes automaticamente, não adquire ownership OS, nem comprova integração/aceite. CI pendente.
