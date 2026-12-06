@@ -1,5 +1,6 @@
 import { hash } from '../../domain/index.mjs';
 import { findSimilarSpecialists } from '../academy/staging.mjs';
+import { normalizeSafeRelPath } from '../safe-path.mjs';
 import { listCheckers, suggestCheckersWithReasons } from '../checkers/registry.mjs';
 
 export const RELATION_KINDS = new Set([
@@ -289,6 +290,22 @@ function buildRichDossier(sys, modelContext) {
   };
 }
 
+// A name or technology overlap is not evidence that a definition covers a
+// system. Preserve exact identity collisions, but distinguish them from coverage.
+function existingSystemCoverage(definitions,sys,candidateId){
+ const identity=definitions.find(d=>d.id===candidateId);
+ if(identity)return {definition:identity,reason:'existing_identity_requires_review'};
+ for(const d of definitions){
+  if(!['builder','specialist','constructor'].includes(d.role)||d.entityKind==='skill_only')continue;
+  const explicitlyScoped=(d.systems??[]).includes(sys.id)||(d.competencies??[]).includes(sys.id);
+  for(const p of d.paths??[]){
+   let normalized;try{normalized=normalizeSafeRelPath(p)}catch{continue}
+   if(normalized===sys.rootPath||(explicitlyScoped&&sys.rootPath.startsWith(normalized+'/')))
+    return {definition:d,reason:'existing_scoped_definition_requires_review'};
+  }
+ }
+ return null;
+}
 export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}) {
   const existingAgents = Array.isArray(existingCatalog?.agents) ? existingCatalog.agents : [];
   const projectAgents = existingAgents.filter(
@@ -594,7 +611,9 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
   for (const sys of significantSystems) {
     const slug = slugifyId(sys.id ?? sys.name);
     const candidateId = `artifice-${slug}`;
-    if (reusedDefinitions.some(d => d.id === candidateId || (d.paths ?? []).some(p => p.toLowerCase() === sys.rootPath.toLowerCase()))) {
+    const coverage=existingSystemCoverage(reusedDefinitions,sys,candidateId);
+    if(coverage){
+      omittedSystems.push({id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:coverage.reason,definitionId:coverage.definition.id,requiresReview:true});
       continue;
     }
     const similar = findSimilarSpecialists(mergedCatalogForSimilarity, {
@@ -603,7 +622,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       competencies: [slug, ...(isUnity ? ['unity'] : [])],
       paths: [sys.rootPath]
     });
-    if (similar.some(m => m.score >= 6)) continue;
+    // Similarity remains a review hint, never automatic proof of coverage.
 
     if (proposedSpecialists.length >= maxSpecialists) {
       omittedSystems.push({ id: sys.id, name: sys.name, rootPath: sys.rootPath, reason: `Limite maxSpecialists (${maxSpecialists}) atingido` });
@@ -649,6 +668,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       paths: [sys.rootPath],
       dependencies: sysDeps,
       relatedSkills: [candidateId],
+      reuseCandidates: similar.slice(0,5).map(({id,score,reasons})=>({id,score,reasons})),
       relatedDecrees: isUnity ? ['decree-unity-meta-integrity', 'decree-verify-before-close'] : ['decree-verify-before-close'],
       relatedKnowledge: [`dossier-${slug}`],
       risks: [

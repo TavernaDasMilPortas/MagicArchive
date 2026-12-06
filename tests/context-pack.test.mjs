@@ -30,3 +30,9 @@ test('E07/E10: manifest binds selected content, project and mission; stale or ma
  const blocked=buildContextPack({...opts,maxBytes:512,activeContracts:[{id:'large',text:'x'.repeat(1000)}]});
  assert.equal(verifyContextPack(blocked,blocked.packHash).packStatus,'CONTEXT_BUDGET_INSUFFICIENT');
 });
+
+test('E08: imported builders rank by scope; reference-only skills never rank as delegates',()=>{
+ const impact=analyzeImpact(report,['src/base/x.cs']);
+ const ranked=rankSpecialists({agents:[{id:'builder',role:'builder',paths:['src/base']},{id:'reference',family:'artifice',entityKind:'skill_only',paths:['src/base']},{id:'reference2',role:'builder',executionMode:'skill_reference_only',paths:['src/base']}]},impact);
+ assert.deepEqual(ranked.candidates.map(a=>a.id),['builder']);
+});

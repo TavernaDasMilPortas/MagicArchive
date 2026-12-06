@@ -87,7 +87,7 @@ export function findSimilarSpecialists(catalog, candidate) {
     }
 
     const aPaths = (a.paths ?? []).map(p => String(p).toLowerCase());
-    const sharedPaths = [...paths].filter(p => aPaths.some(ap => ap === p || p.startsWith(ap) || ap.startsWith(p)));
+    const sharedPaths = [...paths].filter(p => aPaths.some(ap => ap === p || p.startsWith(ap.replace(/\/+$/,'')+'/') || ap.startsWith(p.replace(/\/+$/,'')+'/')));
     if (sharedPaths.length) {
       score += sharedPaths.length * 4;
       reasons.push('overlapping paths: ' + sharedPaths.slice(0, 3).join(', '));
@@ -105,7 +105,7 @@ export function findSimilarSpecialists(catalog, candidate) {
       });
     }
   }
-  return matches.sort((a, b) => b.score - a.score);
+  return matches.sort((a, b) => b.score - a.score || (a.id<b.id?-1:a.id>b.id?1:0));
 }
 
 function buildDiff(projectRoot, fileEntries, baseHashes = {}) {

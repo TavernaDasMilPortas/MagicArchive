@@ -189,3 +189,10 @@ test('template rejects unsafe paths and supports all roles', () => {
     assert(out.files.length >= 1);
   }
 });
+
+test('E05: similarly prefixed paths do not count as overlapping specialist scope',()=>{
+ const catalog=[{id:'audio',role:'builder',title:'Audio',paths:['Assets/Audio']}];
+ const matches=findSimilarSpecialists(catalog,{role:'builder',title:'FX',paths:['Assets/AudioFX']});
+ assert.equal(matches.length,0);
+ assert.equal(findSimilarSpecialists(catalog,{role:'builder',title:'FX',paths:['Assets/Audio/FX']})[0].id,'audio');
+});
