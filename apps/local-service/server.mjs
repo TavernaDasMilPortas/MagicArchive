@@ -6,6 +6,8 @@ import { join, resolve, sep, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
+import {openMissions} from './services/missions.mjs';
+import {captureMissionBaseline} from './services/mission-baseline.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
 import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
 import {incident} from '../../packages/project-kit/knowledge.mjs';
@@ -188,11 +190,14 @@ function redactValue(v) {
 
 let activeRequests=0,closingForUpdate=false;
 const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const rootFor=pid=>configs().find(c=>c.projectId===pid)?.root;
+const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
+const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
 function activeMissions(){
- return operations.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
+ return missions.hasActive() || operations.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
@@ -272,6 +277,30 @@ const server = createServer(async (req, res) => {
     if (!actor.admin && project !== actor.project) return json(res,403,u.pathname.startsWith('/api/v1/')?{error:{code:'SCOPE_DENIED',message:'Project mismatch',retryable:false},requestId:randomUUID()}:{error:'Project mismatch'});
     const conf = configs().find(c => c.projectId === project);
 
+    if(u.pathname==='/api/v1/missions'||u.pathname.startsWith('/api/v1/missions/')){
+      if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];
+      if(u.pathname==='/api/v1/missions'&&req.method==='POST')return json(res,201,missions.create(ctx,await body(req),key));
+      if(u.pathname==='/api/v1/missions'&&req.method==='GET')return json(res,200,missions.list(ctx,{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
+      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|criteria|results))?$/);
+      if(match){
+       const [,mid,action]=match;
+       if(req.method==='GET'){
+        if(!action)return json(res,200,missions.read(ctx,mid));
+        if(action==='resume')return json(res,200,missions.resume(ctx,mid));
+        if(action==='results')return json(res,200,{items:missions.results(ctx,mid)});
+       }
+       if(req.method==='POST'){
+        const a=await body(req);
+        if(action==='plans')return json(res,200,missions.revise(ctx,mid,a,key));
+        if(action==='bindings')return json(res,200,missions.bind(ctx,mid,a,key));
+        if(action==='branches')return json(res,201,missions.create(ctx,a,key,mid));
+        if(action==='transitions')return json(res,200,missions.transition(ctx,mid,a,key));
+        if(action==='criteria')return json(res,200,missions.checkCriterion(ctx,mid,a,key));
+       }
+      }
+      return json(res,404,{error:{code:'NOT_FOUND',message:'Mission route not found',retryable:false},requestId:randomUUID()});
+    }
     if(u.pathname.startsWith('/api/v1/operations')){
       if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};

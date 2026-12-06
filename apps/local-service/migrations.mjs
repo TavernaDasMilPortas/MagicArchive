@@ -1,5 +1,6 @@
 import {migrateV7} from './migration-v7.mjs';
-export const LATEST_SCHEMA_VERSION = 7;
+import {migrateV8} from './migration-v8.mjs';
+export const LATEST_SCHEMA_VERSION = 8;
 
 const MIGRATIONS = [
   {
@@ -123,7 +124,8 @@ const MIGRATIONS = [
       `);
     }
   },
-  { version: 7, name: 'v7_scopes_operations_and_receipts', up: migrateV7 }
+  { version: 7, name: 'v7_scopes_operations_and_receipts', up: migrateV7 },
+  { version: 8, name: 'v8_missions_and_criteria', up: migrateV8 }
 ];
 
 export function getSchemaVersion(db) {
