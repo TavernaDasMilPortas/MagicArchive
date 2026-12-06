@@ -54,7 +54,9 @@ interface MaterializedDef {
 }
 
 interface GuidanceView {
-  exists?: boolean; state?: string; guidanceId?: string; guidanceHash?: string;
+  exists?: boolean; state?: string; guidanceId?: string; guidanceHash?: string; requireGuildPlan?: boolean;
+  guildPlanning?: {systems?: Array<{id:string;name:string;rootPath:string;observedPaths?:string[]}>};
+  guildPlan?: {groups?: Array<{id:string;name:string;systemIds:string[];justification:string}>};
   inventory?: {inventoryHash?:string;groups?:Array<{rootPath:string;eligibleFiles:number;codeFiles:number;classificationCounts:Record<string,number>}>;pagination?:{total:number};completeness?:{inventoryEntries:number;eligibleFiles:number;truncated:boolean}};
   plan?: {summary:string;rootScopes?:Array<{path:string;classification:string;reason?:string}>;focusPaths?:string[];maxTotalReadBytes?:number;maxFiles?:number};
 }
@@ -309,7 +311,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const proposal = session?.proposal;
   const discovery = session?.discovery;
   const currentStage = statusData?.stage ?? 'not_started';
-  const curIdx = guidancePending ? (guidance?.state==='planned'?1:0) : stageIndex(currentStage);
+  const curIdx = guidancePending ? (guidance?.state==='awaiting_scope_plan'?0:1) : stageIndex(currentStage);
 
   const nodes = proposal?.architectureMap?.nodes ?? archMap?.nodes ?? [];
   const edges = proposal?.architectureMap?.edges ?? archMap?.edges ?? [];
@@ -327,13 +329,13 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
     return (reviewFilter==='all'||reviewFilter===state)&&[e.entityId,e.entityKind,...e.paths].join(' ').toLowerCase().includes(reviewQuery.toLowerCase());
   });
   const previewItems=(previewData?.files??[]).filter(f=>(previewFilter==='all'||f.action===previewFilter)&&f.relativePath.toLowerCase().includes(previewQuery.toLowerCase()));
-  const nextStep=!statusData?'Consultando o Core…':jobActive?'Acompanhe o recibo da revisão atual. Não envie outra operação.':guidance?.state==='awaiting_scope_plan'?'Copie as instruções e peça ao Arquimago para delimitar o projeto.':guidance?.state==='planned'?'Confira os escopos e componha a proposta guiada.':!session?'Comece pelo inventário. Nenhum arquivo será materializado.':currentStage==='approval'?'Confira o preview aprovado antes de materializar.':currentStage==='completed'?'Fundação concluída segundo os registros do Core.':session.materialization?'Confira a descoberta real das definições no host.':!review?.complete?'Revise as entidades pendentes com o Arquimago.':!session.qualityReport?.foundationSummary?.eligibleForApproval?'Resolva os bloqueios estruturais antes de aprovar.':'Confira o diff e aprove somente se estiver de acordo.';
+  const nextStep=!statusData?'Consultando o Core…':jobActive?'Acompanhe o recibo da revisão atual. Não envie outra operação.':guidance?.state==='awaiting_scope_plan'?'Copie as instruções e peça ao Arquimago para delimitar o projeto.':guidance?.state==='planned'&&guidance.requireGuildPlan?'Peça ao Arquimago para preparar o plano de responsabilidade da guilda.':guidance?.state==='guild_planning'?'Peça ao Arquimago para agrupar todos os sistemas relevantes com evidências.':guidance?.state==='guild_planned'?'Confira os responsáveis e componha a proposta guiada.':guidance?.state==='planned'?'Confira os escopos e componha a proposta guiada.':!session?'Comece pelo inventário. Nenhum arquivo será materializado.':currentStage==='approval'?'Confira o preview aprovado antes de materializar.':currentStage==='completed'?'Fundação concluída segundo os registros do Core.':session.materialization?'Confira a descoberta real das definições no host.':!review?.complete?'Revise as entidades pendentes com o Arquimago.':!session.qualityReport?.foundationSummary?.eligibleForApproval?'Resolva os bloqueios estruturais antes de aprovar.':'Confira o diff e aprove somente se estiver de acordo.';
   const sections=[{id:'scope',name:'Delimitação',visible:guidance?.exists},{id:'guild',name:'Guilda e revisão',visible:Boolean(proposal)},{id:'architecture',name:'Arquitetura',visible:true},{id:'library',name:'Biblioteca proposta',visible:!replayMode&&!demo&&Boolean(proposal||regenPlan)&&currentLayout.projectId===project},{id:'diff',name:'Arquivos e diff',visible:Boolean(previewData)},{id:'host',name:'Ativação',visible:Boolean(session?.materialization)},{id:'continuity',name:'Continuidade',visible:Boolean(regenPlan||recon)}];
   const goSection=(id:string)=>document.getElementById('foundation-'+id)?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 
   const copyCommand = async () => {
     try {
-      await navigator.clipboard.writeText('Use get_foundation_guidance (ou begin_foundation_guidance se não existir). Examine o inventário e os arquivos de evidência. Classifique as raízes autorais, externas, geradas e desconhecidas com justificativas e evidência. Use submit_foundation_guidance com guidanceId, expectedGuidanceHash, inventoryHash, rootScopes, focusPaths e orçamento explícito. Depois use propose_foundation com guidanceId e guidanceHash retornados. Revise as entidades obrigatórias em qualityReport.semanticReview.requiredEntities, com evidências do escopo. Use queue_foundation_revision primeiro em dryRun, consulte get_foundation_revision_job e só aplique após conferir o recibo e a versão atual. Não materialize nem confirme discovery do host sem o usuário.');
+      await navigator.clipboard.writeText('Use get_foundation_guidance (ou begin_foundation_guidance se não existir). Examine o inventário e os arquivos de evidência. Classifique as raízes autorais, externas, geradas e desconhecidas com justificativas e evidência. Use submit_foundation_guidance com guidanceId, expectedGuidanceHash, inventoryHash, rootScopes, focusPaths e orçamento explícito. Na V4, use prepare_foundation_guild_plan com guidanceId e expectedGuidanceHash. Analise os sistemas e evidências; envie submit_foundation_guild_plan com o discoveryDigest, grupos de responsabilidade completos e evidenceRefs. Só depois use propose_foundation com guidanceId e guidanceHash retornados. Revise as entidades obrigatórias em qualityReport.semanticReview.requiredEntities, com evidências do escopo. Use queue_foundation_revision primeiro em dryRun, consulte get_foundation_revision_job e só aplique após conferir o recibo e a versão atual. Não materialize nem confirme discovery do host sem o usuário.');
       setCopiedCmd(true);
       setTimeout(() => setCopiedCmd(false), 1800);
     } catch {
@@ -386,14 +388,14 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             disabled={readOnly || Boolean(busy) || jobActive || Boolean(session && (currentStage!=='composition'||session.materialization||proposal?.revisions?.length)) || guidance?.state==='composed'}
             onClick={() =>
               runAction('propose', async () => {
-                await dashboardApi.foundationBeginGuidance(project, token, guidance?.exists?{refresh:true,expectedGuidanceHash:guidance.guidanceHash}:{});
+                await dashboardApi.foundationBeginGuidance(project, token, guidance?.exists?{refresh:true,expectedGuidanceHash:guidance.guidanceHash,requireGuildPlan:true}:{requireGuildPlan:true});
               })
             }
           >
             {busy === 'propose' ? 'Inventariando…' : guidancePending ? 'Atualizar inventário' : session ? 'Planejar delimitação' : 'Iniciar Fundação'}
           </button>
 
-          {guidance?.state==='planned'&&<button type="button" className="btn-gold" disabled={readOnly||Boolean(busy)||jobActive} onClick={()=>runAction('compose',async()=>{await dashboardApi.foundationComposeGuided(project,token,{guidanceId:guidance.guidanceId,guidanceHash:guidance.guidanceHash});})}>Compor proposta guiada</button>}
+          {(guidance?.state==='guild_planned'||(guidance?.state==='planned'&&!guidance.requireGuildPlan))&&<button type="button" className="btn-gold" disabled={readOnly||Boolean(busy)||jobActive} onClick={()=>runAction('compose',async()=>{await dashboardApi.foundationComposeGuided(project,token,{guidanceId:guidance.guidanceId,guidanceHash:guidance.guidanceHash});})}>Compor proposta guiada</button>}
           {session && ['composition', 'rolled_back'].includes(currentStage) && (
             <button
               type="button"
@@ -479,6 +481,8 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         <p className="meta">Entradas: {guidance.inventory?.completeness?.inventoryEntries??0} · elegíveis: {guidance.inventory?.completeness?.eligibleFiles??0} · leitura de código no inventário: 0 bytes · raízes: {guidance.inventory?.pagination?.total??0}{guidance.inventory?.completeness?.truncated?' · inventário parcial':''}</p>
         <details><summary>Examinar raízes inventariadas ({guidance.inventory?.groups?.length??0} exibidas)</summary>{guidance.inventory?.groups?.map(g=><p key={g.rootPath} className="meta"><code>{g.rootPath}</code> · {g.codeFiles} arquivos de código / {g.eligibleFiles} elegíveis · {Object.entries(g.classificationCounts).map(([k,v])=>k+': '+v).join(', ')}</p>)}</details>
         {guidance.plan&&<><p>{guidance.plan.summary}</p><p className="meta">Orçamento: {guidance.plan.maxTotalReadBytes} bytes / {guidance.plan.maxFiles} arquivos · focos: {guidance.plan.focusPaths?.join(', ')||'nenhum'}</p><details><summary>Classificações declaradas</summary>{guidance.plan.rootScopes?.map((g,i)=><p className="meta" key={i}><code>{g.path}</code> · {g.classification} — {g.reason}</p>)}</details></>}
+        {guidance.guildPlanning&&<details open><summary>Sistemas para planejar ({guidance.guildPlanning.systems?.length??0})</summary>{guidance.guildPlanning.systems?.map(sys=><p key={sys.id} className="meta">{sys.name} · {sys.rootPath} · {sys.observedPaths?.length??0} fontes observadas</p>)}</details>}
+        {guidance.guildPlan&&<details open><summary>Responsabilidades planejadas</summary>{guidance.guildPlan.groups?.map(group=><div key={group.id}><strong>{group.name}</strong><p className="meta">{group.systemIds.join(', ')} — {group.justification}</p></div>)}</details>}
         <code className="meta">Plano: {guidance.guidanceId} · {guidance.guidanceHash?.slice(0,12)}</code>
       </section>}
       {revisionJob&&<section className="entry" aria-label="Operação de revisão da Fundação">
