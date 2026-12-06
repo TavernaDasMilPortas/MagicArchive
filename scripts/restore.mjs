@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createBackup, sha256File } from './backup.mjs';
 import { LATEST_SCHEMA_VERSION } from '../apps/local-service/migrations.mjs';
-import { assertServiceStopped } from './service-lock.mjs';
+import { assertServiceStopped,acquireServiceLock } from './service-lock.mjs';
 
 const ALLOWED_BACKUP_FILES = new Set([
   'events.sqlite',
@@ -37,6 +37,7 @@ export function restoreBackup({
   const staging = join(dirname(absData), `.ma-restore-stage-${randomUUID().slice(0, 8)}`);
   const preSwap = join(dirname(absData), `.ma-restore-preswap-${randomUUID().slice(0, 8)}`);
   mkdirSync(staging, { recursive: true });
+  let maintenanceLock=null,demoLock=null,preserveRecovery=false;
 
   try {
     const preview = [];
@@ -79,6 +80,8 @@ export function restoreBackup({
 
     // Require service stopped before mutating active SQLite databases or WAL/SHM sidecars
     assertServiceStopped(absData, 'restoring backup');
+    maintenanceLock=acquireServiceLock(absData,{port:null});
+    demoLock=acquireServiceLock(absData,{demo:true,port:null});
 
     mkdirSync(absData, { recursive: true });
     let preRestoreBackup = null;
@@ -102,6 +105,7 @@ export function restoreBackup({
       }
     }
 
+    preserveRecovery=true;
     try {
       for (let i = 0; i < sqliteEntries.length; i++) {
         const entry = sqliteEntries[i];
@@ -128,13 +132,16 @@ export function restoreBackup({
       for (const item of savedOriginals) {
         copyFileSync(item.savedPath, item.origPath);
       }
+      preserveRecovery=false;
       throw err;
     }
+    preserveRecovery=false;
 
     return { restored: true, dryRun: false, preRestoreBackup, preview };
   } finally {
-    rmSync(staging, { recursive: true, force: true });
-    rmSync(preSwap, { recursive: true, force: true });
+    demoLock?.release();maintenanceLock?.release();
+    if(!preserveRecovery){rmSync(staging, { recursive: true, force: true });rmSync(preSwap, { recursive: true, force: true });}
+    else console.error('Restore incomplete; retain recovery snapshots: '+preSwap+' and '+staging);
   }
 }
 

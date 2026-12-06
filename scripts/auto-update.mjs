@@ -5,7 +5,7 @@ import {join,resolve,relative,isAbsolute} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {isProcessAlive,readLiveServiceLock,assertServiceStopped} from './service-lock.mjs';
 import {verifyExtractedManifest,extractZipSafe,verifyPackageHash,applyUpdate,runLiveServiceHealthCheck} from './update.mjs';
-import {createBackup} from './backup.mjs';
+import {createLibrarySnapshot} from './library-snapshot.mjs';
 import {restoreBackup} from './restore.mjs';
 import {fileURLToPath} from 'node:url';
 const run=promisify(execFile);
@@ -111,7 +111,7 @@ export async function runUpdateWorker(configPath,{download=null,_beforeActivate=
   await waitFor(()=>!isProcessAlive(parentPid),60000);stopped=true;
   assertServiceStopped(data,'automatic update');
   verifyExtractedManifest(target);
-  mark('backing_up');backup=createBackup({dataDir:data,targetDir:join(dir,'data-backup')}).target;
+  mark('backing_up');const snapshot=createLibrarySnapshot({dataDir:data,targetDir:join(dir,'library-snapshot')});backup=snapshot.sqliteDir;
   mark('installing');
   const result=await applyUpdate({zipPath:zip,expectedSha256:checksum,targetDir:target,dataDir:data,pruneManaged:true,healthCheck:async()=>{
     await runLiveServiceHealthCheck(target);
