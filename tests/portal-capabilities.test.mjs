@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {probeUnityPortal,planUnityOperation,portalProjectFingerprint} from '../packages/portal-unity/capabilities.mjs';
+import {openPortalCapabilities} from '../apps/local-service/services/portal-capabilities.mjs';
+import {openStore} from '../apps/local-service/store.mjs';
+test('P01/P02: CLI manifest probes bounded, sanitized and versioned; no execution or unverified fallback',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-portal-')),root=join(dir,'project');mkdirSync(join(root,'ProjectSettings'),{recursive:true});mkdirSync(join(root,'Packages'));
+ writeFileSync(join(root,'ProjectSettings/ProjectVersion.txt'),'m_EditorVersion: 6000.3.0f1');
+ writeFileSync(join(root,'Packages/manifest.json'),JSON.stringify({dependencies:{'com.unity.pipeline':'1.0.0'}}));
+ let st=openStore(join(dir,'db'));let clock='2026-01-01T12:00:00Z';const now=()=>clock;
+ const user={kind:'local_user',principalId:'local-user',projectId:'p'},agent={...user,kind:'project_agent'};
+ const calls=[];
+ const runner=(exe,args,opts)=>{assert.equal(exe,'unity');assert.equal(opts.shell,false);calls.push(args);const command=args[0];
+  if(command==='--version')return {status:0,stdout:'Unity CLI 1.0.0'};
+  if(command==='--help')return {status:0,stdout:'commands  list commands\ncommand  editor\nrecompile  compile\ntest  tests',stderr:'PRIVATE USER PATH'};
+  if(args[1]==='--help')return {status:0,stdout:'--project-path <path> --format <format>'};
+  return {status:0,stdout:JSON.stringify({success:true,command,data:{commands:(command==='commands'?['recompile','test','eval']:['editor status','test run','eval']).map(name=>({name,description:'PRIVATE TOKEN'}))},errors:[]})};
+ };
+ try{
+  const probe=(r,o)=>probeUnityPortal(r,{...o,runner}),svc=openPortalCapabilities(st.db,{rootFor:()=>root,probe,now});
+  assert.throws(()=>svc.capture(agent,{expectedRevision:0}),{code:'POLICY_DENIED'});
+  const snapshot=svc.capture(user,{expectedRevision:0});assert.equal(snapshot.revision,1);assert.equal(snapshot.report.operationsVerified,false);
+  assert(!JSON.stringify(snapshot).includes('PRIVATE'));assert(!JSON.stringify(snapshot).includes('eval'));
+  assert(calls.every(a=>a[0]==='--version'||a[0]==='--help'||['commands','command'].includes(a[0])||a[1]==='--help'));
+  assert.equal(svc.plan(agent,{operation:'compile',expectedRevision:1,explicitFallback:false}).selected.backend,'unity_cli');
+  assert.equal(svc.plan(agent,{operation:'playmode',expectedRevision:1,explicitFallback:false}).executionAuthorized,false);
+  assert.equal(svc.plan(agent,{operation:'capture',expectedRevision:1,explicitFallback:false}).selected,null);
+  assert.throws(()=>svc.plan(agent,{operation:'compile',expectedRevision:1,explicitFallback:true}),{code:'POLICY_DENIED'});
+  assert.equal(svc.read({...user,projectId:'q'}).status,'not_tested');
+  assert.throws(()=>svc.capture(user,{expectedRevision:0}),{code:'REVISION_CONFLICT'});
+  clock='2026-01-01T12:16:00Z';assert.equal(svc.plan(agent,{operation:'compile',expectedRevision:1,explicitFallback:false}).state,'stale_or_invalid_capability_snapshot');
+  const absent=probeUnityPortal(root,{now,runner:()=>({error:{code:'ENOENT'}})});assert.equal(absent.cliVersion,null);assert.equal(planUnityOperation(absent,'compile',portalProjectFingerprint(root),{now}).selected,null);
+  assert.equal(planUnityOperation(absent,'compile',portalProjectFingerprint(root),{now,explicitFallback:true}).selected.backend,'legacy_upm_batch_compile');
+  const wrong=probeUnityPortal(root,{now,runner:(exe,args,opts)=>args[0]==='commands'?{status:0,stdout:'{}'}:runner(exe,args,opts)});assert.equal(wrong.cliManifest.status,'schema_unrecognized');
+  st.close();st=openStore(join(dir,'db'));assert.equal(openPortalCapabilities(st.db,{rootFor:()=>root,now}).read(user).revision,1);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});

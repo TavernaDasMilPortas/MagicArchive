@@ -6,7 +6,7 @@ const VERSION = /\b(\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?)\b/;
 const KNOWN = {
  git: ['status','worktree'],
  agy: ['plugin','skills','mcp','--output-format','--version'],
- unity: ['test','recompile','commands','list','project','--output-format','--version'],
+ unity: ['test','recompile','commands','command','pipeline','list','project','--format','--json','--version'],
  gh: ['release','auth']
 };
 // These are only documented/expected operations, not capabilities certified by version probes.

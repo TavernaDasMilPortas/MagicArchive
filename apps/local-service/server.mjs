@@ -35,6 +35,7 @@ import {planStrategy,guardMissionLease} from '../../packages/project-kit/delegat
 import { suggestSpecialist, openDelegations } from '../../packages/project-kit/delegation/index.mjs';
 import { openMetrics } from '../../packages/project-kit/metrics/index.mjs';
 import {inspectUnityAssets} from '../../packages/portal-unity/inspect.mjs';
+import {openPortalCapabilities} from './services/portal-capabilities.mjs';
 import {scopeAllows} from '../../packages/domain/missions.mjs';
 import {analyzeImpact,rankSpecialists,impactPaths} from '../../packages/project-kit/context/impact.mjs';
 import {buildContextPack,verifyContextPack} from '../../packages/project-kit/context/select.mjs';
@@ -215,6 +216,7 @@ const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspac
 const rootFor=pid=>configs().find(c=>c.projectId===pid)?.root;
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
+const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
@@ -796,6 +798,14 @@ const server = createServer(async (req, res) => {
       const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
       return json(res, 200, buildFoundationPreview(conf.root, st.session));
+    }
+    if(u.pathname==='/api/v1/unity/capabilities'||u.pathname==='/api/v1/unity/plan'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname.endsWith('/capabilities')&&req.method==='GET')return json(res,200,portalCapabilities.read(ctx));
+      if(u.pathname.endsWith('/capabilities')&&req.method==='POST')return json(res,201,portalCapabilities.capture(ctx,await body(req)));
+      if(u.pathname.endsWith('/plan')&&req.method==='POST')return json(res,200,portalCapabilities.plan(ctx,await body(req)));
+      return json(res,404,{error:'Portal execution unavailable'});
     }
     if(req.method==='POST'&&u.pathname==='/api/v1/unity/inspect'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});

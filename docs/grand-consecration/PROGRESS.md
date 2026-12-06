@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 77/108 requisitos funcionais IN_PROGRESS, 31/108 TODO, 0 com aceite integral declarado. Último código verificado: `cb4a1fd3dcecee3069b0246e8ed9aa699a14ab94`, [CI 47599822405](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47599822405) — 143 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 17 verificado apenas em fixtures; schema 18 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 79/108 requisitos funcionais IN_PROGRESS, 29/108 TODO, 0 com aceite integral declarado. Último código verificado: `2693ccb353c42f7541d2193b90002dc00ddbf4cb`, [CI 47600043690](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47600043690) — 144 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 17 verificado apenas em fixtures; schemas 18–19 aguardam CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -16,7 +16,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | A01/A03–A10 | IN_PROGRESS | Sanctuary + regressões atuais | A02 instalação real, recovery distribuído, política independente |
 | M02–M11 | IN_PROGRESS | missões, consultas, hooks opt-in, risco/preview | M01 descoberta real, M07 política completa, associação host/quota |
 | E01–E12 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear, revisão de documentos posteriores, providers DB | E05/E09 robustez/aceite, E11 e completude E12 |
-| P03/P04/P08/P09 | IN_PROGRESS | inspeção YAML, guard de recibo e registro de candidatas | CLI/Pipeline, Roslyn, Forja, Unity real |
+| P01–P04/P08/P09 | IN_PROGRESS | descoberta CLI, preview semântico, inspeção YAML e guard de recibo | CLI/Pipeline, Roslyn, Forja, Unity real |
 | B01–B05/B07/B09–B12 | IN_PROGRESS | recibos, classificação e arquivo de versões | curadoria/evolução/genealogia/continuidade, gate de promoção |
 | AC01–AC04/AC06/AC09–AC12 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
@@ -31,16 +31,16 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: cb4a1fd3dcecee3069b0246e8ed9aa699a14ab94
+lastVerifiedCommit: 2693ccb353c42f7541d2193b90002dc00ddbf4cb
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 77
-requirementsTodo: 31
+requirementsInProgress: 79
+requirementsTodo: 29
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
 migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only,16-test-fixtures-only,17-test-fixtures-only]
-tests: [CI-47599822405-Ubuntu-143pass-1skip,CI-47599822405-Windows-143pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309,CI-47598914573,CI-47599184393,CI-47599349608,CI-47599822405]
+tests: [CI-47600043690-Ubuntu-144pass-1skip,CI-47600043690-Windows-144pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309,CI-47598914573,CI-47599184393,CI-47599349608,CI-47599822405,CI-47600043690]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
 nextCommand: "Reconcile HEAD and CI; implement E11 candidate contract evaluation and P01/P02 capability-bound Portal, then AC07/AC08 and G/O independent slices; preserve security gates"
 ```
@@ -270,3 +270,8 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 ## AC10/AC12 CI / E11.1 — candidatas de contrato v2 (CI pendente)
 - CI 47599822405 verde, 143 pass/0 fail/1 skip por SO. O03/O10/O11 CI em execução no início desta fatia.
 - Schema 18 adiciona arquivo imutável de contrato v2 e provas de fixtures; CAS/hash/parentHash e autorização local-user; subset explícito de invariantes de referência/coleção/valor/condicional, rejeita campos não suportados, cobertura positiva/negativa e condicional não aplicável; avaliação determinística de observações declaradas e persistência das provas, não Unity. Providers de continuidade incluídos. Contratos existentes não são modificados. E11 IN_PROGRESS: sem ativação, rollback ativo, integração de receipts Unity, cobertura real ou validação semântica independente. CI pendente.
+
+## O03/O10/O11 CI / P01/P02.1 — descoberta CLI e plano semântico (CI pendente)
+- CI 47600043690, 144 pass/0 fail/1 skip por SO. E11 CI pendente no início desta fatia.
+- Fontes oficiais consultadas: https://docs.unity.com/en-us/unity-cli/reference/editor-project-commands ; https://docs.unity.com/en-us/unity-cli/reference/output-formats ; https://docs.unity.com/en-us/unity-cli/unity-pipeline/unity-pipeline-package (2026-12-05). CLI documenta commands --format json e command --project-path, recompile/test. Implementada captura explícita de diagnóstico local-user, sem inferência, instalação ou operações mutantes; version/help, JSON allowlist, hashes de streams, projeto/fingerprint e expiração. Env filtrado; não é sandbox. Schema 19 preserva snapshots e CAS. Comandos reais/shape não comprovados; parser desconhecido falha fechado.
+- Preview semântico CLI-first compile/editmode/playmode, fallback compilation-only explícito local-user quando CLI não selecionado. Nenhuma execução, relatório de compilação, XML/test runner, dirty scene ou captura/profiler; P01/P02 IN_PROGRESS e P05/P06 TODO. CI pendente.
