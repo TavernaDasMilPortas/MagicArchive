@@ -63,3 +63,7 @@ Novo MCP `advance_foundation_investigation` persiste rodadas com CAS, sem armaze
 ### M4/M5 — reprojeção de responsabilidades e gate de cobertura
 
 Skills multissistema listam dossiês de todos os membros. Mudança de escopo reprojeta símbolos, dependências e referências derivadas; instruções semânticas antigas ficam em histórico e não são reaplicadas cegamente. Edições explícitas no mesmo lote podem substituí-las. Checkers obrigatórios não são apagados por override. Proposta V4 com sistema significativo omitido recebe gate bloqueante; aprovação parcial não pode remover seu responsável nem seu dossiê. Não ampliar paths implicitamente. CI pendente; reuse explícito anterior à composição ainda pendente.
+
+### M1 — plugin nativo persistente, sem token no chat
+
+Manifesto MCP do plugin usa variáveis oficiais para caminhos locais. Grant explícito vinculado ao projeto/recibo/versão/fingerprint; bridge exige seletor público `expectedProjectId`, recusa projeto divergente ou revogado, exige desafio do Core antes de enviar credencial; autostart depende de grant próprio. Configuração inicial via UI/CLI ainda necessária; não supõe identidade do workspace do App. Sem prova física de plugin, DPAPI ou troca automática de projeto. CI pendente.

@@ -7,18 +7,26 @@ import {readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {defs} from './definitions.mjs';
-import {resolveAppBinding} from '../../scripts/pilot-app-mcp.mjs';
+import {resolveAppBinding,resolvePersistentAppBinding} from '../../scripts/pilot-app-mcp.mjs';
 const install=fileURLToPath(new URL('../..',import.meta.url));
 const version=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version;
 const instructions='Native MagicArchive pilot gateway. Obtain the temporary workspaceBinding from the local-user APP-MCP-PROMPT.txt for the current disposable project; include it in EVERY tool call. Never infer a binding, reuse one across projects, or share it. No project is accessible without a valid binding. This is capability-based authorization, not verified host workspace identity. All original tool restrictions apply. For new V4 Foundation, begin_foundation_guidance with requireGuildPlan:true; review root summaries, submit_foundation_guidance, prepare_foundation_guild_plan, submit_foundation_guild_plan with complete evidenced ownership, then propose_foundation with the current guidanceId and guidanceHash.';
-export function bridgeTools(){return Object.entries(defs).map(([name,[schema,description]])=>({name,description,inputSchema:{...schema,properties:{...schema.properties,workspaceBinding:{type:'string',description:'Temporary capability from the local user for this exact disposable pilot.'}},required:[...schema.required,'workspaceBinding']}}));}
-export function bridgeCall(name,args,{dataParent=process.env.MAGICARCHIVE_PILOT_DATA_PARENT,installRoot=install,verify,runner=spawnSync}={}){
+export function bridgeTools(persistentReceipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT){
+ const key=persistentReceipt?'expectedProjectId':'workspaceBinding';
+ const descriptionForBinding=persistentReceipt?'Public project ID shown during local authorization. This persistent server is pinned to one project; not a secret or proof of the current host workspace.':'Temporary capability from the local user for this exact disposable pilot.';
+ return Object.entries(defs).map(([name,[schema,description]])=>({name,description,inputSchema:{...schema,properties:{...schema.properties,[key]:{type:'string',description:descriptionForBinding}},required:[...schema.required,key]}}));
+}
+export function bridgeCall(name,args,{dataParent=process.env.MAGICARCHIVE_PILOT_DATA_PARENT,installRoot=install,verify,runner=spawnSync,persistentReceipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT}={}){
  if(!Object.hasOwn(defs,name))throw Error('UNKNOWN_TOOL');
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('INVALID_ARGUMENTS');
- const {workspaceBinding,...params}=args;
+ const {workspaceBinding,expectedProjectId,...params}=args;
  let pilot;
- try{pilot=resolveAppBinding(workspaceBinding,{installRoot,dataParent,verify});}catch{throw Error('WORKSPACE_BINDING_INVALID_OR_EXPIRED: use the current pilot prompt from the installer');}
+ try{
+   if(persistentReceipt){if(workspaceBinding!==undefined)throw Error('Unexpected temporary binding');pilot=resolvePersistentAppBinding(persistentReceipt,expectedProjectId,{installRoot,dataParent,verify});}
+   else{if(expectedProjectId!==undefined)throw Error('Unexpected persistent selector');pilot=resolveAppBinding(workspaceBinding,{installRoot,dataParent,verify});}
+ }catch{throw Error(persistentReceipt?'PERSISTENT_APP_BINDING_INVALID: verify local authorization and the pinned project ID':'WORKSPACE_BINDING_INVALID_OR_EXPIRED: use the current pilot prompt from the installer');}
  const env={...process.env,MAGICARCHIVE_CONFIG:pilot.config};delete env.MAGICARCHIVE_DIAGNOSTIC_UNTIL;
+ if(persistentReceipt)env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE='1';
  const input=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:params}})+'\n';
  if(Buffer.byteLength(input)>1024*1024)throw Error('REQUEST_TOO_LARGE');
  const proc=runner(process.execPath,[join(installRoot,'packages/mcp-server/index.mjs')],{cwd:pilot.root,env,input,encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024,windowsHide:true,shell:false});
@@ -27,16 +35,25 @@ export function bridgeCall(name,args,{dataParent=process.env.MAGICARCHIVE_PILOT_
  if(msg.error||msg.result?.isError)throw Error(msg.result?.content?.[0]?.text??'PILOT_TOOL_FAILED');
  if(name==='get_companion_capabilities'){
   const value=JSON.parse(msg.result.content[0].text);
-  msg.result.content[0].text=JSON.stringify({...value,transport:'native_mcp_capability_bridge',boundProjectId:pilot.projectId,hostWorkspaceIdentity:'not_verified'});
+  msg.result.content[0].text=JSON.stringify({...value,transport:persistentReceipt?'native_mcp_persistent_project_bridge':'native_mcp_capability_bridge',boundProjectId:pilot.projectId,hostWorkspaceIdentity:'not_verified'});
  }
  return msg.result;
+}
+function initializeInstructions(){
+ const receipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT;
+ if(!receipt)return instructions;
+ // No secret or filesystem path is placed in the model context.
+ let projectId;
+ try{const value=JSON.parse(readFileSync(receipt,'utf8'));projectId=value.projectId;resolvePersistentAppBinding(receipt,projectId,{installRoot:install,dataParent:process.env.MAGICARCHIVE_PILOT_DATA_PARENT});}
+ catch{return 'Persistent MagicArchive plugin is not authorized or the package changed. Ask the local user to renew authorization in the installer. Do not guess another project or use any token.';}
+ return 'MagicArchive persistent MCP, explicitly pinned to '+projectId+'. Include expectedProjectId: "'+projectId+'" on every call (public identifier, not a credential). This server cannot attest the current host workspace. Confirm the actual open project with the user before work; never use for another project. No tokens in chat. V4 Foundation: begin_foundation_guidance requireGuildPlan:true; persist scope, advance_foundation_investigation as needed, prepare and submit_foundation_guild_plan, compose, then revise. Approval and materialization stay local.';
 }
 async function dispatch(m){
  if(m.id===undefined)return;
  let result;
  try{
   switch(m.method){
-   case 'initialize': result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'magicarchive-pilot',version},instructions};break;
+   case 'initialize': result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:process.env.MAGICARCHIVE_PERSISTENT_RECEIPT?'magicarchive-persistent':'magicarchive-pilot',version},instructions:initializeInstructions()};break;
    case 'ping':result={};break;
    case 'tools/list':result={tools:bridgeTools()};break;
    case 'tools/call':try{result=bridgeCall(m.params?.name,m.params?.arguments);}catch(e){result={isError:true,content:[{type:'text',text:e.message}]};}break;

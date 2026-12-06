@@ -40,12 +40,14 @@ export async function verifyLocalPilotCore(c,lock,{fetcher=fetch}={}){
 // Only an explicitly authorized, verified disposable pilot can launch its
 // own local process. No global workspace guessing and no foreign process kill.
 export async function ensureWorkspacePilotCore(configPath,c,{cwd=process.cwd(),installRoot=install,verify,fetcher=fetch,spawnProcess=spawn,readLock=readLiveServiceLock,wait=delay,probePort=selectPilotPort}={}){
- if(c.pilot!==true||!c.data||!existsSync(resolveSafeProjectPath(c.data,grantName).fullPath))return {mode:'legacy_manual'};
+ const requireVerified=process.env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE==='1';
+ if(c.pilot!==true||!c.data){if(requireVerified)throw Error('VERIFIED_PILOT_REQUIRED');return {mode:'legacy_manual'};}
+ const hasGrant=existsSync(resolveSafeProjectPath(c.data,grantName).fullPath);
+ if(!hasGrant&&!requireVerified)return {mode:'legacy_manual'};
  if(realpathSync.native(cwd)!==realpathSync.native(c.root))throw Error('WORKSPACE_AUTOSTART_SCOPE_MISMATCH');
  const p=validatePilotReceipt(join(c.data,'pilot-receipt.json'),{installRoot,dataParent:dirname(c.data),verify});
  if(realpathSync.native(configPath)!==realpathSync.native(p.config))throw Error('WORKSPACE_AUTOSTART_CONFIG_MISMATCH');
- const grant=readPilotJson(resolveSafeProjectPath(p.data,grantName,{allowMissingLeaf:false}).fullPath);
- validateGrant(p,c,grant);
+ if(hasGrant){const grant=readPilotJson(resolveSafeProjectPath(p.data,grantName,{allowMissingLeaf:false}).fullPath);validateGrant(p,c,grant);}
  let lock=readLock(p.data);
  if(lock){
    if(await verifyLocalPilotCore(c,lock,{fetcher}))return {mode:'verified_reuse'};
@@ -53,6 +55,7 @@ export async function ensureWorkspacePilotCore(configPath,c,{cwd=process.cwd(),i
  }
  // No bearer credential is transmitted until the new process demonstrates
  // possession of the project secret, via a fresh challenge.
+ if(!hasGrant)throw Error('VERIFIED_CORE_OFFLINE: start the pilot or grant local autostart');
  await probePort(p.port,{allowAlternative:false});
  const child=spawnProcess(process.execPath,[join(installRoot,'apps/local-service/server.mjs')],{
    cwd:installRoot,env:{...process.env,MAGICARCHIVE_DATA:p.data,MAGICARCHIVE_PORT:String(p.port),MAGICARCHIVE_CONFIG:p.config},detached:true,stdio:'ignore',windowsHide:true,shell:false

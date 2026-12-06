@@ -1,4 +1,4 @@
-param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp,[switch]$ReplaceVerifiedPilot,[switch]$UpgradeAppMcp,[switch]$EnableWorkspaceAutostart)
+param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp,[switch]$ReplaceVerifiedPilot,[switch]$UpgradeAppMcp,[switch]$EnableWorkspaceAutostart,[switch]$AuthorizePersistentPlugin)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source
@@ -87,6 +87,16 @@ if(!$EnableWorkspaceAutostart -and !$NoBrowser -and !$ConfirmDisposable){
 if($EnableWorkspaceAutostart){
  & $node (Join-Path $PSScriptRoot 'pilot-workspace-autostart.mjs') enable (Join-Path $pilot.data 'pilot-receipt.json') --confirm-local
  if($LASTEXITCODE -ne 0){throw 'Workspace autostart authorization failed; pilot data preserved'}
+}
+if(!$AuthorizePersistentPlugin -and !$NoBrowser -and !$ConfirmDisposable){
+ Add-Type -AssemblyName System.Windows.Forms
+ $AuthorizePersistentPlugin=([System.Windows.Forms.MessageBox]::Show('Authorize this exact pilot persistently for the MagicArchive native plugin? The plugin remains pinned to this project, no token in chat. You must configure the plugin paths once.','MagicArchive - Persistent plugin','YesNo') -eq 'Yes')
+}
+if($AuthorizePersistentPlugin){
+ & $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') authorize-persistent (Join-Path $pilot.data 'pilot-receipt.json') --confirm-app
+ if($LASTEXITCODE -ne 0){throw 'Persistent plugin authorization failed; pilot data preserved'}
+ Write-Host "In Antigravity plugin settings, set MAGICARCHIVE_INSTALL_ROOT to $repo"
+ Write-Host "Set MAGICARCHIVE_PILOT_RECEIPT to $(Join-Path $pilot.data 'pilot-receipt.json')"
 }
 if (!$RegisterAppMcp -and !$NoBrowser -and !$ConfirmDisposable) {
  Add-Type -AssemblyName System.Windows.Forms

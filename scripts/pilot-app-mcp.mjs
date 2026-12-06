@@ -80,6 +80,24 @@ export function restoreAppMcp({home=process.env.USERPROFILE,dataParent=defaultPa
  unlinkSync(receipt);return {restored:true};
 }
 function bindingPath(data){return resolveSafeProjectPath(data,'app-binding.json').fullPath;}
+const persistentGrantName='app-persistent-grant.json';
+function grantProof(p,c){return {schemaVersion:1,projectId:p.projectId,root:p.root,config:p.config,port:p.port,sourceCommit:p.package.sourceCommit,credentialFingerprint:hash('persistent-app-v1:'+c.token)};}
+export function setPersistentAppGrant(receiptPath,{confirm=false,enabled=true,installRoot=core,dataParent=defaultParent(),verify}={}){
+ if(confirm!==true||typeof enabled!=='boolean')throw Error('PERSISTENT_APP_EXPLICIT_OPT_IN_REQUIRED');
+ const p=validatePilotReceipt(receiptPath,{installRoot,dataParent,verify}),c=readPilotJson(p.config);
+ const path=resolveSafeProjectPath(p.data,persistentGrantName).fullPath;
+ if(existsSync(path))readPilotJson(path);
+ if(enabled)writeAtomicSafe(p.data,persistentGrantName,JSON.stringify(grantProof(p,c))+'\n');
+ else if(existsSync(path))unlinkSync(path);
+ return {enabled,projectId:p.projectId,receiptPath:join(p.data,'pilot-receipt.json'),installRoot,hostWorkspaceIdentity:'not_verified'};
+}
+export function resolvePersistentAppBinding(receiptPath,expectedProjectId,{installRoot=core,dataParent=defaultParent(),verify}={}){
+ const p=validatePilotReceipt(receiptPath,{installRoot,dataParent,verify});
+ if(expectedProjectId!==p.projectId)throw Error('PERSISTENT_APP_PROJECT_MISMATCH');
+ const grant=readPilotJson(resolveSafeProjectPath(p.data,persistentGrantName,{allowMissingLeaf:false}).fullPath);
+ if(!same(grant,grantProof(p,readPilotJson(p.config))))throw Error('PERSISTENT_APP_GRANT_STALE');
+ return p;
+}
 export function issueAppBinding(receiptPath,{installRoot=core,dataParent=defaultParent(),verify,confirm=false,minutes=240,now=Date.now()}={}){
  if(confirm!==true)throw Error('APP_BINDING_EXPLICIT_OPT_IN_REQUIRED');
  if(!Number.isInteger(minutes)||minutes<1||minutes>480)throw Error('INVALID_BINDING_LIFETIME');
@@ -117,7 +135,8 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   else if(mode==='restore')result=restoreAppMcp();
   else if(mode==='issue')result=issueAppBinding(receipt,{confirm:flag==='--confirm-app'});
   else if(mode==='revoke')result=revokeAppBinding(receipt);
-  else throw Error('Use register --confirm-app | issue RECEIPT --confirm-app | revoke RECEIPT | restore');
+  else if(mode==='authorize-persistent'||mode==='revoke-persistent')result=setPersistentAppGrant(receipt,{enabled:mode==='authorize-persistent',confirm:flag==='--confirm-app'});
+  else throw Error('Use register --confirm-app | issue RECEIPT --confirm-app | revoke RECEIPT | authorize-persistent RECEIPT --confirm-app | revoke-persistent RECEIPT --confirm-app | restore');
   console.log(JSON.stringify(result,null,2));
  }catch(e){console.error(e.message);process.exitCode=1;}
 }
