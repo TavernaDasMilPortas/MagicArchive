@@ -204,3 +204,7 @@ G09/G10/G11/AC11 parciais: schema 13, fila priorizada por impacto/custo, validad
 ### Orquestração: primeira estratégia vinculada à missão durável
 
 O01/O02/O04/O08/O12/M07 parciais: preview determinístico com DAG, baseline, bloqueios de decisão, tentativas e reservas, recomendação sequencial/direta/investigativa/Conselho/replanejamento. A reserva cooperativa de missão durável exige versão atual, tarefa elegível, scope incluindo meta e baseline; dependentes não avançam por receipt técnico isolado. Escrita durável bloqueada até ativação independente da política. Compatibilidade de delegações legadas preservada; ainda não é fronteira OS nem scheduler/integração/worktree. HTTP/MCP, testes positivos/negativos; CI pendente.
+
+### Auditoria transversal de serviço
+
+Fixture real do serviço HTTP local, Git e dois projetos: integração missão/plano/Tear/Códice, escopo e isolamento, estratégia sem autorização, pesquisa sem reserva de agente, Portal estático, experiência vazia, Academia reservada ao usuário. CI pendente; não substitui piloto Windows/Unity/Antigravity.
