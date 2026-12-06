@@ -95,9 +95,12 @@ jobs:
           $proof = $verified | ConvertFrom-Json
           if ($proof.sourceCommit -ne $env:GITHUB_SHA) { throw 'Extracted ZIP source mismatch' }
           $oldLocal = $env:LOCALAPPDATA
+          $oldProfile = $env:USERPROFILE
           $temp = Join-Path $env:RUNNER_TEMP 'ma-pilot-smoke'
           try {
             $env:LOCALAPPDATA = Join-Path $temp 'local'
+            $env:USERPROFILE = Join-Path $temp 'home'
+            New-Item -ItemType Directory -Force $env:USERPROFILE | Out-Null
             $project = Join-Path $temp 'Disposable Project'
             New-Item -ItemType Directory -Force $project | Out-Null
             & (Join-Path $extract 'scripts/start-pilot.ps1') -ProjectRoot $project -ConfirmDisposable -PrepareOnly
@@ -110,7 +113,7 @@ jobs:
             $before = (Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash
             & (Join-Path $extract 'scripts/start-pilot.ps1') -ResumeReceipt $receipt -PrepareOnly
             if ((Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash -ne $before) { throw 'Resume changed pilot receipt' }
-            & (Join-Path $extract 'scripts/start-pilot.ps1') -ResumeReceipt $receipt -NoBrowser
+            & (Join-Path $extract 'scripts/start-pilot.ps1') -ResumeReceipt $receipt -NoBrowser -RegisterAppMcp
             $owner = Get-Content -Raw -LiteralPath (Join-Path $cfg.data 'service.lock') | ConvertFrom-Json
             try {
               Push-Location $project
@@ -119,10 +122,44 @@ jobs:
                 if ($LASTEXITCODE -ne 0) { throw 'Scoped terminal fallback failed' }
                 $result = $response | ConvertFrom-Json
                 if ($result.transport -ne 'local_terminal_stdio' -or $result.result.projectId -ne $cfg.projectId) { throw 'Terminal fallback binding mismatch' }
+                # Launch the real stdio gateway using the exact generated global App entry, outside the project.
+                $global = Get-Content -Raw -LiteralPath (Join-Path $env:USERPROFILE '.gemini/config/mcp_config.json') | ConvertFrom-Json
+                $app = $global.mcpServers.'magicarchive-pilot'
+                if (!$app -or $app.env.MAGICARCHIVE_CONFIG -or $app.cwd) { throw 'Global gateway must not bind a fixed project' }
+                $env:MAGICARCHIVE_PILOT_DATA_PARENT = $app.env.MAGICARCHIVE_PILOT_DATA_PARENT
+                $prompt = Get-Content -Raw -LiteralPath (Join-Path $cfg.data 'APP-MCP-PROMPT.txt')
+                $binding = [regex]::Match($prompt,'workspaceBinding: "([^"]+)"').Groups[1].Value
+                if (!$binding) { throw 'Private binding missing' }
+                Push-Location $env:USERPROFILE
+                try {
+                  $requests = @(
+                    @{jsonrpc='2.0';id=1;method='initialize';params=@{protocolVersion='2025-06-18';capabilities=@{};clientInfo=@{name='ci-app-fixture';version='1'}}},
+                    @{jsonrpc='2.0';method='notifications/initialized'},
+                    @{jsonrpc='2.0';id=2;method='tools/list'},
+                    @{jsonrpc='2.0';id=3;method='tools/call';params=@{name='get_foundation_status';arguments=@{}}},
+                    @{jsonrpc='2.0';id=4;method='tools/call';params=@{name='get_foundation_status';arguments=@{workspaceBinding=$binding}}},
+                    @{jsonrpc='2.0';id=5;method='tools/call';params=@{name='get_companion_capabilities';arguments=@{workspaceBinding=$binding}}}
+                  )
+                  $lines = $requests | ForEach-Object { $_ | ConvertTo-Json -Depth 12 -Compress }
+                  $responses = $lines | & $app.command @($app.args)
+                  if($LASTEXITCODE -ne 0){ throw 'Native App stdio bridge exited' }
+                  $decoded = @($responses | ForEach-Object { $_ | ConvertFrom-Json })
+                  if($decoded.Count -ne 5 -or $decoded[0].result.serverInfo.name -ne 'magicarchive-pilot' -or $decoded[1].result.tools.Count -lt 80 -or !$decoded[2].result.isError -or $decoded[3].result.isError -or $decoded[4].result.isError){throw 'Native App gateway handshake or authorization failed'}
+                  $actual = $decoded[3].result.content[0].text | ConvertFrom-Json
+                  $cap = $decoded[4].result.content[0].text | ConvertFrom-Json
+                  if($actual.projectId -ne $cfg.projectId -or $cap.transport -ne 'native_mcp_capability_bridge' -or $cap.hostWorkspaceIdentity -ne 'not_verified'){throw 'Native App gateway project mismatch'}
+                  & node (Join-Path $extract 'scripts/pilot-app-mcp.mjs') revoke $receipt
+                  if($LASTEXITCODE -ne 0){throw 'App binding revocation failed'}
+                  $revoked = ($lines[-1] | & $app.command @($app.args)) | ConvertFrom-Json
+                  if(!$revoked.result.isError){throw 'Revoked binding still works'}
+                } finally { Pop-Location }
+                & node (Join-Path $extract 'scripts/pilot-app-mcp.mjs') restore
+                if($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.gemini/config/mcp_config.json'))){throw 'App config restoration failed'}
+
               } finally { Pop-Location }
             } finally { Stop-Process -Id $owner.pid -ErrorAction SilentlyContinue }
-            Write-Host 'Extracted candidate, Windows pilot start/resume and scoped terminal MCP passed; real host not tested.'
-          } finally { $env:LOCALAPPDATA = $oldLocal }
+            Write-Host 'Extracted candidate, Windows pilot start/resume, scoped terminal and native global App gateway stdio passed; real host not tested.'
+          } finally { $env:LOCALAPPDATA = $oldLocal; $env:USERPROFILE = $oldProfile; Remove-Item Env:MAGICARCHIVE_PILOT_DATA_PARENT -ErrorAction SilentlyContinue }
       - uses: actions/upload-artifact@v4
         with:
           name: MagicArchive-Windows-portable

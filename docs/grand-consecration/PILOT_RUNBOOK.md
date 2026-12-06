@@ -13,7 +13,21 @@
 7. No Unity, instale o pacote UPM local somente na cópia (manifest em integrations/unity/com.taverna.magicarchive.editor). Observe import/compilação e registre versão. Para captura, entre manualmente em Play Mode, com cena salva e Game View em foco; menu MagicArchive/Game View/Capture next rendered frame. Não use cena suja nem considere screenshot substituto de compilação/testes.
 8. Para o probe Windows Sandbox, consulte docs/forge-sandbox.md e rode scripts/windows-sandbox-probe.mjs em diretório descartável segundo o comando documentado. O probe não é executor de candidatas; BL01 continua aberto. Não habilite operações de ferramenta arbitrária.
 
-### Antigravity App: fallback explícito, sem registro global mutável
+### Antigravity App: registro nativo automático (opt-in)
+
+Ao executar Start-MagicArchive-Pilot.cmd normalmente, aceite a opção **Register the native Antigravity App MCP automatically?** depois do diagnóstico local. Para automação explícita, use -RegisterAppMcp. O instalador registra magicarchive-pilot em ~/.gemini/config/mcp_config.json, sem editar manualmente JSON, sem alterar outros servidores e sem incluir token, configuração ou cwd de um projeto específico. O backup/recibo é privado no diretório MagicArchive-Pilots. A entrada do workspace também declara cwd e três ferramentas eager conforme a documentação oficial: https://antigravity.google/docs/mcp/ e https://antigravity.google/docs/customization-discovery/.
+
+O launcher abre um prompt privado no Bloco de Notas. Reinicie o Antigravity, abra exatamente o projeto descartável e cole o prompt no próprio chat local do Antigravity (não em outro chat, não em Git ou relatórios). Ele contém uma capacidade revogável de quatro horas para aquele piloto, não o token administrativo nem o token Core. O servidor global anuncia as ferramentas nativas e exige workspaceBinding em cada chamada, validando hash, validade, recibo, SHA e escopo antes de encaminhar ao MCP real. Sem capacidade, nenhuma informação de projeto é acessível. A capacidade NÃO prova identidade do workspace informado pelo host; quem recebe a capacidade pode usá-la enquanto válida. Não compartilhe entre conversas/projetos. Não use em produção.
+
+Se o servidor magicarchive do workspace funcionar, use-o diretamente. Caso contrário, use magicarchive-pilot. Uma entrada global magicarchive manual antiga permanece intocada; desative exclusivamente aquela do primeiro piloto em Customizations para evitar confusão. Não substitua entradas existentes nem use a configuração de produção. Para renovar a autorização no mesmo build, reabra com -ResumeReceipt e -RegisterAppMcp. Para revogar a capacidade sem apagar dados, execute:
+
+```powershell
+node scripts/pilot-app-mcp.mjs revoke "CAMINHO DO pilot-receipt.json"
+```
+
+Para restaurar a configuração global original (preservando outros servidores adicionados depois), use `node scripts/pilot-app-mcp.mjs restore` antes de registrar outra distribuição. Se a entrada gerenciada foi editada externamente, a restauração recusa sobrescrever. O registro e probe não confirmam que o App real descobriu o servidor: observe a interface e as três chamadas reais, sem reportar o prompt privado. O fallback abaixo continua disponível se a descoberta nativa falhar.
+
+### Antigravity: fallback de diagnóstico/terminal
 
 Se o App não descobrir a entrada do workspace, não copie o servidor normal para uma configuração global permanente. O registro global temporário de diagnóstico (scripts/pilot-registration.mjs, opt-in, prazo e recibo privado) anuncia apenas três consultas sanitizadas e não permite Fundação ou acesso aos dados da proposta. Restaure-o após o teste. Se houver a entrada global manual do primeiro piloto, remova somente essa entrada após confirmar seus caminhos; preserve os demais servidores. Não reutilize a credencial do primeiro piloto.
 
