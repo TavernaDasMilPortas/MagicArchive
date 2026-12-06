@@ -376,3 +376,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### Pré-Consagração 4 — integração funcional do dashboard
 - CI piloto f1c1182 47607967526 verde. Novos painéis controlam experimentos AC05/13, criação/observação/integração/revisão de worktrees, uso único da Forja e aprovação/adoção/revogação de resumo global. Rotas de listagem/observação local-user; mantém todos gates do Core, sem promessa de host, sem execução automática. UI real ainda requer navegador e teste manual. CI pendente.
+
+### Pré-Consagração 5 — navegador real e verificação do pacote
+- CI Game View/probe 47608132245 verde. CI ganha Chromium headless (Playwright pinado, dependência somente de teste), serviço real, stdio MCP e repo Git temporário; percorre drawers, cria missão via UI, planeja via MCP, cria worktree, observa critério, reabre sessão UI e reconsulta mesmo plano, verifica negações de autoridade. Não é teste Antigravity/Unity ou C30 integral. Windows verifica manifest dos bytes do pacote portátil antes de upload. CI pendente.

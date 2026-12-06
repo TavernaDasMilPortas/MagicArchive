@@ -1,0 +1,89 @@
+// Browser integration against a real built local service and real Git fixture.
+// No Antigravity, Unity Editor, model invocation or final acceptance is claimed.
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {spawn,spawnSync} from 'node:child_process';
+import {createServer} from 'node:net';
+import {once} from 'node:events';
+import {randomUUID,createHash} from 'node:crypto';
+const {chromium}=await import(pathToFileURL(resolve(process.env.PLAYWRIGHT_MODULE)).href);
+const dir=mkdtempSync(join(tmpdir(),'ma-browser-')),data=join(dir,'data'),root=join(dir,'project');
+const sha=x=>createHash('sha256').update(x).digest('hex'),delay=ms=>new Promise(r=>setTimeout(r,ms));
+let child,browser;
+try{
+ mkdirSync(join(data,'projects'),{recursive:true});mkdirSync(join(root,'src'),{recursive:true});writeFileSync(join(root,'src/main.ts'),'export const value = 1;\n');
+ const git=(...args)=>{const x=spawnSync('git',['-C',root,...args],{encoding:'utf8',timeout:5000});assert.equal(x.status,0,x.stderr);return x.stdout.trim()};
+ git('init');git('config','user.name','CI fixture');git('config','user.email','ci@example.invalid');git('config','core.autocrlf','false');git('add','.');git('commit','-m','fixture baseline');
+ const baseline=git('rev-parse','HEAD');
+ const listener=createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');const port=listener.address().port;await new Promise(r=>listener.close(r));
+ const base='http://127.0.0.1:'+port,p='project-0123456789abcdef',agent='b'.repeat(64),config=join(data,'projects',p+'.json');
+ writeFileSync(config,JSON.stringify({projectId:p,root,data,port,token:agent,pilot:true,allowUnityBatchmode:false}));
+ const env={...process.env,MAGICARCHIVE_DATA:data,MAGICARCHIVE_CONFIG:config,MAGICARCHIVE_PORT:String(port)};
+ child=spawn(process.execPath,['apps/local-service/server.mjs'],{env,stdio:['ignore','pipe','pipe']});
+ let output='';child.stdout.on('data',x=>{if(output.length<10000)output+=x});child.stderr.on('data',x=>{if(output.length<10000)output+=x});
+ for(let i=0;i<100&&!output.includes('http://');i++){if(child.exitCode!==null)throw Error('Core exited before browser test');await delay(100)}
+ assert(output.includes('http://'),'Core never reached local listen');
+ const admin=readFileSync(join(data,'token'),'utf8').trim();
+ async function api(path,token=admin,body){
+  const res=await fetch(base+path+(path.includes('?')?'&':'?')+'project='+p,{headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(5000)});
+  const payload=await res.json();return {status:res.status,payload};
+ }
+ function mcp(name,args){
+  const input=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})+'\n';
+  const proc=spawnSync(process.execPath,['packages/mcp-server/index.mjs'],{env,input,encoding:'utf8',timeout:15000,maxBuffer:2*1024*1024});
+  assert.equal(proc.status,0,'MCP process failed');
+  const r=JSON.parse(proc.stdout.trim());assert(!r.error&&!r.result.isError,'MCP call failed: '+name);
+  return JSON.parse(r.result.content[0].text);
+ }
+ browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'}),page=await context.newPage();
+ const errors=[];page.on('pageerror',e=>errors.push(e.message.slice(0,200)));
+ await page.goto(base+'/#'+admin);await page.waitForFunction(project=>document.querySelector('#project-select')?.value===project,p,{timeout:15000});
+ const nav=page.getByRole('navigation',{name:'Inventário Arcano de Ferramentas'});
+ const open=async label=>{const b=nav.getByRole('button',{name:new RegExp('^'+label)});await b.click();await page.getByRole('dialog').waitFor({state:'visible'});assert.equal(await b.getAttribute('aria-expanded'),'true');return page.getByRole('dialog')};
+ const close=async()=>{await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'})};
+ for(const label of ['Entidades','Fundação','Corresp\\.','Missões','Grimórios','Grande Biblioteca','Scriptorium','Academia','Guardiões','Crônica','Diagnóstico']){
+  const panel=await open(label);assert(await panel.getByRole('heading',{level:2}).count()===1,'Drawer title missing');await close();
+ }
+ // A real mission from the UI is read and planned over actual stdio MCP.
+ let panel=await open('Missões');
+ await panel.getByText('Criar missão',{exact:true}).click();await panel.getByLabel('Objetivo',{exact:true}).fill('Browser fixture mission');
+ await panel.getByLabel('Escopo incluído (um caminho relativo por linha)').fill('src');
+ await panel.getByRole('button',{name:'Criar marco'}).click();await panel.getByText('Browser fixture mission',{exact:true}).first().waitFor({state:'visible'});
+ const listed=await api('/api/v1/missions');assert.equal(listed.status,200);const mission=listed.payload.items.find(m=>m.objective==='Browser fixture mission');assert(mission);
+ const plan=mcp('revise_mission_plan',{missionId:mission.missionId,expectedRevision:mission.revision,expectedVersion:0,reason:'CI integration fixture',idempotencyKey:randomUUID(),plan:{tasks:[{id:'one',title:'Verify fixture',weight:1,dependsOn:[],criteria:[{id:'exact',description:'Exact baseline bytes',type:'technical',check:{kind:'file_sha256',path:'src/main.ts',sha256:sha('export const value = 1;\n')}}]}]}});
+ assert.equal(plan.plan.baseline.commit,baseline);
+ const strategy=mcp('plan_orchestration',{missionId:mission.missionId});assert.equal(strategy.executionAuthorized,false);
+ assert.equal((await api('/api/v1/worktrees',agent)).status,403);
+ assert.equal((await api('/api/v1/tool-forge/uses',agent)).status,403);
+ assert.equal((await api('/api/v1/controlled-experiments',agent)).status,403);
+ assert.equal((await api('/api/v1/global-guild/adoptions',agent)).status,403);
+ // UI creates a real managed worktree and invokes Core observation.
+ const chamber=panel.locator('section.entry').filter({has:page.getByText('Câmara · worktrees e integração',{exact:true})});
+ await chamber.getByRole('button',{name:'Atualizar worktrees'}).click();
+ const select=chamber.getByLabel('Missão planejada');
+ await select.locator('option').filter({hasText:'Browser fixture mission'}).waitFor({state:'attached'});
+ await select.selectOption(mission.missionId);
+ await chamber.getByRole('button',{name:'Criar worktree limpa'}).click();
+ await chamber.getByRole('button',{name:'Observar critérios fixos'}).waitFor({state:'visible',timeout:20000});
+ await chamber.getByRole('button',{name:'Observar critérios fixos'}).click();
+ await chamber.getByText('one · exact: matched',{exact:true}).waitFor({state:'visible'});
+ assert.equal(git('rev-parse','HEAD'),baseline);assert.equal(git('status','--porcelain'),'');
+ await close();await page.reload();await page.waitForFunction(project=>document.querySelector('#project-select')?.value===project,p,{timeout:15000});
+ panel=await open('Missões');await panel.getByText('Browser fixture mission',{exact:true}).first().waitFor({state:'visible'});
+ const resumed=mcp('resume_mission',{missionId:mission.missionId});assert.equal(resumed.mission.missionId,mission.missionId);
+ assert.equal(resumed.mission.plan.hash,plan.plan.hash);assert.equal(resumed.baselineChanged,false);
+ await close();
+ // New panels are real local-user views, not static buttons.
+ panel=await open('Academia');await panel.getByText('Academia · experimentos controlados',{exact:true}).waitFor({state:'visible'});await close();
+ panel=await open('Guardiões');await panel.getByText('Forja · pedidos de uso em missão',{exact:true}).waitFor({state:'visible'});await close();
+ panel=await open('Grande Biblioteca');await panel.getByText('Grande Biblioteca · aprovação e adoção de resumos',{exact:true}).waitFor({state:'visible'});await close();
+ assert.equal(errors.length,0,'Uncaught browser error: '+errors.join('; '));
+ console.log('Browser + Core + MCP + Git fixture integration passed; host/Unity/Consagracao not executed.');
+}finally{
+ if(browser)await browser.close();
+ if(child&&child.exitCode===null){const done=once(child,'close');child.kill();await done}
+ rmSync(dir,{recursive:true,force:true});
+}

@@ -29,6 +29,13 @@ jobs:
           npm run build
       - name: Run full test suite
         run: npm test
+      - name: Real Chromium dashboard and Core/MCP/Git integration smoke (not host)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ma-ui" --no-package-lock --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/ma-ui/node_modules/.bin/playwright" install --with-deps chromium
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/ma-ui/node_modules/playwright/index.mjs" node scripts/ci-dashboard-smoke.mjs
       - name: Release packager dry-run
         run: node scripts/release/build-release.mjs --dry-run --out ./tmp-release-check
       - name: Windows installer smoke test (no host)
@@ -38,6 +45,12 @@ jobs:
       - name: Build tested portable ZIP
         if: runner.os == 'Windows'
         run: node scripts/release/build-release.mjs --out ./portable-release
+      - name: Verify staged portable package integrity
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          node scripts/release/verify-portable.mjs "./portable-release/magicarchive-$version-win-portable"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
