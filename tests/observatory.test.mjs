@@ -12,7 +12,7 @@ test('M08/M09: explicit opt-in, redact payload, dedupe invocation phases and dis
  try{
   const o=openObservatory(st.db,dir),conf={projectId:'p'};
   const raw={conversationId:'s',hookEventName:'PreInvocation',invocationNum:1,modelName:'model-a',lastUserInput:'secret-prompt',tokens:999};
-  const e=eventFromHook(raw,conf);assert(!JSON.stringify(e).includes('secret-prompt'));assert(!JSON.stringify(e).includes('999'));
+  const e=eventFromHook(raw,conf);assert(!JSON.stringify(e).includes('secret-prompt'));assert.deepEqual(e.payload,{hook:'PreInvocation',invocationNum:1,modelName:'model-a'});assert(!Object.hasOwn(e,'tokens'));
   assert.equal(o.ingest(e).discarded,true);
   o.setConsent('p',true);assert(existsSync(join(dir,'telemetry-consent','p.json')));
   assert.equal(o.ingest(e).recorded,true);assert.equal(o.ingest(eventFromHook(raw,conf)).duplicate,true);

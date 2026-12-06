@@ -16,3 +16,5 @@ Use discover_project with inventoryOnly:true (paged root and child directory sum
 ## M4/M8 initial regression
 
 Split supports pathPrefixes against the observed source universe (exact partition, reject missing/overlap and unmatched selectors), while preserving explicit relation assignments and evidence hash requirements. Receipts report added/removed entity IDs per operation. Scale fixture contains 500 authored scripts, 900 imported scripts and 13,700 metadata files, backend and headless roots; checks guided inventory, authored focus, unresolved asmdef metadata, dry-run/CAS and timing. Synthetic, not Celestial Cross and no host acceptance. CI pending.
+
+CI f851e82: Windows/Linux tests passed. Intermediate 300bebc Linux failed an unrelated nondeterministic observatory assertion (string '999' can occur in timestamp or identifier); replaced with exact allowlisted payload comparison and absence of top-level tokens. No production telemetry change. Final CI pending.
