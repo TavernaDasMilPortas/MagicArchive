@@ -12,3 +12,7 @@ M2 inventário barato + delimitação assistida com confirmação de evidências
 ## M2/M3 first slice — guided inventory
 
 Use discover_project with inventoryOnly:true (paged root and child directory summaries, zero source content read; gitignore metadata still read). Archmage supplies rootScopes with path, classification, reason, existing safe evidenceRefs, optional systemName for authored roots, and focusPaths. Longest matching scope wins, evidence remains declared, not verified authorship. Same parameters are passed to propose_foundation and retained in completeness. Force regeneration via API denied if accepted revisions exist; no silent overwrite of learned proposals. This is an opt-in guided path, not yet a mandatory multi-stage persisted ritual. No project/vendor names hardcoded. Tests pending.
+
+## M4/M8 initial regression
+
+Split supports pathPrefixes against the observed source universe (exact partition, reject missing/overlap and unmatched selectors), while preserving explicit relation assignments and evidence hash requirements. Receipts report added/removed entity IDs per operation. Scale fixture contains 500 authored scripts, 900 imported scripts and 13,700 metadata files, backend and headless roots; checks guided inventory, authored focus, unresolved asmdef metadata, dry-run/CAS and timing. Synthetic, not Celestial Cross and no host acceptance. CI pending.

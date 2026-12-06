@@ -1,3 +1,4 @@
+import {expandSplitParts} from './split-partition.mjs';
 import { hash } from '../../domain/index.mjs';
 import { findSimilarSpecialists } from '../academy/staging.mjs';
 import { normalizeSafeRelPath } from '../safe-path.mjs';
@@ -975,17 +976,14 @@ export function applyModelRevision(model, input = {}) {
       continue;
     }
     if(ref.action==='split'){
-      const source=next.systems.find(s=>s.id===sysId);const parts=ref.parts??[];
-      if(parts.length<2)throw new Error('Split requires at least two parts');
-      const files=parts.flatMap(p=>p.files??[]);
-      if(new Set(files).size!==files.length || files.length!==source.files.length || source.files.some(p=>!files.includes(p)))throw new Error('Split must partition every observed source file exactly once');
+      const source=next.systems.find(s=>s.id===sysId);const parts=expandSplitParts(source,ref.parts);
       const ids=parts.map(p=>p.systemId);
       if(new Set(ids).size!==ids.length||ids.some(id=>next.systems.some(s=>s.id===id)))throw new Error('Split system IDs must be new and unique');
       const affected=next.dependencies.filter(r=>r.from===sysId||r.to===sysId);
       for(const r of affected){const assignment=ref.relationAssignments?.find(a=>a.relationId===r.id);if(!assignment||!ids.includes(assignment.systemId))throw new Error('Split needs explicit relation assignment: '+r.id);if(r.from===sysId)r.from=assignment.systemId;if(r.to===sysId)r.to=assignment.systemId;}
       for(const c of next.contracts??[])if(c.systemId===sysId){const part=parts.find(p=>p.files.includes(c.path));if(!part)throw new Error('Split cannot assign contract without observed path: '+c.id);c.systemId=part.systemId;}
       next.systems=next.systems.filter(s=>s.id!==sysId);next.dossiers=next.dossiers.filter(d=>d.systemId!==sysId);
-      for(const part of parts){const sys={...source,id:part.systemId,name:part.name,rootPath:part.rootPath,files:part.files,fileCount:part.files.length,sampleFiles:part.files.slice(0,12),keySymbols:(source.keySymbols??[]).filter(k=>part.files.includes(k.path))};next.systems.push(sys);next.dossiers.push(buildRichDossier(sys,context()));}
+      for(const part of parts){const sys={...source,id:part.systemId,persistentId:'sys:'+part.systemId,name:part.name,rootPath:part.rootPath,files:part.files,fileCount:part.files.length,sampleFiles:part.files.slice(0,12),keySymbols:(source.keySymbols??[]).filter(k=>part.files.includes(k.path)),entryPoints:(source.entryPoints??[]).filter(p=>part.files.includes(p)),testFiles:(source.testFiles??[]).filter(p=>part.files.includes(p)),serializedFields:(source.serializedFields??[]).filter(p=>part.files.includes(p.path)),runtimeInits:(source.runtimeInits??[]).filter(p=>part.files.includes(p.path)),invariants:(source.invariants??[]).filter(p=>part.files.includes(p.path)),semanticSourceHashes:null,investigationState:'partial',discoveryMethod:'archmage_semantic_review'};next.systems.push(sys);next.dossiers.push(buildRichDossier(sys,context()));}
       for(const spec of next.specialists)spec.systems=(spec.systems??[]).flatMap(id=>id===sysId?ids:[id]);
       for(const skill of next.skills)if(skill.allowedScope)skill.allowedScope.systems=(skill.allowedScope.systems??[]).flatMap(id=>id===sysId?ids:[id]);
       continue;

@@ -671,6 +671,8 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
     for(const key of ['systemRefinements','specialistOverrides','dossierRefinements','relationRefinements','skillRefinements','contractRefinements','verifierRefinements','decreeRefinements','designDecisions']){
       for(const [index,operation] of (input[key]??[]).entries()){
         const before=hash(JSON.stringify(nextModel));
+        const entityIds=model=>Object.fromEntries(['systems','specialists','skills','dossiers'].map(k=>[k,new Set((model[k]??[]).map(e=>e.id))]));
+        const priorIds=entityIds(nextModel);
         nextModel=applyModelRevision(nextModel,{[key]:[operation],evidenceRefs:input.evidenceRefs});
         if(key==='systemRefinements'){
           const sourceRoot=root??session.projectRoot;
@@ -690,7 +692,8 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
             }
           }
         }
-        operations.push({path:key+'['+index+']',action:operation.action??'update',status:before===hash(JSON.stringify(nextModel))?'no_change':'applied'});
+        const afterIds=entityIds(nextModel),effects=Object.fromEntries(Object.keys(priorIds).map(k=>[k,{removed:[...priorIds[k]].filter(id=>!afterIds[k].has(id)),added:[...afterIds[k]].filter(id=>!priorIds[k].has(id))}]).filter(([,v])=>v.removed.length||v.added.length));
+        operations.push({path:key+'['+index+']',action:operation.action??'update',status:before===hash(JSON.stringify(nextModel))?'no_change':'applied',effects});
       }
     }
     const projected = projectProposalFromModel(nextModel);

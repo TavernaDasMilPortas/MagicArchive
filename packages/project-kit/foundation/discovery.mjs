@@ -398,7 +398,7 @@ export function discoverProject(root, opts = {}) {
   if(opts.inventoryOnly===true){
     const groups=new Map();
     for(const p of candidates){
-      const rootPath=detect(p)?.rootPath??'.',c=classify(p),g=groups.get(rootPath)??{rootPath,eligibleFiles:0,codeFiles:0,classificationCounts:{},samplePaths:[],childDirectories:{}};
+      const rootPath=detect(p)?.rootPath??'.',c=classify(p),g=groups.get(rootPath)??{rootPath,eligibleFiles:0,codeFiles:0,classificationCounts:{},samplePaths:[],childDirectories:Object.create(null)};
       g.eligibleFiles++;if(CODE_EXTS.has(extname(p).toLowerCase()))g.codeFiles++;
       g.classificationCounts[c.classification]=(g.classificationCounts[c.classification]??0)+1;
       if(g.samplePaths.length<8)g.samplePaths.push(p);

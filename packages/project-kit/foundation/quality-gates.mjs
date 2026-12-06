@@ -271,6 +271,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
       .map(e => `${e.path}:${e.symbol}`)
   );
   for (const c of contracts) {
+    if(c.status==='rejected')continue;
     ensureEntityBucket(byEntity, c.id, 'contract');
     if (!Array.isArray(c.evidenceIds) || c.evidenceIds.length === 0) {
       addFinding(findings, byEntity, c.id, 'contract', {
@@ -379,7 +380,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   for (const dos of dossiers) {
     for (const dep of dos.dependencies?.outgoing ?? []) {
       const targetKey = `dossier-${String(dep).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`;
-      if (!dossierIds.has(targetKey) && nodeIds.has(dep)) {
+      if (!dossierIds.has(targetKey) && nodeIds.has(dep) && proposal.knowledgeModel?.systems?.find(s=>s.id===dep)?.classification!=='external_dependency') {
         addFinding(findings, byEntity, dos.id ?? dos.systemId, 'dossier', {
           code: 'MISSING_DOSSIER_REF',
           classification: 'warning',
