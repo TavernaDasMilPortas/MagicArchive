@@ -1,3 +1,4 @@
+import {openFoundationGuidance} from '../../packages/project-kit/foundation/guidance.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
@@ -90,6 +91,7 @@ if (!existsSync(tokenPath)) writeFileSync(tokenPath, randomBytes(32).toString('h
 const token = readFileSync(tokenPath, 'utf8').trim();
 
 const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { demo });
+const foundationGuidance=openFoundationGuidance(store.db);
 const delegations = openDelegations(store.db);
 const metrics = openMetrics(store.db);
 const observatory=openObservatory(store.db,data);
@@ -915,7 +917,13 @@ const server = createServer(async (req, res) => {
 
     if (req.method === 'GET' && u.pathname === '/api/foundation/status') {
       const st = getFoundationStatus(store.db, project, conf ? { dataDir: data, root: conf.root } : {});
-      return json(res, 200, st);
+      return json(res, 200, {...st,guidance:demo?null:foundationGuidance.get(project)});
+    }
+    if(u.pathname==='/api/foundation/guidance'||u.pathname==='/api/foundation/guidance/plan'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      if(req.method==='GET'&&u.pathname==='/api/foundation/guidance')return json(res,200,foundationGuidance.get(project));
+      if(req.method==='POST'){const a=await body(req);return json(res,200,u.pathname.endsWith('/plan')?foundationGuidance.submit(project,conf.root,a):foundationGuidance.begin(project,conf.root,a));}
+      return json(res,404,{error:'Guidance action unavailable'});
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/preview') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot preview project foundation' });
@@ -993,6 +1001,15 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
+      if(a.guidanceId||a.guidanceHash){
+        if(Object.keys(a).some(k=>!['guidanceId','guidanceHash'].includes(k)))throw Error('Guided composition uses persisted scope and budget only');
+        const plan=foundationGuidance.resolvePlan(project,conf.root,a);
+        if(plan.resumed)return json(res,200,{resumed:true,session:plan.session});
+        const result=startOrResumeFoundation(store.db,data,project,conf.root,{...plan.opts,cacheFile});
+        metrics.recordContextBytes(project,'foundation_propose',result.session.observableCosts.discoveryBytesRead);
+        return json(res,200,result);
+      }
+      if(foundationGuidance.get(project).exists&&foundationGuidance.get(project).state!=='composed')throw Error('Guidance in progress; submit scope plan and use its ID/hash');
       if(a.force===true){const prior=getFoundationStatus(store.db,project).session;if(prior?.materialization)return json(res,409,{error:'Use a regeneração com continuidade de aprendizado para uma biblioteca já fundada'});if(prior?.proposal?.revisions?.length)return json(res,409,{error:'Preserve accepted semantic revisions; use continuity-aware regeneration instead of force'});}
       const resFound = startOrResumeFoundation(store.db, data, project, conf.root, {
         forceRediscover: a.force === true,
@@ -1323,7 +1340,7 @@ const server = createServer(async (req, res) => {
 
     return json(res, 404, { error: 'Not found' });
   } catch (e) {
-    if (!res.headersSent) {if(e instanceof CommandError)json(res,e.status,{error:{code:e.code,message:e.message,retryable:e.retryable},requestId:randomUUID()});else if(e.code==='REVISION_SCHEMA_INVALID')json(res,400,{error:'Invalid foundation revision',code:e.code,details:e.details});else json(res, ['EVENT_ID_CONFLICT','PROPOSAL_CAS_CONFLICT','PROPOSAL_HASH_MISMATCH'].includes(e.code) ? 409 : 400, { error: String(e.message).slice(0, 200),code:e.code });}
+    if (!res.headersSent) {if(e instanceof CommandError)json(res,e.status,{error:{code:e.code,message:e.message,retryable:e.retryable},requestId:randomUUID()});else if(e.code==='REVISION_SCHEMA_INVALID')json(res,400,{error:'Invalid foundation revision',code:e.code,details:e.details});else json(res, (['EVENT_ID_CONFLICT','PROPOSAL_CAS_CONFLICT','PROPOSAL_HASH_MISMATCH'].includes(e.code)||String(e.code??'').startsWith('GUIDANCE_')) ? 409 : 400, { error: String(e.message).slice(0, 200),code:e.code });}
     else res.end();
   } finally { activeRequests--; }
 });

@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {validatePilotReceipt,readPilotJson} from './pilot-resume.mjs';
 import {resolveSafeProjectPath} from '../packages/project-kit/safe-path.mjs';
 const core=fileURLToPath(new URL('..',import.meta.url));
-const allowed=new Set(['get_catalog','get_companion_capabilities','get_foundation_status','discover_project','propose_foundation','get_architecture_map','get_foundation_quality','get_foundation_preview','revise_foundation_proposal']);
+const allowed=new Set(['get_catalog','get_companion_capabilities','get_foundation_status','discover_project','begin_foundation_guidance','get_foundation_guidance','submit_foundation_guidance','propose_foundation','get_architecture_map','get_foundation_quality','get_foundation_preview','revise_foundation_proposal']);
 export function foundationTerminal({name,args={},cwd=process.cwd(),installRoot=core,dataParent,verify,runner=spawnSync}={}){
  if(name!=='list_tools'&&!allowed.has(name))throw Error('FOUNDATION_TERMINAL_TOOL_DENIED');
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('FOUNDATION_TERMINAL_ARGS_INVALID');

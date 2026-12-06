@@ -608,6 +608,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     discovery,
     proposal,
     qualityReport,
+    ...(opts.guidance?{guidance:opts.guidance}:{}),
     approval: null,
     materialization: existing?.materialization ?? null,
     activation: existing?.activation ?? null,
