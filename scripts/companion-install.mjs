@@ -1,6 +1,6 @@
 import {spawnSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
-import {existsSync,lstatSync,mkdirSync,readdirSync,readFileSync,realpathSync,renameSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,lstatSync,mkdirSync,readdirSync,readFileSync,realpathSync,renameSync,rmSync,rmdirSync,writeFileSync} from 'node:fs';
 import {join,resolve,isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {ensureSafeDirectory,resolveSafeProjectPath} from '../packages/project-kit/safe-path.mjs';
@@ -82,7 +82,7 @@ export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnS
   if(state!=='installed')throw Error('Installation ambiguous; inspect host, no automatic retry');
   const list=run(['plugin','list']);
   return {state:'installation_recorded',cliVersion,packageHash:pkg.digest,listStatus:list.ok?'observed':'unavailable',listHash:list.hash,hostDiscovery:'not_tested',invocation:'not_tested'};
- }finally{rmSync(lock)}
+ }finally{rmdirSync(lock)}
 }
 if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))){
  const [dataDir,cliPath,flag]=process.argv.slice(2);
