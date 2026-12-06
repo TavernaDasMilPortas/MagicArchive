@@ -925,6 +925,20 @@ export function projectSystemDossiers(model) {
   });
 }
 
+
+// Derived omission view: a guardian or a name collision is not a builder owner.
+export function deriveOmittedSystems(model){
+ const covers=(s,sys)=>['builder','specialist','constructor'].includes(s.role)&&s.entityKind!=='skill_only'&&(s.systems??[]).includes(sys.id)&&(s.paths??[]).some(p=>{
+   let safe;try{safe=normalizeSafeRelPath(p)}catch{return false;}
+   return sys.rootPath===safe||sys.rootPath.startsWith(safe+'/');
+ });
+ const historical=new Map((model.omittedSystems??[]).map(s=>[s.id,s]));
+ return (model.systems??[]).filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&(s.fileCount>=2||Boolean(s.asmdef))).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))).map(sys=>{
+   const prior=historical.get(sys.id);
+   return prior??{id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:'No explicitly scoped proposed builder; review existing definitions or assign responsibility',requiresReview:true};
+ });
+}
+
 export function projectProposalFromModel(model) {
   return {
     schemaVersion: 2,
@@ -940,7 +954,7 @@ export function projectProposalFromModel(model) {
     proposedContracts: model.contracts,
     proposedBoundaryContracts:model.boundaryContracts??[],
     systemDossiers: projectSystemDossiers(model),
-    omittedSystems: model.omittedSystems ?? [],
+    omittedSystems: deriveOmittedSystems(model),
     completeness: model.completeness,
     architectureMap: projectArchitectureMap(model),
     risksAndGaps: model.risks ?? [],
@@ -1431,5 +1445,10 @@ export function applyModelRevision(model, input = {}) {
     });
   }
 
+  const previousOmissions=next.omittedSystems??[];
+  next.omittedSystems=deriveOmittedSystems(next);
+  const currentIds=new Set(next.omittedSystems.map(s=>s.id));
+  const resolved=previousOmissions.filter(s=>!currentIds.has(s.id));
+  if(resolved.length)next.omissionHistory=[...(next.omissionHistory??[]),...resolved.map(s=>({...s,resolution:'no_longer_omitted_after_revision'}))];
   return next;
 }

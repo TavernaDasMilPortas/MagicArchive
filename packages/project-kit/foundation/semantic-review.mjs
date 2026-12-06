@@ -15,8 +15,61 @@ function reviewTargets(proposal){
  for(const v of proposal.selectedGuardians??[])add('verifier:'+v.checkerId,'verifier',['.']);
  return targets;
 }
+
+ // Canonical content binding, not an assertion of intellectual correctness.
+ const canonical=value=>JSON.stringify(value,(_key,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+ const digest=value=>createHash('sha256').update(canonical(value)).digest('hex');
+ const overlap=(path,scope)=>typeof path==='string'&&typeof scope==='string'&&(scope==='.'||path===scope||path.startsWith(scope.replace(/\/$/,'')+'/'));
+ export function reviewFingerprints(proposal){
+   const targets=reviewTargets(proposal),m=proposal.knowledgeModel;
+   const out=new Map();
+   // Unknown/legacy representations are conservatively bound to the whole model.
+   if(!m){for(const id of targets.keys())out.set(id,digest({id,proposal:{...proposal,semanticReviewRecords:undefined,proposalHash:undefined,revisions:undefined,proposalVersion:undefined}}));return out;}
+   const systems=m.systems??[], relations=m.dependencies??[], dossiers=proposal.systemDossiers??[], specialists=proposal.proposedSpecialists??[],skills=proposal.proposedSkills??[], contracts=proposal.proposedContracts??[], boundaries=proposal.proposedBoundaryContracts??[], decrees=proposal.proposedDecrees??[], verifiers=proposal.selectedGuardians??[];
+   // Include all unrecognized/global model fields, so a future schema change cannot silently retain reviews.
+   const scopedKeys=new Set(['systems','symbols','dependencies','evidences','contracts','boundaryContracts','specialists','skills','dossiers','decrees','verifiers','designDecisions','omittedSystems']);
+   const global=Object.fromEntries(Object.entries(m).filter(([k])=>!scopedKeys.has(k)));
+   const decisions=m.designDecisions??[];
+   const allPolicy={global,policy:proposal.semanticReviewPolicy,globalDecisions:decisions.filter(d=>!d.systemId)};
+   const entityMap=new Map([...specialists.map(x=>[x.id,x]),...skills.map(x=>['skill:'+x.id,x]),...dossiers.map(x=>['dossier:'+x.systemId,x]),...contracts.map(x=>['contract:'+x.id,x]),...boundaries.map(x=>['boundary:'+x.id,x]),...decrees.map(x=>['decree:'+x.id,x]),...verifiers.map(x=>['verifier:'+x.checkerId,x])]);
+   for(const [id,target] of targets){
+     const entity=entityMap.get(id);
+     // Governance and unknown targets may depend on any system; do not guess a narrow scope.
+     if(!entity||['decree','verifier'].includes(target.entityKind)){out.set(id,digest({id,policy:proposal.semanticReviewPolicy,model:m,entity}));continue;}
+     const spec=target.entityKind==='specialist'?entity:target.entityKind==='skill'?specialists.find(s=>s.id===entity.id):null;
+     const ids=new Set([...(spec?.systems??[]),...(entity.allowedScope?.systems??[]),entity.systemId,entity.producer?.systemId,entity.consumer?.systemId].filter(Boolean));
+     if(!ids.size)for(const s of systems)if((target.paths??[]).some(p=>overlap(s.rootPath,p)||overlap(p,s.rootPath)))ids.add(s.id);
+     // Follow observed outgoing dependencies (including ambiguous ones conservatively).
+     const queue=[...ids];for(let i=0;i<queue.length;i++)for(const r of relations)if(r.from===queue[i]&&!ids.has(r.to)){ids.add(r.to);queue.push(r.to);}
+     const relevantSystems=systems.filter(s=>ids.has(s.id));
+     const paths=[...(target.paths??[]),...relevantSystems.map(s=>s.rootPath)];
+     const scoped=e=>(e.path&&paths.some(p=>overlap(e.path,p)))||(target.evidenceIds??[]).includes(e.id);
+     const relatedContracts=contracts.filter(c=>ids.has(c.systemId)||scoped(c));
+     const relatedBoundaries=boundaries.filter(c=>ids.has(c.producer?.systemId)||ids.has(c.consumer?.systemId));
+     const policyRefs=new Set(spec?.relatedDecrees??[]);
+     const checkerRefs=new Set([...(spec?.mandatoryCheckers??[]),...(entity.requiredVerifications??[]),...(skills.find(s=>s.id===spec?.id)?.requiredVerifications??[])]);
+     out.set(id,digest({id,allPolicy,entity,spec,skill:spec?skills.find(s=>s.id===spec.id):null,systems:relevantSystems,
+       relations:relations.filter(r=>ids.has(r.from)||ids.has(r.to)),
+       dossiers:dossiers.filter(d=>ids.has(d.systemId)),contracts:relatedContracts,boundaries:relatedBoundaries,
+       symbols:(m.symbols??[]).filter(scoped),evidence:(m.evidences??[]).filter(scoped),
+       decisions:decisions.filter(d=>ids.has(d.systemId)),decrees:decrees.filter(d=>policyRefs.has(d.id)||(d.paths??[]).some(p=>paths.some(q=>overlap(q,p)||overlap(p,q)))),
+       verifiers:verifiers.filter(v=>checkerRefs.has(v.checkerId))}));
+   }
+   return out;
+ }
+ export function retainSemanticReviews(previous,next){
+   const before=reviewFingerprints(previous),after=reviewFingerprints(next),retained=[],invalidated=[],removed=[];
+   for(const record of previous.semanticReviewRecords??[]){
+     if(!after.has(record.entityId)){removed.push(record.entityId);continue;}
+     const old=before.get(record.entityId);
+     if(old&&old===after.get(record.entityId)&&(!record.targetFingerprint||record.targetFingerprint===old))retained.push(record);
+     else invalidated.push(record.entityId);
+   }
+   return {retained,invalidated,removed};
+ }
+
 export function validateSemanticReviews(root,proposal,discovery,records=[]){
- const specs=reviewTargets(proposal);
+ const specs=reviewTargets(proposal),fingerprints=reviewFingerprints(proposal);
  const evidence=new Map((discovery?.evidenceIndex?.evidences??[]).map(e=>[e.id,e]));
  const out=[];const seen=new Set();
  for(const record of records){
@@ -47,7 +100,7 @@ export function validateSemanticReviews(root,proposal,discovery,records=[]){
      evidenceHashes[rel]=createHash('sha256').update(readFileSync(full)).digest('hex');
      if(!(spec.paths??[]).some(p=>rel===p||rel.startsWith(p.replace(/\/$/,'')+'/')||p==='.')&&!(spec.evidenceIds??[]).includes(ref))throw Error('Evidence outside reviewed entity scope: '+record.entityId+' / '+ref);
    }
-   out.push({entityId:record.entityId,status,summary,scenarios,gaps,evidenceRefs:refs,evidenceHashes});
+   out.push({entityId:record.entityId,status,summary,scenarios,gaps,evidenceRefs:refs,evidenceHashes,targetFingerprint:fingerprints.get(record.entityId)});
  }
  return out;
 }
@@ -61,8 +114,9 @@ export function semanticReviewCoverage(proposal){
 }
 
 export function staleSemanticReviews(root,proposal){
- const stale=[];
+ const stale=[],fingerprints=reviewFingerprints(proposal);
  for(const record of proposal.semanticReviewRecords??[]){
+   if(record.targetFingerprint&&record.targetFingerprint!==fingerprints.get(record.entityId)){stale.push(record.entityId);continue;}
    if(record.status==='reviewed'&&!Object.keys(record.evidenceHashes??{}).length){stale.push(record.entityId);continue;}
    for(const [path,expected]of Object.entries(record.evidenceHashes??{})){
      try{const full=resolveSafeProjectPath(root,path,{allowMissingLeaf:false}).fullPath;const st=lstatSync(full);if(!st.isFile()||st.nlink!==1||st.size>2*1024*1024||createHash('sha256').update(readFileSync(full)).digest('hex')!==expected){stale.push(record.entityId);break;}}

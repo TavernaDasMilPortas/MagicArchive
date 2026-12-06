@@ -153,7 +153,7 @@ function readBounded(fullPath, state, maxBytesPerFile = 32768) {
     const checked=resolveSafeProjectPath(state.root,rel,{allowMissingLeaf:false});
     const st=lstatSync(checked.fullPath);
     if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)throw Error('Unsafe file');
-    if (st.size === 0) {state.fileReads[rel]={sha256:createHash('sha256').update('').digest('hex'),bytes:0,complete:true};return '';}
+    if (st.size === 0) {state.fileReads[rel]={sha256:createHash('sha256').update('').digest('hex'),bytes:0,complete:true};state.filesRead++;return '';}
     const remaining = state.maxTotalReadBytes - state.totalBytesRead;
     const sliceLen = Math.min(st.size, maxBytesPerFile, remaining);
     if (sliceLen <= 0) {
@@ -775,7 +775,10 @@ export function discoverProject(root, opts = {}) {
   if (state.budgetExhausted) truncationReasons.push(`maxTotalReadBytes (${maxTotalReadBytes}) esgotado`);
   if(state.readErrors||state.unreadableDirectories)truncationReasons.push('Leituras/diretórios indisponíveis: '+state.readErrors+'/'+state.unreadableDirectories);
   if (state.truncatedByFileSize) truncationReasons.push(`arquivo(s) truncado(s) em maxBytesPerFile (${maxBytesPerFile})`);
+  const observations=Object.entries(state.fileReads);
+  const coverage={uniqueFilesRead:observations.length,completeFiles:observations.filter(([,v])=>v.complete).length,partialFiles:observations.filter(([,v])=>!v.complete).length,unreadEligibleFiles:candidates.length-observations.length,readOperations:state.filesRead,readBytes:state.totalBytesRead,bySystem:systems.map(s=>{const eligible=candidates.filter(p=>detect(p)?.rootPath===s.rootPath);const read=observations.filter(([p])=>detect(p)?.rootPath===s.rootPath);return {systemId:s.id,eligibleFiles:eligible.length,selectedFiles:eligible.filter(p=>Object.hasOwn(classifications,p)).length,uniqueFilesRead:read.length,completeFiles:read.filter(([,v])=>v.complete).length,partialFiles:read.filter(([,v])=>!v.complete).length,unreadEligibleFiles:eligible.length-read.length,sampleBytes:read.reduce((n,[,v])=>n+v.bytes,0)};})};
   const completeness = {
+    coverage,
     focusPaths, rootScopes, inventoryEntries, inventoryLimit:maxInventoryEntries, eligibleFiles:candidates.length, selectedFiles:state.filesScanned,
     classificationCounts: Object.values(classifications).reduce((a,c)=>(a[c.classification]=(a[c.classification]??0)+1,a),{}),
     truncated: truncationReasons.length > 0,

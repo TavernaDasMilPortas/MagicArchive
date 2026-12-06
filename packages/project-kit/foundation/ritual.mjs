@@ -20,7 +20,7 @@ import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
 import { applyModelRevision, projectProposalFromModel } from './knowledge-model.mjs';
 import { evaluateFoundationQuality } from './quality-gates.mjs';
-import { validateSemanticReviews } from './semantic-review.mjs';
+import { validateSemanticReviews, retainSemanticReviews } from './semantic-review.mjs';
 import {
   createFoundationJournal,
   finalizeFoundationJournal,
@@ -770,17 +770,19 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
   }
   mark('modelRecompositionMs');
   const sameModel=hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel));
-  const priorReviews=sameModel?(session.proposal.semanticReviewRecords??[]):[];
+  const reviewImpact=retainSemanticReviews(session.proposal,nextProposal);
+  const priorReviews=reviewImpact.retained;
   const newReviews=input.semanticReviews!==undefined?validateSemanticReviews(root?realpathSync(resolve(root)):session.projectRoot,nextProposal,session.discovery,input.semanticReviews):[];
   // Review in batches without silently refreshing evidence for unchanged records.
   const combined=new Map(priorReviews.map(record=>[record.entityId,record]));
   for(const record of newReviews)combined.set(record.entityId,record);
   nextProposal.semanticReviewRecords=[...combined.values()];
+  const reviewImpactReceipt={retained:priorReviews.map(r=>r.entityId).filter(id=>!newReviews.some(r=>r.entityId===id)),invalidated:reviewImpact.invalidated,removed:reviewImpact.removed,reviewed:newReviews.map(r=>r.entityId)};
   mark('semanticValidationMs');
   if(sameModel&&hash(JSON.stringify(nextProposal.semanticReviewRecords))===hash(JSON.stringify(session.proposal.semanticReviewRecords??[]))){
     const preview=buildFoundationPreview(root??session.projectRoot,session);mark('previewMs');
     const qualityReport=input.dryRun?evaluateFoundationQuality(root??session.projectRoot,session):session.qualityReport;mark('qualityMs');
-    const revisionReceipt={status:'no_change',operations,baseProposalHash:currentHash,proposalHash:currentHash,modelHash:hash(JSON.stringify(session.proposal.knowledgeModel)),previewHash:preview.previewHash,timings:{...timings,totalMs:Math.round(performance.now()-started)}};
+    const revisionReceipt={status:'no_change',operations,reviewImpact:reviewImpactReceipt,baseProposalHash:currentHash,proposalHash:currentHash,modelHash:hash(JSON.stringify(session.proposal.knowledgeModel)),previewHash:preview.previewHash,timings:{...timings,totalMs:Math.round(performance.now()-started)}};
     if(input.dryRun)return {dryRun:true,revisionReceipt,proposal:session.proposal,qualityReport,preview};
     return {...session,revisionReceipt};
   }
@@ -790,7 +792,7 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
 
   mark('qualityMs');
   const preview=buildFoundationPreview(absRoot,{...session,proposal:nextProposal});mark('previewMs');
-  const revisionReceipt={status:input.dryRun?'validated_not_persisted':'applied',operations,baseProposalHash:currentHash,proposalHash:nextProposal.proposalHash,modelHash:hash(JSON.stringify(nextProposal.knowledgeModel)),previewHash:preview.previewHash,timings:{...timings,totalMs:Math.round(performance.now()-started)}};
+  const revisionReceipt={status:input.dryRun?'validated_not_persisted':'applied',operations,reviewImpact:reviewImpactReceipt,baseProposalHash:currentHash,proposalHash:nextProposal.proposalHash,modelHash:hash(JSON.stringify(nextProposal.knowledgeModel)),previewHash:preview.previewHash,timings:{...timings,totalMs:Math.round(performance.now()-started)}};
   if (input.dryRun) return {dryRun:true, revisionReceipt, proposal:nextProposal, qualityReport, preview};
   const revisedSession = {
     ...session,

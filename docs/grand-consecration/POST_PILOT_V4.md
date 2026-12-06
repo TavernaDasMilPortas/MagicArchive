@@ -24,3 +24,10 @@ Base confirmada: `magicarchive-post-pilot-v3` em `9c2645d`; a `main` em `4446df1
 ## Roteiro do quarto piloto, após pacote pronto
 
 Usar o protocolo PP4-01–PP4-10 do Plano de Execução V4 Revisão 2: fixar SHA/hashes e cópias A limpa/B migração; testar instalação/reinícios/revogação; Fundação guiada; cobertura e cinco skills por Q1–Q6; fronteiras e negativos; preview/materialização com workspace dirty; diagnóstico read-only; retomada e conflitos em dois PCs; migração; UI/recuperação. Registrar para cada prova ambiente, baseline, resultado, hashes, intervenções, chamadas, tempo e limitações. Não alterar Celestial Cross oficial nem sincronizar SQLite em uso.
+
+## Continuação — cobertura derivada e revisão seletiva (M3/M4/M6)
+
+- Métricas de leitura distinguem observações únicas, completas, parciais e não lidas, operações/bytes e cobertura por sistema. Não implementa ainda investigação cumulativa.
+- Omissões projetadas refletem atribuição builder explícita e escopo; histórico preserva omissões retiradas. Não é planejamento prévio de guilda nem aumento automático de permissão.
+- Registros de revisão recebem fingerprint canônico de alvo, escopo e dependências; revisões não afetadas permanecem intactas, mudanças desconhecidas são conservadoras; recibo relata retidos, invalidados, removidos e revisados. Gate continua validando evidências no disco. Testes específicos adicionados; CI do novo SHA pendente.
+- M1/M2/M3 cumulativo/M4 planejamento/M5 profundidade/M6 preview/filas adicionais/M7/M8/M9 permanecem pendentes. Sem validação local ou declaração BUILD_READY.
