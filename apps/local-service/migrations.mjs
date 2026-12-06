@@ -22,7 +22,8 @@ import {migrateV27} from './migration-v27.mjs';
 import {migrateV28} from './migration-v28.mjs';
 import {migrateV29} from './migration-v29.mjs';
 import {migrateV30} from './migration-v30.mjs';
-export const LATEST_SCHEMA_VERSION = 30;
+import {migrateV31} from './migration-v31.mjs';
+export const LATEST_SCHEMA_VERSION = 31;
 
 const MIGRATIONS = [
   {
@@ -169,7 +170,8 @@ const MIGRATIONS = [
   { version: 27, name: 'v27_forge_sandbox_trials', up: migrateV27 },
   { version: 28, name: 'v28_controlled_experiments', up: migrateV28 },
   { version: 29, name: 'v29_forge_mission_use', up: migrateV29 },
-  { version: 30, name: 'v30_academy_promotion_gate', up: migrateV30 }
+  { version: 30, name: 'v30_academy_promotion_gate', up: migrateV30 },
+  { version: 31, name: 'v31_guild_summary_approvals', up: migrateV31 }
 ];
 
 export function getSchemaVersion(db) {

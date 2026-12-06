@@ -23,7 +23,7 @@ function unityVersion(root){
  if(!s.isFile()||s.nlink!==1||s.size>16384)return null;
  return readFileSync(p,'utf8').match(/^m_EditorVersion:\s*([0-9]+\.[0-9]+\.[0-9]+[abfp][0-9]+)\s*$/m)?.[1]??null}catch{return null}
 }
-export function openGlobalGuild(db,{entityHistory,rootFor,now=()=>new Date().toISOString()}={}){
+export function openGlobalGuild(db,{entityHistory,rootFor,evaluations,now=()=>new Date().toISOString()}={}){
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Global review requires local user',403);return identifier(ctx.projectId)}
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
  function row(g,v){const r=db.prepare('SELECT * FROM guild_global_versions WHERE global_id=? AND version=?').get(id(g),version(v));if(!r)fail('NOT_FOUND','Global version not found',404);return r}
@@ -87,11 +87,86 @@ export function openGlobalGuild(db,{entityHistory,rootFor,now=()=>new Date().toI
    return aliasView(aliasRow(p,alias));
   });
  }
+ // Summary publication is deliberately distinct from promoting a skill,
+ // transferring source files, or inheriting competence. The human-approved
+ // generalized text is the only cross-project payload.
+ const approvalRow=(g,v)=>db.prepare('SELECT * FROM guild_summary_approvals WHERE global_id=? AND version=? ORDER BY revision DESC LIMIT 1').get(g,v);
+ const adoptionRow=(p,g,v)=>db.prepare('SELECT * FROM guild_summary_adoptions WHERE project_id=? AND global_id=? AND version=? ORDER BY revision DESC LIMIT 1').get(p,g,v);
+ function record(r,kind){
+  if(!r)return null;const b=JSON.parse(r.body);
+  if(digest(b)!==r.body_hash||b.globalId!==r.global_id||b.version!==r.version||b.revision!==r.revision||(kind==='approval'?b.originProjectId!==r.origin_project_id:b.projectId!==r.project_id))fail('INTEGRITY_FAILED','Summary review record changed',422);
+  return {...b,recordHash:r.body_hash};
+ }
+ function approvalView(a){return {globalId:a.globalId,version:a.version,globalHash:a.globalHash,revision:a.revision,state:a.state,approvalHash:a.recordHash,summaryOnly:true,competenceValidated:false,executionAuthorized:false}}
+ function approved(ctx,input){
+  const p=user(ctx);assertShape(input,['globalId','version','expectedGlobalHash','expectedRevision','trialId','confirmPrivacyLicenseAndGeneralization']);
+  assertRevision(input.expectedRevision);const g=id(input.globalId),v=version(input.version),global=decode(row(g,v));
+  if(global.globalHash!==hashValue(input.expectedGlobalHash)||input.confirmPrivacyLicenseAndGeneralization!==true)fail('PRIVACY_REVIEW_REQUIRED','Exact hash and explicit summary privacy/license review required',422);
+  const o=origin(g,v,p),a=entityHistory.read(ctx,o.source.entityId,o.source.version);
+  if(a.snapshotHash!==o.source.snapshotHash||a.state==='retired_review_only')fail('REVISION_CONFLICT','Origin archive is not available',409);
+  if(!evaluations)fail('CAPABILITY_UNAVAILABLE','Static evaluation replay unavailable',503);
+  const t=evaluations.verifyTrial(ctx,identifier(input.trialId));
+  if(t.entityId!==a.entityId||t.candidateVersion!==a.version||t.packageHash!==a.packageHash||!t.cases.some(c=>c.split==='heldout')||t.cases.some(c=>!c.passed))fail('POLICY_DENIED','Exact-version static suite including all reserved cases must pass',403);
+  const old=record(approvalRow(g,v),'approval'),requestHash=digest(input);
+  if(old){if(old.revision===input.expectedRevision+1&&old.requestHash===requestHash&&old.state==='approved_summary')return approvalView(old);fail('REVISION_CONFLICT','Summary version already reviewed or revoked',409)}
+  if(input.expectedRevision!==0)fail('REVISION_CONFLICT','Initial summary revision must be zero',409);
+  const b={globalId:g,version:v,globalHash:global.globalHash,originProjectId:p,source:o.source,revision:1,state:'approved_summary',requestHash,trialId:t.trialId,trialHash:digest(t),actor:'local-user',at:now(),privacyAndLicense:'human_reviewed_not_certified',sourceEvidence:'replayed_static_only'};
+  return tx(()=>{if(approvalRow(g,v))fail('REVISION_CONFLICT','Summary review changed',409);db.prepare('INSERT INTO guild_summary_approvals VALUES(?,?,?,?,?,?)').run(g,v,p,1,JSON.stringify(b),digest(b));return approvalView(record(approvalRow(g,v),'approval'))});
+ }
+ function revokeSummary(ctx,input){
+  const p=user(ctx);assertShape(input,['globalId','version','expectedRevision','expectedApprovalHash']);assertRevision(input.expectedRevision);
+  const g=id(input.globalId),v=version(input.version);origin(g,v,p);
+  const old=record(approvalRow(g,v),'approval');
+  if(!old||old.revision!==input.expectedRevision||old.recordHash!==hashValue(input.expectedApprovalHash)||old.state!=='approved_summary')fail('REVISION_CONFLICT','Active approval changed',409);
+  const {recordHash,...body}=old,b={...body,revision:old.revision+1,state:'revoked',previousHash:recordHash,revokedAt:now()};
+  return tx(()=>{if(approvalRow(g,v)?.body_hash!==recordHash)fail('REVISION_CONFLICT','Summary changed',409);db.prepare('INSERT INTO guild_summary_approvals VALUES(?,?,?,?,?,?)').run(g,v,p,b.revision,JSON.stringify(b),digest(b));return approvalView(record(approvalRow(g,v),'approval'))});
+ }
+ function active(g,v,global){
+  const a=record(approvalRow(g,v),'approval');
+  if(!a||a.state!=='approved_summary'||a.globalHash!==global.globalHash)fail('POLICY_DENIED','Summary unavailable or revoked',403);
+  // Only compare private origin metadata here. Never load raw source or
+  // replay source files from another project's request.
+  const src=a.source;
+  const meta=db.prepare('SELECT snapshot_hash FROM academy_entity_versions WHERE project_id=? AND entity_id=? AND version=?').get(a.originProjectId,src.entityId,src.version);
+  const retired=db.prepare('SELECT 1 FROM entity_archive_retirements WHERE project_id=? AND entity_id=? AND version=?').get(a.originProjectId,src.entityId,src.version);
+  if(!meta||meta.snapshot_hash!==src.snapshotHash||retired)fail('POLICY_DENIED','Summary source no longer eligible',403);
+  return a;
+ }
+ function adoptSummary(ctx,input){
+  const p=user(ctx);assertShape(input,['globalId','version','expectedGlobalHash','expectedApprovalHash','expectedRevision','confirmLocalUse']);assertRevision(input.expectedRevision);
+  const g=id(input.globalId),v=version(input.version),global=decode(row(g,v)),a=active(g,v,global);
+  if(input.confirmLocalUse!==true||global.globalHash!==hashValue(input.expectedGlobalHash)||a.recordHash!==hashValue(input.expectedApprovalHash))fail('REVISION_CONFLICT','Exact approved summary and local confirmation required',409);
+  const comp=compatible(global.scope,unityVersion(rootFor(p)));if(!comp.startsWith('compatible'))fail('INCOMPATIBLE','Summary scope incompatible or unknown',422);
+  const old=record(adoptionRow(p,g,v),'adoption'),requestHash=digest(input);
+  if(old){if(old.revision===input.expectedRevision+1&&old.requestHash===requestHash&&old.state==='adopted')return {...old,executionAuthorized:false};fail('REVISION_CONFLICT','Summary adoption already recorded or revoked',409)}
+  if(input.expectedRevision!==0)fail('REVISION_CONFLICT','Initial adoption revision must be zero',409);
+  const b={projectId:p,globalId:g,version:v,globalHash:global.globalHash,approvalHash:a.recordHash,revision:1,state:'adopted',requestHash,compatibility:comp,actor:'local-user',at:now()};
+  return tx(()=>{ensureProjectScope(db,p);if(adoptionRow(p,g,v))fail('REVISION_CONFLICT','Adoption changed',409);if(db.prepare('SELECT COUNT(*) AS n FROM guild_summary_adoptions WHERE project_id=?').get(p).n>=200)fail('CAPACITY_EXCEEDED','Summary adoption capacity',409);db.prepare('INSERT INTO guild_summary_adoptions VALUES(?,?,?,?,?,?)').run(p,g,v,1,JSON.stringify(b),digest(b));return {...record(adoptionRow(p,g,v),'adoption'),executionAuthorized:false}});
+ }
+ function revokeAdoption(ctx,input){
+  const p=user(ctx);assertShape(input,['globalId','version','expectedRevision','expectedRecordHash']);assertRevision(input.expectedRevision);
+  const g=id(input.globalId),v=version(input.version),old=record(adoptionRow(p,g,v),'adoption');
+  if(!old||old.revision!==input.expectedRevision||old.recordHash!==hashValue(input.expectedRecordHash)||old.state!=='adopted')fail('REVISION_CONFLICT','Adoption changed',409);
+  const {recordHash,...body}=old,b={...body,revision:old.revision+1,state:'revoked',previousHash:recordHash,revokedAt:now()};
+  return tx(()=>{if(adoptionRow(p,g,v)?.body_hash!==recordHash)fail('REVISION_CONFLICT','Adoption changed',409);db.prepare('INSERT INTO guild_summary_adoptions VALUES(?,?,?,?,?,?)').run(p,g,v,b.revision,JSON.stringify(b),digest(b));return {...record(adoptionRow(p,g,v),'adoption'),executionAuthorized:false}});
+ }
+ function readSummary(ctx,g,v){
+  if(!ctx||!['project_agent','local_user'].includes(ctx.kind))fail('POLICY_DENIED','Project actor required',403);
+  const p=identifier(ctx.projectId),global=decode(row(g,v)),a=active(g,v,global),local=record(adoptionRow(p,g,v),'adoption');
+  if(!local||local.state!=='adopted'||local.globalHash!==global.globalHash||local.approvalHash!==a.recordHash)fail('POLICY_DENIED','Explicit local adoption required',403);
+  const comp=compatible(global.scope,unityVersion(rootFor(p)));if(!comp.startsWith('compatible'))fail('INCOMPATIBLE','Local scope no longer compatible',422);
+  const {globalId,version,globalHash,scope,title,summary,competencies,license}=global;
+  return {globalId,version,globalHash,scope,title,summary,competencies,license,compatibility:comp,authority:'human_reviewed_generalized_summary',trust:'advisory_only',competenceValidated:false,executionAuthorized:false,limitations:['No raw origin, private evidence, code or automatic skill activation.','Local contracts and current project evidence take precedence. Privacy and license review are human declarations.']};
+ }
+ function listApproved(ctx){
+  user(ctx);
+  return {items:db.prepare('SELECT a.* FROM guild_summary_approvals a WHERE a.revision=(SELECT MAX(b.revision) FROM guild_summary_approvals b WHERE b.global_id=a.global_id AND b.version=a.version) ORDER BY a.global_id,a.version DESC LIMIT 200').all().map(r=>approvalView(record(r,'approval')))};
+ }
  function list(ctx){
   const p=user(ctx),observed=unityVersion(rootFor(p));
   const items=db.prepare('SELECT a.* FROM guild_global_versions a WHERE a.version=(SELECT MAX(b.version) FROM guild_global_versions b WHERE b.global_id=a.global_id) ORDER BY a.global_id LIMIT 200').all().map(r=>{const b=decode(r);return {...b,compatibility:compatible(b.scope,observed)}});
   const adaptations=db.prepare('SELECT a.* FROM guild_local_adaptations a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM guild_local_adaptations b WHERE b.project_id=a.project_id AND b.alias_id=a.alias_id) ORDER BY a.alias_id LIMIT 200').all(p).map(r=>{const b=aliasView(r),global=decode(row(b.globalId,b.globalVersion)),latest=db.prepare('SELECT MAX(version) AS v FROM guild_global_versions WHERE global_id=?').get(b.globalId).v;return {...b,currentCompatibility:compatible(global.scope,observed),updateAvailable:latest>b.globalVersion,latestGlobalVersion:latest}});
   return {items,adaptations,observedUnityVersion:observed,limitations:['Global candidates are visible only to the local user. No agent context injection or promotion.','No raw source transfer; origin records remain project-private. License and privacy review remain unverified.','Local aliases pin versions; new global versions never change local artifacts or inherit competence.']};
  }
- return {stage,adapt,list,read:(ctx,g,v)=>{user(ctx);return decode(row(g,v))},readOrigin:(ctx,g,v)=>origin(id(g),version(v),user(ctx))};
+ return {stage,adapt,list,approveSummary:approved,revokeSummary,adoptSummary,revokeAdoption,readSummary,listApproved,read:(ctx,g,v)=>{user(ctx);return decode(row(g,v))},readOrigin:(ctx,g,v)=>origin(id(g),version(v),user(ctx))};
 }

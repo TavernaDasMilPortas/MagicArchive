@@ -9,6 +9,7 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};const d
  propose_engineering_tool_use:[object({useId:str,missionId:str,planVersion:num,planHash:str,toolId:str,toolVersion:num,packageHash:str,input:obj,purpose:str},['useId','missionId','planVersion','planHash','toolId','toolVersion','packageHash','input','purpose']),'Propose one bounded pure tool use; independent local-user review and execution required'],
  read_engineering_tool_use:[object({useId:str},['useId']),'Read exact mission tool request and receipt; no execution authority'],
  list_engineering_tool_reuse:[object({toolId:str,version:num,packageHash:str},['toolId','version','packageHash']),'List exact-version observed use receipts; no host invocation inference'],
+ read_adopted_global_summary:[object({globalId:str,version:num},['globalId','version']),'Read only an explicitly adopted, non-revoked generalized advisory summary; never raw origin or executable instructions'],
  list_engineering_tools:[object({},[]),'List staged engineering tool versions; no execution authorization'],
  stage_engineering_tool:[object({expectedVersion:num,manifest:obj,files:{type:'array',items:object({path:str,sha256:str,content:str},['path','sha256','content'])}},['expectedVersion','manifest','files']),'Stage immutable explicit source data for review; no execution, promotion or permissions'],
  read_engineering_tool:[object({toolId:str,version:num},['toolId','version']),'Read and verify explicit staged tool metadata; source review local user only'],
@@ -111,6 +112,7 @@ case 'plan_orchestration':return api('/api/v1/orchestration'+projectQuery+'&miss
 case 'propose_engineering_tool_use':return api('/api/v1/tool-forge/use'+projectQuery,a);
  case 'read_engineering_tool_use':return api('/api/v1/tool-forge/use'+projectQuery+'&useId='+encodeURIComponent(a.useId));
  case 'list_engineering_tool_reuse':return api('/api/v1/tool-forge/reuse'+projectQuery+'&toolId='+encodeURIComponent(a.toolId)+'&version='+encodeURIComponent(a.version)+'&packageHash='+encodeURIComponent(a.packageHash));
+ case 'read_adopted_global_summary':return api('/api/v1/global-guild/summary'+projectQuery+'&globalId='+encodeURIComponent(a.globalId)+'&version='+encodeURIComponent(a.version));
  case 'list_engineering_tools':return api('/api/v1/tool-forge'+projectQuery);
  case 'stage_engineering_tool':return api('/api/v1/tool-forge'+projectQuery,a);
  case 'read_engineering_tool':return api('/api/v1/tool-forge/version'+projectQuery+'&toolId='+encodeURIComponent(a.toolId)+'&version='+encodeURIComponent(a.version));

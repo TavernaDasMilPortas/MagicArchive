@@ -231,7 +231,7 @@ const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,instal
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
 const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
 const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations});
-const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor});
+const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
@@ -758,11 +758,21 @@ const server = createServer(async (req, res) => {
       const opts={missionId:u.searchParams.get('missionId')??undefined,limit:Number(u.searchParams.get('limit')??50),cursor:Number(u.searchParams.get('cursor')??0)};
       return json(res,200,u.pathname.endsWith('/recurrence')?learning.recurrence(ctx):u.pathname.endsWith('/classify')?learning.classify(ctx,opts):learning.list(ctx,opts));
     }
+    if(u.pathname==='/api/v1/global-guild/summary'&&req.method==='GET'){
+      if(demo||!conf)return json(res,403,{error:'Registered project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      return json(res,200,globalGuild.readSummary(ctx,u.searchParams.get('globalId'),Number(u.searchParams.get('version'))));
+    }
     if(u.pathname==='/api/v1/global-guild'||u.pathname.startsWith('/api/v1/global-guild/')){
       if(demo||!conf||!actor.admin)return json(res,403,{error:'Global library review requires local user'});
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild')return json(res,200,globalGuild.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/global-guild')return json(res,201,globalGuild.stage(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/approved')return json(res,200,globalGuild.listApproved(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/approve-summary')return json(res,201,globalGuild.approveSummary(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/revoke-summary')return json(res,200,globalGuild.revokeSummary(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/adopt-summary')return json(res,201,globalGuild.adoptSummary(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/revoke-adoption')return json(res,200,globalGuild.revokeAdoption(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/adapt')return json(res,201,globalGuild.adapt(ctx,await body(req)));
       const gid=u.searchParams.get('globalId'),v=Number(u.searchParams.get('version'));
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/version')return json(res,200,globalGuild.read(ctx,gid,v));
