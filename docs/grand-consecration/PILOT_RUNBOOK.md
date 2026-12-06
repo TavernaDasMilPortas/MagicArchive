@@ -4,7 +4,7 @@
 
 ## Instalar e testar
 
-1. Abra o [CI aprovado do piloto e painéis](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47608387707) (commit b1181f68e19410191333834dc0a13cf72f95db04). Em Artifacts baixe **MagicArchive-Windows-portable**. Este é o fallback conhecido aprovado nas duas plataformas, não necessariamente o HEAD mais recente.
+1. Abra o [CI aprovado do piloto e painéis](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47608387707) (commit b1181f68e19410191333834dc0a13cf72f95db04). Em Artifacts baixe **MagicArchive-Windows-portable**. Este artifact passou nos testes então existentes, mas a auditoria posterior descobriu trackedClean=false devido ao dist versionado. **Não o use para o launcher piloto:** ele será recusado. Prefira o artifact de CI posterior cujo passo Verify staged portable package integrity tenha passado.
 2. Extraia o artifact externo. Compare `Get-FileHash .\magicarchive-0.8.2-win-portable.zip -Algorithm SHA256` com o SHA256SUMS.txt externo. Confira RELEASE_MANIFEST.json e o sourceCommit. Extraia o ZIP interno para pasta nova, não sobre o Core instalado. O launcher verifica novamente o inventário interno; não acrescente arquivos ao diretório de distribuição.
 3. Use Node 22.18.0 (mínimo 22.13), Git e um projeto de teste local com commit inicial. Não escolha o repositório oficial. Em cópia descartável que contenha entrada magicarchive de outra instalação, o launcher recusa sobrescrever: prefira um projeto novo. O piloto não instala o plugin global, não abre Unity e não habilita batchmode.
 4. Execute `Start-MagicArchive-Pilot.cmd`, escolha a cópia e confirme. Guarde localmente os caminhos Pilot data e Project configuration exibidos no console (não compartilhe tokens ou config). A porta padrão é 47841. O navegador será aberto somente após verificar que o PID/porta pertencem ao novo serviço. Deixe a janela de serviço aberta.
@@ -48,7 +48,7 @@ Para cada prova copie o modelo YAML do checklist, anote SHA, versão do Core/Com
 
 ## Auditoria pré-piloto — 06/12/2026
 
-Verificação estrutural do TRACEABILITY no commit cc39c1b: 108 linhas normativas únicas, 17 D01–D17 rastreadas, 30 C01–C30 e 6 BL01–BL06 presentes; todas as 108 linhas seguem IN_PROGRESS. Isto não é auditoria de completude funcional individual. CI b1181f6 aprovado Windows/Ubuntu; build/typecheck, suíte e pacote Windows. CI ba3e5d7: 174 pass, 1 skip, zero falhas Node no Ubuntu; smoke de browser falhou antes de abrir por Playwright incompatível com Ubuntu 26.04. Corrigido pin de Ubuntu 24.04 em cc39c1b, reexecução ainda sem resultado confirmado no momento deste registro.
+Verificação estrutural do TRACEABILITY no commit cc39c1b: 108 linhas normativas únicas, 17 D01–D17 rastreadas, 30 C01–C30 e 6 BL01–BL06 presentes; todas as 108 linhas seguem IN_PROGRESS. Isto não é auditoria de completude funcional individual. CI b1181f6 aprovado Windows/Ubuntu; build/typecheck, suíte e pacote Windows. CI ba3e5d7: 174 pass, 1 skip, zero falhas Node no Ubuntu; smoke de browser falhou antes de abrir por Playwright incompatível com Ubuntu 26.04. Corrigido pin de Ubuntu 24.04 em cc39c1b. CI 47608792023: Chromium e integração real UI/Core/MCP/Git aprovados em Ubuntu; Windows testes/installer passaram, mas verificação do ZIP recusou trackedClean=false. Dist compilado era versionado; passa a ser gerado no CI (checkout fonte exige npm ci + npm run build em apps/dashboard). Reexecução pendente.
 
 | Marco | Situação |
 |---|---|
@@ -57,6 +57,6 @@ Verificação estrutural do TRACEABILITY no commit cc39c1b: 108 linhas normativa
 | 3 Segurança/recovery | Gates e preservação, probe sintético; executor Windows e revisão independente pendentes |
 | 4 UI | Novos fluxos expostos; não prova navegação completa, acessibilidade ou todos casos negativos |
 | 5 Auditoria | CI e auditoria estrutural, não aceite das 108 fichas/30 provas |
-| 6 Pacote | ZIP piloto Git-bound disponível, não RC homologada; sem tag, sem release e sem merge main |
+| 6 Pacote | ZIP piloto anterior recusado por proveniência; rebuild limpo pendente, não RC homologada; sem tag, sem release e sem merge main |
 
 **Decisão:** permitir exploração isolada do piloto e coleta de evidência local. Não autorizar produção, publicação, promoção autônoma, shell arbitrário ou aceitação formal. Blockers BL01–BL06 permanecem abertos.

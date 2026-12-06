@@ -382,3 +382,5 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### Pré-Consagração 6 — roteiro de piloto e auditoria estrutural
 - b1181f6 CI 47608387707 verde; artifact Windows 15970751089 disponível. ba3e5d7 CI 47608562246: Ubuntu 174 pass/1 skip/0 fail em Node; browser não iniciou por Playwright 1.56.1 vs Ubuntu 26.04. Pin Ubuntu 24.04 e fail-fast false em cc39c1b; CI 47608792023 ainda não confirmado. Roteiro PILOT_RUNBOOK.md com fallback verificável, instalação/retomada isolada, 30 provas e 6 blockers. Contagem estrutural 108 IDs únicos, D01–D17 presentes; todos IN_PROGRESS. Não confundir piloto com RC homologada.
+
+- CI 47608792023: Ubuntu 24.04 verde incluindo browser real; Windows testes e installer verdes, mas verifier portátil rejeitou trackedClean=false. Artifact anterior também tinha trackedClean=false e não deve ser usado. Dist React versionado tornava checkout dirty ao reconstruir; removido somente bundle gerado do índice e ignorado; fonte intacta, CI recompila. Gate não relaxado. Nova prova pendente.
