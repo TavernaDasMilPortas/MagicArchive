@@ -17,7 +17,8 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - name: Roslyn semantic worker self-test (no Unity Editor)
-        run: dotnet run --project packages/portal-unity/roslyn/MagicArchive.Roslyn.csproj --configuration Release -- --self-test
+        working-directory: packages/portal-unity/roslyn
+        run: dotnet run --project MagicArchive.Roslyn.csproj --configuration Release -- --self-test
       - name: Verify pixel atlas manifest
         run: node packages/pixel-assets/verify-atlas.mjs
       - name: Install, typecheck and build React/TS dashboard

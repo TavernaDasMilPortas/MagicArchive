@@ -2,7 +2,7 @@
 
 A ferramenta usa o Roslyn incluído no SDK .NET 8, sem compilar o projeto Unity nem executar seus assemblies, analyzers ou generators. A versão do SDK é uma dependência determinística opcional, não um executor de IA. O ZIP não redistribui os binários Roslyn nesta fatia; o usuário pode construir a ferramenta a partir do SDK local.
 
-1. No checkout confiável do MagicArchive, execute `dotnet build packages/portal-unity/roslyn/MagicArchive.Roslyn.csproj -c Release`.
+1. No checkout confiável do MagicArchive, entre em `packages/portal-unity/roslyn` e execute `dotnet build MagicArchive.Roslyn.csproj -c Release`. O `global.json` local exige SDK 8.0 (roll-forward dentro da versão). Volte à raiz do MagicArchive antes do passo 3.
 2. No projeto com o UPM MagicArchive instalado, selecione um script e use **MagicArchive > Export Roslyn context for selected script**. O Editor deve estar ocioso. Salve o JSON em local privado. O contexto contém assembly, asmdef, fontes, defines, referências e opções conhecidas. Não grava cenas.
 3. Execute `node scripts/roslyn-inspect.mjs "<raiz do projeto>" "<context.json>" "<Unity Editor applicationContentsPath>"`. O terceiro caminho é explícito e opcional; sua falta reduz a cobertura das referências do Editor. No Windows costuma ser a pasta Data da instalação do Editor.
 

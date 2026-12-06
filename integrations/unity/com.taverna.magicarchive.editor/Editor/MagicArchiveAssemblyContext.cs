@@ -54,7 +54,7 @@ namespace MagicArchive.Editor
                 defines = asm.defines ?? new string[0],
                 languageVersion = string.IsNullOrEmpty(options.LanguageVersion) ? "default" : options.LanguageVersion,
                 allowUnsafe = options.AllowUnsafeCode,
-                unsupportedOptions = (options.ResponseFiles?.Length ?? 0) > 0 || (options.RoslynAnalyzerDllPaths?.Length ?? 0) > 0
+                unsupportedOptions = (options.ResponseFiles?.Length ?? 0) > 0 || (options.RoslynAnalyzerDllPaths?.Length ?? 0) > 0 || (options.AdditionalCompilerArguments?.Length ?? 0) > 0
             };
             var asmdef = CompilationPipeline.GetAssemblyDefinitionFilePathFromAssemblyName(asm.name);
             context.asmdef = RelativeWithin(project, asmdef);

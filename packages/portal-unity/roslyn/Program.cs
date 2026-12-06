@@ -183,6 +183,6 @@ internal static class Program
             Console.WriteLine(JsonSerializer.Serialize(Analyze(request), Json));
             return 0;
         }
-        catch { Console.Error.WriteLine("Roslyn context unavailable or invalid; no compilation proof."); return 1; }
+        catch (Exception e) { Console.Error.WriteLine(args.SequenceEqual(new[] { "--self-test" }) ? "Roslyn self-test failed: " + e : "Roslyn context unavailable or invalid; no compilation proof."); return 1; }
     }
 }

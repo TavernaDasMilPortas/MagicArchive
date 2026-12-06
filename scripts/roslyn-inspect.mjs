@@ -34,7 +34,7 @@ export function prepareRoslynContext({root,editorRoot,manifest}){
   const x=readBound(root,path,max);files.push({root,path,max,hash:x.sha256});
   return {path:scope==='editor'?'editor/'+path:path,absolutePath:x.path,sha256:x.sha256,bytes:x.bytes.length};
  };
- if(manifest.asmdef!==null){
+ if(manifest.asmdef!==null&&manifest.asmdef!==''){
   const rel=normalizeSafeRelPath(manifest.asmdef);
   if(!/^(?:Assets|Packages|Library\/PackageCache)\/.+\.asmdef$/i.test(rel))throw Error('Unsafe asmdef path');
   const x=readBound(project,rel,256*1024);
