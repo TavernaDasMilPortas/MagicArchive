@@ -1,6 +1,8 @@
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, lstatSync, fstatSync, realpathSync, constants, writeFileSync } from 'node:fs';
 import { dirname, extname, join, relative, sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
+import {resolveSafeProjectPath} from '../safe-path.mjs';
+import {inspectGitHistory} from './git-history.mjs';
 import { spawnSync } from 'node:child_process';
 import { loadCatalog } from '../importer.mjs';
 import { isExcludedRelPath, stale } from '../knowledge.mjs';
@@ -78,6 +80,7 @@ function compileGitignoreRules(dirPath, baseRelDir = '') {
   if (!existsSync(p)) return [];
   let lines = [];
   try {
+    const st=lstatSync(p);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>65536)return [];
     lines = readFileSync(p, 'utf8').split(/\r?\n/);
   } catch {
     return [];
@@ -145,8 +148,11 @@ function readBounded(fullPath, state, maxBytesPerFile = 32768) {
   }
   let fd = null;
   try {
-    const st = statSync(fullPath);
-    if (st.size === 0) return '';
+    const rel=relative(state.root,fullPath).split(sep).join('/');
+    const checked=resolveSafeProjectPath(state.root,rel,{allowMissingLeaf:false});
+    const st=lstatSync(checked.fullPath);
+    if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)throw Error('Unsafe file');
+    if (st.size === 0) {state.fileReads[rel]={sha256:createHash('sha256').update('').digest('hex'),bytes:0,complete:true};return '';}
     const remaining = state.maxTotalReadBytes - state.totalBytesRead;
     const sliceLen = Math.min(st.size, maxBytesPerFile, remaining);
     if (sliceLen <= 0) {
@@ -157,10 +163,14 @@ function readBounded(fullPath, state, maxBytesPerFile = 32768) {
     if (st.size > maxBytesPerFile || st.size > remaining) {
       state.truncatedByFileSize = true;
     }
-    fd = openSync(fullPath, 'r');
+    fd = openSync(checked.fullPath,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+    const before=fstatSync(fd);if(before.dev!==st.dev||before.ino!==st.ino||before.size!==st.size)throw Error('File changed');
     const buf = Buffer.allocUnsafe(sliceLen);
     const bytesRead = readSync(fd, buf, 0, sliceLen, 0);
-    const text = buf.subarray(0, bytesRead).toString('utf8');
+    const after=fstatSync(fd);resolveSafeProjectPath(state.root,rel,{allowMissingLeaf:false});const live=lstatSync(checked.fullPath);
+    if(bytesRead!==sliceLen||after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||live.ino!==after.ino||live.dev!==after.dev||live.mtimeMs!==after.mtimeMs||live.ctimeMs!==after.ctimeMs)throw Error('File changed');
+    const sample=buf.subarray(0,bytesRead);const text=sample.toString('utf8');
+    state.fileReads[rel]={sha256:createHash('sha256').update(sample).digest('hex'),bytes:bytesRead,complete:bytesRead===st.size};
     state.totalBytesRead += bytesRead;
     state.filesRead++;
     if (state.totalBytesRead >= state.maxTotalReadBytes) {
@@ -168,6 +178,7 @@ function readBounded(fullPath, state, maxBytesPerFile = 32768) {
     }
     return text;
   } catch {
+    state.readErrors++;
     return null;
   } finally {
     if (fd !== null) {
@@ -251,7 +262,7 @@ function loadDiscoveryCache(cacheFile) {
   if (!cacheFile || !existsSync(cacheFile)) return { version: 2, files: {} };
   try {
     const parsed = JSON.parse(readFileSync(cacheFile, 'utf8'));
-    if (parsed && typeof parsed.files === 'object') return parsed;
+    if (parsed?.version===3 && parsed.files && typeof parsed.files === 'object') return parsed;
   } catch {
     // ignore corrupt cache
   }
@@ -288,6 +299,7 @@ export function discoverProject(root, opts = {}) {
   const maxTotalReadBytes = Math.min(2097152, Math.max(128, Number(opts.maxTotalReadBytes ?? 512000)));
 
   const state = {
+    root, fileReads:Object.create(null),readErrors:0,unreadableDirectories:0,excludedCount:0,exclusions:Object.create(null),
     filesScanned: 0,
     filesRead: 0,
     totalBytesRead: 0,
@@ -304,7 +316,8 @@ export function discoverProject(root, opts = {}) {
     throw new Error('Project root does not exist: ' + root);
   }
 
-  const cache = opts.useCache === false ? { version: 1, files: {} } : loadDiscoveryCache(opts.cacheFile);
+  const cache = opts.useCache === false ? { version: 3, files: {} } : loadDiscoveryCache(opts.cacheFile);
+  const exclude=reason=>{state.excludedCount++;state.exclusions[reason]=(state.exclusions[reason]??0)+1};
   const nextCacheFiles = {};
 
   const dirSummaryMap = new Map();
@@ -325,18 +338,18 @@ export function discoverProject(root, opts = {}) {
     try {
       entries = readdirSync(cur.dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     } catch {
-      continue;
+      state.unreadableDirectories++;continue;
     }
     const localRules = cur.relDir ? [...cur.rules, ...compileGitignoreRules(cur.dir, cur.relDir)] : cur.rules;
 
     for (const d of entries) {
-      if (d.isSymbolicLink()) continue;
-      if (d.isDirectory() && IGNORED_DIRS.has(d.name)) continue;
+      if (d.isSymbolicLink()) {exclude('link');continue;}
+      if (d.isDirectory() && IGNORED_DIRS.has(d.name)) {exclude('generated_or_vendor_directory');continue;}
       const full = join(cur.dir, d.name);
       const rel = relative(root, full).split(sep).join('/');
-      if (!rel || isSensitiveRelPath(rel)) continue;
+      if (!rel || isSensitiveRelPath(rel)) {exclude('sensitive_or_excluded');continue;}
       const isDir = d.isDirectory();
-      if (isGitignored(rel, isDir, localRules)) continue;
+      if (isGitignored(rel, isDir, localRules)) {exclude('gitignore');continue;}
 
       if (isDir) {
         stack.push({ dir: full, relDir: rel, rules: localRules });
@@ -361,7 +374,7 @@ export function discoverProject(root, opts = {}) {
         agentFiles.push(rel);
       }
 
-      if (BINARY_EXTS.has(ext)) continue;
+      if (BINARY_EXTS.has(ext)) {exclude('binary_or_unity_serialized_not_inspected');continue;}
 
       if (d.name === 'package.json') {
         packageJsonFiles.push(rel);
@@ -546,6 +559,7 @@ export function discoverProject(root, opts = {}) {
     }
   }
   const git = inspectGit(root);
+  git.history=inspectGitHistory(root,{allowedPaths:new Set([...allCodeFiles,...docFiles,...configFiles])});
   const inspectedRevision = git.headCommit ?? 'nogit';
 
   const edges = [];
@@ -621,7 +635,7 @@ export function discoverProject(root, opts = {}) {
   }
 
   if (opts.cacheFile && opts.useCache !== false) {
-    saveDiscoveryCache(opts.cacheFile, { version: 2, updatedAt: new Date().toISOString(), files: nextCacheFiles });
+    saveDiscoveryCache(opts.cacheFile, { version: 3, updatedAt: new Date().toISOString(), files: nextCacheFiles });
   }
 
   const docs = docFiles.slice(0, 30).map(rel => {
@@ -718,6 +732,7 @@ export function discoverProject(root, opts = {}) {
   const truncationReasons = [];
   if (state.maxFilesReached) truncationReasons.push(`maxFiles (${maxFiles}) atingido`);
   if (state.budgetExhausted) truncationReasons.push(`maxTotalReadBytes (${maxTotalReadBytes}) esgotado`);
+  if(state.readErrors||state.unreadableDirectories)truncationReasons.push('Leituras/diretórios indisponíveis: '+state.readErrors+'/'+state.unreadableDirectories);
   if (state.truncatedByFileSize) truncationReasons.push(`arquivo(s) truncado(s) em maxBytesPerFile (${maxBytesPerFile})`);
   const completeness = {
     truncated: truncationReasons.length > 0,
@@ -727,6 +742,7 @@ export function discoverProject(root, opts = {}) {
     budgetExhausted: state.budgetExhausted,
     truncatedByFileSize: state.truncatedByFileSize,
     totalSystemsDiscovered: systems.length,
+    exclusions:{count:state.excludedCount,byReason:state.exclusions},readErrors:state.readErrors,unreadableDirectories:state.unreadableDirectories,
     investigationState: evidenceIndex.investigationState
   };
 
@@ -743,7 +759,7 @@ export function discoverProject(root, opts = {}) {
     risksAndGaps.push({
       id: 'gap:no-tests',
       severity: 'medium',
-      summary: 'Nenhuma suíte de testes automatizados foi localizada no repositório.'
+      summary: 'Nenhuma suíte de testes automatizados foi localizada dentro do escopo analisado; não prova ausência de testes.'
     });
   }
   for (const sys of systems) {
@@ -820,6 +836,7 @@ export function discoverProject(root, opts = {}) {
       edges
     },
     evidenceIndex,
+    inventory:{schemaVersion:1,coverage:'bounded_read_samples',files:Object.entries(state.fileReads).map(([path,v])=>({path,...v})),exclusions:state.exclusions,complete:!completeness.truncated},
     risksAndGaps,
     metrics: {
       filesScanned: state.filesScanned,

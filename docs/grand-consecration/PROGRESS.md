@@ -171,3 +171,6 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 
 ## AC09.2 / UI observatory (CI pendente)
 - Painel real no diagnóstico: consentimento por projeto, contagens descritivas, modelos desconhecidos e conflitos, atualização e exclusão confirmada. Sem ranking ou cota inventada. Snapshot inclui mirror do consentimento; restore distribuído continua parcial.
+
+## E01.1/E02.1/E04.1/E10.1 — bounded inventory and history (CI pendente)
+- Fundação reutiliza análise somente após re-leitura/hash de amostra completa, incluindo systemId; cache v2 não confiado. Leitura com path guard/fstat, cobertura completa/parcial por arquivo, erros e exclusões agregadas. Truncamento não equivale a investigação completa. Git archaeology limitada a IDs e paths já admitidos, sem mensagens ou patches. Testes de edição mesmo tamanho/mtime, truncamento e conteúdo privado. Cache reutiliza parsing, não economiza bytes de verificação. Scan retomável completo e invalidação de context packs ainda pendentes; não é prova semântica Roslyn.
