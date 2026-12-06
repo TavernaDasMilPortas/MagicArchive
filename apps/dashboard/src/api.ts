@@ -137,7 +137,11 @@ export interface MissionQuestionView {
 }
 export interface MissionResume {mission:MissionView;baselineChanged:boolean;liveBaseline:{status:string;commit:string|null;dirtyDigest:string|null;reason?:string};bindings:{sessionId:string;version:number;state:string}[];blockingTaskIds:string[];questions:{items:MissionQuestionView[];nextCursor:string|null};limitations:string[]}
 export interface CriterionResult {resultId:string;planVersion:number;taskId:string;criterionId:string;accepted:boolean;reasonCodes:string[];gateVersion:string}
+export interface ObservatorySummary {enabled:boolean;provenance:string;hostDiscovery:string;tokens:{status:string;value:null};quota:{status:string;value:null};attribution:string;observations:number;identifiedInvocations:number;unidentifiedObservations:number;models:{modelName:string|null;count:number}[];conflictingModelInvocations?:number}
 export const dashboardApi = {
+ observatory: (project:string,token:string,signal?:AbortSignal) => apiFetch<ObservatorySummary>(`/api/v1/observatory?project=${encodeURIComponent(project)}`,token,undefined,signal),
+ setObservatory: (project:string,token:string,enabled:boolean) => apiFetch<{enabled:boolean}>(`/api/v1/observatory?project=${encodeURIComponent(project)}`,token,{enabled}),
+ purgeObservatory: (project:string,token:string) => apiFetch<{deleted:number}>(`/api/v1/observatory?project=${encodeURIComponent(project)}`,token,undefined,undefined,'DELETE'),
  missions: (project:string,token:string,cursor?:string,signal?:AbortSignal) => apiFetch<{items:MissionView[];nextCursor:string|null}>(`/api/v1/missions?project=${encodeURIComponent(project)}${cursor?'&cursor='+encodeURIComponent(cursor):''}`,token,undefined,signal),
  createMission: (project:string,token:string,objective:string,scope:MissionView['scope'],key:string) => apiFetch<MissionView>(`/api/v1/missions?project=${encodeURIComponent(project)}`,token,{objective,scope},undefined,'POST',key),
  resumeMission: (project:string,token:string,id:string,signal?:AbortSignal) => apiFetch<MissionResume>(`/api/v1/missions/${encodeURIComponent(id)}/resume?project=${encodeURIComponent(project)}`,token,undefined,signal),

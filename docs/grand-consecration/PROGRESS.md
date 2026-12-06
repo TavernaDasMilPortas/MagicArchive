@@ -168,3 +168,6 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 
 ## M08.1/M09.1/AC09.1 — observação de invocações (CI pendente)
 - Migration 10: opt-in explícito separado, mirror local de consentimento, observações de Pre/PostInvocation conforme contrato documental auditado, somente allowlist de IDs/modelName/invocationNum. Sem conteúdo de prompt, token ou quota. Dedupe fase/ID, agrupamento descritivo por sessão/invocationNum; IDs ausentes não inventados, nenhum vínculo automático de missão. Ingestão por fila separada não gera run ou recibo técnico. API scoped, escrita de consentimento/purge admin-only. Dados legacy de tokens renomeados reported_unverified. Host real ainda não comprovado; hook local não constitui autoridade OS. M08/M09/AC09 parciais.
+
+## AC09.2 / UI observatory (CI pendente)
+- Painel real no diagnóstico: consentimento por projeto, contagens descritivas, modelos desconhecidos e conflitos, atualização e exclusão confirmada. Sem ranking ou cota inventada. Snapshot inclui mirror do consentimento; restore distribuído continua parcial.
