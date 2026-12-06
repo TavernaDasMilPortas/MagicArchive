@@ -228,7 +228,7 @@ const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evalua
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
-const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions});
+const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
 if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
@@ -786,6 +786,7 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
       if(req.method==='GET'&&u.pathname==='/api/v1/worktrees')return json(res,200,managedWorktrees.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/worktrees')return json(res,201,managedWorktrees.create(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/unity-tests')return json(res,200,await managedWorktrees.testUnity(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/remove')return json(res,200,managedWorktrees.remove(ctx,await body(req)));
       if(req.method==='GET'&&u.pathname==='/api/v1/worktrees/read')return json(res,200,managedWorktrees.read(ctx,u.searchParams.get('resourceId')));
       return json(res,404,{error:'Worktree route not found'});

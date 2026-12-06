@@ -6,6 +6,7 @@ import {identifier,hashValue} from '../../../packages/domain/missions.mjs';
 import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath} from '../../../packages/project-kit/safe-path.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {workspaceInspection} from './workspace-inspection.mjs';
+import {runUnityTests} from '../../../packages/portal-unity/test-runner.mjs';
 const canonical=p=>realpathSync.native(p);
 const same=(a,b)=>relative(a,b)==='';
 const inside=(a,b)=>{const r=relative(a,b);return r===''||!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+sep)};
@@ -40,12 +41,12 @@ function inspectTree(run,commit){
 function worktreeEntries(run){
  return run(['worktree','list','--porcelain','-z']).split('\0\0').filter(Boolean).map(block=>{const lines=block.split('\0').filter(Boolean);return {path:lines.find(x=>x.startsWith('worktree '))?.slice(9),head:lines.find(x=>x.startsWith('HEAD '))?.slice(5),detached:lines.includes('detached'),locked:lines.some(x=>x==='locked'||x.startsWith('locked ')),prunable:lines.some(x=>x==='prunable'||x.startsWith('prunable '))}})
 }
-export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,now=()=>new Date().toISOString()}={}){
+export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,unityTests=runUnityTests,allowUnityTests=()=>false,now=()=>new Date().toISOString()}={}){
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Worktree effects require local user',403);return identifier(ctx.projectId)}
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
  function row(p,id){return db.prepare('SELECT * FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1').get(p,identifier(id))}
  function decode(r){if(!r)fail('NOT_FOUND','Worktree resource not found',404);const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==r.project_id||b.resourceId!==r.resource_id||b.revision!==r.revision)fail('INTEGRITY_FAILED','Worktree manifest changed',422);return b}
- function view(r){const b=decode(r);return {...b,manifestHash:r.body_hash,effectiveState:['creating','removing'].includes(b.state)?'recovery_required':b.state,executionAuthorized:false,limitations:['Git worktree isolation is cooperative, not OS sandboxing. No candidate code executed.','No automatic recovery deletion, no force, no stash/reset; external changes and races are not prevented.']}}
+ function view(r){const b=decode(r);return {...b,manifestHash:r.body_hash,effectiveState:['creating','removing','testing'].includes(b.state)?'recovery_required':b.state,executionAuthorized:false,limitations:['Git worktree isolation is cooperative, not OS sandboxing. No candidate code executed.','No automatic recovery deletion, no force, no stash/reset; external changes and races are not prevented.']}}
  function insert(b){db.prepare('INSERT INTO managed_worktree_revisions VALUES(?,?,?,?,?)').run(b.projectId,b.resourceId,b.revision,JSON.stringify(b),digest(b));return view(row(b.projectId,b.resourceId))}
  function next(old,state,extra={}){return tx(()=>{const r=row(old.projectId,old.resourceId),b=decode(r);if(r.body_hash!==old.manifestHash)fail('REVISION_CONFLICT','Worktree manifest changed',409);return insert({...b,...extra,revision:b.revision+1,state,updatedAt:now(),previousHash:r.body_hash})})}
  function location(p,id){
@@ -143,6 +144,36 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const result={resourceId:b.resourceId,manifestHash:b.manifestHash,commit:b.commit,planHash:b.planHash,environmentHash:digest({checker:'exact-file-sha256-v1',platform:process.platform,node:process.versions.node}),gitVisibleDigest:before,criteria,coverage:'exact_file_criteria_only',acceptanceAuthorized:false};
   return {...result,observationHash:digest(result),observedAt:now()};
  }
+ async function testUnity(ctx,input){
+  const p=user(ctx);assertShape(input,['resourceId','expectedRevision','expectedManifestHash','mode','timeoutSeconds','confirmTrustedCommittedCode']);
+  assertRevision(input.expectedRevision);hashValue(input.expectedManifestHash);
+  if(input.confirmTrustedCommittedCode!==true||!allowUnityTests(p))fail('POLICY_DENIED','Explicit local config and trusted committed code confirmation required',403);
+  if(!['EditMode','PlayMode'].includes(input.mode)||!Number.isInteger(input.timeoutSeconds)||input.timeoutSeconds<30||input.timeoutSeconds>900)fail('INVALID_INPUT','Explicit mode and bounded timeout required');
+  const old=view(row(p,input.resourceId)),requestHash=digest(input);
+  if(old.testRequestHash===requestHash)return old;
+  if(old.revision!==input.expectedRevision||old.manifestHash!==input.expectedManifestHash||old.state!=='created'||old.testRequestHash)fail('REVISION_CONFLICT','Fresh dedicated worktree required',409);
+  const m=missions.read(ctx,old.missionId);
+  if(!m.plan||m.plan.hash!==old.planHash||m.plan.version!==old.planVersion||m.plan.baseline?.commit!==old.commit||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Mission plan changed',409);
+  const s=source(p,old.resourceId),owned=inspectOwned(old,s);
+  if(!owned.clean||owned.rootHash!==old.worktreeRootHash)fail('DIRTY_WORKTREE','Tests require clean owned committed-only worktree',422);
+  const rel='artifacts/unity-tests/'+digest({p,resourceId:old.resourceId,requestHash});
+  const outputRel=rel+'/results.xml';
+  const pending=next(old,'testing',{testRequestHash:requestHash,testMode:input.mode,testReportRel:outputRel});
+  try{
+   ensureSafeDirectory(s.dataRoot,'artifacts/unity-tests');
+   const folder=resolveSafeProjectPath(s.dataRoot,rel).fullPath;
+   if(existsSync(folder))fail('RECOVERY_REQUIRED','Test report directory already exists',409);
+   ensureSafeDirectory(s.dataRoot,rel);
+   const target=inspectOwned(pending,s);
+   if(!target.clean||target.rootHash!==old.worktreeRootHash)fail('DIRTY_WORKTREE','Worktree changed before execution',422);
+   const reportPath=resolveSafeProjectPath(s.dataRoot,outputRel).fullPath;
+   const result=await unityTests({root:target.target,reportPath,mode:input.mode,timeoutSeconds:input.timeoutSeconds});
+   const final=inspectOwned(pending,s);
+   const plan=missions.read(ctx,old.missionId).plan;
+   const stale=!plan||plan.hash!==old.planHash||plan.version!==old.planVersion||final.rootHash!==old.worktreeRootHash;
+   return next(pending,result.uncertain||stale?'recovery_required':'created',{testResult:{...result,baselineCommit:old.commit,planHash:old.planHash,stale,missionAcceptance:false,authority:'local_user_authorized_cli_observation',limitations:['Trusted committed project code only, not OS sandbox. Original project not opened. Generated files preserved.','No automatic merge, rerun or criterion acceptance. Child process tree isolation not established.']},testFinishedAt:now()});
+  }catch(e){return next(pending,'recovery_required',{failure:e.code??'UNITY_TEST_EXECUTION_UNCERTAIN'})}
+ }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,remove,observe,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','recovery_required') LIMIT 1").get()};
+ return {create,remove,observe,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','recovery_required') LIMIT 1").get()};
 }
