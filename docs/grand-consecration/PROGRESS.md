@@ -364,3 +364,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### UI — revisão estática e ensaios da Forja
 - Painéis locais ao vivo criam gate a partir de trials/arquivos correspondentes, listam bloqueios e registram decisão CAS sem autorização de promoção; Forja prepara suite privada por versão/hash e exige confirmação de ensaio, mostra resultados persistidos. Corrigido texto que dizia não haver sandbox algum. UI não prova execução real nem substitui validação no host. CI pendente.
+
+### Pré-Consagração 1 — robustez da Fundação e continuidade
+- CI e0da5e4 (47607369584) verde. Fundação passa a orientar revisão por símbolo/caminho observado, consumidores/dependências confirmadas, lacunas e testes reais; não usa regra .meta para projeto não Unity nem caminho inventado para Guardião. Inventário de regeneração inclui stores locais dos schemas 27–31 (Forja, experimentos, gates e aprovações/adopções), mantendo somente hashes/contagens. Testes positivos/negativos e CI pendente; nenhuma certificação C03/C05.

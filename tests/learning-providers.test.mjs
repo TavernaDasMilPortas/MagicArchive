@@ -33,3 +33,18 @@ test('E12/B12: DB learning changes invalidate regeneration previews; other proje
   assert.equal(codex.history(user('q'),'rule').items.length,1);
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('E12/B12: schema 27-31 stores participate in project-local regeneration inventory',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-new-learning-'));const st=openStore(join(dir,'db'));
+ try{
+  const user={projectId:'p',kind:'local_user',principalId:'local-user'};
+  openCreatorCodex(st.db).put(user,{preferenceId:'seed',expectedRevision:0,type:'rule',subject:'seed',text:'seed',state:'active'});
+  const before=learningInventory(st.db,'p',dir),ids=['forge_reserved_suites','forge_sandbox_trials','controlled_experiment_revisions','forge_mission_uses','academy_promotion_gate_revisions','guild_summary_adoptions','guild_summary_approvals'];
+  for(const id of ids)assert.equal(before.database.providers.find(x=>x.id===id)?.state,'preserve_in_place',id);
+  st.db.prepare('INSERT INTO forge_reserved_suites VALUES(?,?,?,?,?)').run('p','s',1,JSON.stringify({private:'CANARY_EXPECTED'}),'fixture-hash');
+  const after=learningInventory(st.db,'p',dir);
+  assert.notEqual(before.digest,after.digest);
+  assert.equal(after.database.providers.find(x=>x.id==='forge_reserved_suites').rows,1);
+  assert(!JSON.stringify(after).includes('CANARY_EXPECTED'));
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});

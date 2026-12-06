@@ -17,3 +17,15 @@ test('E05: reuse is explicit, preserves existing identity, and does not suppress
   assert(!model.specialists.some(d=>d.id==='artifice-audio'));
  }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+test('E05: generated non-Unity specialist uses observed symbol paths and reports missing test coverage',()=>{
+ const root=mkdtempSync(join(tmpdir(),'ma-specific-skill-'));
+ try{
+  mkdirSync(join(root,'src','billing'),{recursive:true});writeFileSync(join(root,'src/billing/Invoice.ts'),'export class Invoice { total=0; }');writeFileSync(join(root,'src/billing/Ledger.ts'),'export class Ledger {}');
+  const model=buildUnifiedKnowledgeModel(discoverProject(root),{agents:[]});
+  const sp=model.specialists.find(x=>x.id==='artifice-billing');
+  assert(sp);assert(!sp.boundaries.some(x=>x.includes('.meta')));
+  const sk=model.skillContracts?.find(x=>x.id===sp.id)??model.skills?.find(x=>x.id===sp.id);
+  assert(sk,'generated skill contract');assert(sk.procedure.some(x=>x.includes('src/billing/Invoice.ts')&&x.includes('Invoice')));assert(sk.procedure.some(x=>x.includes('regressão reproduzível')));
+ }finally{rmSync(root,{recursive:true,force:true})}
+});

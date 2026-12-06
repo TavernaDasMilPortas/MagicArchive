@@ -63,6 +63,11 @@ function buildContextualSkillContract(spec, sys, modelContext) {
 
   const firstSymbol = keySymbols[0] ?? null;
   const firstFile = sampleFiles[0] ?? sysRoot;
+  const relevantSymbols=(sys?.keySymbols??[]).filter(k=>k.path&&keySymbols.includes(k.qualifiedName??k.name)).slice(0,6);
+  const incomingNames=[...new Set(incomingRels.map(r=>systemsById.get(r.from)?.name??r.from))].slice(0,6);
+  const outgoingNames=[...new Set(outgoingRels.map(r=>systemsById.get(r.to)?.name??r.to))].slice(0,6);
+  const observedTests=(sys?.testFiles??[]).slice(0,6);
+  const unresolved=typedRelations.filter(r=>(r.from===sys?.id||r.to===sys?.id)&&r.kind==='inferred_unconfirmed');
   const firstContract = sysContracts[0] ?? null;
   const firstOutTarget = outgoingRels[0] ? (systemsById.get(outgoingRels[0].to)?.name ?? outgoingRels[0].to) : null;
 
@@ -91,6 +96,11 @@ function buildContextualSkillContract(spec, sys, modelContext) {
       ? ['Preservar campos obrigatórios no Inspector e evitar promover campos inicializados em runtime para obrigatórios sem evidência.']
       : ['Preservar assinaturas públicas, campos serializados e inicialização de ciclo de vida existentes.']),
     ...representativeProcedureHints(sysContracts),
+    ...relevantSymbols.map(k=>`Localizar a declaração de ${k.qualifiedName??k.name} em ${k.path}; conferir assinatura, chamadores e cobertura antes de propor mudança.`),
+    ...(incomingNames.length?[`Verificar regressões nos consumidores observados: ${incomingNames.join(', ')}. Separar impacto confirmado de hipótese.`]:[]),
+    ...(outgoingNames.length?[`Conferir contratos das dependências observadas: ${outgoingNames.join(', ')}. Não editar outro domínio por delegação implícita.`]:[]),
+    ...(observedTests.length?[`Reexecutar os testes identificados em ${observedTests.join(', ')} quando houver ambiente e autorização; registrar resultado e lacunas.`]:['Nenhum teste local foi identificado na amostra: propor caso de regressão reproduzível antes de declarar comportamento corrigido.']),
+    ...(unresolved.length?[`Investigar ${unresolved.length} relação(ões) não confirmada(s); não tratá-las como fatos nem conceder escopo a partir delas.`]:[]),
     `Executar os verificadores aplicáveis (${(spec.mandatoryCheckers ?? ['knowledge-integrity']).join(', ')}) após a edição e registrar evidências reais.`
   ];
 
@@ -118,6 +128,9 @@ function buildContextualSkillContract(spec, sys, modelContext) {
       validAction: `Atualizar ${firstSymbol} mantendo o contrato com ${firstOutTarget} e verificar consumidores (${incomingRels.map(r => r.from).join(', ') || 'nenhum externo'}).`,
       invalidAction: `Modificar ${firstSymbol} alterando comportamento esperado por ${firstOutTarget} sem revisar dossiê nem rodar verificador.`
     });
+  } else if (firstSymbol && relevantSymbols.length) {
+    const observed=relevantSymbols[0];
+    concreteScenarios.push({situation:`Alteração de ${firstSymbol} em ${observed.path} sem dependência externa confirmada`,validAction:`Conferir declaração e usos de ${firstSymbol}, criar caso de regressão específico e observar resultado. Ausência de aresta não comprova isolamento.`,invalidAction:`Assumir que ${firstSymbol} não tem consumidores ou testes apenas porque a descoberta não os encontrou.`});
   } else if (!concreteScenarios.length) {
     concreteScenarios.push({
       situation: `Edição modular em ${firstFile}`,
@@ -656,7 +669,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       ],
       boundaries: [
         `Não modificar diretamente código fora de ${sys.rootPath} sem coordenação.`,
-        'Não alterar arquivos .meta manualmente sem preservar GUIDs.'
+        ...(isUnity?['Não alterar arquivos .meta manualmente sem preservar GUIDs.']:['Não introduzir dependência ou alterar configuração de build sem revisar o contrato do módulo.'])
       ],
       competencies: [slug, ...discovery.stack.languages, ...(sys.lifecycleHooks?.length ? ['unity-lifecycle'] : [])],
       triggers: [
@@ -744,7 +757,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       id: 'unity-contracts',
       name: 'Contratos Unity',
       rootPath: 'Assets',
-      sampleFiles: ['ProjectSettings/MagicArchiveRequiredReferences.json', ...significantSystems.flatMap(s => s.sampleFiles).slice(0, 4)],
+      sampleFiles: [...significantSystems.flatMap(s => s.sampleFiles).slice(0, 5)],
       keySymbols: contracts.map(c => ({ qualifiedName: `${c.component}.${c.property}` })),
       investigationState: discovery.evidenceIndex?.investigationState ?? 'partial'
     }, modelContext));
