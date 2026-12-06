@@ -2,19 +2,20 @@
 
 ## Estado atual
 
-Auditoria/planejamento: CONCLUÍDOS. Implementação: NÃO INICIADA. Nenhum commit/branch/release criado nesta sessão. Todos os 108 IDs funcionais em TRACEABILITY: TODO. C01–C30: not_executed. Snapshot base `4446df18c833afd8dbe9251663dbe8982e3f8dca`. Testes de auditoria: 13 pass/0 fail em Node 24.22.3; sondagens F01/F02 reproduzidas. Esses testes não verificam a implementação futura.
+Auditoria/planejamento: CONCLUÍDOS. Implementação: EM ANDAMENTO, Wave 1. F00 concluído; A04/A05/A06/A07/A08/A09 parcialmente implementados, sem aceite integral de nenhum dos 108 IDs funcionais. Último SHA de código verificado: `d188ceb631d27d23db1b90419f7445b7d9591860`; CI [47589122796](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47589122796), 105 pass/0 fail/1 skip em Ubuntu e Windows, dashboard typecheck/build, atlas, empacotador dry-run e smoke do instalador Windows sem host aprovados. C01–C30: not_executed. Baseline main `4446df18c833afd8dbe9251663dbe8982e3f8dca`. Nenhuma release publicada; branch não integrada.
 
 ## Próximo passo
 
-Quando autorizado, executar F00: ler AGENTS.md e plano definitivo, conferir main/HEAD/branches/CI/working tree e progresso posterior. Se houver implementação posterior, reconciliar em vez de reiniciar. Depois A06 e A05; nenhum gate de promoção automática antes de F01/F02/BL01/BL06. Usar waves e dependências da seção 16/18 do plano.
+Retomar na branch `magicarchive-v0.8.3-sanctuary`, reconciliando HEAD/CI e alterações posteriores. Próxima fatia: A06.3 — serviço persistente de operações/outbox, envelope v2 compatível com v1 e testes de idempotência/CAS/recovery; em seguida A08 escopos/path guards e A09 política/aceite ligado a recibos imutáveis. A04/A07 precisam de backup coerente e activation epoch antes de qualquer update real. Não promover automaticamente antes de fechar F01/F02/BL01/BL06. Executar frentes independentes sem declarar bloqueios locais resolvidos.
 
-## Ledger inicial
+## Ledger de execução
 
 | Registro | Estado | Evidência | Próximo passo |
 |---|---|---|---|
 | Auditoria v2 | COMPLETE | 27 achados; fontes/código/testes documentados | Entregar plano ao executor |
-| F00 | TODO | nenhuma | Registrar baseline e docs em branch autorizada |
-| A01–A10 | TODO | nenhuma de nova implementação | A06/A08/A07/A09 e A05 |
+| F00 | COMPLETE | 7eb478b95bdeb4d31769fbb20cc9dbea6e100d88; CI 47588065603 | baseline e docs registrados |
+| A04/A05/A06/A07/A08/A09 | IN_PROGRESS | CI 47589122796; fatias e limites abaixo | A06.3, A08/A09, recovery/backup/activation epoch |
+| A01/A02/A03/A10 | TODO | sem aceite de nova implementação | distribuição e atualização sob autorização |
 | M01–M11 | TODO | nenhuma | cumprir dependências específicas |
 | E01–E12 | TODO | nenhuma | inventário/Fundação/contexto |
 | P01–P12 | TODO | nenhuma | probes + isolamento + CLI-first |
@@ -31,19 +32,19 @@ Quando autorizado, executar F00: ler AGENTS.md e plano definitivo, conferir main
 planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
-branch: null
-lastVerifiedCommit: null
-activeSlice: F00
-status: TODO
-files: []
-dependencies: []
-workingTreeOwnership: []
-migrationsApplied: []
-operationsPending: []
-tests: []
-evidenceRefs: []
-blockedBy: []
-nextCommand: null
+branch: magicarchive-v0.8.3-sanctuary
+lastVerifiedCommit: d188ceb631d27d23db1b90419f7445b7d9591860
+activeSlice: A06.3
+status: IN_PROGRESS
+files: [apps/local-service/store.mjs, apps/local-service/migration-v7.mjs, apps/local-service/services/scopes.mjs, packages/domain/authority.mjs]
+dependencies: [F00, A06.1, A06.2, A07.1]
+workingTreeOwnership: [] # GitHub commits only; no access to user's working tree
+migrationsApplied: [7-test-fixtures-only]
+operationsPending: [A06.3, A08, A09, A04-recovery, A07-backup]
+tests: [CI-47589122796-Ubuntu-105pass-1skip, CI-47589122796-Windows-105pass-1skip]
+evidenceRefs: [CI-47589122796]
+blockedBy: [BL01, BL02, BL03, BL04, BL05, BL06]
+nextCommand: "Reconcile branch HEAD; implement and test A06.3 in repository"
 ```
 
 Estados de código TODO/IN_PROGRESS/IMPLEMENTED/VERIFIED/BLOCKED não substituem status de testes. Atualizar a cada fatia significativa; SHA de commit final no checkpoint posterior (evitar auto-hash circular). Registrar alterações humanas separadamente sem expô-las em relatório público.
@@ -101,3 +102,10 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 ## A07.1 / A06.2 — migration 7 and receipt persistence (implemented, CI pending)
 - Schema 7 adds scopes/projects (unbound, not a filesystem grant), operations/outbox catalog, evidence and projection version table. Preserves event bytes/cursors/highwater, archives and regeneration previews; refuses unknown event schema/index/trigger/FK instead of dropping. Legacy tables remain untouched. Event+receipt atomic and replay checks receipt scope/digest. Old marks without matching receipt become legacy_unverified, no promotion.
 - Retention remains explicit and offline, protects learned/checker/receipt events and supports legacy/scoped restore. New tests cover v6 with archives/unknown data, migration rollback and forged/damaged receipts. No activation epoch/complete backup, no event v2 writer or operation scheduler yet; A06/A07 remain IN_PROGRESS, BL05 prevents release. Do not install this branch over a live v0.8.2 until upgrade gates reviewed.
+
+## Checkpoint de CI — código verificado
+
+- `d188ceb631d27d23db1b90419f7445b7d9591860`: [Core checks 47589122796](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47589122796), 106 casos por SO: 105 passaram, 0 falharam, 1 skip; build/typecheck dashboard, atlas, dry-run release e smoke Windows sem host aprovados. O artefato portátil de CI não equivale a release liberada.
+- Primeiras regressões detectadas pela CI (fixture S7 do canal genérico de checker) corrigidas sem relaxar a autoridade; 47588679450, 47588780073 e 47589122796 verdes.
+- A migração 7 foi exercitada em fixtures, não nos dados do usuário. F01/F02/F20/F27 parcialmente contidos, não fechados integralmente; receipts não são fronteira OS. O gate de promoção permanece fechado. Compatibilidade de clientes legados com fencing/revisão precisa de reconciliação.
+- A06.3 é próxima menor fatia independente; não reiniciar F00. Todo escopo normativo continua preservado. Não instalar a branch sobre dados reais antes dos gates de upgrade/review.
