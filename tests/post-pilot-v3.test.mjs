@@ -41,7 +41,7 @@ test('V3 guided inventory, exact source partition, external references and bound
  const vendor=m.systems.find(s=>s.rootPath==='Assets/ImportedKit');assert.equal(vendor.classification,'external_dependency');
  assert(!m.specialists.some(s=>(s.systems??[]).includes(vendor.id)));
  assert(m.dependencies.some(e=>e.to==='UnknownExternalAssembly'&&e.legacyKind==='asmdef_reference'&&e.resolution==='external_unresolved'));
- assert(!session.qualityReport.findings.some(f=>f.code==='ORPHAN_RELATION'));
+ assert(!session.qualityReport.deterministicValidation.findings.some(f=>f.code==='ORPHAN_RELATION'));
  const sampled=session.discovery.inventory.files.filter(f=>f.path.startsWith('Assets/Original/'));
  assert(sampled.length>100);assert(session.discovery.metrics.contextBytesRead<=512000);
  const input={baseProposalHash:session.proposal.proposalHash,summary:'Record tested fixture architecture rationale',evidenceRefs:[gameplay],designDecisions:[{summary:'Keep combat and progression separate'}]};
