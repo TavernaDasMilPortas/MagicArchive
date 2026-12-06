@@ -138,7 +138,12 @@ export interface MissionQuestionView {
 export interface MissionResume {mission:MissionView;baselineChanged:boolean;liveBaseline:{status:string;commit:string|null;dirtyDigest:string|null;reason?:string};bindings:{sessionId:string;version:number;state:string}[];blockingTaskIds:string[];questions:{items:MissionQuestionView[];nextCursor:string|null};limitations:string[]}
 export interface CriterionResult {resultId:string;planVersion:number;taskId:string;criterionId:string;accepted:boolean;reasonCodes:string[];gateVersion:string}
 export interface ObservatorySummary {enabled:boolean;provenance:string;hostDiscovery:string;tokens:{status:string;value:null};quota:{status:string;value:null};attribution:string;observations:number;identifiedInvocations:number;unidentifiedObservations:number;models:{modelName:string|null;count:number}[];conflictingModelInvocations?:number}
+export interface CodexEntry {preferenceId:string;revision:number;type:'rule'|'preference'|'hypothesis'|'context_decision';subject:string;text:string;state:'active'|'disabled';authority:string}
+export interface CodexView {items:CodexEntry[];truncated:boolean;possibleConflicts:{subject:string;preferenceIds:string[];status:string}[]}
 export const dashboardApi = {
+ codex:(project:string,token:string,signal?:AbortSignal)=>apiFetch<CodexView>(`/api/v1/codex?project=${encodeURIComponent(project)}&includeDisabled=true`,token,undefined,signal),
+ saveCodex:(project:string,token:string,entry:Omit<CodexEntry,'revision'|'authority'>&{expectedRevision:number})=>apiFetch<CodexEntry>(`/api/v1/codex?project=${encodeURIComponent(project)}`,token,entry),
+ removeCodex:(project:string,token:string,entry:CodexEntry)=>apiFetch<unknown>(`/api/v1/codex/remove?project=${encodeURIComponent(project)}`,token,{preferenceId:entry.preferenceId,expectedRevision:entry.revision,confirm:true}),
  observatory: (project:string,token:string,signal?:AbortSignal) => apiFetch<ObservatorySummary>(`/api/v1/observatory?project=${encodeURIComponent(project)}`,token,undefined,signal),
  setObservatory: (project:string,token:string,enabled:boolean) => apiFetch<{enabled:boolean}>(`/api/v1/observatory?project=${encodeURIComponent(project)}`,token,{enabled}),
  purgeObservatory: (project:string,token:string) => apiFetch<{deleted:number}>(`/api/v1/observatory?project=${encodeURIComponent(project)}`,token,undefined,undefined,'DELETE'),

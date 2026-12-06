@@ -192,3 +192,7 @@ B01/B02/B04/B10/B11 parciais: projeção paginada de tentativas de critério já
 ### Códice do Criador: fatia independente da biblioteca global
 
 G06/G07/G08 parciais: schema 12, entradas locais de regra/preferência/hipótese/decisão contextual, edição explícita do usuário por CAS, histórico, desativação, remoção confirmada de payload ativo (retenção de backups/páginas físicas pendente). MCP somente leitura; conflito potencial por subject sinalizado, não decidido semanticamente. Nenhum conteúdo vira autorização ou é transferido para outros projetos. Ainda falta consulta integrada e UI. CI pendente.
+
+### Códice: interface e integração contextual
+
+UI10 parcial: formulário DOM acessível no diagnóstico, editar por revisão, desativar, remoção confirmada e aviso de conflito possível; sem navegador real. Tear inclui regras explícitas do projeto como contexto obrigatório, demais preferências opcionais (hipóteses com menor relevância), sem qualquer autoridade operacional. Inventário truncado bloqueia pack, conflitos retornam separados para revisão. CI pendente.

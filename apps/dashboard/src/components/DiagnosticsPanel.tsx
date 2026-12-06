@@ -4,6 +4,7 @@ import type { WorldLayout } from '../world/model';
 import { dashboardApi } from '../api';
 import {OperationsPanel} from './OperationsPanel';
 import {ObservatoryPanel} from './ObservatoryPanel';
+import {CreatorCodexPanel} from './CreatorCodexPanel';
 
 interface DiagnosticsPanelProps {
   project: string;
@@ -41,6 +42,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <OperationsPanel key={project} project={project} token={token} onError={onError}/>
       <ObservatoryPanel key={'obs-'+project} project={project} token={token} onError={onError}/>
+      <CreatorCodexPanel key={'codex-'+project} project={project} token={token} onError={onError}/>
       <div className="entry">
         <div className="entry-head">
           <strong>Diagnóstico Procedural da Biblioteca</strong>

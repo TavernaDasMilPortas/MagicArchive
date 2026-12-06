@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openStore} from '../apps/local-service/store.mjs';
+import {buildContextPack} from '../packages/project-kit/context/select.mjs';
 import {openCreatorCodex} from '../packages/creator-codex/index.mjs';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -16,6 +17,7 @@ test('G06/G07 local explicit codex CAS, context precedence, history, deletion an
  assert.equal(c.list(other).items.length,0);assert.equal(c.list(agent).items[0].authority,'context_only_not_execution_policy');
  c.put(user,{...spec,preferenceId:'hyp',type:'hypothesis',text:'Try FMOD'});assert.equal(c.list(agent).possibleConflicts.length,0);
  c.put(user,{...spec,preferenceId:'rule',type:'rule',text:'Prefer FMOD'});assert.equal(c.list(agent).possibleConflicts.length,1);
+ const pack=buildContextPack({report:{},impact:{affected:[],paths:[],impactHash:'x',indexRevision:'y',baseline:{},coverage:'partial'},creatorContext:c.list(agent).items});assert(pack.selected.some(x=>x.kind==='creator_context'&&x.mandatory&&x.data.preferenceId==='rule'));assert(pack.selected.some(x=>x.data.preferenceId==='hyp'&&!x.mandatory));
  c.put(user,{...spec,expectedRevision:1,state:'disabled'});assert(!c.list(agent).items.some(x=>x.preferenceId==='audio'));
  assert.throws(()=>c.list(agent,{includeDisabled:true}),/Local user/);
  assert.equal(c.history(user,'audio').items.length,2);assert.throws(()=>c.history(agent,'audio'),/Local user/);

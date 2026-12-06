@@ -741,9 +741,11 @@ const server = createServer(async (req, res) => {
       const report=discoverProject(conf.root,{cacheFile:join(data,'foundation-cache',id(project)+'.json')});
       const impact=analyzeImpact(report,requestedPaths),ranking=rankSpecialists(loadCatalog(conf.root),impact);
       if(u.pathname==='/api/v1/oracle')return json(res,200,{impact,ranking});
-      const pack=buildContextPack({report,impact,mission,maxBytes:a.maxBytes??24000});
+      const creator=codex.list(ctx,{limit:200});
+      if(creator.truncated)throw new CommandError('INSUFFICIENT_EVIDENCE','Creator context exceeds bounded inventory; review Codex before packing',422);
+      const pack=buildContextPack({report,impact,mission,creatorContext:creator.items,maxBytes:a.maxBytes??24000});
       metrics.recordContextBytes(project,'context_pack',pack.bytesUsed);
-      return json(res,200,{impact,ranking,pack,contractActivation:'not_available_pending_independent_review'});
+      return json(res,200,{impact,ranking,pack,creatorConflicts:creator.possibleConflicts,contractActivation:'not_available_pending_independent_review'});
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/discover') {
       if (demo) return json(res, 403, { error: 'Demo mode uses synthetic data; discovery disabled' });

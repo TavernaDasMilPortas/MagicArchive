@@ -1,11 +1,12 @@
 import {digest,fail} from '../../domain/commands.mjs';
 const size=o=>Buffer.byteLength(JSON.stringify(o),'utf8');
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
-export function buildContextPack({report,impact,mission=null,activeContracts=[],maxBytes=24000}){
+export function buildContextPack({report,impact,mission=null,activeContracts=[],creatorContext=[],maxBytes=24000}){
  if(!Number.isSafeInteger(maxBytes)||maxBytes<512||maxBytes>128000)fail('INVALID_INPUT','Context byte budget must be 512–128000');
  const affected=new Map(impact.affected.map(a=>[a.systemId,a.distance])),sources=[];
  function add(id,kind,data,mandatory,score,reason){data=JSON.parse(JSON.stringify(data));const hash=digest(data);sources.push({id,kind,version:1,hash,mandatory,score,reason,bytes:size(data),data})}
  if(mission?.plan)add('mission:'+mission.missionId+':plan:'+mission.plan.version,'mission_plan',mission.plan,true,100,'Current immutable mission criteria');
+ for(const c of creatorContext){if(c.state==='active'&&c.scope==='project')add('creator:'+c.preferenceId+':'+c.revision,'creator_context',c,c.type==='rule',c.type==='hypothesis'?10:70,'Explicit project-local creator context, not policy authorization')}
  for(const c of activeContracts)add('active-contract:'+c.id,'active_contract',c,true,100,'Registered mandatory active contract');
  for(const c of report.evidenceIndex?.contractCandidates??[]){
   if(affected.has(c.systemId))add('candidate:'+c.id,'contract_candidate',{...c,status:'candidate_not_active'},false,60-affected.get(c.systemId),'Invariant candidate for affected system; verify before activation');
