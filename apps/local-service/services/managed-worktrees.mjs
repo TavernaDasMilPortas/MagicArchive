@@ -5,6 +5,7 @@ import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/c
 import {identifier,hashValue} from '../../../packages/domain/missions.mjs';
 import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath} from '../../../packages/project-kit/safe-path.mjs';
 import {ensureProjectScope} from './scopes.mjs';
+import {workspaceInspection} from './workspace-inspection.mjs';
 const canonical=p=>realpathSync.native(p);
 const same=(a,b)=>relative(a,b)==='';
 const inside=(a,b)=>{const r=relative(a,b);return r===''||!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+sep)};
@@ -12,7 +13,7 @@ const fingerprint=p=>{const s=lstatSync(p,{bigint:true});return digest({path:p,d
 const commitHash=v=>typeof v==='string'&&/^[a-f0-9]{40}$|^[a-f0-9]{64}$/.test(v);
 function git(root,args,hookPath,runner){
  const allowed=new Set(['path','pathext','systemroot','windir','comspec','home','userprofile','localappdata','appdata','temp','tmp','tmpdir','lang','lc_all','programfiles','programfiles(x86)','programdata','systemdrive']);
- const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>allowed.has(k.toLowerCase()))),GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0',GIT_ALLOW_PROTOCOL:'',GIT_LFS_SKIP_SMUDGE:'1'};
+ const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>allowed.has(k.toLowerCase()))),GIT_CONFIG_NOSYSTEM:'1',GIT_ATTR_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0',GIT_ALLOW_PROTOCOL:'',GIT_LFS_SKIP_SMUDGE:'1'};
  if(existsSync(hookPath))fail('CAPABILITY_UNAVAILABLE','Disabled hook path unexpectedly exists',409);
  const result=runner('git',['-c','core.hooksPath='+hookPath,'-c','core.fsmonitor=false','-c','core.untrackedCache=false','-c','core.protectNTFS=true','-c','core.protectHFS=true','-c','submodule.recurse=false','-C',root,...args],{env,shell:false,windowsHide:true,timeout:60000,maxBuffer:8*1024*1024,stdio:['ignore','pipe','pipe']});
  if(result.status!==0||result.error)fail('GIT_OPERATION_UNAVAILABLE','Git command failed or timed out: '+args[0],503);
@@ -68,7 +69,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const entry=worktreeEntries(s.run).find(x=>x.path&&same(resolve(x.path),target));
   if(!entry||!entry.detached||entry.head!==b.commit||entry.locked||entry.prunable||run(['rev-parse','HEAD']).trim()!==b.commit)fail('RECOVERY_REQUIRED','Worktree identity, detached HEAD or lock differs; preserve for review',409);
   inspectConfig(run);
-  return {target,rootHash:fingerprint(real),clean:run(['status','--porcelain=v1','-z','--untracked-files=all','--ignored']).length===0};
+  return {target,run,rootHash:fingerprint(real),clean:run(['status','--porcelain=v1','-z','--untracked-files=all','--ignored']).length===0};
  }
  function create(ctx,input){
   const p=user(ctx);assertShape(input,['resourceId','missionId','planVersion','planHash','allowDirtySource']);
@@ -115,6 +116,33 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    return next(pending,'removed');
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'WORKTREE_REMOVAL_UNCERTAIN'});}
  }
+ function observe(ctx,input){
+  const p=user(ctx);assertShape(input,['resourceId','expectedManifestHash']);const b=view(row(p,input.resourceId));
+  if(b.manifestHash!==hashValue(input.expectedManifestHash)||b.state!=='created')fail('REVISION_CONFLICT','Owned created worktree manifest required',409);
+  const m=missions.read(ctx,b.missionId),plan=m.plan;
+  if(!plan||plan.version!==b.planVersion||plan.hash!==b.planHash||plan.baseline?.commit!==b.commit)fail('REVISION_CONFLICT','Mission contract changed',409);
+  const s=source(p,b.resourceId),owned=inspectOwned(b,s);
+  if(owned.rootHash!==b.worktreeRootHash)fail('SCOPE_DENIED','Worktree root changed',403);
+  const inspection=workspaceInspection(()=>owned.target),binding=inspection.bind(ctx);
+  const definitions=plan.tasks.flatMap(t=>t.criteria.map(c=>({taskId:t.id,criterion:c})));
+  if(definitions.length>32)fail('CAPACITY_EXCEEDED','Worktree observation limited to 32 criteria',422);
+  const paths=[...new Set(definitions.filter(x=>x.criterion.type==='technical'&&x.criterion.check?.kind==='file_sha256').map(x=>x.criterion.check.path))];
+  const snapshot=()=>digest({status:owned.run(['status','--porcelain=v1','-z','--untracked-files=all','--ignored']),diff:owned.run(['diff','--no-ext-diff','--no-textconv','--binary','HEAD','--'])});
+  const before=snapshot(),observations=new Map();
+  if(paths.length){
+   // Bounded total bytes and repeated observation; do not silently skip a failed read.
+   for(const path of paths)try{inspection.validate({paths:[path]});observations.set(path,inspection.run({paths:[path]},{...ctx,binding}).files[0])}catch{observations.set(path,null)}
+   if([...observations.values()].reduce((n,x)=>n+(x?.bytes??0),0)>8*1024*1024)fail('CAPACITY_EXCEEDED','Observation byte budget exceeded',422);
+  }
+  const criteria=definitions.map(({taskId,criterion:c})=>{
+   const observed=c.type==='technical'&&c.check?.kind==='file_sha256'?observations.get(c.check.path):null;
+   return {taskId,criterionId:c.id,criterionHash:digest({taskId,criterion:c}),status:observed?observed.sha256===c.check.sha256?'matched':'mismatch':'not_executed',observedSha256:observed?.sha256??null};
+  });
+  for(const [path,o] of observations)if(o){const second=inspection.run({paths:[path]},{...ctx,binding}).files[0];if(second.sha256!==o.sha256)fail('STALE_BASELINE','File changed during observation',409)}
+  if(snapshot()!==before||inspectOwned(b,s).rootHash!==owned.rootHash)fail('STALE_BASELINE','Worktree changed during observation',409);
+  const result={resourceId:b.resourceId,manifestHash:b.manifestHash,commit:b.commit,planHash:b.planHash,environmentHash:digest({checker:'exact-file-sha256-v1',platform:process.platform,node:process.versions.node}),gitVisibleDigest:before,criteria,coverage:'exact_file_criteria_only',acceptanceAuthorized:false};
+  return {...result,observationHash:digest(result),observedAt:now()};
+ }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,remove,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','recovery_required') LIMIT 1").get()};
+ return {create,remove,observe,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','recovery_required') LIMIT 1").get()};
 }

@@ -8,6 +8,7 @@ import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
 import {openManagedWorktrees} from './services/managed-worktrees.mjs';
+import {openChamber} from './services/chamber.mjs';
 import {openObservatory} from './services/observatory.mjs';
 import {openAssistedQuota,recommendTask} from './services/assisted-quota.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
@@ -224,6 +225,7 @@ const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions});
+const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
 if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
@@ -747,6 +749,15 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/source')return json(res,200,entityHistory.source(ctx,eid,v,u.searchParams.get('path')));
       if(req.method==='POST'&&u.pathname==='/api/v1/entity-history/restore-preview')return json(res,200,entityHistory.restorePreview(ctx,await body(req)));
       return json(res,404,{error:'Entity history route not found; restore execution unavailable'});
+    }
+    if(u.pathname==='/api/v1/chambers'||u.pathname.startsWith('/api/v1/chambers/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Chamber requires local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/chambers')return json(res,200,chamber.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/chambers')return json(res,201,chamber.prepare(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/chambers/action')return json(res,200,chamber.action(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/chambers/read')return json(res,200,chamber.read(ctx,u.searchParams.get('chamberId')));
+      return json(res,404,{error:'Chamber route not found'});
     }
     if(u.pathname==='/api/v1/worktrees'||u.pathname.startsWith('/api/v1/worktrees/')){
       if(demo||!conf||!actor.admin)return json(res,403,{error:'Managed worktree effects require local user'});

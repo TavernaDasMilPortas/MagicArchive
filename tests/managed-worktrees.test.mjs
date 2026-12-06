@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {openStore} from '../apps/local-service/store.mjs';
 import {openManagedWorktrees} from '../apps/local-service/services/managed-worktrees.mjs';
+import {openChamber} from '../apps/local-service/services/chamber.mjs';
+import {createHash} from 'node:crypto';
 test('O05: real owned detached worktree, dirty source preserved, no forced cleanup, restart manifest',()=>{
  const dir=mkdtempSync(join(tmpdir(),'ma-wt-')),root=join(dir,'repo'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);
  const git=(...args)=>{const x=spawnSync('git',['-C',root,...args],{encoding:'utf8'});assert.equal(x.status,0,x.stderr);return x.stdout.trim()};
@@ -35,5 +37,31 @@ test('O05: real owned detached worktree, dirty source preserved, no forced clean
   git('config','filter.fixture.smudge','unknown-filter');assert.throws(()=>svc.create(user,{...input,resourceId:'work-two'}),{code:'CAPABILITY_UNAVAILABLE'});git('config','--unset','filter.fixture.smudge');
   const broken=openManagedWorktrees(st.db,data,{...config,runner:(command,args,opts)=>args.includes('add')&&args.includes('worktree')?{status:1,stdout:Buffer.alloc(0)}:spawnSync(command,args,opts)});
   const uncertain=broken.create(user,{...input,resourceId:'uncertain'});assert.equal(uncertain.effectiveState,'recovery_required');assert.equal(broken.hasUnsettled(),true);assert.equal(broken.create(user,{...input,resourceId:'uncertain'}).manifestHash,uncertain.manifestHash);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});
+
+test('O06/O07: compare two real separate worktrees with fixed contract and all failures retained',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-chamber-')),root=join(dir,'repo'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);
+ const git=(...args)=>{const x=spawnSync('git',['-C',root,...args],{encoding:'utf8'});assert.equal(x.status,0,x.stderr);return x.stdout.trim()};
+ const st=openStore(join(data,'db'));
+ try{
+  git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture');git('config','core.autocrlf','false');writeFileSync(join(root,'tracked.txt'),'baseline');git('add','.');git('commit','-m','baseline');
+  const commit=git('rev-parse','HEAD'),sha=createHash('sha256').update('better').digest('hex');
+  const plan={version:1,hash:'a'.repeat(64),baseline:{status:'observed',commit},tasks:[{id:'t',criteria:[{id:'c',type:'technical',check:{kind:'file_sha256',path:'tracked.txt',sha256:sha}}]}]};
+  const missions={read:()=>({plan,state:'planned'})},user={kind:'local_user',principalId:'local-user',projectId:'p'},worktrees=openManagedWorktrees(st.db,data,{rootFor:()=>root,missions}),chamber=openChamber(st.db,{missions,worktrees});
+  const input={chamberId:'trial',missionId:'m',planVersion:1,planHash:plan.hash,allowDirtySource:false,alternatives:[{id:'a',approach:'First'},{id:'b',approach:'Second'}]};
+  let c=chamber.prepare(user,input);assert.equal(chamber.prepare(user,input).chamberHash,c.chamberHash);
+  const act=(action,alternativeId)=>{c=chamber.action(user,{chamberId:c.chamberId,expectedRevision:c.revision,action,...(alternativeId?{alternativeId}:{})});return c};
+  act('materialize','a');act('materialize','b');assert.equal(c.state,'ready');
+  const a=worktrees.read(user,c.alternatives[0].resourceId),b=worktrees.read(user,c.alternatives[1].resourceId);assert.notEqual(a.targetRel,b.targetRel);
+  writeFileSync(join(data,a.targetRel,'tracked.txt'),'better');assert.equal(readFileSync(join(data,b.targetRel,'tracked.txt'),'utf8'),'baseline');assert.equal(readFileSync(join(root,'tracked.txt'),'utf8'),'baseline');
+  act('observe','a');act('observe','b');assert.equal(c.state,'observed');assert.equal(c.alternatives[0].report.criteria[0].status,'matched');assert.equal(c.alternatives[1].report.criteria[0].status,'mismatch');
+  const changed=c.revision;writeFileSync(join(data,b.targetRel,'tracked.txt'),'changed');
+  assert.throws(()=>act('compare'),{code:'STALE_BASELINE'});assert.equal(chamber.read(user,'trial').revision,changed);
+  writeFileSync(join(data,b.targetRel,'tracked.txt'),'baseline');act('compare');
+  assert.equal(c.state,'compared');assert.deepEqual(c.comparison.eligibleForTechnicalReview,['a']);assert.equal(c.comparison.results[1].failed,1);assert.equal(c.mergeAuthorized,false);
+  assert.throws(()=>chamber.read({...user,projectId:'q'},'trial'),{code:'NOT_FOUND'});
+  let cancelled=chamber.prepare(user,{...input,chamberId:'cancel'});cancelled=chamber.action(user,{chamberId:'cancel',expectedRevision:1,action:'materialize',alternativeId:'a'});
+  cancelled=chamber.action(user,{chamberId:'cancel',expectedRevision:cancelled.revision,action:'cancel'});assert.equal(cancelled.state,'cancelled');assert.equal(worktrees.read(user,cancelled.alternatives[0].resourceId).state,'created');
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
