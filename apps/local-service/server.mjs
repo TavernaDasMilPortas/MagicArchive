@@ -5,6 +5,9 @@ import { homedir } from 'node:os';
 import { join, resolve, sep, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
+import {openOperations} from './services/operations.mjs';
+import {workspaceInspection} from './services/workspace-inspection.mjs';
+import {CommandError} from '../../packages/domain/commands.mjs';
 import { drain, queueStats } from '../../packages/adapter-antigravity/queue.mjs';
 import { id } from '../../packages/domain/index.mjs';
 import { assertAgentIngress, assertHookIngress } from '../../packages/domain/authority.mjs';
@@ -177,8 +180,12 @@ function redactValue(v) {
 }
 
 let activeRequests=0,closingForUpdate=false;
+const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root)},isPaused:()=>closingForUpdate||['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase),onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+if(!demo)operations.recoverInterrupted();
+let operationWorkerBusy=false;
+if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
 function activeMissions(){
- return store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
+ return operations.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
@@ -254,6 +261,17 @@ const server = createServer(async (req, res) => {
     const project = id(u.searchParams.get('project') ?? (demo ? 'demo' : 'default'));
     if (!actor.admin && project !== actor.project) return json(res, 403, { error: 'Project mismatch' });
     const conf = configs().find(c => c.projectId === project);
+
+    if(u.pathname.startsWith('/api/v1/operations')){
+      if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname==='/api/v1/operations'&&req.method==='POST')return json(res,202,operations.submitOperation(ctx,await body(req),req.headers['idempotency-key']));
+      if(u.pathname==='/api/v1/operations'&&req.method==='GET')return json(res,200,operations.listOperations(ctx,{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
+      const match=u.pathname.match(/^\/api\/v1\/operations\/([a-zA-Z0-9._:-]{1,128})(\/cancel)?$/);
+      if(match&&req.method==='GET'&&!match[2])return json(res,200,operations.getOperation(ctx,match[1]));
+      if(match&&req.method==='POST'&&match[2]){const a=await body(req);return json(res,200,operations.cancelOperation(ctx,match[1],a.expectedRevision))}
+      return json(res,404,{error:{code:'NOT_FOUND',message:'Operation route not found',retryable:false},requestId:randomUUID()});
+    }
 
     if (req.method === 'POST' && u.pathname === '/api/decision') {
       if (demo || !actor.admin) return json(res, 403, { error: 'User decision required' });
@@ -947,7 +965,7 @@ const server = createServer(async (req, res) => {
 
     return json(res, 404, { error: 'Not found' });
   } catch (e) {
-    if (!res.headersSent) json(res, e.code === 'EVENT_ID_CONFLICT' ? 409 : 400, { error: String(e.message).slice(0, 200) });
+    if (!res.headersSent) {if(e instanceof CommandError)json(res,e.status,{error:{code:e.code,message:e.message,retryable:e.retryable},requestId:randomUUID()});else json(res, e.code === 'EVENT_ID_CONFLICT' ? 409 : 400, { error: String(e.message).slice(0, 200) });}
     else res.end();
   } finally { activeRequests--; }
 });

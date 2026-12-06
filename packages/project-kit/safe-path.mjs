@@ -15,7 +15,7 @@ export function normalizeSafeRelPath(relPath) {
     throw err;
   }
   const segs = norm.split('/').filter(Boolean);
-  if (!segs.length || segs.some(s => s === '.' || s === '..')) {
+  if (!segs.length || segs.some(s => s === '.' || s === '..' || /[<>:"|?*%\x00-\x1f\x7f]/.test(s) || /[ .]$/.test(s) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(s))) {
     const err = new Error(`Path traversal segment not allowed: ${relPath}`);
     err.code = 'UNSAFE_PATH';
     throw err;
@@ -27,8 +27,9 @@ function assertNotSymlinkOrOutside(candidatePath, rootReal, originalRel) {
   let st = null;
   try {
     st = lstatSync(candidatePath);
-  } catch {
-    return false;
+  } catch (err) {
+    if (err?.code === 'ENOENT') return false;
+    throw err;
   }
   if (st.isSymbolicLink()) {
     const err = new Error(`Symbolic link / junction blocked at path segment: ${originalRel}`);
@@ -47,7 +48,7 @@ function assertNotSymlinkOrOutside(candidatePath, rootReal, originalRel) {
 export function resolveSafeProjectPath(projectRoot, relPath, opts = {}) {
   const norm = normalizeSafeRelPath(relPath);
   if (Array.isArray(opts.allowedPrefixes) && opts.allowedPrefixes.length > 0) {
-    if (!opts.allowedPrefixes.some(p => norm === p.replace(/\/$/, '') || norm.startsWith(p))) {
+    if (!opts.allowedPrefixes.some(p => norm === p.replace(/\/+$/, '') || norm.startsWith(p.replace(/\/+$/, '') + '/'))) {
       const err = new Error(`Path outside allowed prefixes (${opts.allowedPrefixes.join(', ')}): ${norm}`);
       err.code = 'PREFIX_DENIED';
       throw err;
@@ -86,7 +87,7 @@ export function ensureSafeDirectory(projectRoot, relDir, opts = {}) {
   const norm = normalizeSafeRelPath(relDir);
   if (Array.isArray(opts.allowedPrefixes) && opts.allowedPrefixes.length > 0) {
     const dirWithSlash = norm + '/';
-    if (!opts.allowedPrefixes.some(p => dirWithSlash.startsWith(p) || p.startsWith(dirWithSlash))) {
+    if (!opts.allowedPrefixes.some(p => dirWithSlash.startsWith(p.replace(/\/+$/, '') + '/') || (p.replace(/\/+$/, '') + '/').startsWith(dirWithSlash))) {
       const err = new Error(`Directory outside allowed prefixes: ${norm}`);
       err.code = 'PREFIX_DENIED';
       throw err;

@@ -94,7 +94,7 @@ export function runRetention({
       const evt = JSON.parse(r.body);
       const ts = evt.receivedAt ?? evt.occurredAt ?? '';
       if (!ts || ts >= cutoffIso) continue;
-      if (PROTECTED_EVENT_TYPES.has(evt.eventType) || evt.authority) continue;
+      if (PROTECTED_EVENT_TYPES.has(evt.eventType) || evt.authority || evt.schemaVersion===2) continue;
 
       const activeRuns = activeRunKeysByProject.get(r.project) ?? new Set();
       const runKey = `${evt.sessionId ?? 'unattributed'}::${evt.runId ?? 'unattributed'}`;

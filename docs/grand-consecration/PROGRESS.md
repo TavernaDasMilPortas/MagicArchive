@@ -109,3 +109,7 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 - Primeiras regressões detectadas pela CI (fixture S7 do canal genérico de checker) corrigidas sem relaxar a autoridade; 47588679450, 47588780073 e 47589122796 verdes.
 - A migração 7 foi exercitada em fixtures, não nos dados do usuário. F01/F02/F20/F27 parcialmente contidos, não fechados integralmente; receipts não são fronteira OS. O gate de promoção permanece fechado. Compatibilidade de clientes legados com fencing/revisão precisa de reconciliação.
 - A06.3 é próxima menor fatia independente; não reiniciar F00. Todo escopo normativo continua preservado. Não instalar a branch sobre dados reais antes dos gates de upgrade/review.
+
+## A06.3 / A08.1 — durable operations (CI pending)
+- Serviço de operações/outbox com submit idempotente, CAS de revisão/epoch, eventos v2 internos e recibo de observação atomicamente persistidos, polling/cancel HTTP e MCP. Primeira operação real: inspeção limitada de arquivos explícitos por SHA-256, sem execução de código candidato ou promoção. Recovery marca interrupção ambígua sem rerun. Manutenção bloqueada enquanto houver operações inconclusas.
+- Path guard comum endurecido para prefixos, dispositivos/ADS, escapes codificados e erros de lstat. Testes de concorrência, cancelamento, crash, isolamento e replay. Limites: ainda falta scheduler de efeitos externos, política versionada, recovery explícito, eventos v2 de outros domínios e gates locais. Nenhuma prova C final encerrada.
