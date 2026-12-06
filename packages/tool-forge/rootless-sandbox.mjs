@@ -112,10 +112,11 @@ export function openRootlessSandbox({imageId,runner=runProcess,platform=process.
   const evidence={...identity,limits:{memoryMiB:memory,pids:32,cpus:1},probeHash:digest(a),probeStdoutHash:p.stdoutHash};
   return {status:'controls_observed',isolationVerified:true,evidence,environmentHash:digest(evidence)};
  }
- async function execute(pkg,input){
+ async function execute(pkg,input,{expectedEnvironmentHash=null}={}){
   if(!sandboxEligible(pkg)||!schemaMatches(pkg.manifest.inputSchema,input)||Buffer.byteLength(JSON.stringify(input))>32768)return unavailable('unsupported_package_or_input');
   const observed=await probe(pkg.manifest.maxMemoryMiB);
   if(!observed.isolationVerified)return observed;
+  if(expectedEnvironmentHash!==null&&observed.environmentHash!==expectedEnvironmentHash)return unavailable('approved_environment_changed');
   const result=await run(BOOTSTRAP,JSON.stringify({files:pkg.files.map(({path,content})=>({path,content})),entrypoint:pkg.manifest.entrypoint,input}),{memory:pkg.manifest.maxMemoryMiB,timeout:pkg.manifest.timeoutMs+3000});
   const evidence={...observed.evidence,environmentHash:observed.environmentHash,exitCode:result.exitCode,stdoutHash:result.stdoutHash,stderrHash:result.stderrHash};
   if(!result.cleanup)return {status:'recovery_required',reason:'candidate_cleanup_unconfirmed',isolationVerified:true,evidence};
