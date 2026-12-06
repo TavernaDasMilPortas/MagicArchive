@@ -1,3 +1,4 @@
+import {validateSchema, semanticReviewSchema} from './revision-schema.mjs';
 import { existsSync } from 'node:fs';
 import { resolveSafeProjectPath } from '../safe-path.mjs';
 export function validateSemanticReviews(root,proposal,discovery,records=[]){
@@ -5,6 +6,8 @@ export function validateSemanticReviews(root,proposal,discovery,records=[]){
  const evidence=new Map((discovery?.evidenceIndex?.evidences??[]).map(e=>[e.id,e]));
  const out=[];const seen=new Set();
  for(const record of records){
+   const errors=validateSchema(record,semanticReviewSchema);
+   if(errors.length) throw Error('Invalid semantic review: '+errors.map(e=>e.path+': '+e.code).join('; '));
    const spec=specs.get(record?.entityId);
    if(!spec||seen.has(record.entityId))throw Error('Unknown or duplicate reviewed entity');
    seen.add(record.entityId);
@@ -13,7 +16,7 @@ export function validateSemanticReviews(root,proposal,discovery,records=[]){
    const scenarios=Array.isArray(record.scenarios)?record.scenarios.map(String).filter(x=>x.trim()):[];
    const gaps=Array.isArray(record.gaps)?record.gaps.map(String).filter(x=>x.trim()):[];
    const refs=Array.isArray(record.evidenceRefs)?[...new Set(record.evidenceRefs.map(String).filter(Boolean))]:[];
-   if(!['reviewed','limited'].includes(status)||!summary||!scenarios.length||(!refs.length&&status==='reviewed')||(status==='limited'&&!gaps.length))throw Error('Review needs status, rationale, scenarios, and evidence or explicit gaps: '+record.entityId);
+   if(!['reviewed','limited'].includes(status)||!summary||!scenarios.length||(!refs.length&&status==='reviewed')||(status==='limited'&&!gaps.length))throw Error('Review needs status reviewed|limited, summary, scenarios, and evidenceRefs (reviewed) or gaps (limited): '+record.entityId);
    for(const ref of refs){
      const ev=evidence.get(ref);
      const rel=ev?.path??ref;

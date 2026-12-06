@@ -386,3 +386,7 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 - CI 47608792023: Ubuntu 24.04 verde incluindo browser real; Windows testes e installer verdes, mas verifier portátil rejeitou trackedClean=false. Artifact anterior também tinha trackedClean=false e não deve ser usado. Dist React versionado tornava checkout dirty ao reconstruir; removido somente bundle gerado do índice e ignorado; fonte intacta, CI recompila. Gate não relaxado. Nova prova pendente.
 
 - CI 47609047749: Windows package verifier still rejected trackedClean=false even after ignoring dist; Ubuntu browser passed. Packaging moved to a fresh Windows checkout of the exact SHA after both test jobs, with pre/post build tracked-clean gates, source commit assertion, actual ZIP extraction/hash verification and execution of pilot PrepareOnly in isolated temp storage. Test job logs tracked mutations for diagnosis. Publication gate remains blocked; new CI pending.
+
+## Pós-piloto V2 — execução em 06/12/2026
+
+Branch `magicarchive-post-pilot-v2`, derivada de `0daca12`. Ver `POST_PILOT_V2.md` para alterações, evidências e limites por marco. Fundação agora bloqueia aprovação sem revisão; contrato MCP/Core explícito, revisão CAS/dry-run, operações semânticas e descoberta justa em fixture >8.400 entradas. Suíte integrada inicial 178 pass / 0 fail / 1 skip em Node 24 Linux. Sem aceite C01–C30, sem conclusão integral de requisitos, sem release/tag/merge.

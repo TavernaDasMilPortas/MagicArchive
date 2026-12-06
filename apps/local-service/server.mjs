@@ -1319,7 +1319,7 @@ const server = createServer(async (req, res) => {
 
     return json(res, 404, { error: 'Not found' });
   } catch (e) {
-    if (!res.headersSent) {if(e instanceof CommandError)json(res,e.status,{error:{code:e.code,message:e.message,retryable:e.retryable},requestId:randomUUID()});else json(res, e.code === 'EVENT_ID_CONFLICT' ? 409 : 400, { error: String(e.message).slice(0, 200) });}
+    if (!res.headersSent) {if(e instanceof CommandError)json(res,e.status,{error:{code:e.code,message:e.message,retryable:e.retryable},requestId:randomUUID()});else if(e.code==='REVISION_SCHEMA_INVALID')json(res,400,{error:'Invalid foundation revision',code:e.code,details:e.details});else json(res, ['EVENT_ID_CONFLICT','PROPOSAL_CAS_CONFLICT','PROPOSAL_HASH_MISMATCH'].includes(e.code) ? 409 : 400, { error: String(e.message).slice(0, 200),code:e.code });}
     else res.end();
   } finally { activeRequests--; }
 });

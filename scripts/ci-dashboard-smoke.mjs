@@ -1,6 +1,7 @@
 // Browser integration against a real built local service and real Git fixture.
 // No Antigravity, Unity Editor, model invocation or final acceptance is claimed.
 import assert from 'node:assert/strict';
+import {diagnosePilot} from './pilot-diagnose.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -33,11 +34,12 @@ try{
  }
  function mcp(name,args){
   const input=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})+'\n';
-  const proc=spawnSync(process.execPath,['packages/mcp-server/index.mjs'],{env,input,encoding:'utf8',timeout:15000,maxBuffer:2*1024*1024});
+  const proc=spawnSync(process.execPath,[resolve('packages/mcp-server/index.mjs')],{cwd:root,env,input,encoding:'utf8',timeout:15000,maxBuffer:2*1024*1024});
   assert.equal(proc.status,0,'MCP process failed');
   const r=JSON.parse(proc.stdout.trim());assert(!r.error&&!r.result.isError,'MCP call failed: '+name);
   return JSON.parse(r.result.content[0].text);
  }
+ const diagnostic=await diagnosePilot(config);assert.equal(diagnostic.passed,true,'stdio initialize/list/three Core calls');assert.equal(diagnostic.hostDiscovery,'not_tested');
  browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'}),page=await context.newPage();
  const errors=[];page.on('pageerror',e=>errors.push(e.message.slice(0,200)));
  await page.goto(base+'/#'+admin);await page.waitForFunction(project=>document.querySelector('#project-select')?.value===project,p,{timeout:15000});

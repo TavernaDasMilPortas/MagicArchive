@@ -1,3 +1,4 @@
+import {approveReviewedFixture as approveFoundationProposal} from './helpers/review-foundation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -8,7 +9,6 @@ import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations } from '../apps/local-service/migrations.mjs';
 import {
-  approveFoundationProposal,
   buildFoundationPreview,
   getFoundationStatus,
   materializeFoundation,
@@ -131,7 +131,8 @@ test('Stage A3: real subprocess crash recovers durable journal cleanly, and exte
     import { join } from 'node:path';
     import { DatabaseSync } from 'node:sqlite';
     import { applyMigrations } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'apps/local-service/migrations.mjs')).href)};
-    import { startOrResumeFoundation, approveFoundationProposal, materializeFoundation } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'packages/project-kit/foundation/ritual.mjs')).href)};
+    import {approveReviewedFixture as approveFoundationProposal} from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'tests/helpers/review-foundation.mjs')).href)};
+    import { startOrResumeFoundation, materializeFoundation } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'packages/project-kit/foundation/ritual.mjs')).href)};
     const root = ${JSON.stringify(root)};
     const dataDir = ${JSON.stringify(dataDir)};
     mkdirSync(dataDir, { recursive: true });
@@ -877,7 +878,8 @@ test('Post-audit Fix 2b: crash between installCandidate and recordJournalAcademy
     import { join } from 'node:path';
     import { DatabaseSync } from 'node:sqlite';
     import { applyMigrations } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'apps/local-service/migrations.mjs')).href)};
-    import { startOrResumeFoundation, approveFoundationProposal, materializeFoundation } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'packages/project-kit/foundation/ritual.mjs')).href)};
+    import {approveReviewedFixture as approveFoundationProposal} from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'tests/helpers/review-foundation.mjs')).href)};
+    import { startOrResumeFoundation, materializeFoundation } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'packages/project-kit/foundation/ritual.mjs')).href)};
     const root = ${JSON.stringify(root)};
     const dataDir = ${JSON.stringify(dataDir)};
     mkdirSync(dataDir, { recursive: true });

@@ -388,6 +388,20 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     }
   }
 
+  // A partial inventory may be useful, but an unobserved authored root cannot be certified.
+  for(const system of discovery?.systems??[]){
+    if(!['external_dependency','example','generated'].includes(system.classification)&&system.fileCount>0&&discovery?.evidenceIndex?.systemInvestigationStates?.[system.id]==='not_analyzed')
+      addFinding(findings,byEntity,system.id,'system',{code:'AUTHOR_ROOT_NOT_OBSERVED',classification:'blocking',message:'Raiz sem leitura de código: '+system.rootPath+'. Execute descoberta focalizada antes de aprovar.'});
+  }
+  if(discovery?.completeness?.inventoryEntries>=discovery?.completeness?.inventoryLimit)
+    addFinding(findings,byEntity,'discovery','inventory',{code:'INVENTORY_UNIVERSE_UNKNOWN',classification:'blocking',message:'Limite de inventário atingido; raízes adicionais podem estar ausentes.'});
+  const model=proposal.knowledgeModel;
+  if(model){
+    const systems=new Set(model.systems.map(s=>s.id));
+    for(const spec of model.specialists)for(const systemId of spec.systems??[])if(!systems.has(systemId))addFinding(findings,byEntity,spec.id,'specialist',{code:'UNKNOWN_SYSTEM_REF',classification:'blocking',message:'Referência interna inexistente: '+systemId});
+    for(const contract of model.contracts??[])if(contract.systemId&&!systems.has(contract.systemId))addFinding(findings,byEntity,contract.id,'contract',{code:'UNKNOWN_SYSTEM_REF',classification:'blocking',message:'Contrato referencia sistema inexistente: '+contract.systemId});
+  }
+
   const blockingCount = findings.filter(f => f.classification === 'blocking').length;
   const warningCount = findings.filter(f => f.classification === 'warning').length;
   const acceptableGapCount = findings.filter(f => f.classification === 'acceptable_gap').length;
@@ -414,7 +428,9 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     },
     byEntity,
     foundationSummary: {
-      readyToMaterialize: blockingCount === 0,
+      eligibleForApproval: blockingCount === 0 && coverage.complete,
+      readyToMaterialize: blockingCount === 0 && coverage.complete && Boolean(session.approval),
+      state: blockingCount ? 'invalid_proposal' : !coverage.complete ? 'semantic_review_incomplete' : session.approval ? 'approved_for_materialization' : 'ready_for_approval',
       blockingCount,
       warningCount,
       acceptableGapCount,

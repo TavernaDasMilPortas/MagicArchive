@@ -614,7 +614,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
   }
 
   // Adaptive specialists justified by real discovered systems
-  const significantSystems = systems.filter(s => s.fileCount >= 2 || Boolean(s.asmdef));
+  const significantSystems = systems.filter(s => !['external_dependency','example','generated'].includes(s.classification) && (s.fileCount >= 2 || Boolean(s.asmdef)));
   const maxSpecialists = Math.min(64, Math.max(1, Number(opts.maxSpecialists ?? 24) || 24));
   const mergedCatalogForSimilarity = [...reusedDefinitions, ...universalCore];
   const proposedSpecialists = [];
@@ -936,11 +936,53 @@ export function applyModelRevision(model, input = {}) {
   const next = JSON.parse(JSON.stringify(model));
   const registeredCheckerIds = new Set(listCheckers().map(c => c.checkerId));
 
-  // 1. System refinements (ignore, merge, update)
+  const requireTarget = (target, label) => { if (!target) throw new Error('Unknown revision target: '+label); return target; };
+  const context = () => ({typedRelations:next.dependencies,contractsBySys:new Map(),evidencesByPath:new Map(),docs:[],reviewedCommit:next.reviewedCommit,testFiles:[]});
+  // 1. System refinements, applied to an isolated copy before publication.
   for (const ref of Array.isArray(input.systemRefinements) ? input.systemRefinements : []) {
     const sysId = String(ref.systemId ?? '');
-    if (!sysId) continue;
-    if (ref.action === 'ignore') {
+    if (!sysId) throw new Error('systemRefinements.systemId is required');
+    if (!['add','ignore','remove','merge','split','externalize','update'].includes(ref.action)) throw new Error('Unsupported system action: '+ref.action);
+    if (ref.action === 'add') {
+      if (next.systems.some(s=>s.id===sysId)) throw new Error('Duplicate system: '+sysId);
+      if (!ref.name || !ref.rootPath || !ref.files?.length) throw new Error('Adding system requires name, rootPath and observed files');
+      normalizeSafeRelPath(ref.rootPath);
+      for (const path of ref.files) normalizeSafeRelPath(path);
+      const sys={id:sysId,name:ref.name,rootPath:ref.rootPath,files:ref.files,fileCount:ref.files.length,sampleFiles:ref.files.slice(0,12),keySymbols:[],entryPoints:[],testFiles:[],classification:ref.classification??'unknown',investigationState:'partial',discoveryMethod:'archmage_semantic_review',evidenceIds:input.evidenceRefs??[]};
+      next.systems.push(sys);
+      next.dossiers.push(buildRichDossier(sys,context()));
+      continue;
+    }
+    requireTarget(next.systems.find(s=>s.id===sysId),sysId);
+    if (['ignore','remove','merge','split'].includes(ref.action)) {
+      next.systemHistory=next.systemHistory??[];
+      next.systemHistory.push({action:ref.action,system:structuredClone(next.systems.find(s=>s.id===sysId)),evidenceRefs:input.evidenceRefs??[]});
+    }
+    if(ref.action==='externalize'){
+      const sys=next.systems.find(s=>s.id===sysId);sys.classification='external_dependency';
+      sys.classificationEvidence={source:'archmage_review',evidenceRefs:input.evidenceRefs??[]};
+      next.specialists=next.specialists.filter(s=>!(s.systems??[]).includes(sysId));
+      next.skills=next.skills.filter(s=>!(s.allowedScope?.systems??[]).includes(sysId));
+      continue;
+    }
+    if(ref.action==='split'){
+      const source=next.systems.find(s=>s.id===sysId);const parts=ref.parts??[];
+      if(parts.length<2)throw new Error('Split requires at least two parts');
+      const files=parts.flatMap(p=>p.files??[]);
+      if(new Set(files).size!==files.length || files.length!==source.files.length || source.files.some(p=>!files.includes(p)))throw new Error('Split must partition every observed source file exactly once');
+      const ids=parts.map(p=>p.systemId);
+      if(new Set(ids).size!==ids.length||ids.some(id=>next.systems.some(s=>s.id===id)))throw new Error('Split system IDs must be new and unique');
+      const affected=next.dependencies.filter(r=>r.from===sysId||r.to===sysId);
+      for(const r of affected){const assignment=ref.relationAssignments?.find(a=>a.relationId===r.id);if(!assignment||!ids.includes(assignment.systemId))throw new Error('Split needs explicit relation assignment: '+r.id);if(r.from===sysId)r.from=assignment.systemId;if(r.to===sysId)r.to=assignment.systemId;}
+      for(const c of next.contracts??[])if(c.systemId===sysId){const part=parts.find(p=>p.files.includes(c.path));if(!part)throw new Error('Split cannot assign contract without observed path: '+c.id);c.systemId=part.systemId;}
+      next.systems=next.systems.filter(s=>s.id!==sysId);next.dossiers=next.dossiers.filter(d=>d.systemId!==sysId);
+      for(const part of parts){const sys={...source,id:part.systemId,name:part.name,rootPath:part.rootPath,files:part.files,fileCount:part.files.length,sampleFiles:part.files.slice(0,12),keySymbols:(source.keySymbols??[]).filter(k=>part.files.includes(k.path))};next.systems.push(sys);next.dossiers.push(buildRichDossier(sys,context()));}
+      for(const spec of next.specialists)spec.systems=(spec.systems??[]).flatMap(id=>id===sysId?ids:[id]);
+      for(const skill of next.skills)if(skill.allowedScope)skill.allowedScope.systems=(skill.allowedScope.systems??[]).flatMap(id=>id===sysId?ids:[id]);
+      continue;
+    }
+    if (ref.action === 'merge') { requireTarget(next.systems.find(s=>s.id===ref.targetSystemId),ref.targetSystemId); if(sysId===ref.targetSystemId) throw new Error('Cannot merge system into itself'); }
+    if (ref.action === 'ignore' || ref.action === 'remove') {
       next.systems = next.systems.filter(s => s.id !== sysId);
       next.dependencies = next.dependencies.filter(e => e.from !== sysId && e.to !== sysId);
       next.dossiers = next.dossiers.filter(d => d.systemId !== sysId);
@@ -948,6 +990,9 @@ export function applyModelRevision(model, input = {}) {
         s => !((s.systems ?? []).includes(sysId) && s.id === `artifice-${sysId}`)
       );
       next.skills = (next.skills ?? []).filter(sk => sk.id !== `artifice-${sysId}`);
+      for(const spec of next.specialists)spec.systems=(spec.systems??[]).filter(id=>id!==sysId);
+      for(const skill of next.skills)if(skill.allowedScope)skill.allowedScope.systems=(skill.allowedScope.systems??[]).filter(id=>id!==sysId);
+      next.contracts=(next.contracts??[]).map(c=>c.systemId===sysId?{...c,systemId:null,status:'system_retired_requires_review'}:c);
     } else if (ref.action === 'merge' && ref.targetSystemId) {
       const targetId = String(ref.targetSystemId);
       const sourceSys = next.systems.find(s => s.id === sysId);
@@ -976,6 +1021,9 @@ export function applyModelRevision(model, input = {}) {
         targetSkill.allowedScope.paths = [...new Set([...(targetSkill.allowedScope?.paths ?? []), ...(sourceDos.paths ?? [])])];
         targetSkill.allowedScope.systems = [...new Set([...(targetSkill.allowedScope?.systems ?? []), sysId])];
       }
+      for(const spec of next.specialists)spec.systems=[...new Set((spec.systems??[]).map(id=>id===sysId?targetId:id))];
+      for(const skill of next.skills)if(skill.allowedScope)skill.allowedScope.systems=[...new Set((skill.allowedScope.systems??[]).map(id=>id===sysId?targetId:id))];
+      for(const contract of next.contracts??[])if(contract.systemId===sysId)contract.systemId=targetId;
       next.systems = next.systems.filter(s => s.id !== sysId);
       next.dependencies = next.dependencies
         .map(e => ({ ...e, from: e.from === sysId ? targetId : e.from, to: e.to === sysId ? targetId : e.to }))
@@ -986,6 +1034,9 @@ export function applyModelRevision(model, input = {}) {
     } else if (ref.action === 'update') {
       const sys = next.systems.find(s => s.id === sysId);
       if (sys && ref.name) sys.name = String(ref.name);
+      if(ref.classification)sys.classification=ref.classification;
+      if(ref.rootPath)sys.rootPath=normalizeSafeRelPath(ref.rootPath);
+      if(ref.files){sys.files=ref.files.map(normalizeSafeRelPath);sys.fileCount=sys.files.length;sys.sampleFiles=sys.files.slice(0,12);}
       const dos = next.dossiers.find(d => d.systemId === sysId);
       if (dos) {
         if (Array.isArray(ref.paths)) dos.paths = ref.paths.map(String);
@@ -1012,7 +1063,11 @@ export function applyModelRevision(model, input = {}) {
   for (const ov of Array.isArray(input.specialistOverrides) ? input.specialistOverrides : []) {
     const specId = String(ov.id ?? '').trim();
     const action = String(ov.action ?? 'update');
-    if (!specId) continue;
+    if (!specId) throw new Error('specialistOverrides.id is required');
+    if(!['add','update','remove','reuse'].includes(action)) throw new Error('Unsupported specialist action: '+action);
+    if(action==='add' && next.specialists.some(s=>s.id===specId)) throw new Error('Duplicate specialist: '+specId);
+    if(action!=='add') requireTarget(next.specialists.find(s=>s.id===specId),specId);
+    if(action==='reuse') requireTarget(next.reusedDefinitions.find(s=>s.id===ov.reuseExistingId),ov.reuseExistingId);
 
     if (action === 'remove' || action === 'reuse') {
       next.specialists = next.specialists.filter(s => s.id !== specId);
@@ -1117,7 +1172,7 @@ export function applyModelRevision(model, input = {}) {
   // 3. Dossier refinements
   for (const dr of Array.isArray(input.dossierRefinements) ? input.dossierRefinements : []) {
     const dos = next.dossiers.find(d => d.systemId === dr.systemId);
-    if (!dos) continue;
+    requireTarget(dos,dr.systemId);
     if (Array.isArray(dr.responsibilities)) dos.responsibilities = dr.responsibilities.map(String);
     if (Array.isArray(dr.observedFacts)) dos.observedFacts = dr.observedFacts.map(String);
     if (Array.isArray(dr.documentedIntentions)) dos.documentedIntentions = dr.documentedIntentions.map(String);
@@ -1150,6 +1205,9 @@ export function applyModelRevision(model, input = {}) {
     const from = String(rr.from ?? '');
     const to = String(rr.to ?? '');
     const kind = normalizeRelationKind(rr.kind);
+    if(!['add','remove','reclassify','confirm'].includes(action)) throw new Error('Unsupported relation action: '+action);
+    if(action!=='add') requireTarget(next.dependencies.find(e=>e.id===rr.id || (from&&to&&e.from===from&&e.to===to)),rr.id??from+'->'+to);
+    if(action==='add' && (!from||!to)) throw new Error('Relation add requires from and to');
     if (action === 'remove') {
       next.dependencies = next.dependencies.filter(
         e => !(e.id === rr.id || (from && to && e.from === from && e.to === to && (!rr.kind || e.kind === kind)))
@@ -1160,6 +1218,7 @@ export function applyModelRevision(model, input = {}) {
     if (!evIds.length) throw new Error('Relation revision requires evidenceIds or evidenceRefs');
     if (action === 'add' && from && to) {
       const id = makeRelationId(from, to, kind, rr.symbolTo ?? '');
+      if (next.dependencies.some(e => e.id === id)) throw new Error('Duplicate relation: '+id);
       if (!next.dependencies.some(e => e.id === id)) {
         next.dependencies.push({
           id,
@@ -1188,7 +1247,7 @@ export function applyModelRevision(model, input = {}) {
   for (const sr of Array.isArray(input.skillRefinements) ? input.skillRefinements : []) {
     const skillId = String(sr.id ?? '').trim();
     const sk = (next.skills ?? []).find(x => x.id === skillId);
-    if (!sk) continue;
+    requireTarget(sk,skillId);
     if (Array.isArray(sr.whenToUse)) sk.whenToUse = sr.whenToUse.map(String);
     if (Array.isArray(sr.whenNotToUse)) sk.whenNotToUse = sr.whenNotToUse.map(String);
     if (sr.objective) sk.objective = String(sr.objective);
@@ -1207,6 +1266,8 @@ export function applyModelRevision(model, input = {}) {
     const evIds = Array.isArray(cr.evidenceIds) ? cr.evidenceIds.map(String).filter(Boolean) : [];
     if (action === 'add') {
       if (!evIds.length) throw new Error('Adding contract via revision requires evidenceIds');
+      if (!cr.component||!cr.property||!cr.reason) throw new Error('Contract add requires component, property and reason');
+      if(cr.id && next.contracts.some(c=>c.id===cr.id)) throw new Error('Duplicate contract: '+cr.id);
       next.contracts = next.contracts ?? [];
       next.contracts.push({
         id: cr.id ?? ('contract:' + hash(`${cr.component}:${cr.property}:${cr.kind}`).slice(0, 12)),
@@ -1225,6 +1286,7 @@ export function applyModelRevision(model, input = {}) {
       });
     } else {
       const target = (next.contracts ?? []).find(c => c.id === cr.id || (c.component === cr.component && c.property === cr.property));
+      requireTarget(target,cr.id??cr.component);
       if (target) {
         if (cr.bindingMode) target.bindingMode = String(cr.bindingMode);
         if (cr.kind) target.kind = String(cr.kind);
@@ -1245,6 +1307,7 @@ export function applyModelRevision(model, input = {}) {
       throw new Error(`Cannot bind unregistered checker in foundation revision: ${cid}`);
     }
     if (vr.action === 'remove') {
+      requireTarget(next.verifiers.find(v=>v.checkerId===cid),cid);
       next.verifiers = next.verifiers.filter(v => v.checkerId !== cid);
     } else if (!next.verifiers.some(v => v.checkerId === cid)) {
       next.verifiers.push({
@@ -1259,7 +1322,9 @@ export function applyModelRevision(model, input = {}) {
   // 8. Decree refinements
   for (const decr of Array.isArray(input.decreeRefinements) ? input.decreeRefinements : []) {
     const decId = String(decr.id ?? '').trim();
-    if (!decId) continue;
+    if (!decId) throw new Error('decreeRefinements.id is required');
+    if(decr.action==='add' && next.decrees.some(d=>d.id===decId)) throw new Error('Duplicate decree: '+decId);
+    if(['remove','update'].includes(decr.action)) requireTarget(next.decrees.find(d=>d.id===decId),decId);
     if (decr.action === 'remove') {
       next.decrees = next.decrees.filter(d => d.id !== decId);
       continue;

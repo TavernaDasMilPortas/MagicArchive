@@ -1,3 +1,4 @@
+import {fixtureReviews,approveReviewedFixture as approveFoundationProposal} from './helpers/review-foundation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,7 +8,6 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations } from '../apps/local-service/migrations.mjs';
 import {
-  approveFoundationProposal,
   materializeFoundation,
   startOrResumeFoundation
 } from '../packages/project-kit/foundation/ritual.mjs';
@@ -15,6 +15,7 @@ import { evaluateFoundationQuality } from '../packages/project-kit/foundation/qu
 import {
   applyFoundationRegeneration,
   planFoundationRegeneration,
+  reviseRegenerationPlan,
   reviewRegenerationLearning
 } from '../packages/project-kit/foundation/regeneration.mjs';
 import { readKnowledge, search, stale } from '../packages/project-kit/knowledge.mjs';
@@ -188,7 +189,8 @@ public class BaseUnit : MonoBehaviour {
         writeFileSync(skillPath, readFileSync(skillPath, 'utf8') + '\n<!-- custom-shop-rule -->\n', 'utf8');
         const plan = planFoundationRegeneration(db, dataDir, 'proj-scen', root);
         assert.equal(plan.hasConflicts, true);
-        const applied = applyFoundationRegeneration(db, dataDir, 'proj-scen', root, { plan });
+        const reviewed=reviewFixture(db,'proj-scen',root,plan,[]);
+        const applied = applyFoundationRegeneration(db, dataDir, 'proj-scen', root, { plan:reviewed });
         assert.ok(applied.conflictsKept.includes('.agents/skills/artifice-shop/SKILL.md'));
         assert.ok(readFileSync(skillPath, 'utf8').includes('custom-shop-rule'));
       }
@@ -342,4 +344,4 @@ test('S8 Real Case Study (isolated read-only export of Fragmentos migracao-magic
   }
 });
 
-function reviewFixture(db,projectId,root,plan,paths=plan.conflicts.map(c=>c.relativePath)){return reviewRegenerationLearning(db,projectId,root,{planId:plan.planId,reviews:plan.conflicts.filter(c=>paths.includes(c.relativePath)&&c.baseHash!==c.nextHash).map(c=>({path:c.relativePath,baseHash:c.baseHash,nextHash:c.nextHash,disposition:'integrated',summary:'Synthetic fixture: inspected prior artifact and candidate',consulted:[{path:c.relativePath,hash:c.baseHash}]}))});}
+function reviewFixture(db,projectId,root,plan,paths=plan.conflicts.map(c=>c.relativePath)){const {candidate}=JSON.parse(db.prepare('SELECT body FROM foundation_regeneration_plans WHERE project_id=?').get(projectId).body);plan=reviseRegenerationPlan(db,'unused',projectId,root,{regenerationPlanId:plan.planId,baseProposalHash:plan.proposalHash,summary:'Review synthetic regeneration fixture',evidenceRefs:['fixture:synthetic'],semanticReviews:fixtureReviews(candidate.proposal)});return reviewRegenerationLearning(db,projectId,root,{planId:plan.planId,reviews:plan.conflicts.filter(c=>paths.includes(c.relativePath)&&c.baseHash!==c.nextHash).map(c=>({path:c.relativePath,baseHash:c.baseHash,nextHash:c.nextHash,disposition:'integrated',summary:'Synthetic fixture: inspected prior artifact and candidate',consulted:[{path:c.relativePath,hash:c.baseHash}]}))});}

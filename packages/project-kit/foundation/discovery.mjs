@@ -1,3 +1,4 @@
+import {fairOrder,classifyPath,sampleRank} from './sampling.mjs';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, lstatSync, fstatSync, realpathSync, constants, writeFileSync } from 'node:fs';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { randomUUID,createHash } from 'node:crypto';
@@ -332,9 +333,11 @@ export function discoverProject(root, opts = {}) {
   const agentFiles = [];
 
   const rootRules = compileGitignoreRules(root, '');
+  const candidates=[]; const externalRoots=[]; const classifications={};
+  const maxInventoryEntries=100000; let inventoryEntries=0;
   const stack = [{ dir: root, relDir: '', rules: rootRules }];
-  while (stack.length && state.filesScanned < maxFiles) {
-    const cur = stack.pop();
+  while (stack.length && inventoryEntries < maxInventoryEntries) {
+    const cur = stack.shift();
     let entries;
     try {
       entries = readdirSync(cur.dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
@@ -343,7 +346,9 @@ export function discoverProject(root, opts = {}) {
     }
     const localRules = cur.relDir ? [...cur.rules, ...compileGitignoreRules(cur.dir, cur.relDir)] : cur.rules;
 
+    if(cur.relDir && entries.some(d=>/^license(?:\.|$)/i.test(d.name)) && entries.some(d=>d.name==='package.json'||d.name.endsWith('.asmdef')))externalRoots.push(cur.relDir);
     for (const d of entries) {
+      if(++inventoryEntries>maxInventoryEntries)break;
       if (d.isSymbolicLink()) {exclude('link');continue;}
       if (d.isDirectory() && IGNORED_DIRS.has(d.name)) {exclude('generated_or_vendor_directory');continue;}
       const full = join(cur.dir, d.name);
@@ -357,26 +362,21 @@ export function discoverProject(root, opts = {}) {
         continue;
       }
       if (!d.isFile()) continue;
-      if (state.filesScanned >= maxFiles) {
-        state.maxFilesReached = true;
-        break;
-      }
+      const ext=extname(d.name).toLowerCase();
+      extCounts.set(ext||'(none)',(extCounts.get(ext||'(none)')??0)+1);
+      const topDir=rel.split('/').slice(0,2).join('/');
+      const ds=dirSummaryMap.get(topDir)??{dir:topDir,files:0};ds.files++;dirSummaryMap.set(topDir,ds);
+      if(BINARY_EXTS.has(ext)||ext==='.meta'){exclude('binary_or_unity_serialized_not_inspected');continue;}
+      candidates.push(rel);
+    }
+  }
+  const ordered=fairOrder(candidates,p=>detectSystemFromPath(p)?.rootPath??p.split('/')[0],p=>sampleRank(classifyPath(p,externalRoots)));
+  state.maxFilesReached=ordered.length>maxFiles||inventoryEntries>=maxInventoryEntries;
+  for(const rel of ordered.slice(0,maxFiles)){
       state.filesScanned++;
-
-      const ext = extname(d.name).toLowerCase();
-      extCounts.set(ext || '(none)', (extCounts.get(ext || '(none)') ?? 0) + 1);
-
-      const topDir = rel.split('/').slice(0, 2).join('/');
-      const ds = dirSummaryMap.get(topDir) ?? { dir: topDir, files: 0 };
-      ds.files++;
-      dirSummaryMap.set(topDir, ds);
-
-      if (rel.startsWith('.agents/') || rel.startsWith('.agent/') || rel.startsWith('docs/magicarchive/agents/')) {
-        agentFiles.push(rel);
-      }
-
-      if (BINARY_EXTS.has(ext)) {exclude('binary_or_unity_serialized_not_inspected');continue;}
-
+      classifications[rel]=classifyPath(rel,externalRoots);
+      const ext=extname(rel).toLowerCase(); const d={name:rel.split('/').pop()};
+      if(rel.startsWith('.agents/')||rel.startsWith('.agent/')||rel.startsWith('docs/magicarchive/agents/'))agentFiles.push(rel);
       if (d.name === 'package.json') {
         packageJsonFiles.push(rel);
         configFiles.push(rel);
@@ -402,11 +402,6 @@ export function discoverProject(root, opts = {}) {
       if (CODE_EXTS.has(ext)) {
         allCodeFiles.push(rel);
       }
-    }
-    if (stack.length && state.filesScanned >= maxFiles) {
-      state.maxFilesReached = true;
-      break;
-    }
   }
 
   // Detect engines, languages, frameworks & dependencies
@@ -575,7 +570,8 @@ export function discoverProject(root, opts = {}) {
         to: toId,
         kind: 'static_code_dependency',
         legacyKind: r.kind,
-        confidence: 'confirmed_semantic',
+        confidence: targetRoot ? 'declared' : 'unresolved',
+        resolution: targetRoot ? 'internal' : 'external_unresolved',
         discoveryMethod: 'asmdef_manifest',
         evidence: r.evidence,
         evidenceIds: []
@@ -585,6 +581,7 @@ export function discoverProject(root, opts = {}) {
 
   const evidenceIndex = analyzeProjectEvidence(root, {
     allCodeFiles,
+    classifications,
     docFiles,
     testFiles,
     systems: sysList,
@@ -596,6 +593,8 @@ export function discoverProject(root, opts = {}) {
     maxBytesPerFile,
     inspectedRevision
   });
+
+  for(const sys of sysList){const classes=sys.files.map(p=>classifications[p]).filter(Boolean);sys.classification=classes.length&&classes.every(c=>c.classification==='external_dependency')?'external_dependency':classes.length&&classes.every(c=>c.classification==='example')?'example':'authored_candidate';sys.classificationEvidence=classes.slice(0,4);}
 
   // Merge typed edges from semantic/structural evidence engine
   for (const te of evidenceIndex.typedEdges ?? []) {
@@ -736,6 +735,8 @@ export function discoverProject(root, opts = {}) {
   if(state.readErrors||state.unreadableDirectories)truncationReasons.push('Leituras/diretórios indisponíveis: '+state.readErrors+'/'+state.unreadableDirectories);
   if (state.truncatedByFileSize) truncationReasons.push(`arquivo(s) truncado(s) em maxBytesPerFile (${maxBytesPerFile})`);
   const completeness = {
+    inventoryEntries, inventoryLimit:maxInventoryEntries, eligibleFiles:candidates.length, selectedFiles:state.filesScanned,
+    classificationCounts: Object.values(classifications).reduce((a,c)=>(a[c.classification]=(a[c.classification]??0)+1,a),{}),
     truncated: truncationReasons.length > 0,
     truncationReasons,
     filesSkippedByBudget: state.filesSkippedByBudget,
@@ -837,7 +838,7 @@ export function discoverProject(root, opts = {}) {
       edges
     },
     evidenceIndex,
-    inventory:{schemaVersion:1,coverage:'bounded_read_samples',files:Object.entries(state.fileReads).map(([path,v])=>({path,...v})),exclusions:state.exclusions,complete:!completeness.truncated},
+    inventory:{schemaVersion:1,coverage:'bounded_read_samples',files:Object.entries(state.fileReads).map(([path,v])=>({path,...v,classification:classifications[path]??classifyPath(path,externalRoots)})),exclusions:state.exclusions,complete:!completeness.truncated},
     risksAndGaps,
     metrics: {
       filesScanned: state.filesScanned,

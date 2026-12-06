@@ -97,6 +97,7 @@ interface FoundationSessionView {
     };
   };
   qualityReport?: {
+    foundationSummary?: {eligibleForApproval?:boolean; readyToMaterialize?:boolean; state?:string};
     deterministicValidation?: {
       passed?: boolean;
       blockingCount?: number;
@@ -334,7 +335,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <button
               type="button"
               className="btn-gold"
-              disabled={readOnly || Boolean(busy) || Boolean(proposal?.proposedSpecialists?.length && !session?.qualityReport?.semanticReview?.complete)}
+              disabled={readOnly || Boolean(busy) || !session?.qualityReport?.foundationSummary?.eligibleForApproval}
               onClick={() =>
                 runAction('approve', async () => {
                   await dashboardApi.foundationApprove(project, token, {
@@ -572,9 +573,10 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               Decretos propostos: {proposal.proposedDecrees?.map(d => d.title ?? d.id).join('; ')}
             </p>
           )}
+          {session?.qualityReport?.foundationSummary && <p role="status">{session.qualityReport.foundationSummary.readyToMaterialize ? 'Proposta aprovada para instalação.' : session.qualityReport.foundationSummary.eligibleForApproval ? 'Revisão completa. Confira o preview antes de aprovar.' : 'Instalação bloqueada: resolva os bloqueios e conclua a revisão semântica de cada especialista.'} Configuração MCP, descoberta pelo host e ativação são verificações distintas.</p>}
           {session?.qualityReport?.deterministicValidation && (
             <p className="meta" style={{ marginTop: 6 }}>
-              Quality Gates: {session.qualityReport.deterministicValidation.passed ? 'aprovado' : 'bloqueado'} · bloqueios: {session.qualityReport.deterministicValidation.blockingCount ?? 0} · avisos: {session.qualityReport.deterministicValidation.warningCount ?? 0} · lacunas: {session.qualityReport.deterministicValidation.acceptableGapCount ?? 0} · revisão semântica: {session.qualityReport.semanticReview?.status ?? 'pendente'}
+              Validação estrutural: {session.qualityReport.deterministicValidation.passed ? 'passou' : 'bloqueada'} · bloqueios: {session.qualityReport.deterministicValidation.blockingCount ?? 0} · avisos: {session.qualityReport.deterministicValidation.warningCount ?? 0} · lacunas: {session.qualityReport.deterministicValidation.acceptableGapCount ?? 0} · revisão semântica: {session.qualityReport.semanticReview?.status ?? 'pendente'}
             </p>
           )}
         </div>

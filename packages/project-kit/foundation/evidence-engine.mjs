@@ -1,3 +1,4 @@
+import {fairOrder,sampleRank,classifyPath} from './sampling.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { hash } from '../../domain/index.mjs';
@@ -74,15 +75,7 @@ export function analyzeProjectEvidence(root, ctx) {
   );
 
   // Order files: project code first (entrypoints & core scripts), third-party/vendor later
-  const prioritizedCode = [...allCodeFiles].sort((a, b) => {
-    const aTp = isThirdPartyPath(a) ? 1 : 0;
-    const bTp = isThirdPartyPath(b) ? 1 : 0;
-    if (aTp !== bTp) return aTp - bTp;
-    const aEntry = /(?:Core|Manager|Controller|Player|Index|Main|Server|App)\./i.test(a) ? 0 : 1;
-    const bEntry = /(?:Core|Manager|Controller|Player|Index|Main|Server|App)\./i.test(b) ? 0 : 1;
-    if (aEntry !== bEntry) return aEntry - bEntry;
-    return a.localeCompare(b);
-  });
+  const prioritizedCode = fairOrder(allCodeFiles,p=>fileToSystemId.get(p)??p,p=>sampleRank(ctx.classifications?.[p]??classifyPath(p)));
 
   for (const relPath of prioritizedCode) {
     const fullPath = join(root, relPath);

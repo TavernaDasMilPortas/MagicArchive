@@ -1,3 +1,4 @@
+import {approveReviewedFixture as approveFoundationProposal} from './helpers/review-foundation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,7 +7,6 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations } from '../apps/local-service/migrations.mjs';
 import {
-  approveFoundationProposal,
   materializeFoundation,
   startOrResumeFoundation
 } from '../packages/project-kit/foundation/ritual.mjs';

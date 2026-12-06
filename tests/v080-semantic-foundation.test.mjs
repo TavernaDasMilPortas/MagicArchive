@@ -1,3 +1,4 @@
+import {fixtureReviews,approveReviewedFixture as approveFoundationProposal} from './helpers/review-foundation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,7 +8,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations } from '../apps/local-service/migrations.mjs';
 import { discoverProject } from '../packages/project-kit/foundation/discovery.mjs';
 import {
-  approveFoundationProposal,
   confirmFoundationActivation,
   getFoundationStatus,
   materializeFoundation,
@@ -18,6 +18,7 @@ import { evaluateFoundationQuality } from '../packages/project-kit/foundation/qu
 import {
   applyFoundationRegeneration,
   planFoundationRegeneration,
+  reviseRegenerationPlan,
   reviewRegenerationLearning
 } from '../packages/project-kit/foundation/regeneration.mjs';
 import { runChecker } from '../packages/project-kit/checkers/runner.mjs';
@@ -84,7 +85,7 @@ public class Hero : MonoBehaviour, IDamageable {
     approveFoundationProposal(db, 'proj-s1s2', { expectedProposalHash: v1Hash });
 
     const revised = reviseFoundationProposal(db, 'proj-s1s2', root, {
-      baseProposalHash: session.proposal.proposalHash,
+      baseProposalHash: getFoundationStatus(db, 'proj-s1s2').session.proposal.proposalHash,
       summary: 'Confirmar relação de configuração e registrar decisão arquitetônica.',
       evidenceRefs: ['Assets/Scripts/Player/Hero.cs'],
       relationRefinements: [
@@ -107,7 +108,7 @@ public class Hero : MonoBehaviour, IDamageable {
       designDecisions: [{ systemId: 'player', summary: 'Separar Health em Combat', rationale: 'Reúso em inimigos' }]
     });
 
-    assert.equal(revised.proposal.proposalVersion, 2);
+    assert.equal(revised.proposal.proposalVersion, 3);
     assert.equal(revised.approval, null, 'Revision MUST invalidate prior approval');
     assert.ok(revised.proposal.proposedContracts.some(c => c.component === 'Hero' && c.property === 'health'));
     assert.ok(revised.proposal.designDecisions.length === 1);
@@ -412,4 +413,4 @@ test('S7: 7-state entityEvidence lifecycle tracks proposed/approved/materialized
   }
 });
 
-function reviewFixture(db,projectId,root,plan,paths=plan.conflicts.map(c=>c.relativePath)){return reviewRegenerationLearning(db,projectId,root,{planId:plan.planId,reviews:plan.conflicts.filter(c=>paths.includes(c.relativePath)&&c.baseHash!==c.nextHash).map(c=>({path:c.relativePath,baseHash:c.baseHash,nextHash:c.nextHash,disposition:'integrated',summary:'Synthetic fixture: inspected prior artifact and candidate',consulted:[{path:c.relativePath,hash:c.baseHash}]}))});}
+function reviewFixture(db,projectId,root,plan,paths=plan.conflicts.map(c=>c.relativePath)){const {candidate}=JSON.parse(db.prepare('SELECT body FROM foundation_regeneration_plans WHERE project_id=?').get(projectId).body);plan=reviseRegenerationPlan(db,'unused',projectId,root,{regenerationPlanId:plan.planId,baseProposalHash:plan.proposalHash,summary:'Review synthetic regeneration fixture',evidenceRefs:['src/combat/Combat.ts'],semanticReviews:fixtureReviews(candidate.proposal)});return reviewRegenerationLearning(db,projectId,root,{planId:plan.planId,reviews:plan.conflicts.filter(c=>paths.includes(c.relativePath)&&c.baseHash!==c.nextHash).map(c=>({path:c.relativePath,baseHash:c.baseHash,nextHash:c.nextHash,disposition:'integrated',summary:'Synthetic fixture: inspected prior artifact and candidate',consulted:[{path:c.relativePath,hash:c.baseHash}]}))});}

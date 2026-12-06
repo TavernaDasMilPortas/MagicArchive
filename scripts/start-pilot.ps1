@@ -38,6 +38,8 @@ for($i=0;$i -lt 60;$i++){
    $tok=(Get-Content -Raw -LiteralPath (Join-Path $pilot.data 'token')).Trim()
    $status=Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/status" -Headers @{Authorization="Bearer $tok"} -TimeoutSec 2
    if(!$status.demo -and ($status.projects -contains $pilot.projectId)){
+    & $node (Join-Path $PSScriptRoot 'pilot-diagnose.mjs') $pilot.config
+    if($LASTEXITCODE -ne 0){throw 'MCP self-test failed. Service and data preserved; inspect diagnostic codes.'}
     Start-Process "http://127.0.0.1:$Port/#$tok"
     Write-Host 'Pilot ready. Close the service console normally when finished. No global plugin installed.'
     return

@@ -289,3 +289,14 @@ SHA `219328aaadd492b68813e6648656e1dd09b08445`, CI [47592325883](https://github.
 ## Checkpoint multi-wave integrado
 
 SHA `73093ec98e4f8411372e86dd62b4fe8553d31228`, [CI 47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47595150382): Windows e Ubuntu, 133 pass / 0 fail / 1 skip (134 testes por plataforma); build do dashboard, atlas, empacotamento e smoke de instalador sem host aprovados. Novas fatias testadas conforme PROGRESS.md. Matriz preserva 108 requisitos: 58 IN_PROGRESS, 50 TODO; nenhum aceite integral inferido. C01–C30 not_executed. BL01–BL06 mantidos. Sem publicação, merge ou alteração de projeto real.
+
+## Pós-piloto V2 — rastreabilidade incremental
+
+| Incremento | Requisitos relacionados | Evidência automatizada | Estado |
+|---|---|---|---|
+| M1 diagnóstico/registro temporário | A02/A05/M01, D14, C01/C02 | pilot-diagnostic.test.mjs; ci-dashboard-smoke.mjs | Implementado; host/Windows pendentes |
+| M2 inventário/amostragem | E01–E05, D15, C03 | post-pilot-v2.test.mjs; foundation-inventory.test.mjs | Fixture verificada; classificação heurística |
+| M3/M5 revisão, CAS e gate | E05/E09/E12, D05/D11/D15, C03/C05 | post-pilot-v2; v072; v080; v081 | Incrementos verificados; não aceite integral |
+| M4 contextualização | E05/E09, D05/D11 | v080-generalization-matrix; v080-audit-regressions | Preservada e ampliada |
+| M6 estados da UI | UI01–UI14, D14, C30 | typecheck/build; browser pendente | Parcial |
+| M7 pacote | RC01–RC06, C01 | Suíte inicial Node24: 178 pass, 1 skip | Empacotamento final pendente |

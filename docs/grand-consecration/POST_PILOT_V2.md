@@ -1,0 +1,29 @@
+# Correções pós-piloto V2 — registro de execução
+
+Base: `0daca123c3b4555dd095b284eafd58fc8027fd9c`, branch de trabalho `magicarchive-post-pilot-v2`. Data: 06/12/2026. Sem release, tag, merge main ou alterações em projetos reais. D01–D17, C01–C30 e BL01–BL06 permanecem vigentes; estes incrementos não são aceite integral da Grande Consagração.
+
+## Evidências e causas
+
+Plano V2 fornecido pelo usuário, incluindo a transcrição consolidada do relatório do primeiro piloto. Nenhum JSON bruto das tentativas R1–R6 ou fonte proprietária foi recebido/inspecionado. Inspeção do HEAD confirmou: operações de sistemas desconhecidas ignoradas; ausência de inclusão de sistemas; schemas genéricos; prontidão baseada apenas em gate estrutural; orçamento de inventário consumido por binários/meta. Os testes anteriores não bloqueavam aprovação sem revisão semântica.
+
+## Incrementos implementados
+
+- M1: `pilot-diagnose.mjs`: initialize, tools/list e três consultas Core reais via stdio; erros sanitizados; launcher Windows executa probe antes de abrir dashboard. `pilot-registration.mjs`: registro global de diagnóstico explicitamente opt-in (15 minutos, máximo 60), três leituras permitidas, backup e restauração CAS, preservação de outros servidores. Piloto fora do cwd vinculado não oferece mutações. Host real continua not_tested.
+- M2: inventário de metadados limitado a 100.000 entradas, seleção separada (4.000), binários/meta fora do orçamento de leitura, amostragem entre sistemas. Classificação heurística explícita; licença + manifesto aninhado corroboram hint de dependência, sem alegar autoria comprovada. Roots não analisadas bloqueiam aprovação integral.
+- M3: schema compartilhado MCP/Core, campos internos e erros localizados; inclusão observada, atualização, remoção/ignore, externalização, divisão com partição exata e atribuição explícita das relações, fusão com propagação. Recibo de operações/no-change, modelo/preview hashes, dry-run, escrita condicional CAS. Proposta legada sem modelo exige regeneração segura. Operações inválidas não publicam parte do lote.
+- M4: dependência corroborada e exemplos não geram automaticamente especialistas; dossiê de sistema incluído usa o gerador contextual existente; referências de especialistas/contratos verificadas.
+- M5: elegibilidade para aprovação separada de materialização; revisão obrigatória nos caminhos diretos e regeneração; bypassQualityGates não contorna gate. Testes antigos de lifecycle agora fornecem revisões explicitamente sintéticas, sem fingir validação do host.
+- M6: painel distingue validação estrutural de revisão e aprovação, bloqueia botão quando inelegível e explica próximo passo.
+- M7: fixtures R1–R6, 4.200 fontes vendor + 4.200 meta, três raízes autorais, dry-run/reload/CAS, divisão/fusão e diagnóstico. Suíte integrada inicial: 178 pass, 0 fail, 1 skip (projeto real opcional), Node 24.22.3 Linux. Testes adicionados posteriormente são registrados no relatório final.
+
+## Limites ainda em investigação
+
+Este documento é checkpoint, não declaração de conclusão dos sete marcos. Faltam auditoria final, comparação quantitativa ampliada, validação browser atualizada, pacote do SHA final e revisão de capacidades host/Windows. Classificação é heurística e pode requerer correção humana. Nenhum ganho de tokens foi medido. As provas Antigravity, Unity e isolamento Windows não foram executadas localmente.
+
+## Contrato de revisão
+
+`packages/project-kit/foundation/revision-schema.mjs` é a fonte do schema anunciado por tools/list e validado no Core. Formato canônico de revisão: `entityId`, `status: reviewed|limited`, `summary`, `scenarios`, `evidenceRefs` para reviewed, `gaps` para limited. Aliases rationale/evidence/explicitGaps e upsert aninhado são rejeitados. Verificador sem action preserva compatibilidade com adição legada. No-change não incrementa versão. `dryRun:true` devolve preview e recibo sem alterar sessão.
+
+## Referência de host
+
+Consulta oficial em 06/12/2026: https://antigravity.google/docs/mcp e https://antigravity.google/docs/cli/mcp/ descrevem configurações global e workspace e o formato mcpServers. Isso não comprova descoberta na versão instalada do usuário. O cache de schemas do App não é modificado. Registro global temporário é diagnóstico, não instalação funcional permanente.

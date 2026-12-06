@@ -1,3 +1,4 @@
+import {assertRevisionSchema} from './revision-schema.mjs';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -625,6 +626,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
 }
 
 export function reviseFoundationProposal(db, projectId, root, input = {}) {
+  assertRevisionSchema(input);
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found; run discovery/composition first');
   if (!['composition', 'approval', 'rolled_back'].includes(session.stage)) {
@@ -655,11 +657,21 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
     throw new Error('Semantic revision requires at least one evidenceRef');
   }
 
+  if (!session.proposal.knowledgeModel) { const error = new Error('Legacy proposal requires safe regeneration before semantic revision; original session is preserved'); error.code='LEGACY_REGENERATION_REQUIRED'; throw error; }
   const author = String(input.author ?? (session.proposal.colmeiaPreserved ? 'colmeia.rainha' : 'guild.archmage'));
   let nextProposal;
+  const operations=[];
 
   if (session.proposal.knowledgeModel) {
-    const nextModel = applyModelRevision(session.proposal.knowledgeModel, input);
+    for(const ref of input.systemRefinements??[]) if(ref.action==='add') for(const file of ref.files??[]) {const checked=resolveSafeProjectPath(root??session.projectRoot,file,{allowMissingLeaf:false});if(!existsSync(checked.fullPath))throw new Error('Unresolved system evidence file: '+file);}
+    let nextModel = session.proposal.knowledgeModel;
+    for(const key of ['systemRefinements','specialistOverrides','dossierRefinements','relationRefinements','skillRefinements','contractRefinements','verifierRefinements','decreeRefinements','designDecisions']){
+      for(const [index,operation] of (input[key]??[]).entries()){
+        const before=hash(JSON.stringify(nextModel));
+        nextModel=applyModelRevision(nextModel,{[key]:[operation],evidenceRefs:input.evidenceRefs});
+        operations.push({path:key+'['+index+']',action:operation.action??'update',status:before===hash(JSON.stringify(nextModel))?'no_change':'applied'});
+      }
+    }
     const projected = projectProposalFromModel(nextModel);
     nextProposal = {
       ...session.proposal,
@@ -726,12 +738,16 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
       }
     ];
   }
-  nextProposal.semanticReviewRecords = validateSemanticReviews(root ? realpathSync(resolve(root)) : session.projectRoot,nextProposal,session.discovery,input.semanticReviews ?? []);
+  nextProposal.semanticReviewRecords = validateSemanticReviews(root ? realpathSync(resolve(root)) : session.projectRoot,nextProposal,session.discovery,input.semanticReviews ?? (hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel))?session.proposal.semanticReviewRecords?.map(({entityId,status,summary,scenarios,gaps,evidenceRefs})=>({entityId,status,summary,scenarios,gaps,evidenceRefs})):[]) ?? []);
+  if(hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel))&&hash(JSON.stringify(nextProposal.semanticReviewRecords??[]))===hash(JSON.stringify(session.proposal.semanticReviewRecords??[])))return {...session,revisionReceipt:{status:'no_change',operations,baseProposalHash:currentHash}};
   nextProposal.proposalHash = computeProposalHash(nextProposal);
   const absRoot = root ? realpathSync(resolve(root)) : session.projectRoot;
   const qualityReport = evaluateFoundationQuality(absRoot, { discovery: session.discovery, proposal: nextProposal });
 
-  return saveSession(db, {
+  const revisionReceipt={status:input.dryRun?'validated_not_persisted':'applied',operations,baseProposalHash:currentHash,proposalHash:nextProposal.proposalHash,modelHash:hash(JSON.stringify(nextProposal.knowledgeModel)),previewHash:buildFoundationPreview(absRoot,{...session,proposal:nextProposal}).previewHash};
+  if (input.dryRun) return {dryRun:true, revisionReceipt, proposal:nextProposal, qualityReport, preview:buildFoundationPreview(absRoot,{...session,proposal:nextProposal})};
+  const revisedSession = {
+    revisionReceipt,
     ...session,
     projectRoot: absRoot,
     stage: 'composition',
@@ -742,7 +758,11 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
       ...session.stagesHistory,
       { stage: 'archmage_revision', at: new Date().toISOString(), author, proposalVersion: nextProposal.proposalVersion }
     ]
-  });
+  };
+  revisedSession.updatedAt=new Date().toISOString();
+  const saved=db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=? AND body=?').run(revisedSession.stage,JSON.stringify(revisedSession),revisedSession.updatedAt,projectId,JSON.stringify(session));
+  if(saved.changes!==1){const error=new Error('Foundation changed concurrently; reload proposal');error.code='PROPOSAL_CAS_CONFLICT';throw error;}
+  return revisedSession;
 }
 
 export function approveFoundationProposal(db, projectId, opts = {}) {
@@ -765,6 +785,8 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     throw err;
   }
 
+  const gate=evaluateFoundationQuality(opts.projectRoot ?? session.projectRoot,session);
+  if(!gate.foundationSummary.eligibleForApproval){const e=new Error('Foundation approval blocked: deterministic validation or semantic review incomplete');e.code='QUALITY_GATE_BLOCKED';e.qualityReport=gate;throw e;}
   const allSpecIds = session.proposal.proposedSpecialists.map(s => s.id);
   const allDossierIds = session.proposal.systemDossiers.map(d => d.systemId);
   const allDecreeIds = session.proposal.proposedDecrees.map(d => d.id);
@@ -873,7 +895,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
   }
 
   const qualityReport = evaluateFoundationQuality(absRoot, session);
-  if (qualityReport.deterministicValidation.blockingCount > 0 && opts.bypassQualityGates !== true) {
+  if (!qualityReport.foundationSummary.eligibleForApproval) {
     const err = new Error(
       'Foundation quality gate blocked materialization: ' +
         qualityReport.deterministicValidation.findings
