@@ -142,6 +142,36 @@ function isGitignored(relPath, isDir, rules) {
 }
 
 function readBounded(fullPath, state, maxBytesPerFile = 32768) {
+  if(state.replaySamples){
+    const rel=relative(state.root,fullPath).split(sep).join('/');
+    const sample=state.replaySamples.get(rel);
+    if(!sample){state.filesSkippedByBudget++;return null;}
+    // Replay reads the exact persisted prefix, once. Verify that the source
+    // still has the recorded length and bytes; do not trust metadata alone.
+    if(!state.replayCache.has(rel)){
+      const saved=state.replaySamples;state.replaySamples=null;
+      let content;
+      try{content=readBounded(fullPath,state,Math.max(64,sample.bytes));}
+      finally{state.replaySamples=saved;}
+      const observed=state.fileReads[rel];
+      if(content===null||!observed||observed.sha256!==sample.sha256||observed.bytes!==sample.bytes||observed.complete!==sample.complete||observed.size!==sample.size)
+        throw Error('INVESTIGATION_EVIDENCE_CHANGED: '+rel);
+      state.replayCache.set(rel,observed);
+      // UTF-8 decoding of an incomplete prefix can be lossy. The sample
+      // fingerprint above uses raw bytes; parsers receive the same decoded prefix.
+      state.replayText.set(rel,content);
+    }
+    const record=state.replayCache.get(rel);
+    if(record.bytes>maxBytesPerFile){
+      // Re-read the smaller parser prefix using the bounded verified reader.
+      // This extra read is accounted, never counted as a new ledger observation.
+      const saved=state.replaySamples;state.replaySamples=null;
+      try{return readBounded(fullPath,state,maxBytesPerFile);}
+      finally{state.replaySamples=saved;}
+    }
+    state.fileReads[rel]=record;
+    return state.replayText.get(rel);
+  }
   if (state.totalBytesRead >= state.maxTotalReadBytes) {
     state.budgetExhausted = true;
     state.filesSkippedByBudget++;
@@ -153,7 +183,7 @@ function readBounded(fullPath, state, maxBytesPerFile = 32768) {
     const checked=resolveSafeProjectPath(state.root,rel,{allowMissingLeaf:false});
     const st=lstatSync(checked.fullPath);
     if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)throw Error('Unsafe file');
-    if (st.size === 0) {state.fileReads[rel]={sha256:createHash('sha256').update('').digest('hex'),bytes:0,complete:true};state.filesRead++;return '';}
+    if (st.size === 0) {state.fileReads[rel]={sha256:createHash('sha256').update('').digest('hex'),bytes:0,complete:true,size:0};state.longestReads[rel]=state.fileReads[rel];state.filesRead++;return '';}
     const remaining = state.maxTotalReadBytes - state.totalBytesRead;
     const sliceLen = Math.min(st.size, maxBytesPerFile, remaining);
     if (sliceLen <= 0) {
@@ -171,7 +201,8 @@ function readBounded(fullPath, state, maxBytesPerFile = 32768) {
     const after=fstatSync(fd);resolveSafeProjectPath(state.root,rel,{allowMissingLeaf:false});const live=lstatSync(checked.fullPath);
     if(bytesRead!==sliceLen||after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||live.ino!==after.ino||live.dev!==after.dev||live.mtimeMs!==after.mtimeMs||live.ctimeMs!==after.ctimeMs)throw Error('File changed');
     const sample=buf.subarray(0,bytesRead);const text=sample.toString('utf8');
-    state.fileReads[rel]={sha256:createHash('sha256').update(sample).digest('hex'),bytes:bytesRead,complete:bytesRead===st.size};
+    state.fileReads[rel]={sha256:createHash('sha256').update(sample).digest('hex'),bytes:bytesRead,complete:bytesRead===st.size,size:st.size};
+    if(!state.longestReads[rel]||state.longestReads[rel].bytes<=bytesRead)state.longestReads[rel]=state.fileReads[rel];
     state.totalBytesRead += bytesRead;
     state.filesRead++;
     if (state.totalBytesRead >= state.maxTotalReadBytes) {
@@ -318,10 +349,10 @@ export function discoverProject(root, opts = {}) {
 
   const maxFiles = Math.min(20000, Math.max(1, Number(opts.maxFiles ?? 4000)));
   const maxBytesPerFile = Math.min(131072, Math.max(64, Number(opts.maxBytesPerFile ?? 32768)));
-  const maxTotalReadBytes = Math.min(2097152, Math.max(128, Number(opts.maxTotalReadBytes ?? 512000)));
+  const maxTotalReadBytes = opts.replayLedger ? Math.min(33554432,Math.max(128,opts.replayLedger.reduce((n,x)=>n+x.bytes,0)*2+131072)) : Math.min(2097152, Math.max(128, Number(opts.maxTotalReadBytes ?? 512000)));
 
   const state = {
-    root, fileReads:Object.create(null),readErrors:0,unreadableDirectories:0,excludedCount:0,exclusions:Object.create(null),
+    root, fileReads:Object.create(null),longestReads:Object.create(null),replaySamples:opts.replayLedger?new Map(opts.replayLedger.map(x=>[x.path,x])):null,replayCache:new Map(),replayText:new Map(),readErrors:0,unreadableDirectories:0,excludedCount:0,exclusions:Object.create(null),
     filesScanned: 0,
     filesRead: 0,
     totalBytesRead: 0,
@@ -411,6 +442,22 @@ export function discoverProject(root, opts = {}) {
     return {schemaVersion:1,phase:'inventory_only',classificationRequiresReview:true,inventoryHash:createHash('sha256').update(JSON.stringify({paths:[...candidates].sort(),inventoryEntries,exclusions:state.exclusions,unreadableDirectories:state.unreadableDirectories})).digest('hex'),rootScopes,groups:all.slice((page-1)*pageSize,page*pageSize).map(g=>({...g,childDirectories:Object.entries(g.childDirectories).sort((a,b)=>b[1]-a[1]).slice(0,40).map(([path,files])=>({path,files}))})),pagination:{page,pageSize,total:all.length},completeness:{inventoryEntries,inventoryLimit:maxInventoryEntries,eligibleFiles:candidates.length,exclusions:{count:state.excludedCount,byReason:state.exclusions},unreadableDirectories:state.unreadableDirectories,truncated:inventoryEntries>=maxInventoryEntries||state.unreadableDirectories>0},metrics:{contextBytesRead:0,filesRead:0,durationMs:Date.now()-startedAt}};
   }
   const ordered=fairOrder(candidates,p=>detect(p)?.rootPath??p.split('/')[0],p=>focusRank(p)||sampleRank(classify(p)));
+  if(opts.captureLedger){
+    const previous=new Set(opts.captureLedger.previousPaths??[]);
+    const sources=ordered.filter(p=>{
+      const ext=extname(p).toLowerCase(),kind=classify(p).classification;
+      return !previous.has(p)&&!['external_dependency','example','generated'].includes(kind)&&
+        (CODE_EXTS.has(ext)||DOC_EXTS.has(ext)||['.json','.asmdef','.csproj','.sln','.yaml','.yml','.xml','.toml'].includes(ext));
+    });
+    for(const p of sources.slice(0,maxFiles)){
+      if(state.totalBytesRead>=maxTotalReadBytes)break;
+      const ext=extname(p).toLowerCase();
+      const limit=p==='ProjectSettings/ProjectVersion.txt'?2048:CODE_EXTS.has(ext)?32768:DOC_EXTS.has(ext)?8192:32768;
+      readBounded(join(root,p),state,limit);
+    }
+    const samples=Object.entries(state.longestReads).map(([path,observation])=>({path,...observation}));
+    return {samples,eligibleUnobservedSources:sources.length-samples.length,bytesRead:state.totalBytesRead,readErrors:state.readErrors,readOperations:state.filesRead,inventoryEntries};
+  }
   state.maxFilesReached=ordered.length>maxFiles||inventoryEntries>=maxInventoryEntries;
   for(const rel of ordered.slice(0,maxFiles)){
       state.filesScanned++;
@@ -772,12 +819,18 @@ export function discoverProject(root, opts = {}) {
 
   const truncationReasons = [];
   if (state.maxFilesReached) truncationReasons.push(`maxFiles (${maxFiles}) atingido`);
+  if(state.replaySamples){
+    // All persisted samples must be revalidated, including files whose
+    // extension has no structural parser. No unparsed source is claimed as analyzed.
+    for(const [p,sample] of state.replaySamples)if(!state.replayCache.has(p))readBounded(join(root,p),state,Math.max(64,sample.bytes));
+    if(state.filesSkippedByBudget||[...state.replaySamples.values()].some(s=>!s.complete))truncationReasons.push('Investigação cumulativa ainda possui fontes não lidas ou prefixos parciais.');
+  }
   if (state.budgetExhausted) truncationReasons.push(`maxTotalReadBytes (${maxTotalReadBytes}) esgotado`);
   if(state.readErrors||state.unreadableDirectories)truncationReasons.push('Leituras/diretórios indisponíveis: '+state.readErrors+'/'+state.unreadableDirectories);
   if (state.truncatedByFileSize) truncationReasons.push(`arquivo(s) truncado(s) em maxBytesPerFile (${maxBytesPerFile})`);
   const eligibleSet=new Set(candidates);
-  const observations=Object.entries(state.fileReads).filter(([path])=>eligibleSet.has(path));
-  const outsideInventoryReads=Object.keys(state.fileReads).length-observations.length;
+  const observations=Object.entries(state.longestReads).filter(([path])=>eligibleSet.has(path));
+  const outsideInventoryReads=Object.keys(state.longestReads).length-observations.length;
   const candidatesByRoot=new Map(),observationsByRoot=new Map();
   for(const path of candidates){const rootPath=detect(path)?.rootPath;if(rootPath){const list=candidatesByRoot.get(rootPath)??[];list.push(path);candidatesByRoot.set(rootPath,list);}}
   for(const entry of observations){const rootPath=detect(entry[0])?.rootPath;if(rootPath){const list=observationsByRoot.get(rootPath)??[];list.push(entry);observationsByRoot.set(rootPath,list);}}
@@ -887,7 +940,7 @@ export function discoverProject(root, opts = {}) {
       edges
     },
     evidenceIndex,
-    inventory:{schemaVersion:1,coverage:'bounded_read_samples',files:Object.entries(state.fileReads).map(([path,v])=>({path,...v,classification:classifications[path]??classify(path)})),exclusions:state.exclusions,complete:!completeness.truncated},
+    inventory:{schemaVersion:1,coverage:'bounded_read_samples',files:Object.entries(state.longestReads).map(([path,v])=>({path,...v,classification:classifications[path]??classify(path)})),exclusions:state.exclusions,complete:!completeness.truncated},
     risksAndGaps,
     metrics: {
       filesScanned: state.filesScanned,

@@ -20,7 +20,8 @@ export function openFoundationGuidance(db){
  function view(projectId,g){
    if(!g)return {exists:false,state:'not_started'};
    const composed=session(projectId)?.guidance;
-   return {exists:true,...g,state:composed?.guidanceId===g.guidanceId&&composed?.guidanceHash===g.guidanceHash?'composed':g.state};
+   const {investigationLedger,...visible}=g;
+   return {exists:true,...visible,...(investigationLedger?{investigation:{rounds:investigationLedger.rounds,sampleCount:investigationLedger.samples.length,totalBytes:investigationLedger.totalBytes,remainingSources:investigationLedger.remainingSources,limits:{maxRounds:8,maxBytes:16777216}}}:{}),state:composed?.guidanceId===g.guidanceId&&composed?.guidanceHash===g.guidanceHash?'composed':g.state};
  }
  function write(projectId,next,previous){
    const raw=JSON.stringify(next),digest=proof(next);
@@ -58,7 +59,7 @@ export function openFoundationGuidance(db){
    const maxTotalReadBytes=input.maxTotalReadBytes??512000,maxFiles=input.maxFiles??4000;
    if(!Number.isInteger(maxTotalReadBytes)||maxTotalReadBytes<128||maxTotalReadBytes>2097152||!Number.isInteger(maxFiles)||maxFiles<1||maxFiles>20000)throw Error('Guided read budget outside supported limits: maxFiles 1–20000; maxTotalReadBytes 128–2097152');
    if(input.focusPaths.length>32||input.focusPaths.some(p=>typeof p!=='string'))throw Error('Invalid focusPaths');
-   const {guidanceHash:_,guildPlanning:_planning,guildPlan:_guildPlan,...rest}=old;
+   const {guidanceHash:_,guildPlanning:_planning,guildPlan:_guildPlan,investigationLedger:_ledger,...rest}=old;
    return write(projectId,{...rest,state:'planned',plan:{summary:input.summary,rootScopes:report.rootScopes,focusPaths:input.focusPaths,maxTotalReadBytes,maxFiles,evidenceHashes,classificationAuthority:'archmage_declared_not_verified'},updatedAt:new Date().toISOString()},old);
  }
  function currentPlan(projectId,root,input,states){
@@ -69,10 +70,26 @@ export function openFoundationGuidance(db){
    if(refs.length&&proof(bindRevisionFiles(root,refs))!==proof(old.plan.evidenceHashes))fail('GUIDANCE_EVIDENCE_CHANGED','Scope evidence changed; resubmit');
    return old;
  }
+ function investigationOpts(old){
+   const p=old.plan;
+   return {rootScopes:p.rootScopes,focusPaths:p.focusPaths,maxFiles:old.investigationLedger?20000:p.maxFiles,maxTotalReadBytes:p.maxTotalReadBytes,useCache:false,...(old.investigationLedger?{replayLedger:old.investigationLedger.samples}:{})};
+ }
+ function advanceInvestigation(projectId,root,input){
+   exactKeys(input,['guidanceId','expectedGuidanceHash']);
+   const old=currentPlan(projectId,root,input,['planned','guild_planning','guild_planned']);
+   const ledger=old.investigationLedger??{rounds:[],samples:[],totalBytes:0,remainingSources:null};
+   if(ledger.rounds.length>=8||ledger.totalBytes>=16777216||ledger.remainingSources===0)fail('INVESTIGATION_LIMIT_REACHED','Review the accumulated investigation; no further round is available');
+   const report=discoverProject(root,{rootScopes:old.plan.rootScopes,focusPaths:old.plan.focusPaths,maxFiles:old.plan.maxFiles,maxTotalReadBytes:Math.min(old.plan.maxTotalReadBytes,16777216-ledger.totalBytes),captureLedger:{previousPaths:ledger.samples.map(s=>s.path)},useCache:false});
+   if(!report.samples.length&&report.eligibleUnobservedSources>0)fail('INVESTIGATION_NO_PROGRESS','No eligible source could be sampled; inspect read errors');
+   const next={rounds:[...ledger.rounds,{number:ledger.rounds.length+1,bytesRead:report.bytesRead,filesRead:report.samples.length,readErrors:report.readErrors}],samples:[...ledger.samples,...report.samples],totalBytes:ledger.totalBytes+report.bytesRead,remainingSources:report.eligibleUnobservedSources};
+   if(next.samples.length>20000)fail('INVESTIGATION_LIMIT_REACHED','Maximum accumulated source paths reached');
+   const {guidanceHash:_,guildPlanning:_planning,guildPlan:_guild,...rest}=old;
+   return write(projectId,{...rest,requireGuildPlan:true,state:'planned',investigationLedger:next,updatedAt:new Date().toISOString()},old);
+ }
  function prepareGuild(projectId,root,input){
    exactKeys(input,['guidanceId','expectedGuidanceHash']);
    const old=currentPlan(projectId,root,input,['planned','guild_planning','guild_planned']);
-   const report=discoverProject(root,{rootScopes:old.plan.rootScopes,focusPaths:old.plan.focusPaths,maxFiles:old.plan.maxFiles,maxTotalReadBytes:old.plan.maxTotalReadBytes,useCache:false});
+   const report=discoverProject(root,investigationOpts(old));
    const {guidanceHash:_,guildPlan:_oldPlan,...rest}=old;
    return write(projectId,{...rest,requireGuildPlan:true,state:'guild_planning',guildPlanning:guildPlanningSummary(report),updatedAt:new Date().toISOString()},old);
  }
@@ -96,7 +113,7 @@ export function openFoundationGuidance(db){
    if(refs.length&&proof(bindRevisionFiles(root,refs))!==proof(old.plan.evidenceHashes))fail('GUIDANCE_EVIDENCE_CHANGED','Scope evidence changed; refresh and resubmit');
    // Keep the initial proposal baseline for comparison; never silently discard accepted revisions.
    if(previous)archive.run(projectId,old.guidanceId,'baseline:'+old.baselineProposalHash,JSON.stringify({kind:'unmaterialized_baseline',session:previous}));
-   return {opts:{...(old.guildPlan?{guildPlan:old.guildPlan}:{}),rootScopes:old.plan.rootScopes,focusPaths:old.plan.focusPaths,maxFiles:old.plan.maxFiles,maxTotalReadBytes:old.plan.maxTotalReadBytes,forceRediscover:Boolean(previous),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority}}};
+   return {opts:{...(old.guildPlan?{guildPlan:old.guildPlan}:{}),...investigationOpts(old),forceRediscover:Boolean(previous),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority}}};
  }
- return {get:projectId=>view(projectId,load(projectId)),begin,submit,prepareGuild,submitGuild,resolvePlan};
+ return {get:projectId=>view(projectId,load(projectId)),begin,submit,advanceInvestigation,prepareGuild,submitGuild,resolvePlan};
 }

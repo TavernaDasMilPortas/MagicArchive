@@ -5,7 +5,7 @@ const rootPkg=JSON.parse(readFileSync(new URL('../../package.json',import.meta.u
 const config=JSON.parse(readFileSync(process.env.MAGICARCHIVE_CONFIG,'utf8'));const token=config.token;if(typeof token!=='string'||token.length!==64)throw Error('Run installer to generate project credentials');const base='http://127.0.0.1:'+(config.port??47831);
 const catalog=JSON.parse(readFileSync(new URL('../project-kit/catalog.json',import.meta.url),'utf8'));
 let activation;
-async function api(path,body,key){if(config.pilot===true&&!diagnosticOnly()){activation??=ensureWorkspacePilotCore(process.env.MAGICARCHIVE_CONFIG,config);try{await activation;}finally{activation=undefined;}}const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...(key?{'Idempotency-Key':key}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(/^\/api\/foundation\/(?:guidance(?:\/plan|\/guild\/(?:prepare|submit))?|discover|propose|revise|preview|quality|regenerate\/plan)(?:\?|$)/.test(path)?90000:10000)});const j=await r.json();if(!r.ok)throw Error(typeof j.error==='object'?j.error.code+': '+j.error.message:j.error??r.status);return j}
+async function api(path,body,key){if(config.pilot===true&&!diagnosticOnly()){activation??=ensureWorkspacePilotCore(process.env.MAGICARCHIVE_CONFIG,config);try{await activation;}finally{activation=undefined;}}const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...(key?{'Idempotency-Key':key}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(/^\/api\/foundation\/(?:guidance(?:\/plan|\/investigate|\/guild\/(?:prepare|submit))?|discover|propose|revise|preview|quality|regenerate\/plan)(?:\?|$)/.test(path)?90000:10000)});const j=await r.json();if(!r.ok)throw Error(typeof j.error==='object'?j.error.code+': '+j.error.message:j.error??r.status);return j}
 const snapshot=()=>api('/api/snapshot?project='+encodeURIComponent(config.projectId));
 const emit=(type,a,payload,evidenceRefs=[])=>api('/api/events',{eventId:randomUUID(),eventType:type,projectId:config.projectId,sessionId:a.sessionId,runId:a.runId,taskId:a.taskId,agentDefinitionId:a.agentDefinitionId,source:'agent',payload,evidenceRefs});
 const diagnosticNames=new Set(['get_catalog','get_companion_capabilities','get_foundation_status']);
@@ -23,6 +23,7 @@ case 'cancel_foundation_revision_job':return api('/api/foundation/revision-jobs/
 case 'begin_foundation_guidance':return api('/api/foundation/guidance'+projectQuery,a);
 case 'get_foundation_guidance':return api('/api/foundation/guidance'+projectQuery);
 case 'submit_foundation_guidance':return api('/api/foundation/guidance/plan'+projectQuery,a);
+ case 'advance_foundation_investigation':return api('/api/foundation/guidance/investigate'+projectQuery,a);
  case 'prepare_foundation_guild_plan':return api('/api/foundation/guidance/guild/prepare'+projectQuery,a);
  case 'submit_foundation_guild_plan':return api('/api/foundation/guidance/guild/submit'+projectQuery,a);
 case 'plan_orchestration':return api('/api/v1/orchestration'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
