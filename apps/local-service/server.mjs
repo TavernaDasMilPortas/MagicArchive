@@ -46,6 +46,10 @@ const installRoot=fileURLToPath(new URL('../..',import.meta.url));
 const currentVersion=installedVersion(installRoot);
 const bootJob=updateStatus(data);
 if(!demo&&existsSync(join(data,'updates','update.lock'))&&(isUpdateActive(bootJob)||bootJob?.phase==='recovery_required')&&process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id)throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
+// Own the data directory before opening/migrating SQLite or creating tokens.
+const lockHandle = acquireServiceLock(data, { demo, port });
+const cleanupLock = () => lockHandle.release();
+process.on('exit', cleanupLock);
 const tokenPath = join(data, demo ? 'demo-token' : 'token');
 if (!existsSync(tokenPath)) writeFileSync(tokenPath, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
 const token = readFileSync(tokenPath, 'utf8').trim();
@@ -964,15 +968,6 @@ if(!demo)setInterval(()=>{
  server.closeIdleConnections?.();
 },500).unref();
 
-let lockHandle = null;
-const cleanupLock = () => {
-  try {
-    lockHandle?.release();
-  } catch {
-    // ignore
-  }
-};
-process.on('exit', cleanupLock);
 process.on('SIGINT', () => {
   cleanupLock();
   process.exit(0);
@@ -983,7 +978,6 @@ process.on('SIGTERM', () => {
 });
 
 server.listen(port, '127.0.0.1', () => {
-  lockHandle = acquireServiceLock(data, { demo, port });
   if (!demo && !process.env.MAGICARCHIVE_UPDATE_BOOT) {
     for (const c of configs()) {
       try {

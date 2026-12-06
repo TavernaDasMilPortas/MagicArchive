@@ -89,3 +89,7 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 ## A08.1 / F02 — containment (implemented, CI pending)
 - Agent result/release can no longer write validated. Live lease, fencing epoch and expectedRevision required for renew/result/release; cross-project/reused delegation IDs rejected. Waiting retains ownership. Legacy validation retained as history, not closure evidence.
 - New negative/positive regression tests; MCP definitions and native mission skill updated. This is a fail-closed containment, not full evaluateAcceptance. Missing: durable late_report, version-bound acceptance gate, persisted evidence registry, transport parity for nested schemas, replan/mission integration. F02/A08/A09 remain IN_PROGRESS. Existing leases without fencing require expiry/reconciliation; no auto-promotion enabled.
+
+## A04.1 / F27 — exclusão de serviço (implementada, CI pendente)
+- Lock exclusivo wx antes de abrir/migrar DB, identidade por nonce/bootId, fingerprint de processo no Linux; lock ambíguo ou órfão bloqueia escrita, não é removido automaticamente. Release exige ownership. Testes de dupla aquisição e release tardio adicionados.
+- Windows ainda não tem fingerprint externo comprovado; estado live_identity_unverified é conservador. Recuperação offline/maintenance epoch continuam pendentes (A04/F27 parcial, BL05). A fixture S7 foi adaptada para o canal interno após CI 47588383592 detectar uso de append genérico. Não relaxamos o gate.

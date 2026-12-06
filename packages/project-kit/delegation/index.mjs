@@ -240,6 +240,9 @@ export function openDelegations(dbOrPath) {
           if (other.readScope?.length && scopesOverlap(writeScope, other.readScope)) {
             throw new Error(`Write lease conflicts with active reader ${other.delegationId}`);
           }
+          if (readScope.length && other.writeScope?.length && scopesOverlap(readScope, other.writeScope)) {
+            throw new Error(`Read lease blocked by active writer ${other.delegationId}`);
+          }
         }
       } else if (readScope.length > 0) {
         for (const other of active) {

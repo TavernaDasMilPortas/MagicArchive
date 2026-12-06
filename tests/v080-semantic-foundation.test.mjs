@@ -382,12 +382,13 @@ test('S7: 7-state entityEvidence lifecycle tracks proposed/approved/materialized
       payload: { milestoneId: 'm1', planVersion: 1, status: 'completed' },
       evidenceRefs: ['agent-claim']
     });
-    store.append({
+    // The fixture represents the trusted executor, not a generic agent event.
+    store.appendTrustedReceipt({
       ...base,
       source: 'checker',
       taskId: 't1',
       eventType: 'checkpoint.reported',
-      payload: { milestoneId: 'm1', planVersion: 1, status: 'completed' },
+      payload: { milestoneId: 'm1', planVersion: 1, status: 'completed', checkerExecutionId: 'chk-1' },
       evidenceRefs: ['checker:chk-1']
     });
 
