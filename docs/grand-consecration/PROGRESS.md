@@ -350,3 +350,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### P11.1 — uso de ferramenta por missão, mesma versão e gate humano
 - Schema 29, MCP propõe uso pure JSON e consulta recibos; Core fixa missão/plan/baseline/versão/hash/input, exige suite reservada integral aprovada pelo runner, revisão local-user de código/licença/input, config e ambiente iguais, autorização única expira em 15 min. Execução somente local-user, sandbox re-probe antes do payload, journal e fencing, quarentena ou mudança de plano/config invalidam resultado; consulta reuso por missões distintas. Sem promoção automática ou prova de sessão real Antigravity/Windows. Testes injetados; P11 IN_PROGRESS. CI pendente.
+
+### B08.1 — gate independente de promoção, replay e baseline
+- Schema 30, gate versionado de sucessor exato e pai arquivado, replay de ambos trials, ganho reservado, ausência de regressões/falha crítica, todos heldout, hash de preview comparado ao baseline ativo. Risco calculado por tipo (R2, regras/decretos R4); review CAS local-user, alteração invalida. Não satisfaz ainda prova comportamental independente e nenhuma promoção/ativação automática habilitada; fluxo manual legado permanece explícito, não equivale a B08. BL01/BL06 e C17 pendentes. CI pendente.
