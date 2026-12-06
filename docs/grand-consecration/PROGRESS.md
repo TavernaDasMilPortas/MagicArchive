@@ -2,11 +2,11 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 86/108 requisitos funcionais IN_PROGRESS, 22/108 TODO, 0 com aceite integral declarado. Último código verificado: `b9b4b0d3ee351ac3521cf2c769e524b7440cb891`, [CI 47601120109](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47601120109) — 147 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 20 verificado apenas em fixtures; schema 21 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 89/108 requisitos funcionais IN_PROGRESS, 19/108 TODO, 0 com aceite integral declarado. Último código verificado: `b9b4b0d3ee351ac3521cf2c769e524b7440cb891`, [CI 47601120109](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47601120109) — 147 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 20 verificado apenas em fixtures; schema 21 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
-Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planejamento. Concluir lacunas de robustez de E01–E12 (índice retomável, entidades de qualidade, contratos, manifests e continuidade); P01/P02/P05–P12 (CLI comprovado, Roslyn, Forja, validação de tools); B03/B05–B09/B12 (curadoria, identidade/versionamento, genealogia, rollback); AC03/05/07–08/10/12–13 (reprodução, comparação controlada, avaliação e métricas). G01–G05/G12 e O03/O05–O11 dependem de revisão/isolamento e gates, mas preparar fatias independentes. UI08/11/13 continuam TODO; UI07/12 parciais, outras parciais. Priorizar manifest/contratos/freshness de contexto e testes de integração antes de expandir autonomia. Não habilitar promoção, execução de código candidato, write leases duráveis nem publicar sem evidência/autoridade. Registrar estado por requisito, não declarar RC até cumprir a matriz.
+Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planejamento. Concluir lacunas de robustez de E01–E12 (índice retomável, entidades de qualidade, contratos, manifests e continuidade); P01/P02/P05–P12 (CLI comprovado, Roslyn, Forja, validação de tools); B03/B05–B09/B12 (curadoria, identidade/versionamento, genealogia, rollback); AC03/05/07–08/10/12–13 (reprodução, comparação controlada, avaliação e métricas). G01–G05/G12 e O03/O05–O11 dependem de revisão/isolamento e gates, mas preparar fatias independentes. UI13 continua TODO; UI08/11 parciais; UI07/12 parciais, outras parciais. Priorizar manifest/contratos/freshness de contexto e testes de integração antes de expandir autonomia. Não habilitar promoção, execução de código candidato, write leases duráveis nem publicar sem evidência/autoridade. Registrar estado por requisito, não declarar RC até cumprir a matriz.
 
 ## Ledger de execução
 
@@ -18,10 +18,10 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | E01–E12 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear, revisão de documentos posteriores, providers DB | E05/E09 robustez/aceite, E11 e completude E12 |
 | P01–P04/P08/P09/P12 | IN_PROGRESS | descoberta CLI, preview semântico, inspeção YAML e guard de recibo | CLI/Pipeline, Roslyn, Forja, Unity real |
 | B01–B05/B07/B09–B12 | IN_PROGRESS | recibos, classificação e arquivo de versões | curadoria/evolução/genealogia/continuidade, gate de promoção |
-| AC01–AC04/AC06/AC09–AC12 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
+| AC01–AC04/AC06/AC07/AC09–AC12 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G01–G03/G05–G11 | IN_PROGRESS | identidades globais candidatas, aliases locais, Códice, pesquisa | biblioteca global, revisão, transferência, experimentos vinculados |
 | O01–O04/O08/O10–O12 | IN_PROGRESS | preview DAG, replanejamento e guarda de lease | replanejar, worktrees, integração, evidências de host |
-| UI01–UI07/UI09/UI10/UI12/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
+| UI01–UI12/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
 | RC01–RC06/V101–V105 | TODO | nenhuma prova C final | implementação restante e gates |
  
 ## Registro por fatia
@@ -34,8 +34,8 @@ branch: magicarchive-v0.9.0-companion
 lastVerifiedCommit: b9b4b0d3ee351ac3521cf2c769e524b7440cb891
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 86
-requirementsTodo: 22
+requirementsInProgress: 89
+requirementsTodo: 19
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
 migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only,16-test-fixtures-only,17-test-fixtures-only,18-test-fixtures-only,19-test-fixtures-only,20-test-fixtures-only]
@@ -286,3 +286,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### G01/G02/G03/G05 — identidade global e adaptações candidatas
 - Schema 21: versões globais imutáveis explícitas, origem segregada por projeto, proposta de alias local com versões/hashes fixos; atualizações globais não modificam arquivos nem emprestam competências. Compatibilidade universal ou versão Unity exata observada em ProjectVersion; desconhecida/incompatível bloqueia proposta. Prefiltro conservador de privacidade/licenças declaradas; não comprova sanitização ou licença. Global apenas local-user; sem transferência de código, acesso agente ou promoção. G04 continua TODO. Testes de escopo, CAS, restart, compatibilidade, privacidade e não sobrescrita; CI pendente. Global DB preservado in-place; inventário de origem/adaptação por projeto.
+
+### UI08/UI11/AC07 — acervo global e provas por versão
+- Painel global local-user com escopos, compatibilidade, generalização explícita, aliases e atualizações sem sobrescrita; key por projeto/token, consultas abortáveis, sem origem privada cruzada. MageInspector: consulta explícita por versão arquivada/hash, genealogia, provas estáticas reexecutadas, strata por suite/ambiente, falha de integridade exclui amostra; nenhum grau/ranking/competência herdada. Corrigida comparação estática para reexecutar ambos trials, não confiar em resultados adulterados. Treino comportamental/graduação, promoção e browser E2E pendentes. CI pendente.

@@ -37,6 +37,7 @@ export function openGlobalGuild(db,{entityHistory,rootFor,now=()=>new Date().toI
   const local=entityHistory.read(ctx,identifier(input.source.entityId),version(input.source.version));
   if(local.snapshotHash!==hashValue(input.source.snapshotHash))fail('REVISION_CONFLICT','Local source changed',409);
   const privateIds=[p,local.entityId,...local.files.flatMap(f=>[f.path])];
+  sanitized(g,64,privateIds);
   assertShape(input.scope,['kind','version'],['kind']);
   const scope=input.scope.kind==='universal'&&input.scope.version===undefined?{kind:'universal'}:input.scope.kind==='unity'&&typeof input.scope.version==='string'&&/^\d+\.\d+\.\d+[abfp]\d+$/.test(input.scope.version)?{kind:'unity',version:input.scope.version}:null;
   if(!scope)fail('INVALID_INPUT','Universal or exact Unity version scope required');

@@ -75,7 +75,27 @@ export function openEvaluations(db,data,{now=()=>new Date().toISOString()}={}){
  }
  function readReproduction(ctx,id){const p=user(ctx),r=db.prepare('SELECT * FROM evaluation_reproductions WHERE project_id=? AND reproduction_id=?').get(p,hashValue(id));if(!r)fail('NOT_FOUND','Reproduction not found',404);return reproductionView(r)}
 
- function compare(ctx,input){user(ctx);assertShape(input,['baselineTrialId','candidateTrialId']);return compareTrials(read(ctx,input.baselineTrialId),read(ctx,input.candidateTrialId))}
+ function compare(ctx,input){user(ctx);assertShape(input,['baselineTrialId','candidateTrialId']);const b=read(ctx,input.baselineTrialId),c=read(ctx,input.candidateTrialId);replayTrial(ctx,b);replayTrial(ctx,c);return compareTrials(b,c)}
+ function competenceEvidence(ctx,input){
+  const p=user(ctx);assertShape(input,['entityId','version','snapshotHash']);const entityId=identifier(input.entityId),snapshotHash=hashValue(input.snapshotHash);
+  if(!Number.isSafeInteger(input.version)||input.version<1)fail('INVALID_INPUT','Exact archived version required');
+  const row=db.prepare('SELECT * FROM academy_entity_versions WHERE project_id=? AND entity_id=? AND version=?').get(p,entityId,input.version);
+  if(!row)fail('NOT_FOUND','Archived entity not found',404);
+  const archive=JSON.parse(row.body);
+  if(row.snapshot_hash!==snapshotHash||digest(archive)!==row.snapshot_hash||archive.projectId!==p||archive.entityId!==entityId||archive.version!==input.version||archive.packageHash!==row.package_hash)fail('INTEGRITY_FAILED','Archive integrity or expected snapshot changed',422);
+  const rows=db.prepare('SELECT trial_id FROM evaluation_trials WHERE project_id=? AND package_hash=? ORDER BY trial_id LIMIT 51').all(p,row.package_hash);
+  const strata=[],unavailable=[];
+  for(const t of rows.slice(0,50)){
+   try{
+    const trial=read(ctx,t.trial_id);
+    if(trial.entityId!==entityId||trial.candidateVersion!==input.version){unavailable.push({trialId:t.trial_id,reason:'version_binding_mismatch'});continue}
+    replayTrial(ctx,trial);
+    const passed=trial.cases.filter(c=>c.passed).length,heldout=trial.cases.filter(c=>c.split==='heldout');
+    strata.push({trialId:trial.trialId,suiteId:trial.suiteId,suiteVersion:trial.suiteVersion,suiteHash:trial.suiteHash,environmentHash:trial.environmentHash,caseCount:trial.cases.length,passed,heldoutCount:heldout.length,heldoutPassed:heldout.filter(c=>c.passed).length,criticalFailures:trial.cases.filter(c=>c.critical&&!c.passed).length});
+   }catch(e){unavailable.push({trialId:t.trial_id,reason:e.code==='INTEGRITY_FAILED'?'integrity_failed':'replay_unavailable'})}
+  }
+  return {entityId,version:input.version,snapshotHash,packageHash:row.package_hash,strata,unavailable,truncated:rows.length>50,staticTrialCount:strata.length,distinctSuiteCount:new Set(strata.map(s=>s.suiteHash)).size,distinctEnvironmentCount:new Set(strata.map(s=>s.environmentHash)).size,behavioralSampleCount:0,grade:null,ranking:null,graduationAuthorized:false,competenceInherited:false,limitations:['Only exact archived version and replayed static checks; no ancestor metrics, host trials or independent behavioral competence.','Multiple suites may overlap; counts are not independent sample sizes. Graduation remains blocked.']};
+ }
  function list(ctx){const p=user(ctx);return {suites:db.prepare('SELECT suite_id AS suiteId,version,suite_hash AS suiteHash FROM evaluation_suites WHERE project_id=? ORDER BY suite_id,version DESC LIMIT 200').all(p),trials:db.prepare('SELECT trial_id AS trialId,suite_id AS suiteId,suite_version AS suiteVersion,package_hash AS packageHash FROM evaluation_trials WHERE project_id=? ORDER BY rowid DESC LIMIT 200').all(p),limitations:['Listing limited to 200 each; no promotion permission']}}
- return {prepare,trial,read,compare,list,reproduce,readReproduction};
+ return {prepare,trial,read,compare,list,reproduce,readReproduction,competenceEvidence};
 }

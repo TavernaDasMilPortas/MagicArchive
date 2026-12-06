@@ -8,6 +8,7 @@ import { StationInspector } from '../entities/StationInspector';
 import { ArtifactInspector } from '../entities/ArtifactInspector';
 
 interface InspectorProps {
+  evidenceContext?: {project:string;token:string};
   collapsed: boolean;
   isCompact?: boolean;
   onToggleCollapse: () => void;
@@ -24,6 +25,7 @@ interface InspectorProps {
 }
 
 export const Inspector: React.FC<InspectorProps> = ({
+  evidenceContext,
   collapsed,
   isCompact = false,
   onToggleCollapse,
@@ -122,6 +124,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       <div className="inspector-body">
         {selectedTarget?.kind === 'mage' && selectedAvatar && (
           <MageInspector
+            evidenceContext={evidenceContext}
             avatar={selectedAvatar}
             catalogEntry={catalog.find(c => c.id === selectedAvatar.agentId)}
             entityEvidence={(snapshot.entityEvidence ?? []).find(e => e.entityId === selectedAvatar.agentId)}
