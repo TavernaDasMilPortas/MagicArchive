@@ -7,6 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {readPilotJson,validatePilotReceipt} from './pilot-resume.mjs';
 import {resolveSafeProjectPath,writeAtomicSafe} from '../packages/project-kit/safe-path.mjs';
 import {readLiveServiceLock} from './service-lock.mjs';
+import {selectPilotPort} from './pilot-port.mjs';
 const install=fileURLToPath(new URL('..',import.meta.url));
 const grantName='workspace-autostart.json';
 const sha=s=>createHash('sha256').update(s).digest('hex');
@@ -38,7 +39,7 @@ export async function verifyLocalPilotCore(c,lock,{fetcher=fetch}={}){
 }
 // Only an explicitly authorized, verified disposable pilot can launch its
 // own local process. No global workspace guessing and no foreign process kill.
-export async function ensureWorkspacePilotCore(configPath,c,{cwd=process.cwd(),installRoot=install,verify,fetcher=fetch,spawnProcess=spawn,readLock=readLiveServiceLock,wait=delay}={}){
+export async function ensureWorkspacePilotCore(configPath,c,{cwd=process.cwd(),installRoot=install,verify,fetcher=fetch,spawnProcess=spawn,readLock=readLiveServiceLock,wait=delay,probePort=selectPilotPort}={}){
  if(c.pilot!==true||!c.data||!existsSync(resolveSafeProjectPath(c.data,grantName).fullPath))return {mode:'legacy_manual'};
  if(realpathSync.native(cwd)!==realpathSync.native(c.root))throw Error('WORKSPACE_AUTOSTART_SCOPE_MISMATCH');
  const p=validatePilotReceipt(join(c.data,'pilot-receipt.json'),{installRoot,dataParent:dirname(c.data),verify});
@@ -52,6 +53,7 @@ export async function ensureWorkspacePilotCore(configPath,c,{cwd=process.cwd(),i
  }
  // No bearer credential is transmitted until the new process demonstrates
  // possession of the project secret, via a fresh challenge.
+ await probePort(p.port,{allowAlternative:false});
  const child=spawnProcess(process.execPath,[join(installRoot,'apps/local-service/server.mjs')],{
    cwd:installRoot,env:{...process.env,MAGICARCHIVE_DATA:p.data,MAGICARCHIVE_PORT:String(p.port),MAGICARCHIVE_CONFIG:p.config},detached:true,stdio:'ignore',windowsHide:true,shell:false
  });
