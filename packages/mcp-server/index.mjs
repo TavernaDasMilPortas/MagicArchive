@@ -5,6 +5,7 @@ const catalog=JSON.parse(readFileSync(new URL('../project-kit/catalog.json',impo
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});const str={type:'string'},obj={type:'object'},num={type:'number'};
 const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};const defs={
  get_catalog:[object({}),'Project catalog with general fallbacks'],
+ plan_orchestration:[object({missionId:str},['missionId']),'Prepare deterministic orchestration strategy from current mission DAG, without dispatch or write authorization'],
  list_research:[object({},[]),'Read bounded Scriptorium queue and local reservation budget'],
  request_research:[object({researchId:str,question:str,impact:num,units:num,validUntil:str},['researchId','question','impact','units','validUntil']),'Queue research proposal; does not launch host or reserve resources'],
  read_research:[object({researchId:str},['researchId']),'Read reported research sources as unvalidated hypotheses'],
@@ -94,6 +95,7 @@ const projectQuery='?project='+encodeURIComponent(config.projectId);
 const missionPath=id=>'/api/v1/missions/'+encodeURIComponent(id);
 const missionWrite=(action)=>{const {missionId,idempotencyKey,...body}=a;return api(missionPath(missionId)+'/'+action+projectQuery,body,idempotencyKey)};
 switch(n){
+case 'plan_orchestration':return api('/api/v1/orchestration'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
 case 'list_research':return api('/api/v1/research'+projectQuery);
 case 'request_research':return api('/api/v1/research'+projectQuery,a);
 case 'read_research':return api('/api/v1/research/'+encodeURIComponent(a.researchId)+projectQuery);

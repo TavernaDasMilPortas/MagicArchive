@@ -27,6 +27,7 @@ import { listCheckers, suggestCheckersWithReasons, getChecker } from '../../pack
 import { runChecker } from '../../packages/project-kit/checkers/runner.mjs';
 import { registerUnityBridgeCheckers } from '../../packages/project-kit/checkers/unity-bridge.mjs';
 import { prepareCandidate, getCandidateDiff, installCandidate, rollbackCandidate, listAcademyJournal } from '../../packages/project-kit/academy/staging.mjs';
+import {planStrategy,guardMissionLease} from '../../packages/project-kit/delegation/strategy.mjs';
 import { suggestSpecialist, openDelegations } from '../../packages/project-kit/delegation/index.mjs';
 import { openMetrics } from '../../packages/project-kit/metrics/index.mjs';
 import {inspectUnityAssets} from '../../packages/portal-unity/inspect.mjs';
@@ -487,6 +488,12 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    if(req.method==='GET'&&u.pathname==='/api/v1/orchestration'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      const mid=u.searchParams.get('missionId'),resume=missions.resume(ctx,mid);
+      return json(res,200,planStrategy(resume,missions.results(ctx,mid),delegations.listDelegations(project,{missionId:mid})));
+    }
     if (req.method === 'GET' && u.pathname === '/api/delegations') {
       return json(res, 200, delegations.listDelegations(project, { state: u.searchParams.get('state') ?? undefined, missionId: u.searchParams.get('missionId') ?? undefined }));
     }
@@ -498,6 +505,13 @@ const server = createServer(async (req, res) => {
       if (demo) return json(res, 403, { error: 'Demo cannot reserve real workspace leases' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
+      const durable=a.missionId?store.db.prepare('SELECT project_id FROM missions WHERE mission_id=?').get(a.missionId):null;
+      if(durable){
+        if(durable.project_id!==project)throw new CommandError('SCOPE_DENIED','Mission belongs to another project',403);
+        const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+        const resume=missions.resume(ctx,a.missionId);
+        guardMissionLease(resume,a,planStrategy(resume,missions.results(ctx,a.missionId),delegations.listDelegations(project,{missionId:a.missionId})));
+      }
       return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project }));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {

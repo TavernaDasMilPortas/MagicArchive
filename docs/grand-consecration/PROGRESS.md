@@ -200,3 +200,7 @@ UI10 parcial: formulário DOM acessível no diagnóstico, editar por revisão, d
 ### Scriptorium e orçamento local
 
 G09/G10/G11/AC11 parciais: schema 13, fila priorizada por impacto/custo, validade, reservas transacionais com limite explicitamente configurado pelo usuário (default zero), liberação por cancelamento ou relato, histórico e fontes HTTPS com versão/licença/datas/compatibilidade. Relatos são hipóteses não validadas, sem fetch ou execução em background; MCP enfileira e lê, usuário reserva/relata. Unidade é reserva local, não cota de conta. Falta ligação com experimento/Academia, orçamento geral e UI. CI pendente.
+
+### Orquestração: primeira estratégia vinculada à missão durável
+
+O01/O02/O04/O08/O12/M07 parciais: preview determinístico com DAG, baseline, bloqueios de decisão, tentativas e reservas, recomendação sequencial/direta/investigativa/Conselho/replanejamento. A reserva cooperativa de missão durável exige versão atual, tarefa elegível, scope incluindo meta e baseline; dependentes não avançam por receipt técnico isolado. Escrita durável bloqueada até ativação independente da política. Compatibilidade de delegações legadas preservada; ainda não é fronteira OS nem scheduler/integração/worktree. HTTP/MCP, testes positivos/negativos; CI pendente.
