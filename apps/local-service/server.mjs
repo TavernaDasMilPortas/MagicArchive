@@ -9,6 +9,7 @@ import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
 import {openObservatory} from './services/observatory.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
+import {openLearning} from './services/learning.mjs';
 import {captureMissionBaseline} from './services/mission-baseline.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
 import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
@@ -75,6 +76,7 @@ const delegations = openDelegations(store.db);
 const metrics = openMetrics(store.db);
 const observatory=openObservatory(store.db,data);
 const evaluations=openEvaluations(store.db,data);
+const learning=openLearning(store.db);
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
 const startupHealth=bootMaintenance.frozen?maintenanceHealth(store.db):null;
 if(startupHealth&&(!startupHealth.integrity||startupHealth.foreignKeys!==0))throw Error('Maintenance database integrity check failed');
@@ -650,6 +652,11 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ...result, checkpointValidated, validationReason });
     }
 
+    if(req.method==='GET'&&['/api/v1/learning','/api/v1/learning/recurrence'].includes(u.pathname)){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent'};
+      return json(res,200,u.pathname.endsWith('/recurrence')?learning.recurrence(ctx):learning.list(ctx,{missionId:u.searchParams.get('missionId')??undefined,limit:Number(u.searchParams.get('limit')??50),cursor:Number(u.searchParams.get('cursor')??0)}));
+    }
     if(u.pathname==='/api/v1/evaluations'||u.pathname.startsWith('/api/v1/evaluations/')){
       if(demo||!conf||!actor.admin)return json(res,403,{error:'Evaluation suites require local user; heldout data not exposed to MCP'});
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'};

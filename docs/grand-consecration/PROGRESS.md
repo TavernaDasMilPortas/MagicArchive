@@ -184,3 +184,7 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 ### Portal Unity: primeira fatia estática e auditoria transversal
 
 P03/P04/P08 parciais: inspeção YAML limitada de Assets, GUIDs, ponteiros de script nulos, referências externas não resolvidas e cobertura explícita; endpoint real, sem abrir Editor. Identidade de relatório batch vinculada a nonce, checker, revisão, fingerprint e exit code; pedido de testes no fallback de compilação é not_executed. Checkers não passam silenciosamente por limite de inventário/meta. Oráculo normaliza objetos observados e valida paths contra missão antes da descoberta. BL04 continua aberto. CI pendente deste commit.
+
+### Evolução: projeção inicial de experiências
+
+B01/B02/B04/B10/B11 parciais: projeção paginada de tentativas de critério já persistidas pelo Core, checagem de binding e proveniência, referência de evidência/versão/baseline e distinção histórico/current plan (não freshness). Repetição entre baselines gera sugestão de revisão, não causa confirmada ou instalação. HTTP e MCP; nenhum candidato promovido, nenhuma migração adicional. CI pendente.

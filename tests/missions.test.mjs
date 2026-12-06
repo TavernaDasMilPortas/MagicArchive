@@ -8,6 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {openStore} from '../apps/local-service/store.mjs';
 import {openMissions} from '../apps/local-service/services/missions.mjs';
 import {captureMissionBaseline} from '../apps/local-service/services/mission-baseline.mjs';
+import {openLearning} from '../apps/local-service/services/learning.mjs';
 import {evaluateAcceptance} from '../apps/local-service/services/acceptance.mjs';
 const ctx=p=>({projectId:p,kind:'project_agent',principalId:'agent:'+p});
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -62,11 +63,13 @@ test('T-F01/F02/F23: exact file gate uses pinned baseline and criterion; mismatc
   observed=hash('good');const pass=svc.checkCriterion(ctx('p'),mid,req,'good');assert.equal(pass.accepted,true);assert.equal(pass.activation,'blocked_pending_independent_review');
   assert.equal(svc.read(ctx('p'),mid).state,'review');
   assert.equal(st.db.prepare("SELECT COUNT(*) AS n FROM evidence WHERE kind='criterion_check'").get().n,2);
+  const learning=openLearning(st.db),page=learning.list(ctx('p'),{missionId:mid,limit:1});assert.equal(page.items.length,1);assert.equal(page.items[0].outcome,'criterion_not_accepted');assert.equal(page.items[0].promotion,'blocked');assert(page.nextCursor>0);assert.equal(learning.list(ctx('p'),{cursor:page.nextCursor}).items[0].outcome,'criterion_matched');assert.equal(learning.list(ctx('q')).items.length,0);assert.equal(learning.recurrence(ctx('p')).items.length,0);
   live={...baseline,dirtyDigest:'c'.repeat(64)};
   assert.deepEqual(svc.checkCriterion(ctx('p'),mid,req,'good'),pass); // historical retry, not fresh proof
   assert.throws(()=>svc.checkCriterion(ctx('p'),mid,req,'new'),error('STALE_BASELINE'));
   m=svc.revise(ctx('p'),mid,{expectedRevision:m.revision,expectedVersion:1,reason:'refresh baseline',plan},'p2');
   assert.equal(m.planVersion,2);assert.equal(svc.results(ctx('p'),mid).filter(x=>x.planVersion===1).length,2);
+  assert(learning.list(ctx('p')).items.every(x=>x.versionState==='historical_plan'));
   assert.throws(()=>svc.checkCriterion(ctx('p'),mid,{...req,expectedRevision:m.revision},'old'),error('INVALID_TRANSITION'));
   assert.equal(svc.read(ctx('p'),mid).state,'planned');
   const bad=evaluateAcceptance({criterion,planHash:m.plan.hash,planVersion:2,missionId:mid,taskId:'t',baseline:live,liveBaseline:live,receipt:{issuer:'agent',status:'passed'},scopeId:m.scopeId});assert.equal(bad.accepted,false);
