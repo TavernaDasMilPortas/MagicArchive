@@ -2,11 +2,11 @@
 
 ## Estado atual
 
-Auditoria/planejamento: CONCLUÍDOS. Implementação: EM ANDAMENTO, Wave 1. F00 concluído; A04/A05/A06/A07/A08/A09 parcialmente implementados, sem aceite integral de nenhum dos 108 IDs funcionais. Último SHA de código verificado: `d188ceb631d27d23db1b90419f7445b7d9591860`; CI [47589122796](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47589122796), 105 pass/0 fail/1 skip em Ubuntu e Windows, dashboard typecheck/build, atlas, empacotador dry-run e smoke do instalador Windows sem host aprovados. C01–C30: not_executed. Baseline main `4446df18c833afd8dbe9251663dbe8982e3f8dca`. Nenhuma release publicada; branch não integrada.
+Auditoria/planejamento: CONCLUÍDOS. Implementação: EM ANDAMENTO, Wave 2 parcial sobre Wave 1. F00 concluído; A01/A03/A04/A05/A06/A07/A08/A09/A10 e M02/M03/M04/M05/M06/M10/M11 parcialmente implementados. Nenhum aceite integral de requisito funcional ou prova C final é declarado. Último SHA de código verificado: `219328aaadd492b68813e6648656e1dd09b08445`; CI [47592325883](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47592325883), 120 pass/0 fail/1 skip por SO (Ubuntu e Windows); dashboard, atlas, packager e smoke Windows sem host aprovados. Branch Companion derivada de Sanctuary `1a5cc4b987e51674ea1d371e6075bcf887fbfa6e` (CI 47590873842, 115 pass/0 fail/1 skip por SO). C01–C30 not_executed. Sem release ou merge main.
 
 ## Próximo passo
 
-Retomar na branch `magicarchive-v0.8.3-sanctuary`, reconciliando HEAD/CI e alterações posteriores. Próxima fatia: A06.3 — serviço persistente de operações/outbox, envelope v2 compatível com v1 e testes de idempotência/CAS/recovery; em seguida A08 escopos/path guards e A09 política/aceite ligado a recibos imutáveis. A04/A07 precisam de backup coerente e activation epoch antes de qualquer update real. Não promover automaticamente antes de fechar F01/F02/BL01/BL06. Executar frentes independentes sem declarar bloqueios locais resolvidos.
+Retomar `magicarchive-v0.9.0-companion`, revalidar HEAD/CI e revisar pendências Wave 1. Próxima fatia independente: M08/M09 (observação passiva com proveniência, idempotência, redaction e atribuição explícita; quota/modelo ausente = desconhecido), M01/M11 (negociação e diagnóstico, host real bloqueado BL02), M07 (política ligada a operações e plano), AC01–AC04/AC06 e E01–E05 conforme dependências. A09 gate atual somente file_sha256, sem ativação de promoção; BL01/BL06 e recuperação distribuída permanecem. Não iniciar execução autônoma nem publicar.
 
 ## Ledger de execução
 
@@ -14,9 +14,10 @@ Retomar na branch `magicarchive-v0.8.3-sanctuary`, reconciliando HEAD/CI e alter
 |---|---|---|---|
 | Auditoria v2 | COMPLETE | 27 achados; fontes/código/testes documentados | Entregar plano ao executor |
 | F00 | COMPLETE | 7eb478b95bdeb4d31769fbb20cc9dbea6e100d88; CI 47588065603 | baseline e docs registrados |
-| A04/A05/A06/A07/A08/A09 | IN_PROGRESS | CI 47589122796; fatias e limites abaixo | A06.3, A08/A09, recovery/backup/activation epoch |
-| A01/A02/A03/A10 | TODO | sem aceite de nova implementação | distribuição e atualização sob autorização |
-| M01–M11 | TODO | nenhuma | cumprir dependências específicas |
+| A01/A03/A04/A05/A06/A07/A08/A09/A10 | IN_PROGRESS | CI 47590873842 e 47592325883 | completar backup/recovery, política, revisão independente e compatibilidade |
+| A02 | TODO | sem aceite | instalação/discovery real |
+| M02/M03/M04/M05/M06/M10/M11 | IN_PROGRESS | CI 47592325883 | melhorar evidência, UI e host handshake; M07/M08/M09 |
+| M01/M07/M08/M09 | TODO | sem nova implementação de fase M | seguir dependências |
 | E01–E12 | TODO | nenhuma | inventário/Fundação/contexto |
 | P01–P12 | TODO | nenhuma | probes + isolamento + CLI-first |
 | B01–B12 | TODO | nenhuma | experiência/evolução após gates |
@@ -32,19 +33,19 @@ Retomar na branch `magicarchive-v0.8.3-sanctuary`, reconciliando HEAD/CI e alter
 planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
-branch: magicarchive-v0.8.3-sanctuary
-lastVerifiedCommit: d188ceb631d27d23db1b90419f7445b7d9591860
-activeSlice: A06.3
+branch: magicarchive-v0.9.0-companion
+lastVerifiedCommit: 219328aaadd492b68813e6648656e1dd09b08445
+activeSlice: M08-M09
 status: IN_PROGRESS
-files: [apps/local-service/store.mjs, apps/local-service/migration-v7.mjs, apps/local-service/services/scopes.mjs, packages/domain/authority.mjs]
-dependencies: [F00, A06.1, A06.2, A07.1]
-workingTreeOwnership: [] # GitHub commits only; no access to user's working tree
-migrationsApplied: [7-test-fixtures-only]
-operationsPending: [A06.3, A08, A09, A04-recovery, A07-backup]
-tests: [CI-47589122796-Ubuntu-105pass-1skip, CI-47589122796-Windows-105pass-1skip]
-evidenceRefs: [CI-47589122796]
-blockedBy: [BL01, BL02, BL03, BL04, BL05, BL06]
-nextCommand: "Reconcile branch HEAD; implement and test A06.3 in repository"
+files: [apps/local-service/services/missions.mjs, apps/local-service/services/acceptance.mjs, apps/local-service/services/mission-baseline.mjs, apps/local-service/migration-v8.mjs, apps/local-service/migration-v9.mjs, packages/domain/missions.mjs, packages/mcp-server/index.mjs, apps/dashboard/src/components/PersistentMissionsPanel.tsx]
+dependencies: [F00, A06, A07, A08, A09, M03, M06]
+workingTreeOwnership: [] # GitHub commits only
+migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only]
+operationsPending: [M08,M09,M01,M07,M11,AC-base,E01-E05,A04-recovery,A07-backup,A09-review]
+tests: [CI-47592325883-Ubuntu-120pass-1skip,CI-47592325883-Windows-120pass-1skip]
+evidenceRefs: [CI-47590873842,CI-47592325883]
+blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
+nextCommand: "Reconcile HEAD and CI; implement M08/M09 independently of local host proof; review BL06 before activation"
 ```
 
 Estados de código TODO/IN_PROGRESS/IMPLEMENTED/VERIFIED/BLOCKED não substituem status de testes. Atualizar a cada fatia significativa; SHA de commit final no checkpoint posterior (evitar auto-hash circular). Registrar alterações humanas separadamente sem expô-las em relatório público.
@@ -157,3 +158,10 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 
 ## M05.3 / M10.4 — native filesystem root and transport fixture (CI pending)
 - Windows CI diagnostic `root_mismatch` in run 47592123120. Use native realpath plus nonzero filesystem directory identity when native spellings differ, and require Git show-prefix empty (not a nested directory). Linux included-scope matching remains case-sensitive. Added actual HTTP/MCP mission and decision flow with real Git fixture and exact-byte check; no host claims.
+
+## Checkpoint verificado — Companion, Wave 2 parcial
+
+- SHA `219328aaadd492b68813e6648656e1dd09b08445`: [CI 47592325883](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47592325883), **121 casos por SO: 120 passaram, zero falhas, 1 skip**. Windows root mismatch observado nas execuções 47591706895, 47591913931 e 47592123120 foi resolvido com realpath nativo e identidade de diretório, sem dispensar checagem de raiz. Fixture real Git + HTTP/MCP, consultas humanas, critérios, retomada, DAG e regressão da migração verdes. Dashboard typecheck/build, atlas e empacotamento aprovados; smoke Windows sem host aprovado. Provas C finais não executadas.
+- M03/M04/M05/M06: persistência, vínculos explícitos, branching lógico, plano imutável e baseline observado; não equivale a roteamento automático do host, worktree, aceitação completa ou atualização incremental de evidência. M02: fachada skill/prompt e ferramentas MCP, `/mission` real não comprovado. M10: cards funcionais com resposta humana e ACK vinculado, reemissão de bloqueios em nova versão. M11: anúncio inicial de protocolo, não negociação completa nem update Companion. A09: gate estreito file_sha256, apenas critério exato; sem validated/promoção, sem isolamento OS. UI: painel live separado do legado, browser E2E pendente.
+- Schema 8/9 somente fixtures, não dados reais. Faltam migração das perguntas/aliases legados, decisões por risco/waivers revisados, limites robustos de baseline para grandes Unity repos, histórico/consulta paginados completos, captura de modelo/quota, integração do scheduler e avaliação de artefatos/versionamento. Não declarar M inteiro concluído. A01/A03/A10 também parciais na Sanctuary.
+- Preservar branch Sanctuary e main. Retomar na Companion, M08/M09 e restantes dependências conforme plano; revisão independente BL06 antes de qualquer promoção. Sem tags/releases, sem alterações no Fragmentos.
