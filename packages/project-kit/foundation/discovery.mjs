@@ -775,8 +775,13 @@ export function discoverProject(root, opts = {}) {
   if (state.budgetExhausted) truncationReasons.push(`maxTotalReadBytes (${maxTotalReadBytes}) esgotado`);
   if(state.readErrors||state.unreadableDirectories)truncationReasons.push('Leituras/diretórios indisponíveis: '+state.readErrors+'/'+state.unreadableDirectories);
   if (state.truncatedByFileSize) truncationReasons.push(`arquivo(s) truncado(s) em maxBytesPerFile (${maxBytesPerFile})`);
-  const observations=Object.entries(state.fileReads);
-  const coverage={uniqueFilesRead:observations.length,completeFiles:observations.filter(([,v])=>v.complete).length,partialFiles:observations.filter(([,v])=>!v.complete).length,unreadEligibleFiles:candidates.length-observations.length,readOperations:state.filesRead,readBytes:state.totalBytesRead,bySystem:systems.map(s=>{const eligible=candidates.filter(p=>detect(p)?.rootPath===s.rootPath);const read=observations.filter(([p])=>detect(p)?.rootPath===s.rootPath);return {systemId:s.id,eligibleFiles:eligible.length,selectedFiles:eligible.filter(p=>Object.hasOwn(classifications,p)).length,uniqueFilesRead:read.length,completeFiles:read.filter(([,v])=>v.complete).length,partialFiles:read.filter(([,v])=>!v.complete).length,unreadEligibleFiles:eligible.length-read.length,sampleBytes:read.reduce((n,[,v])=>n+v.bytes,0)};})};
+  const eligibleSet=new Set(candidates);
+  const observations=Object.entries(state.fileReads).filter(([path])=>eligibleSet.has(path));
+  const outsideInventoryReads=Object.keys(state.fileReads).length-observations.length;
+  const candidatesByRoot=new Map(),observationsByRoot=new Map();
+  for(const path of candidates){const rootPath=detect(path)?.rootPath;if(rootPath){const list=candidatesByRoot.get(rootPath)??[];list.push(path);candidatesByRoot.set(rootPath,list);}}
+  for(const entry of observations){const rootPath=detect(entry[0])?.rootPath;if(rootPath){const list=observationsByRoot.get(rootPath)??[];list.push(entry);observationsByRoot.set(rootPath,list);}}
+  const coverage={uniqueFilesRead:observations.length,completeFiles:observations.filter(([,v])=>v.complete).length,partialFiles:observations.filter(([,v])=>!v.complete).length,unreadEligibleFiles:candidates.length-observations.length,outsideInventoryReads,readOperations:state.filesRead,readBytes:state.totalBytesRead,bySystem:systems.map(s=>{const eligible=candidatesByRoot.get(s.rootPath)??[],read=observationsByRoot.get(s.rootPath)??[];return {systemId:s.id,eligibleFiles:eligible.length,selectedFiles:eligible.filter(p=>Object.hasOwn(classifications,p)).length,uniqueFilesRead:read.length,completeFiles:read.filter(([,v])=>v.complete).length,partialFiles:read.filter(([,v])=>!v.complete).length,unreadEligibleFiles:eligible.length-read.length,sampleBytes:read.reduce((n,[,v])=>n+v.bytes,0)};})};
   const completeness = {
     coverage,
     focusPaths, rootScopes, inventoryEntries, inventoryLimit:maxInventoryEntries, eligibleFiles:candidates.length, selectedFiles:state.filesScanned,

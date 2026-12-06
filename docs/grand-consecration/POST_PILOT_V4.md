@@ -39,3 +39,13 @@ Usar o protocolo PP4-01–PP4-10 do Plano de Execução V4 Revisão 2: fixar SHA
 ## M4 — planejamento anterior à composição
 
 - Guidance V4 opt-in `requireGuildPlan:true`, prepare/submit persistidos com CAS, digest de observações e hashes de evidência. Cada sistema significativo exige responsável e fonte observada. Composição agrega sistemas explicitamente atribuídos, preserva dossiês, recusa colisões de IDs existentes e mudanças na descoberta; V3 legado continua compatível. Skill instrui o plano. Teste fixture de 28 módulos. UI, reuso explícito de entidades existentes, investigação cumulativa, filas de composição e prova host ainda pendentes; CI pendente. Não tratar como M4 integralmente aceito.
+
+## Continuação da V4 — integração incremental
+
+- `174a575`: métricas de cobertura, omissões derivadas e invalidação seletiva; CI 47716841131 aprovado.
+- `fbef7ae`: porta alternativa segura para o piloto; CI 47717424390 aprovado.
+- `8036b00`: planejamento de responsabilidades com evidências anterior à composição; CI 47717564783 aprovado.
+- `79046d5` + `5138958`: painel passa a solicitar planejamento da guilda e teste Chromium percorre as novas etapas; identidade UUID portátil com adoção local explícita e migração aditiva 33. UUID não autentica, não cria autoridade compartilhada. CI inicial detectou limite LATEST_SCHEMA_VERSION antigo; corrigido para 33 e reteste pendente.
+- Cobertura agora separa leituras fora do universo elegível, e agrupa contagens por raiz sem varrer o universo para cada sistema. A leitura continua limitada a uma rodada (M3 cumulativo pendente).
+
+Estado: V4 em implementação, **não V4_BUILD_READY nem V4_PILOT_ACCEPTED**. Transporte autenticado entre PCs, broker sem segredo no chat, investigação cumulativa, melhorias de contratos e skills, cache seguro de preview e evidências físicas permanecem em aberto. Não distribuir os commits intermediários como candidata final. Não houve instalação real, alteração em projeto oficial, merge, tag ou release.

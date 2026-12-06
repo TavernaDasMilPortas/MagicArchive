@@ -25,7 +25,7 @@ import {migrateV30} from './migration-v30.mjs';
 import {migrateV31} from './migration-v31.mjs';
 import {migrateV32} from './migration-v32.mjs';
 import {migrateV33} from './migration-v33.mjs';
-export const LATEST_SCHEMA_VERSION = 32;
+export const LATEST_SCHEMA_VERSION = 33;
 
 const MIGRATIONS = [
   {
