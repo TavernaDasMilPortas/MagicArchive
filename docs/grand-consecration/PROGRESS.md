@@ -345,3 +345,5 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### AC05/AC13.1 — comparação assistida em worktrees de baseline comum
 - Schema 28, protocolo/objetivo/permissões/host version fixados antes da execução, dois braços Git separados, controle skill ausente/treatment hash exato e baseline limpo (apenas remoção declarada no controle), sessões locais distintas e janelas sem sobreposição, observações de hook consentidas com pares Pre/Post e modelo quando disponível. Captura e revalida critérios exatos e condição, reporta métricas estratificadas por braço, confusores e inconclusivos sem causalidade, ranking ou tokens inventados. Host dispatch/ativação e controle produto global não comprovados; nenhuma execução Antigravity real nesta entrega. AC05/AC13 IN_PROGRESS. CI pendente.
+
+- CI 47605991460: async patch gerou trecho duplicado por interpretação de sequência `$` em replace JS, causando erro de sintaxe e boot do serviço. Reparado bloco de cleanup, mantido timeout/recovery e flags. Testes de serviço/atualização permanecem obrigatórios; nova CI pendente.

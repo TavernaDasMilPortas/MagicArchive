@@ -94,7 +94,14 @@ export function openRootlessSandbox({imageId,runner=runProcess,platform=process.
   const result=await invoke(args,{input:payload,timeout:limits.timeout});
   // --rm is best effort. On any ambiguous or failed exit, remove only this
   // randomly named job, then check that no matching container remains.
-  let remaining=await invoke(['ps','-a','--filter','name=^/'+name+'
+  let remaining=await invoke(['ps','-a','--filter','name=^/'+name+'$','--format','{{.Names}}']);
+  if(!remaining.ok||remaining.out.trim()){
+   await invoke(['rm','-f',name]);
+   remaining=await invoke(['ps','-a','--filter','name=^/'+name+'$','--format','{{.Names}}']);
+  }
+  // An unconfirmed client exit can race container creation after cleanup.
+  const cleanup=remaining.ok&&!remaining.out.trim()&&result.error===null;
+  return {...result,cleanup};
  }
  async function probe(memory=64){
   const identity=await engine();if(!identity)return unavailable('rootless_engine_image_or_limits_unavailable');
@@ -110,63 +117,6 @@ export function openRootlessSandbox({imageId,runner=runProcess,platform=process.
   const observed=await probe(pkg.manifest.maxMemoryMiB);
   if(!observed.isolationVerified)return observed;
   const result=await run(BOOTSTRAP,JSON.stringify({files:pkg.files.map(({path,content})=>({path,content})),entrypoint:pkg.manifest.entrypoint,input}),{memory:pkg.manifest.maxMemoryMiB,timeout:pkg.manifest.timeoutMs+3000});
-  const evidence={...observed.evidence,environmentHash:observed.environmentHash,exitCode:result.exitCode,stdoutHash:result.stdoutHash,stderrHash:result.stderrHash};
-  if(!result.cleanup)return {status:'recovery_required',reason:'candidate_cleanup_unconfirmed',isolationVerified:true,evidence};
-  if(!result.ok)return {status:'failed',reason:'candidate_failed_or_timed_out',isolationVerified:true,evidence};
-  let output;try{output=JSON.parse(result.out)}catch{return {status:'failed',reason:'invalid_output',isolationVerified:true,evidence}}
-  if(!schemaMatches(pkg.manifest.outputSchema,output))return {status:'failed',reason:'output_schema_mismatch',isolationVerified:true,evidence};
-  return {status:'observed',isolationVerified:true,evidence,output};
- }
- return {probe,execute};
-}
-,'--format','{{.Names}}']);
-  if(!remaining.ok||remaining.out.trim()){
-   await invoke(['rm','-f',name]);
-   remaining=await invoke(['ps','-a','--filter','name=^/'+name+'
- }
- function probe(memory=64){
-  const identity=engine();if(!identity)return unavailable('rootless_engine_image_or_limits_unavailable');
-  const p=run(PROBE,'',{memory,timeout:15000});
-  if(!p.cleanup)return {status:'recovery_required',reason:'probe_cleanup_unconfirmed',isolationVerified:false};
-  let a;try{a=JSON.parse(p.out)}catch{return unavailable('probe_output_invalid')}
-  if(!p.ok||a.uid!==65534||a.rootWrite!==false||JSON.stringify(a.network)!=='["lo"]'||!/^0+$/.test(a.capEff??'')||a.noNewPrivs!=='1'||a.seccomp!=='2'||Number(a.memory)!==memory*1024*1024||Number(a.pids)!==32||!Number.isFinite(Number(a.quota))||Number(a.quota)<=0||Number(a.period)<=0||Number(a.quota)>Number(a.period)||a.secretAbsent!==true||a.socketAbsent!==true)return unavailable('runtime_controls_not_observed');
-  const evidence={...identity,limits:{memoryMiB:memory,pids:32,cpus:1},probeHash:digest(a),probeStdoutHash:p.stdoutHash};
-  return {status:'controls_observed',isolationVerified:true,evidence,environmentHash:digest(evidence)};
- }
- function execute(pkg,input){
-  if(!sandboxEligible(pkg)||!schemaMatches(pkg.manifest.inputSchema,input)||Buffer.byteLength(JSON.stringify(input))>32768)return unavailable('unsupported_package_or_input');
-  const observed=probe(pkg.manifest.maxMemoryMiB);
-  if(!observed.isolationVerified)return observed;
-  const result=run(BOOTSTRAP,JSON.stringify({files:pkg.files.map(({path,content})=>({path,content})),entrypoint:pkg.manifest.entrypoint,input}),{memory:pkg.manifest.maxMemoryMiB,timeout:pkg.manifest.timeoutMs+3000});
-  const evidence={...observed.evidence,environmentHash:observed.environmentHash,exitCode:result.exitCode,stdoutHash:result.stdoutHash,stderrHash:result.stderrHash};
-  if(!result.cleanup)return {status:'recovery_required',reason:'candidate_cleanup_unconfirmed',isolationVerified:true,evidence};
-  if(!result.ok)return {status:'failed',reason:'candidate_failed_or_timed_out',isolationVerified:true,evidence};
-  let output;try{output=JSON.parse(result.out)}catch{return {status:'failed',reason:'invalid_output',isolationVerified:true,evidence}}
-  if(!schemaMatches(pkg.manifest.outputSchema,output))return {status:'failed',reason:'output_schema_mismatch',isolationVerified:true,evidence};
-  return {status:'observed',isolationVerified:true,evidence,output};
- }
- return {probe,execute};
-}
-,'--format','{{.Names}}']);
-  }
-  // Any unconfirmed termination of the client can race creation after cleanup.
-  const cleanup=remaining.ok&&!remaining.out.trim()&&result.error===null;
-  return {...result,cleanup};
- }
- function probe(memory=64){
-  const identity=engine();if(!identity)return unavailable('rootless_engine_image_or_limits_unavailable');
-  const p=run(PROBE,'',{memory,timeout:15000});
-  if(!p.cleanup)return {status:'recovery_required',reason:'probe_cleanup_unconfirmed',isolationVerified:false};
-  let a;try{a=JSON.parse(p.out)}catch{return unavailable('probe_output_invalid')}
-  if(!p.ok||a.uid!==65534||a.rootWrite!==false||JSON.stringify(a.network)!=='["lo"]'||!/^0+$/.test(a.capEff??'')||a.noNewPrivs!=='1'||a.seccomp!=='2'||Number(a.memory)!==memory*1024*1024||Number(a.pids)!==32||!Number.isFinite(Number(a.quota))||Number(a.quota)<=0||Number(a.period)<=0||Number(a.quota)>Number(a.period)||a.secretAbsent!==true||a.socketAbsent!==true)return unavailable('runtime_controls_not_observed');
-  const evidence={...identity,limits:{memoryMiB:memory,pids:32,cpus:1},probeHash:digest(a),probeStdoutHash:p.stdoutHash};
-  return {status:'controls_observed',isolationVerified:true,evidence,environmentHash:digest(evidence)};
- }
- function execute(pkg,input){
-  if(!sandboxEligible(pkg)||!schemaMatches(pkg.manifest.inputSchema,input)||Buffer.byteLength(JSON.stringify(input))>32768)return unavailable('unsupported_package_or_input');
-  const observed=probe(pkg.manifest.maxMemoryMiB);
-  if(!observed.isolationVerified)return observed;
-  const result=run(BOOTSTRAP,JSON.stringify({files:pkg.files.map(({path,content})=>({path,content})),entrypoint:pkg.manifest.entrypoint,input}),{memory:pkg.manifest.maxMemoryMiB,timeout:pkg.manifest.timeoutMs+3000});
   const evidence={...observed.evidence,environmentHash:observed.environmentHash,exitCode:result.exitCode,stdoutHash:result.stdoutHash,stderrHash:result.stderrHash};
   if(!result.cleanup)return {status:'recovery_required',reason:'candidate_cleanup_unconfirmed',isolationVerified:true,evidence};
   if(!result.ok)return {status:'failed',reason:'candidate_failed_or_timed_out',isolationVerified:true,evidence};
