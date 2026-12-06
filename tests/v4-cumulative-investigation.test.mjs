@@ -24,3 +24,12 @@ test('cumulative discovery advances without repeating source paths and refuses c
  assert.throws(()=>prepare(ready),/INVESTIGATION_EVIDENCE_CHANGED/);
  }finally{db.close();rmSync(root,{recursive:true,force:true});}
 });
+
+test('a budget-truncated prefix under 64 bytes is revalidated exactly and remains partial',()=>{
+ const root=mkdtempSync(join(tmpdir(),'ma-v4-prefix-'));
+ try{mkdirSync(join(root,'src'),{recursive:true});writeFileSync(join(root,'src','a.ts'),' '.repeat(100));writeFileSync(join(root,'src','b.ts'),' '.repeat(100));
+ const capture=discoverProject(root,{maxFiles:2,maxTotalReadBytes:128,captureLedger:{previousPaths:[]}});
+ assert.equal(capture.samples.length,2);assert(capture.samples.some(s=>s.bytes===28&&!s.complete));
+ const r=discoverProject(root,{maxFiles:10,replayLedger:capture.samples,useCache:false});assert.equal(r.completeness.coverage.partialFiles,1);assert.equal(r.metrics.contextBytesRead,128);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});

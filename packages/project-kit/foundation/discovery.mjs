@@ -151,26 +151,18 @@ function readBounded(fullPath, state, maxBytesPerFile = 32768) {
     if(!state.replayCache.has(rel)){
       const saved=state.replaySamples;state.replaySamples=null;
       let content;
-      try{content=readBounded(fullPath,state,Math.max(64,sample.bytes));}
+      try{content=readBounded(fullPath,state,sample.bytes);}
       finally{state.replaySamples=saved;}
       const observed=state.fileReads[rel];
       if(content===null||!observed||observed.sha256!==sample.sha256||observed.bytes!==sample.bytes||observed.complete!==sample.complete||observed.size!==sample.size)
         throw Error('INVESTIGATION_EVIDENCE_CHANGED: '+rel);
       state.replayCache.set(rel,observed);
-      // UTF-8 decoding of an incomplete prefix can be lossy. The sample
-      // fingerprint above uses raw bytes; parsers receive the same decoded prefix.
-      state.replayText.set(rel,content);
     }
-    const record=state.replayCache.get(rel);
-    if(record.bytes>maxBytesPerFile){
-      // Re-read the smaller parser prefix using the bounded verified reader.
-      // This extra read is accounted, never counted as a new ledger observation.
-      const saved=state.replaySamples;state.replaySamples=null;
-      try{return readBounded(fullPath,state,maxBytesPerFile);}
-      finally{state.replaySamples=saved;}
-    }
-    state.fileReads[rel]=record;
-    return state.replayText.get(rel);
+    const record=state.replayCache.get(rel),raw=state.replayRaw.get(rel);
+    if(!raw)throw Error('INVESTIGATION_REPLAY_MISSING: '+rel);
+    const prefix=raw.subarray(0,maxBytesPerFile);
+    state.fileReads[rel]={...record,bytes:prefix.length,sha256:createHash('sha256').update(prefix).digest('hex'),complete:prefix.length===record.size};
+    return prefix.toString('utf8');
   }
   if (state.totalBytesRead >= state.maxTotalReadBytes) {
     state.budgetExhausted = true;
@@ -183,7 +175,7 @@ function readBounded(fullPath, state, maxBytesPerFile = 32768) {
     const checked=resolveSafeProjectPath(state.root,rel,{allowMissingLeaf:false});
     const st=lstatSync(checked.fullPath);
     if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)throw Error('Unsafe file');
-    if (st.size === 0) {state.fileReads[rel]={sha256:createHash('sha256').update('').digest('hex'),bytes:0,complete:true,size:0};state.longestReads[rel]=state.fileReads[rel];state.filesRead++;return '';}
+    if (st.size === 0) {state.fileReads[rel]={sha256:createHash('sha256').update('').digest('hex'),bytes:0,complete:true,size:0};state.longestReads[rel]=state.fileReads[rel];if(state.replayRaw)state.replayRaw.set(rel,Buffer.alloc(0));state.filesRead++;return '';}
     const remaining = state.maxTotalReadBytes - state.totalBytesRead;
     const sliceLen = Math.min(st.size, maxBytesPerFile, remaining);
     if (sliceLen <= 0) {
@@ -200,7 +192,7 @@ function readBounded(fullPath, state, maxBytesPerFile = 32768) {
     const bytesRead = readSync(fd, buf, 0, sliceLen, 0);
     const after=fstatSync(fd);resolveSafeProjectPath(state.root,rel,{allowMissingLeaf:false});const live=lstatSync(checked.fullPath);
     if(bytesRead!==sliceLen||after.size!==before.size||after.mtimeMs!==before.mtimeMs||after.ctimeMs!==before.ctimeMs||live.ino!==after.ino||live.dev!==after.dev||live.mtimeMs!==after.mtimeMs||live.ctimeMs!==after.ctimeMs)throw Error('File changed');
-    const sample=buf.subarray(0,bytesRead);const text=sample.toString('utf8');
+    const sample=buf.subarray(0,bytesRead);const text=sample.toString('utf8');if(state.replayRaw)state.replayRaw.set(rel,sample);
     state.fileReads[rel]={sha256:createHash('sha256').update(sample).digest('hex'),bytes:bytesRead,complete:bytesRead===st.size,size:st.size};
     if(!state.longestReads[rel]||state.longestReads[rel].bytes<=bytesRead)state.longestReads[rel]=state.fileReads[rel];
     state.totalBytesRead += bytesRead;
@@ -352,7 +344,7 @@ export function discoverProject(root, opts = {}) {
   const maxTotalReadBytes = opts.replayLedger ? Math.min(33554432,Math.max(128,opts.replayLedger.reduce((n,x)=>n+x.bytes,0)*2+131072)) : Math.min(2097152, Math.max(128, Number(opts.maxTotalReadBytes ?? 512000)));
 
   const state = {
-    root, fileReads:Object.create(null),longestReads:Object.create(null),replaySamples:opts.replayLedger?new Map(opts.replayLedger.map(x=>[x.path,x])):null,replayCache:new Map(),replayText:new Map(),readErrors:0,unreadableDirectories:0,excludedCount:0,exclusions:Object.create(null),
+    root, fileReads:Object.create(null),longestReads:Object.create(null),replaySamples:opts.replayLedger?new Map(opts.replayLedger.map(x=>[x.path,x])):null,replayCache:new Map(),replayRaw:opts.replayLedger?new Map():null,readErrors:0,unreadableDirectories:0,excludedCount:0,exclusions:Object.create(null),
     filesScanned: 0,
     filesRead: 0,
     totalBytesRead: 0,
@@ -822,7 +814,7 @@ export function discoverProject(root, opts = {}) {
   if(state.replaySamples){
     // All persisted samples must be revalidated, including files whose
     // extension has no structural parser. No unparsed source is claimed as analyzed.
-    for(const [p,sample] of state.replaySamples)if(!state.replayCache.has(p))readBounded(join(root,p),state,Math.max(64,sample.bytes));
+    for(const [p,sample] of state.replaySamples)if(!state.replayCache.has(p))readBounded(join(root,p),state,sample.bytes);
     if(state.filesSkippedByBudget||[...state.replaySamples.values()].some(s=>!s.complete))truncationReasons.push('Investigação cumulativa ainda possui fontes não lidas ou prefixos parciais.');
   }
   if (state.budgetExhausted) truncationReasons.push(`maxTotalReadBytes (${maxTotalReadBytes}) esgotado`);
