@@ -30,3 +30,15 @@ Boundary claims distinguish observed static, documented intent and hypothesis; e
 
 ## M6 safe pilot reinstall
 Local-user opt-in ReplaceVerifiedPilot validates the previous isolated receipt, exact package and workspace entry; refuses unknown or live/locked pilot. New data/credentials and a private workspace config backup, never reuse the previous DB. Workspace restore command restores only the managed entry while preserving other servers. App gateway upgrade is explicit and requires exact managed receipt/entry; previous receipt and config archived, pending journal reconciles only exact old/new bytes, conflicts fail closed. GUI asks separately for verified replacement and gateway upgrade; real diagnostic shown. No production migration or rollback authorization implied. CI pending.
+
+## M7 guided dashboard and library preview
+The Foundation panel starts metadata guidance rather than direct composition. It shows the persisted plan, inventory, budget, classifications, live revision job state/receipt/errors, semantic coverage and boundary contracts. A lightweight progress endpoint detects proposal changes without repeatedly building preview. Approval/materialization blocked during active jobs and incomplete guidance; preview must match current hash. Architecture graph paginates and filters classifications, exposes all relations and selected-node detail; library preview has room selection and larger map. Chromium integration now uses guidance via real MCP, dashboard composition and queued dry-run/apply. CI dc54821 Linux Node 190 pass/0 fail/1 skip; browser correctly rejected source evidence for the project-wide closing decree because its review target used docs/ only. Correct the built-in always-on decree's review scope to project-wide; custom decree and specialist scope restrictions preserved. Limited preventive review without file evidence only when eligible inventory is provably empty and non-truncated. CI for latest pending.
+
+## Verification so far
+- 51c2fcb: 47662840181 complete success (Windows, Linux, browser, package).
+- 02cf7ed: 47663045249 complete success, including real worker queue tests and crash interruption.
+- 3cb271e: 47663500334 Linux green; Windows fixture startup exceeded five-second readiness window.
+- f46e62d: 47663778553 complete success, including boundary checker and verified reinstall fixtures, extracted ZIP and gateway probe.
+- dc54821: scale fixture Linux 407/500 source scripts, 242ms discovery, 78ms dry-run, 58ms apply, 1,313,629 bytes session. Synthetic only. Browser integration exposed scope mismatch described above, not an approval bypass.
+
+Remaining real-world gates: run V3 on the actual disposable Celestial Cross project; model interpretation, classification, source coverage, semantic correctness, actual host discovery, Unity runtime, actual inter-layer serialization, and comprehensive UI validation remain unproven. Legacy direct API is still supported. The async worker covers revisions, not every discovery/composition operation. No merge, tag, release or formal Consagração approval.

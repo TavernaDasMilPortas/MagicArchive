@@ -9,7 +9,7 @@ function reviewTargets(proposal){
  const add=(key,kind,paths,evidenceIds=[])=>targets.set(key,{id:key,entityKind:kind,paths,evidenceIds});
  for(const sk of proposal.proposedSkills??[])add('skill:'+sk.id,'skill',sk.allowedScope?.paths??[],sk.evidenceIds);
  for(const d of proposal.systemDossiers??[])add('dossier:'+d.systemId,'dossier',d.paths??[],d.evidenceIds);
- for(const d of proposal.proposedDecrees??[])add('decree:'+d.id,'decree',d.paths?.length?d.paths:['.'],d.evidenceIds);
+ for(const d of proposal.proposedDecrees??[])add('decree:'+d.id,'decree',d.id==='decree-verify-before-close'&&d.trigger==='always_on'?['.']:d.paths?.length?d.paths:['.'],d.evidenceIds);
  for(const c of proposal.proposedContracts??[])if(c.status!=='rejected')add('contract:'+c.id,'unity_contract',c.path?[c.path]:['.'],c.evidenceIds);
  for(const c of proposal.proposedBoundaryContracts??[])add('boundary:'+c.id,'boundary_contract',[c.producer.path,c.consumer.path,...c.evidenceRefs,...(c.verification.kind==='json_fixture_shape'?[c.verification.producerFixture,c.verification.consumerFixture]:[])]);
  for(const v of proposal.selectedGuardians??[])add('verifier:'+v.checkerId,'verifier',['.']);
@@ -30,7 +30,10 @@ export function validateSemanticReviews(root,proposal,discovery,records=[]){
    const scenarios=Array.isArray(record.scenarios)?record.scenarios.map(String).filter(x=>x.trim()):[];
    const gaps=Array.isArray(record.gaps)?record.gaps.map(String).filter(x=>x.trim()):[];
    const refs=Array.isArray(record.evidenceRefs)?[...new Set(record.evidenceRefs.map(String).filter(Boolean))]:[];
-   if(!['reviewed','limited'].includes(status)||!summary||!scenarios.length||(!refs.length&&(status==='reviewed'||proposal.semanticReviewPolicy==='guided_entities_v1'))||(status==='limited'&&!gaps.length))throw Error('Review needs status reviewed|limited, summary, scenarios, and evidenceRefs (reviewed) or gaps (limited): '+record.entityId);
+   // A truly empty eligible inventory cannot supply a source file for project-wide preventive policy.
+   // This narrow exception is only a limited review, never proof of existing implementation.
+   const emptyPolicyGap=discovery?.isEmptyProject===true&&discovery?.completeness?.eligibleFiles===0&&!discovery?.completeness?.truncated&&status==='limited'&&(spec.id==='decree:decree-verify-before-close'||spec.entityKind==='verifier');
+   if(!['reviewed','limited'].includes(status)||!summary||!scenarios.length||(!refs.length&&(status==='reviewed'||proposal.semanticReviewPolicy==='guided_entities_v1'&&!emptyPolicyGap))||(status==='limited'&&!gaps.length))throw Error('Review needs status reviewed|limited, summary, scenarios, and evidenceRefs (reviewed) or gaps (limited): '+record.entityId);
    const evidenceHashes={};
    for(const ref of refs){
      const ev=evidence.get(ref);
@@ -42,7 +45,7 @@ export function validateSemanticReviews(root,proposal,discovery,records=[]){
      const full=resolveSafeProjectPath(root,rel).fullPath;const stat=lstatSync(full);
      if(!stat.isFile()||stat.nlink!==1||stat.size>2*1024*1024)throw Error('Review evidence must be a bounded regular file: '+ref);
      evidenceHashes[rel]=createHash('sha256').update(readFileSync(full)).digest('hex');
-     if(!(spec.paths??[]).some(p=>rel===p||rel.startsWith(p.replace(/\/$/,'')+'/')||p==='.')&&!(spec.evidenceIds??[]).includes(ref))throw Error('Evidence outside reviewed entity scope: '+ref);
+     if(!(spec.paths??[]).some(p=>rel===p||rel.startsWith(p.replace(/\/$/,'')+'/')||p==='.')&&!(spec.evidenceIds??[]).includes(ref))throw Error('Evidence outside reviewed entity scope: '+record.entityId+' / '+ref);
    }
    out.push({entityId:record.entityId,status,summary,scenarios,gaps,evidenceRefs:refs,evidenceHashes});
  }
