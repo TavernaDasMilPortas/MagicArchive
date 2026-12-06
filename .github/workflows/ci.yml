@@ -36,7 +36,15 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/ma-ui" --no-package-lock --no-audit --no-fund playwright@1.56.1
           "$RUNNER_TEMP/ma-ui/node_modules/.bin/playwright" install --with-deps chromium
-          PLAYWRIGHT_MODULE="$RUNNER_TEMP/ma-ui/node_modules/playwright/index.mjs" node scripts/ci-dashboard-smoke.mjs
+          MA_SCREENSHOT_DIR="$RUNNER_TEMP/ma-ui-screenshots" PLAYWRIGHT_MODULE="$RUNNER_TEMP/ma-ui/node_modules/playwright/index.mjs" node scripts/ci-dashboard-smoke.mjs
+      - name: Archive synthetic dashboard screenshots
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MagicArchive-dashboard-preview
+          path: ${{ runner.temp }}/ma-ui-screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Release packager dry-run
         run: node scripts/release/build-release.mjs --dry-run --out ./tmp-release-check
       - name: Windows installer smoke test (no host)

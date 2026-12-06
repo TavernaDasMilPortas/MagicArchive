@@ -109,3 +109,6 @@ Verificação estrutural do TRACEABILITY no commit cc39c1b: 108 linhas normativa
 | 6 Pacote | ZIP piloto anterior recusado por proveniência; rebuild limpo pendente, não RC homologada; sem tag, sem release e sem merge main |
 
 **Decisão:** permitir exploração isolada do piloto e coleta de evidência local. Não autorizar produção, publicação, promoção autônoma, shell arbitrário ou aceitação formal. Blockers BL01–BL06 permanecem abertos.
+
+### Verificação visual da V3
+A janela Fundação oferece navegação por seções, indicação do próximo passo e métricas distintas para propostas, materialização e cobertura de revisão. Use os filtros de revisão semântica e de arquivos para conferir pendências e compare os diffs lado a lado. Entidades abre o catálogo por padrão: a quantidade de definições, avatares representados, confirmações de host e execuções observadas é apresentada separadamente dos verificadores e dos elementos decorativos. Use Rótulos, Mapa e Ajustar Tudo para controlar a visualização; o filtro Buscar no mapa encontra entidades por nome, sala ou ID. O movimento ambiental é decorativo. O CI pode fornecer capturas de tela do projeto sintético no artefato MagicArchive-dashboard-preview. Elas não comprovam qualidade visual no projeto real.
