@@ -379,3 +379,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### Pré-Consagração 5 — navegador real e verificação do pacote
 - CI Game View/probe 47608132245 verde. CI ganha Chromium headless (Playwright pinado, dependência somente de teste), serviço real, stdio MCP e repo Git temporário; percorre drawers, cria missão via UI, planeja via MCP, cria worktree, observa critério, reabre sessão UI e reconsulta mesmo plano, verifica negações de autoridade. Não é teste Antigravity/Unity ou C30 integral. Windows verifica manifest dos bytes do pacote portátil antes de upload. CI pendente.
+
+### Pré-Consagração 6 — roteiro de piloto e auditoria estrutural
+- b1181f6 CI 47608387707 verde; artifact Windows 15970751089 disponível. ba3e5d7 CI 47608562246: Ubuntu 174 pass/1 skip/0 fail em Node; browser não iniciou por Playwright 1.56.1 vs Ubuntu 26.04. Pin Ubuntu 24.04 e fail-fast false em cc39c1b; CI 47608792023 ainda não confirmado. Roteiro PILOT_RUNBOOK.md com fallback verificável, instalação/retomada isolada, 30 provas e 6 blockers. Contagem estrutural 108 IDs únicos, D01–D17 presentes; todos IN_PROGRESS. Não confundir piloto com RC homologada.
