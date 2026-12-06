@@ -370,3 +370,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### Pré-Consagração 2 — pacote piloto isolado
 - Verificador local exige inventário SHA256 completo, candidato Git-bound e clean, sem arquivo extra/link. Novo Start-MagicArchive-Pilot.cmd usa cópia descartável, storage próprio, porta separada, configuração MCP preservada e token privado; não instala plugin global, não muda produção, não habilita Unity batchmode. Fixture de integridade, conflito e isolamento. Não autoriza release ou prova host real. CI pendente.
+
+### Pré-Consagração 3 — Game View e prova Windows Sandbox
+- Fundação fc994b9 CI 47607788822 verde Windows/Ubuntu. UPM menu Game View pede Play Mode humano/graphics/scene, captura próxima frame por API Unity, valida PNG/tamanho e exporta hash + condições; real Editor não executado. Gerador Windows Sandbox de prova sintética .wsb usa mapping read-only, networking/clipboard/devices disable e ProtectedClient; não executa candidatas nem alega BL01 resolvido. Referências oficiais registradas. CI pendente.
