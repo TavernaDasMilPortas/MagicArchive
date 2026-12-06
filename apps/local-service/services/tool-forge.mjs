@@ -76,5 +76,6 @@ export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
   return {toolId,version:v,packageHash:pkg.packageHash,...file,executionAuthorized:false};
  }
  function list(ctx){const p=project(ctx),rows=db.prepare('SELECT * FROM engineering_tool_versions WHERE project_id=? ORDER BY tool_id,version DESC LIMIT 200').all(p);return {items:rows.map(r=>({toolId:r.tool_id,version:r.version,packageHash:r.package_hash,createdAt:r.created_at,state:disposition(r).state,disposition:disposition(r),executionAuthorized:false})),limitations:['Metadata only; read an explicit version to revalidate source integrity.','At most 200 immutable versions per project.']}}
- return {stage,read,source,list,setDisposition,history};
+ function packageForTrial(ctx,id,v){const r=row(user(ctx),identifier(id),version(v));const pkg=validated(r);if(disposition(r).state!=='staged_review_only')fail('POLICY_DENIED','Inactive tool version',403);return pkg}
+ return {stage,read,source,list,setDisposition,history,packageForTrial};
 }

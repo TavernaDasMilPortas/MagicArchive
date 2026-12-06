@@ -18,6 +18,7 @@ import {openContractCandidates} from './services/contract-candidates.mjs';
 import {openEntityHistory} from './services/entity-history.mjs';
 import {openEntityEvolution} from './services/entity-evolution.mjs';
 import {openGlobalGuild} from './services/global-guild.mjs';
+import {openForgeTrials} from './services/forge-trials.mjs';
 import {openToolForge} from './services/tool-forge.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
 import {openScriptorium} from '../../packages/scriptorium/index.mjs';
@@ -95,6 +96,7 @@ const alchemist=openAlchemist(store.db,{evaluations});
 const learning=openLearning(store.db);
 const contractCandidates=openContractCandidates(store.db);
 const toolForge=openToolForge(store.db);
+const forgeTrials=openForgeTrials(store.db,{forge:toolForge,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const codex=openCreatorCodex(store.db);
 const scriptorium=openScriptorium(store.db);
 const coreImprovements=openCoreImprovements(store.db,{installRoot,scriptorium});
@@ -234,7 +236,7 @@ if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
 function activeMissions(){
- return missions.hasActive() || operations.hasUnsettled() || managedWorktrees.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
+ return missions.hasActive() || operations.hasUnsettled() || managedWorktrees.hasUnsettled() || forgeTrials.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
@@ -704,6 +706,10 @@ const server = createServer(async (req, res) => {
       if(u.pathname==='/api/v1/tool-forge/version'&&req.method==='GET')return json(res,200,toolForge.read(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
       if(u.pathname==='/api/v1/tool-forge/disposition'&&req.method==='POST')return json(res,200,toolForge.setDisposition(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/history'&&req.method==='GET')return json(res,200,toolForge.history(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
+      if(u.pathname==='/api/v1/tool-forge/reserved-suite'&&req.method==='POST')return json(res,201,forgeTrials.prepare(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/trial'&&req.method==='POST')return json(res,201,forgeTrials.run(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/trial'&&req.method==='GET')return json(res,200,forgeTrials.read(ctx,u.searchParams.get('trialId')));
+      if(u.pathname==='/api/v1/tool-forge/trials'&&req.method==='GET')return json(res,200,forgeTrials.list(ctx));
       if(u.pathname==='/api/v1/tool-forge/source'&&req.method==='GET')return json(res,200,toolForge.source(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version')),u.searchParams.get('path')));
       return json(res,404,{error:'Tool Forge route not found; execution unavailable'});
     }

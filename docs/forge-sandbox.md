@@ -1,0 +1,5 @@
+# Forja — ensaios isolados (P10, parcial)
+
+Backend opcional, Linux com Docker rootless já instalado pelo operador e cgroups v2. Não instala Docker, não faz pull, não usa inferência externa. Apenas socket local /run/user/UID/docker.sock, executável /usr/bin/docker e imagem Linux Node aprovada por ID sha256. O usuário configura `forgeSandbox: { "enabled": true, "imageId": "sha256:..." }` no JSON local de registro do projeto (nunca via agente). Windows, Docker rootful/remoto e controles não observados falham fechados. Não é certificação de isolamento contra falhas de kernel ou ator local hostil.
+
+A candidata deve exportar `async function run(input)` de um .mjs, sem permissões de arquivos de projeto ou rede, R0 e recursos limitados. Ela recebe somente os arquivos do pacote e JSON do caso, dentro de /tmp descartável, sem mounts. A saída JSON é avaliada no Core. Os casos reservados e esperados são registrados pelo usuário local e não expostos ao MCP. Um teste aprovado não ativa a ferramenta. Nenhum caso real foi executado nesta entrega; CI usa runner injetado. Windows Sandbox, testes adversariais reais, revogação, gate externo e UI ainda necessários.
