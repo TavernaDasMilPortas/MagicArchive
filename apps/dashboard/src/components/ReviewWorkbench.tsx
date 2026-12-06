@@ -78,7 +78,7 @@ export function ForgeToolsPanel({project,token}:Props){
  const [reason,setReason]=useState('');const disposition=useCommand<unknown>(token);
  useEffect(()=>{if(disposition.data){listing.reload();detail.reload()}},[disposition.data]);
  return <section className="entry"><div className="entry-head"><strong>Forja de Engenharia</strong><span className="badge">somente revisão</span></div>
- <p className="meta">Ferramentas de desenvolvimento versionadas, separadas da Forja visual. Sandbox e execução de código candidato não habilitados.</p>
+ <p className="meta">Ferramentas de desenvolvimento versionadas, separadas da Forja visual. Ensaios opcionais de ferramentas JSON puras exigem sandbox local elegível e autorização explícita. Windows permanece bloqueado; nenhuma versão recebe execução automática.</p>
  <button type="button" onClick={()=>{setSelected('');setSourcePath('');listing.reload()}}>Atualizar ferramentas</button>
  <Feedback {...listing}/>
  {listing.data&&<><label>Ferramenta e versão <select value={selected} onChange={e=>{setSelected(e.target.value);setSourcePath('');setReason('');disposition.clear()}}><option value="">Selecionar versão</option>{listing.data.items.map(t=><option key={toolKey(t)} value={toolKey(t)}>{t.toolId} · v{t.version}</option>)}</select></label>{!listing.data.items.length&&<p className="meta">Nenhuma ferramenta registrada.</p>}<Limitations items={listing.data.limitations}/></>}
@@ -105,8 +105,11 @@ export function EvaluationReviewPanel({project,token}:Props){
  const [base,setBase]=useState(''),[candidate,setCandidate]=useState(''),[caseId,setCase]=useState('');
  const a=useRemote<Trial>(base?url('/api/v1/evaluations/trial',project,{id:base}):null,token);
  const b=useRemote<Trial>(candidate?url('/api/v1/evaluations/trial',project,{id:candidate}):null,token);
- const comparison=useCommand<Comparison>(token),repro=useCommand<Reproduction>(token);
- function reset(){comparison.clear();repro.clear();setCase('')}
+ const comparison=useCommand<Comparison>(token),repro=useCommand<Reproduction>(token),gate=useCommand<unknown>(token);
+ const archive=useRemote<{items:Archive[]}>(url('/api/v1/entity-history',project),token);
+ const baselineArchive=archive.data?.items.find(x=>x.entityId===a.data?.entityId&&x.version===a.data?.candidateVersion&&x.packageHash===a.data?.packageHash);
+ const candidateArchive=archive.data?.items.find(x=>x.entityId===b.data?.entityId&&x.version===b.data?.candidateVersion&&x.packageHash===b.data?.packageHash);
+ function reset(){comparison.clear();repro.clear();gate.clear();setCase('')}
  const ready=!!a.data&&!!b.data&&base!==candidate&&a.data.trialId===base&&b.data.trialId===candidate&&a.data.suiteId===b.data.suiteId&&a.data.suiteVersion===b.data.suiteVersion&&a.data.environmentHash===b.data.environmentHash;
  const args={baselineTrialId:base,candidateTrialId:candidate};
  const labels:Record<string,string>={baseline_did_not_reproduce:'O baseline já passava: não reproduziu a falha.',candidate_did_not_correct:'A candidata não corrigiu a falha.',correction_with_regressions_or_critical_failures:'Correção com regressões ou falhas críticas.',static_failure_reproduced_and_corrected:'Falha estática reproduzida e corrigida.'};
@@ -123,6 +126,8 @@ export function EvaluationReviewPanel({project,token}:Props){
  <label>Caso para reprodução <select value={caseId} onChange={e=>{setCase(e.target.value);repro.clear()}}><option value="">Selecionar caso</option>{a.data.cases.map(c=><option key={c.id} value={c.id}>{c.id} · {c.split}</option>)}</select></label>
  <button type="button" disabled={!caseId||repro.loading} onClick={()=>void repro.run(url('/api/v1/evaluations/reproduce',project),{...args,caseId})}>Reexecutar verificação estática e registrar evidência</button></>}
  <Feedback {...comparison}/>{comparison.data&&<><p>Ganho em casos reservados: {comparison.data.heldoutGain} · regressões: {comparison.data.regressions.length} · falhas críticas: {comparison.data.criticalFailed.length}.</p><p className="meta">{comparison.data.eligibleForHumanReview?'Elegível para revisão humana, não aprovado.':'Não elegível para revisão favorável.'}</p><Limitations items={comparison.data.limitations}/></>}
+ {ready&&baselineArchive&&candidateArchive&&baselineArchive.version<candidateArchive.version&&baselineArchive.entityId===candidateArchive.entityId&&<button type="button" disabled={gate.loading} onClick={()=>void gate.run(url('/api/v1/promotion-gates',project),{gateId:crypto.randomUUID(),baseline:{entityId:baselineArchive.entityId,version:baselineArchive.version,snapshotHash:baselineArchive.snapshotHash},candidate:{entityId:candidateArchive.entityId,version:candidateArchive.version,snapshotHash:candidateArchive.snapshotHash},baselineTrialId:base,candidateTrialId:candidate})}>Criar gate de revisão estática</button>}
+ <Feedback {...gate}/>{gate.data!==null&&<p role="status">Gate registrado. Consulte a lista de gates abaixo; promoção permanece bloqueada.</p>}
  <Feedback {...repro}/>{repro.data&&<><p>{labels[repro.data.status]??repro.data.status}</p><p className="meta">Evidência <code>{repro.data.reproductionId}</code> · comportamento e causa não comprovados.</p><Limitations items={repro.data.limitations}/></>}
  </section>
 }
@@ -205,5 +210,38 @@ export function MageEvidencePanel({project,token,entityId}:Props&{entityId:strin
  {!!versions.length&&<label>Versão arquivada<select value={selected} onChange={e=>{setSelected(e.target.value);report.clear()}}><option value="">Selecionar versão</option>{versions.map(x=><option key={archiveKey(x)} value={archiveKey(x)}>v{x.version} · {x.snapshotHash.slice(0,12)}</option>)}</select></label>}
  {v&&<><p className="meta">Genealogia declarada: {v.parents.map(p=>p.entityId+' v'+p.version).join(', ')||'sem antecessores'}.</p><button disabled={report.loading} onClick={()=>void report.run(url('/api/v1/evaluations/competence',project),{entityId,version:v.version,snapshotHash:v.snapshotHash})}>Rever evidências da versão</button></>}
  <Feedback {...report}/>{report.data&&<><p className="meta">Provas estáticas reexecutadas: {report.data.staticTrialCount} · suites distintas: {report.data.distinctSuiteCount} · ambientes: {report.data.distinctEnvironmentCount}. Amostra comportamental: indisponível. Grau: indisponível.</p>{report.data.strata.map(s=><p key={s.trialId}>{s.suiteId} v{s.suiteVersion} · {s.passed}/{s.caseCount} verificações estáticas · falhas críticas {s.criticalFailures}</p>)}{report.data.unavailable.length>0&&<p role="alert">{report.data.unavailable.length} trials não reproduzíveis ou inconsistentes.</p>}{report.data.truncated&&<p>Listagem limitada a 50 trials.</p>}<Limitations items={report.data.limitations}/></>}
+ </section>
+}
+
+type GateRecord={gateId:string;revision:number;gateHash:string;state:string;spec:{baseline:VersionRef;candidate:VersionRef};evidence:{risk:string;staticEligible:boolean;blockers:string[];comparison:{heldoutGain:number;heldoutPassed:number;heldoutCount:number;criticalFailed:string[];regressions:{id:string}[]}}};
+export function PromotionGatePanel({project,token}:Props){
+ const records=useRemote<{items:GateRecord[]}>(url('/api/v1/promotion-gates',project),token);
+ const [selected,setSelected]=useState(''),[reason,setReason]=useState('');
+ const command=useCommand<GateRecord>(token),g=records.data?.items.find(x=>x.gateId===selected);
+ useEffect(()=>{if(command.data){records.reload();setReason('')}},[command.data]);
+ function review(decision:'reject'|'review_static_evidence'){if(!g)return;void command.run(url('/api/v1/promotion-gates/review',project),{gateId:g.gateId,expectedRevision:g.revision,expectedGateHash:g.gateHash,decision,reason})}
+ return <section className="entry"><div className="entry-head"><strong>Academia · gates de revisão</strong></div><p className="meta">Revisão estática não autoriza promoção ou ativação. O Core reexecuta as provas antes de aceitar uma decisão.</p>
+ <button disabled={command.loading} onClick={records.reload}>Atualizar gates</button><Feedback {...records}/><Feedback {...command}/>
+ <label>Gate<select value={selected} onChange={e=>{setSelected(e.target.value);setReason('');command.clear()}} disabled={command.loading}><option value="">Selecionar</option>{records.data?.items.map(x=><option key={x.gateId} value={x.gateId}>{x.spec.candidate.entityId} v{x.spec.candidate.version} · {x.state}</option>)}</select></label>
+ {g&&<article className="entry"><strong>{g.spec.baseline.entityId} · v{g.spec.baseline.version} → v{g.spec.candidate.version}</strong><p className="meta">{g.state} · {g.evidence.risk} · revisão {g.revision}</p><p>Casos reservados: {g.evidence.comparison.heldoutPassed}/{g.evidence.comparison.heldoutCount} · ganho {g.evidence.comparison.heldoutGain} · regressões {g.evidence.comparison.regressions.length} · falhas críticas {g.evidence.comparison.criticalFailed.length}.</p><ul>{g.evidence.blockers.map(b=><li key={b}>{b}</li>)}</ul>
+ {g.state==='review_pending'&&<><label>Justificativa<textarea required maxLength={1000} value={reason} onChange={e=>setReason(e.target.value)}/></label><div className="btn-row"><button disabled={command.loading||!reason.trim()} onClick={()=>review('reject')}>Rejeitar</button><button disabled={command.loading||!reason.trim()||!g.evidence.staticEligible} onClick={()=>review('review_static_evidence')}>Registrar revisão estática</button></div></>}</article>}
+ </section>
+}
+type SandboxTrial={trialId:string;toolId:string;toolVersion:number;status:string;allCasesPassed?:boolean;trialHash:string;cases:{caseId:string;split:string;critical:boolean;passed:boolean;status:string}[]};
+type SandboxSuite={suiteId:string;version:number;suiteHash:string;caseCount:number};
+type SandboxResult={status:string;reason?:string;trialHash?:string};
+export function ForgeTrialsPanel({project,token}:Props){
+ const tools=useRemote<{items:ToolRef[]}>(url('/api/v1/tool-forge',project),token),records=useRemote<{items:SandboxTrial[]}>(url('/api/v1/tool-forge/trials',project),token);
+ const [selected,setSelected]=useState(''),[cases,setCases]=useState(''),[parseError,setParseError]=useState(''),[confirmed,setConfirmed]=useState(false);
+ const suite=useCommand<SandboxSuite>(token),trial=useCommand<SandboxResult>(token),t=tools.data?.items.find(x=>toolKey(x)===selected);
+ useEffect(()=>{if(trial.data)records.reload()},[trial.data]);
+ function prepare(){if(!t)return;try{const parsed:unknown=JSON.parse(cases);if(!Array.isArray(parsed))throw Error('Informe uma lista JSON de casos.');setParseError('');setConfirmed(false);trial.clear();void suite.run(url('/api/v1/tool-forge/reserved-suite',project),{suiteId:crypto.randomUUID(),expectedVersion:0,toolId:t.toolId,toolVersion:t.version,expectedPackageHash:t.packageHash,cases:parsed})}catch(e){setParseError(message(e))}}
+ return <section className="entry"><div className="entry-head"><strong>Forja · ensaios reservados</strong></div><p className="meta">Apenas usuário local. Não inclua segredos nos casos; entradas são enviadas ao sandbox. Linux rootless opcional, Windows indisponível. Ensaios não concedem promoção.</p><button disabled={trial.loading||suite.loading} onClick={()=>{tools.reload();records.reload()}}>Atualizar</button><Feedback {...tools}/><Feedback {...records}/>
+ <label>Versão candidata<select value={selected} disabled={suite.loading||trial.loading} onChange={e=>{setSelected(e.target.value);setConfirmed(false);suite.clear();trial.clear()}}><option value="">Selecionar</option>{tools.data?.items.map(t=><option key={toolKey(t)} value={toolKey(t)}>{t.toolId} · v{t.version}</option>)}</select></label>
+ <label>Casos privados (JSON)<textarea value={cases} maxLength={100000} onChange={e=>{setCases(e.target.value);suite.clear();trial.clear();setConfirmed(false)}} disabled={suite.loading||trial.loading} placeholder={'[{"id":"dev","split":"development","critical":false,"input":{},"expected":{}},{"id":"held","split":"heldout","critical":true,"input":{},"expected":{}}]'}/></label>
+ {parseError&&<p role="alert">{parseError}</p>}<button disabled={!t||!cases.trim()||suite.loading||trial.loading} onClick={prepare}>Fixar suite privada</button><Feedback {...suite}/>
+ {suite.data&&<><p className="meta">Suite v{suite.data.version} · {suite.data.caseCount} casos · {suite.data.suiteHash.slice(0,16)}</p><label><input type="checkbox" checked={confirmed} disabled={trial.loading} onChange={e=>setConfirmed(e.target.checked)}/> Autorizo um ensaio local desta suite no sandbox, se elegível.</label><button disabled={!confirmed||trial.loading} onClick={()=>{const x=suite.data;if(x){setConfirmed(false);void trial.run(url('/api/v1/tool-forge/trial',project),{trialId:crypto.randomUUID(),suiteId:x.suiteId,suiteVersion:x.version,expectedSuiteHash:x.suiteHash,confirmLocalSandbox:true})}}}>Executar ensaio</button></>}
+ <Feedback {...trial}/>{trial.data&&<p role="status">Resultado: {trial.data.status} {trial.data.reason??''}</p>}
+ {records.data?.items.map(x=><article className="entry" key={x.trialId}><strong>{x.toolId} v{x.toolVersion}</strong><p className="meta">{x.status} · {x.allCasesPassed?'todos os casos passaram':'prova incompleta ou não aprovada'}</p><ul>{x.cases.map(c=><li key={c.caseId}>{c.caseId} · {c.split}{c.critical?' · crítico':''} · {c.passed?'passou':c.status}</li>)}</ul></article>)}
  </section>
 }
