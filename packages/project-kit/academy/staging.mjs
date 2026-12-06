@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, rmSync,lstatSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash, id } from '../../domain/index.mjs';
@@ -209,10 +209,16 @@ function loadStaged(dataDir, projectId, candidateId, version) {
   const verDir = join(baseDir, 'v' + targetVer);
   const manifestPath = join(verDir, 'manifest.json');
   if (!existsSync(manifestPath)) throw new Error('Staged version not found: v' + targetVer);
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const safeManifest=resolveSafeProjectPath(dataDir,'staging/'+projectId+'/'+candidateId+'/v'+targetVer+'/manifest.json',{allowMissingLeaf:false}).fullPath;
+  const stat=lstatSync(safeManifest);if(!stat.isFile()||stat.nlink!==1||stat.size>256000)throw Error('Unsafe staged manifest');
+  const manifest = JSON.parse(readFileSync(safeManifest, 'utf8'));
+  if(manifest.projectId!==projectId||manifest.candidateId!==candidateId||manifest.version!==targetVer||!Array.isArray(manifest.files)||manifest.files.length>100||new Set(manifest.files.map(f=>f.relativePath)).size!==manifest.files.length)throw Error('Invalid staged manifest identity');
+  let total=0;
   const files = manifest.files.map(meta => {
-    const stagedFile = resolveTarget(join(verDir, 'files'), meta.relativePath);
+    const stagedFile = resolveSafeProjectPath(dataDir,'staging/'+projectId+'/'+candidateId+'/v'+targetVer+'/files/'+meta.relativePath,{allowMissingLeaf:false}).fullPath;
+    const stat=lstatSync(stagedFile);if(!stat.isFile()||stat.nlink!==1||stat.size>512000||(total+=stat.size)>2000000)throw Error('Staged file budget exceeded');
     const content = readFileSync(stagedFile, 'utf8');
+    if(hash(content)!==meta.sha256)throw Error('Staged package integrity check failed; package tampered');
     return {
       ...meta,
       content,
@@ -228,6 +234,12 @@ function loadStaged(dataDir, projectId, candidateId, version) {
     files: files.map(f => ({ relativePath: f.relativePath, sha256: f.actualSha256 }))
   });
   return { manifest, files, integrityOk: computedHash === manifest.packageHash, computedHash };
+}
+
+export function readEvaluationPackage(dataDir,projectId,candidateId,version,expectedHash){
+ const staged=loadStaged(dataDir,projectId,candidateId,version);
+ if(!staged.integrityOk||staged.computedHash!==expectedHash)throw Error('Evaluation package hash mismatch');
+ return staged;
 }
 
 export function getCandidateDiff(dataDir, projectId, projectRoot, candidateId, version) {

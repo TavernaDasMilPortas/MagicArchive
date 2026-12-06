@@ -8,6 +8,7 @@ import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
 import {openObservatory} from './services/observatory.mjs';
+import {openEvaluations} from './services/evaluations.mjs';
 import {captureMissionBaseline} from './services/mission-baseline.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
 import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
@@ -71,6 +72,7 @@ const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { de
 const delegations = openDelegations(store.db);
 const metrics = openMetrics(store.db);
 const observatory=openObservatory(store.db,data);
+const evaluations=openEvaluations(store.db,data);
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
 const startupHealth=bootMaintenance.frozen?maintenanceHealth(store.db):null;
 if(startupHealth&&(!startupHealth.integrity||startupHealth.foreignKeys!==0))throw Error('Maintenance database integrity check failed');
@@ -646,6 +648,15 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ...result, checkpointValidated, validationReason });
     }
 
+    if(u.pathname==='/api/v1/evaluations'||u.pathname.startsWith('/api/v1/evaluations/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Evaluation suites require local user; heldout data not exposed to MCP'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/evaluations')return json(res,200,evaluations.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/suites')return json(res,201,evaluations.prepare(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/trials')return json(res,201,evaluations.trial(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/compare')return json(res,200,evaluations.compare(ctx,await body(req)));
+      return json(res,404,{error:'Evaluation route not found'});
+    }
     if(u.pathname==='/api/v1/observatory'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       if(req.method==='GET')return json(res,200,observatory.summary(project));

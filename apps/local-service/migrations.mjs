@@ -2,7 +2,8 @@ import {migrateV7} from './migration-v7.mjs';
 import {migrateV8} from './migration-v8.mjs';
 import {migrateV9} from './migration-v9.mjs';
 import {migrateV10} from './migration-v10.mjs';
-export const LATEST_SCHEMA_VERSION = 10;
+import {migrateV11} from './migration-v11.mjs';
+export const LATEST_SCHEMA_VERSION = 11;
 
 const MIGRATIONS = [
   {
@@ -129,7 +130,8 @@ const MIGRATIONS = [
   { version: 7, name: 'v7_scopes_operations_and_receipts', up: migrateV7 },
   { version: 8, name: 'v8_missions_and_criteria', up: migrateV8 },
   { version: 9, name: 'v9_mission_questions', up: migrateV9 },
-  { version: 10, name: 'v10_invocation_observations', up: migrateV10 }
+  { version: 10, name: 'v10_invocation_observations', up: migrateV10 },
+  { version: 11, name: 'v11_evaluation_suites', up: migrateV11 }
 ];
 
 export function getSchemaVersion(db) {
