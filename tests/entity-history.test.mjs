@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {openStore} from '../apps/local-service/store.mjs';
+import {openEntityHistory} from '../apps/local-service/services/entity-history.mjs';
+import {workspaceInspection} from '../apps/local-service/services/workspace-inspection.mjs';
+import {prepareCandidate} from '../packages/project-kit/academy/staging.mjs';
+test('B05/B07/B09: immutable archived versions, project-local ancestry and hash-bound restore preview',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-entity-history-')),root=join(dir,'project'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);
+ let store=openStore(join(data,'db'));
+ const agent={projectId:'p',kind:'project_agent',principalId:'agent:p'},user={projectId:'p',kind:'local_user',principalId:'local-user'};
+ const rootFor=()=>root,inspection=workspaceInspection(rootFor,{protectedRoots:[data]});
+ const service=()=>openEntityHistory(store.db,data,{rootFor,inspection});
+ try{
+  let history=service();
+  const stage=(id,version,title)=>prepareCandidate(data,'p',root,{candidateId:id,version,title,role:'builder',targetKind:'skill'}).manifest;
+  const a=stage('mage',1,'Original'),b=stage('mage',2,'Improved'),other=stage('child',1,'Child');
+  const input={entityId:'mage',version:1,expectedLatestVersion:0,expectedHash:a.packageHash,parents:[],reason:'Initial archive'};
+  assert.throws(()=>history.register(agent,input),{code:'POLICY_DENIED'});
+  const first=history.register(user,input);assert.equal(first.executionAuthorized,false);
+  assert.equal(history.register(user,input).snapshotHash,first.snapshotHash);
+  const parent={entityId:'mage',version:1,snapshotHash:first.snapshotHash};
+  const second={...input,version:2,expectedLatestVersion:1,expectedHash:b.packageHash,parents:[parent],reason:'Revision'};
+  assert.throws(()=>history.register(user,{...second,parents:[]}),{code:'INVALID_INPUT'});
+  assert.throws(()=>history.register(user,{...second,parents:[{...parent,version:2}]}),{code:'INVALID_INPUT'});
+  assert.throws(()=>history.register(user,{...second,parents:[{...parent,snapshotHash:'0'.repeat(64)}]}),{code:'REVISION_CONFLICT'});
+  const two=history.register(user,second);assert.equal(two.competenceInherited,false);assert.deepEqual(two.parents,[parent]);
+  const child={entityId:'child',version:1,expectedLatestVersion:0,expectedHash:other.packageHash,parents:[parent],reason:'Declared derivation'};
+  assert.equal(history.register(user,child).parents[0].entityId,'mage');
+  assert.throws(()=>history.register({...user,projectId:'q'},child),{code:'NOT_FOUND'});
+  assert.equal(history.list({...agent,projectId:'q'}).items.length,0);
+  assert.throws(()=>history.source(agent,'mage',1,'.agents/skills/mage/SKILL.md'),{code:'POLICY_DENIED'});
+  const path='.agents/skills/mage/SKILL.md';mkdirSync(join(root,'.agents/skills/mage'),{recursive:true});writeFileSync(join(root,path),'Human edited');
+  const req={entityId:'mage',version:1,expectedSnapshotHash:first.snapshotHash};
+  const preview=history.restorePreview(user,req);assert.equal(preview.changes[0].action,'replace_requires_review');assert.equal(readFileSync(join(root,path),'utf8'),'Human edited');
+  writeFileSync(join(root,path),'Another edit');assert.notEqual(history.restorePreview(user,req).previewHash,preview.previewHash);
+  writeFileSync(join(data,'staging/p/mage/v1/files',path),'tampered staging');
+  store.close();store=openStore(join(data,'db'));history=service();
+  assert.equal(history.read(agent,'mage',1).snapshotHash,first.snapshotHash);
+  assert.match(history.source(user,'mage',1,path).content,/Original/);
+  assert.equal(history.list(agent).items.length,3);
+  assert.equal(store.db.prepare('PRAGMA foreign_key_check').all().length,0);
+ }finally{store.close();rmSync(dir,{recursive:true,force:true})}
+});

@@ -52,6 +52,17 @@ test('Cross-wave integration: actual service, mission context, Codex, research, 
   const unity=await req('/api/v1/unity/inspect',token,{maxFiles:100,maxBytes:1000000});assert.equal(unity.status,200,JSON.stringify(unity.body));assert.equal(unity.body.editorVerified,false);
   const learning=await req('/api/v1/learning?missionId='+mid);assert.equal(learning.status,200);assert.equal(learning.body.items.length,0);
   assert.equal((await req('/api/v1/evaluations')).status,403);
+  const prepared=await req('/api/academy/prepare',token,{candidateId:'archive-fixture',title:'Archive fixture',role:'builder',targetKind:'skill'});
+  assert.equal(prepared.status,200,JSON.stringify(prepared.body));
+  const archive={entityId:'archive-fixture',version:prepared.body.manifest.version,expectedLatestVersion:0,expectedHash:prepared.body.manifest.packageHash,parents:[],reason:'Review fixture'};
+  assert.equal((await req('/api/v1/entity-history',token,archive)).status,403);
+  const registered=await req('/api/v1/entity-history',admin,archive);assert.equal(registered.status,201,JSON.stringify(registered.body));
+  assert.equal((await req('/api/v1/entity-history',token)).body.items.length,1);
+  assert.equal((await req('/api/v1/entity-history',token2,undefined,{project:p2})).body.items.length,0);
+  const restore={entityId:archive.entityId,version:archive.version,expectedSnapshotHash:registered.body.snapshotHash};
+  assert.equal((await req('/api/v1/entity-history/restore-preview',token,restore)).status,403);
+  const historical=await req('/api/v1/entity-history/restore-preview',admin,restore);assert.equal(historical.status,200,JSON.stringify(historical.body));assert.equal(historical.body.executionAuthorized,false);
+  assert.equal((await req('/api/v1/entity-history/restore',admin,restore)).status,404);
   const disabled=await req('/api/v1/codex',admin,{...pref,expectedRevision:1,state:'disabled'});assert.equal(disabled.status,200);
   assert.equal((await req('/api/v1/context-pack/verify',token,verifyInput)).status,409);
   const next=await req('/api/v1/context-pack',token,{paths:['Assets'],missionId:mid,maxBytes:24000});assert.equal(next.status,200,JSON.stringify(next.body));assert(!next.body.pack.selected.some(x=>x.kind==='creator_context'));

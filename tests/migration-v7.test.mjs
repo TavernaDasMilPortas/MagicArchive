@@ -18,13 +18,13 @@ test('T-A07-P: v6 archives, pending plans, unknown table, raw event bytes and cu
  legacy.exec("DELETE FROM events WHERE event_id='deleted'; INSERT INTO foundation_learning_archives VALUES('q','archive','custom bytes'); INSERT INTO foundation_regeneration_plans VALUES('q','pending plan'); INSERT INTO private_unknown VALUES('preserve me')");
  legacy.close();
  const st=openStore(path);try{
- assert.equal(st.schemaVersion(),14);assert.equal(st.db.prepare("SELECT body FROM events WHERE event_id='legacy'").get().body,raw);
+ assert.equal(st.schemaVersion(),15);assert.equal(st.db.prepare("SELECT body FROM events WHERE event_id='legacy'").get().body,raw);
  assert.equal(st.db.prepare("SELECT body FROM foundation_learning_archives WHERE archive_id='archive'").get().body,'custom bytes');
  assert.equal(st.db.prepare("SELECT body FROM foundation_regeneration_plans WHERE project_id='q'").get().body,'pending plan');
  assert.equal(st.db.prepare('SELECT x FROM private_unknown').get().x,'preserve me');
  assert.equal(st.db.prepare("SELECT state FROM projects WHERE project_id='q'").get().state,'unbound');
  assert.equal(st.append({eventType:'run.started',projectId:'p',eventId:'new',runId:'n',source:'agent'}).cursor,51);
- assert.equal(applyMigrations(st.db),14);
+ assert.equal(applyMigrations(st.db),15);
  assert.equal(st.db.prepare('PRAGMA foreign_key_check').all().length,0);
  }finally{st.close()}
  }finally{rmSync(dir,{recursive:true,force:true})}

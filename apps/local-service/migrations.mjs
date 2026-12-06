@@ -6,7 +6,8 @@ import {migrateV11} from './migration-v11.mjs';
 import {migrateV12} from './migration-v12.mjs';
 import {migrateV13} from './migration-v13.mjs';
 import {migrateV14} from './migration-v14.mjs';
-export const LATEST_SCHEMA_VERSION = 14;
+import {migrateV15} from './migration-v15.mjs';
+export const LATEST_SCHEMA_VERSION = 15;
 
 const MIGRATIONS = [
   {
@@ -137,7 +138,8 @@ const MIGRATIONS = [
   { version: 11, name: 'v11_evaluation_suites', up: migrateV11 },
   { version: 12, name: 'v12_creator_preferences', up: migrateV12 },
   { version: 13, name: 'v13_research_queue_and_budget', up: migrateV13 },
-  { version: 14, name: 'v14_engineering_tool_versions', up: migrateV14 }
+  { version: 14, name: 'v14_engineering_tool_versions', up: migrateV14 },
+  { version: 15, name: 'v15_academy_entity_versions', up: migrateV15 }
 ];
 
 export function getSchemaVersion(db) {

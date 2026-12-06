@@ -10,6 +10,7 @@ import {openMissions} from './services/missions.mjs';
 import {openObservatory} from './services/observatory.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
 import {openLearning} from './services/learning.mjs';
+import {openEntityHistory} from './services/entity-history.mjs';
 import {openToolForge} from './services/tool-forge.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
 import {openScriptorium} from '../../packages/scriptorium/index.mjs';
@@ -209,6 +210,7 @@ let activeRequests=0,closingForUpdate=false;
 const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 const rootFor=pid=>configs().find(c=>c.projectId===pid)?.root;
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
+const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
@@ -705,6 +707,17 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent'};
       const opts={missionId:u.searchParams.get('missionId')??undefined,limit:Number(u.searchParams.get('limit')??50),cursor:Number(u.searchParams.get('cursor')??0)};
       return json(res,200,u.pathname.endsWith('/recurrence')?learning.recurrence(ctx):u.pathname.endsWith('/classify')?learning.classify(ctx,opts):learning.list(ctx,opts));
+    }
+    if(u.pathname==='/api/v1/entity-history'||u.pathname.startsWith('/api/v1/entity-history/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      const eid=u.searchParams.get('entityId'),v=Number(u.searchParams.get('version'));
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-history')return json(res,200,entityHistory.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-history')return json(res,201,entityHistory.register(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/version')return json(res,200,entityHistory.read(ctx,eid,v));
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/source')return json(res,200,entityHistory.source(ctx,eid,v,u.searchParams.get('path')));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-history/restore-preview')return json(res,200,entityHistory.restorePreview(ctx,await body(req)));
+      return json(res,404,{error:'Entity history route not found; restore execution unavailable'});
     }
     if(u.pathname==='/api/v1/evaluations'||u.pathname.startsWith('/api/v1/evaluations/')){
       if(demo||!conf||!actor.admin)return json(res,403,{error:'Evaluation suites require local user; heldout data not exposed to MCP'});
