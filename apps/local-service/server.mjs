@@ -1,3 +1,4 @@
+import {openFoundationJobs} from './services/foundation-jobs.mjs';
 import {openFoundationGuidance} from '../../packages/project-kit/foundation/guidance.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
@@ -229,6 +230,9 @@ function redactValue(v) {
 let activeRequests=0,closingForUpdate=false;
 const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 const rootFor=pid=>configs().find(c=>c.projectId===pid)?.root;
+const foundationJobs=openFoundationJobs(store.db,{dbFile:join(data,demo?'demo.sqlite':'events.sqlite'),rootFor,isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
+if(!demo&&!bootMaintenance.frozen)foundationJobs.recoverInterrupted();
+if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row recovered on next boot */});},250).unref();
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
 const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
@@ -244,7 +248,7 @@ if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
 function activeMissions(){
- return missions.hasActive() || operations.hasUnsettled() || managedWorktrees.hasUnsettled() || forgeTrials.hasUnsettled() || forgeMissionUse.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
+ return foundationJobs.hasActive() || missions.hasActive() || operations.hasUnsettled() || managedWorktrees.hasUnsettled() || forgeTrials.hasUnsettled() || forgeMissionUse.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
@@ -917,8 +921,15 @@ const server = createServer(async (req, res) => {
 
     if (req.method === 'GET' && u.pathname === '/api/foundation/status') {
       const st = getFoundationStatus(store.db, project, conf ? { dataDir: data, root: conf.root } : {});
-      return json(res, 200, {...st,guidance:demo?null:foundationGuidance.get(project)});
+      return json(res, 200, {...st,guidance:demo?null:foundationGuidance.get(project),revisionJob:demo?null:foundationJobs.latest(project)});
     }
+    if(u.pathname==='/api/foundation/revision-jobs'||u.pathname==='/api/foundation/revision-jobs/cancel'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      if(req.method==='GET'&&u.pathname==='/api/foundation/revision-jobs')return json(res,200,foundationJobs.get(project,u.searchParams.get('jobId'),u.searchParams.get('includeResult')==='true'));
+      if(req.method==='POST'){const a=await body(req);return json(res,u.pathname.endsWith('/cancel')?200:202,u.pathname.endsWith('/cancel')?foundationJobs.cancel(project,a.jobId):foundationJobs.submit(project,a));}
+      return json(res,404,{error:'Revision job action unavailable'});
+    }
+    if(req.method==='POST'&&['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/propose','/api/foundation/revise','/api/foundation/approve','/api/foundation/materialize','/api/foundation/activate','/api/foundation/regenerate/plan','/api/foundation/regenerate/apply','/api/foundation/regenerate/review-learning'].includes(u.pathname)&&foundationJobs.hasActive(project))return json(res,409,{error:'A Foundation revision job is queued or running; inspect its receipt before changing the proposal',code:'FOUNDATION_JOB_ACTIVE'});
     if(u.pathname==='/api/foundation/guidance'||u.pathname==='/api/foundation/guidance/plan'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       if(req.method==='GET'&&u.pathname==='/api/foundation/guidance')return json(res,200,foundationGuidance.get(project));
@@ -1340,7 +1351,7 @@ const server = createServer(async (req, res) => {
 
     return json(res, 404, { error: 'Not found' });
   } catch (e) {
-    if (!res.headersSent) {if(e instanceof CommandError)json(res,e.status,{error:{code:e.code,message:e.message,retryable:e.retryable},requestId:randomUUID()});else if(e.code==='REVISION_SCHEMA_INVALID')json(res,400,{error:'Invalid foundation revision',code:e.code,details:e.details});else json(res, (['EVENT_ID_CONFLICT','PROPOSAL_CAS_CONFLICT','PROPOSAL_HASH_MISMATCH'].includes(e.code)||String(e.code??'').startsWith('GUIDANCE_')) ? 409 : 400, { error: String(e.message).slice(0, 200),code:e.code });}
+    if (!res.headersSent) {if(e instanceof CommandError)json(res,e.status,{error:{code:e.code,message:e.message,retryable:e.retryable},requestId:randomUUID()});else if(e.code==='REVISION_SCHEMA_INVALID')json(res,400,{error:'Invalid foundation revision',code:e.code,details:e.details});else json(res, (['EVENT_ID_CONFLICT','PROPOSAL_CAS_CONFLICT','PROPOSAL_HASH_MISMATCH'].includes(e.code)||String(e.code??'').startsWith('GUIDANCE_')||String(e.code??'').startsWith('FOUNDATION_JOB_')) ? 409 : 400, { error: String(e.message).slice(0, 200),code:e.code });}
     else res.end();
   } finally { activeRequests--; }
 });

@@ -627,10 +627,10 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
   return { resumed: false, recovery, session: saved };
 }
 
-export function reviseFoundationProposal(db, projectId, root, input = {}) {
+export function reviseFoundationProposal(db, projectId, root, input = {}, execution = {}) {
   const started=performance.now(), timings={};
   let checkpoint=started;
-  const mark=name=>{const now=performance.now();timings[name]=Math.round(now-checkpoint);checkpoint=now;};
+  const mark=name=>{const now=performance.now();timings[name]=Math.round(now-checkpoint);checkpoint=now;execution.onProgress?.({phase:name,timings:{...timings},elapsedMs:Math.round(now-started)});};
   assertRevisionSchema(input);
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found; run discovery/composition first');
@@ -801,8 +801,9 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
     ]
   };
   revisedSession.updatedAt=new Date().toISOString();
-  const saved=db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=? AND body=?').run(revisedSession.stage,JSON.stringify(revisedSession),revisedSession.updatedAt,projectId,JSON.stringify(session));
-  if(saved.changes!==1){const error=new Error('Foundation changed concurrently; reload proposal');error.code='PROPOSAL_CAS_CONFLICT';throw error;}
+  const persist=()=>{const saved=db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=? AND body=?').run(revisedSession.stage,JSON.stringify(revisedSession),revisedSession.updatedAt,projectId,JSON.stringify(session));
+    if(saved.changes!==1){const error=new Error('Foundation changed concurrently; reload proposal');error.code='PROPOSAL_CAS_CONFLICT';throw error;}};
+  if(execution.commitRevision)execution.commitRevision(revisedSession,persist);else persist();
   return revisedSession;
 }
 

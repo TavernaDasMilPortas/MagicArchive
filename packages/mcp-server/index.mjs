@@ -15,6 +15,9 @@ const projectQuery='?project='+encodeURIComponent(config.projectId);
 const missionPath=id=>'/api/v1/missions/'+encodeURIComponent(id);
 const missionWrite=(action)=>{const {missionId,idempotencyKey,...body}=a;return api(missionPath(missionId)+'/'+action+projectQuery,body,idempotencyKey)};
 switch(n){
+case 'queue_foundation_revision':return api('/api/foundation/revision-jobs'+projectQuery,a);
+case 'get_foundation_revision_job':return api('/api/foundation/revision-jobs'+projectQuery+'&jobId='+encodeURIComponent(a.jobId)+'&includeResult='+(a.includeResult===true));
+case 'cancel_foundation_revision_job':return api('/api/foundation/revision-jobs/cancel'+projectQuery,a);
 case 'begin_foundation_guidance':return api('/api/foundation/guidance'+projectQuery,a);
 case 'get_foundation_guidance':return api('/api/foundation/guidance'+projectQuery);
 case 'submit_foundation_guidance':return api('/api/foundation/guidance/plan'+projectQuery,a);
