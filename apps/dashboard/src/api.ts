@@ -208,6 +208,14 @@ export const dashboardApi = {
     apiFetch<unknown>(`/api/help/opinion?project=${encodeURIComponent(project)}`, token, body),
   helpResolve: (project: string, token: string, body: Record<string, unknown>) =>
     apiFetch<unknown>(`/api/help/resolve?project=${encodeURIComponent(project)}`, token, body),
+  foundationProgress: (project: string, token: string, signal?: AbortSignal) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/progress?project=${encodeURIComponent(project)}`, token, undefined, signal),
+  foundationBeginGuidance: (project: string, token: string, payload: Record<string, unknown> = {}) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/guidance?project=${encodeURIComponent(project)}`, token, payload),
+  foundationComposeGuided: (project: string, token: string, payload: Record<string, unknown>) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/propose?project=${encodeURIComponent(project)}`, token, payload),
+  foundationCancelRevisionJob: (project: string, token: string, jobId: string) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/revision-jobs/cancel?project=${encodeURIComponent(project)}`, token, {jobId}),
   foundationStatus: (project: string, token: string, signal?: AbortSignal) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/status?project=${encodeURIComponent(project)}`, token, undefined, signal),
   foundationPreview: (project: string, token: string, signal?: AbortSignal) =>

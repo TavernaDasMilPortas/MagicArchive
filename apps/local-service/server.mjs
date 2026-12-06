@@ -919,6 +919,14 @@ const server = createServer(async (req, res) => {
       return json(res, 200, metrics.recordOutcome(project, { ...a, actor: actor.admin ? 'local-user' : 'agent' }));
     }
 
+    if(req.method==='GET'&&u.pathname==='/api/foundation/progress'){
+      const st=getFoundationStatus(store.db,project),g=demo?null:foundationGuidance.get(project);
+      return json(res,200,{projectId:project,stage:st.stage,sessionId:st.session?.sessionId??null,proposalHash:st.session?.proposal?.proposalHash??null,guidance:g,revisionJob:demo?null:foundationJobs.latest(project)});
+    }
+    if(req.method==='POST'&&['/api/foundation/approve','/api/foundation/materialize'].includes(u.pathname)){
+      const g=foundationGuidance.get(project);
+      if(g.exists&&g.state!=='composed')return json(res,409,{error:'Complete the pending guided scope before approving or materializing',code:'GUIDANCE_IN_PROGRESS'});
+    }
     if (req.method === 'GET' && u.pathname === '/api/foundation/status') {
       const st = getFoundationStatus(store.db, project, conf ? { dataDir: data, root: conf.root } : {});
       return json(res, 200, {...st,guidance:demo?null:foundationGuidance.get(project),revisionJob:demo?null:foundationJobs.latest(project)});

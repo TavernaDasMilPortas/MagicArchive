@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { dashboardApi } from '../api';
 import { FoundationMapPreview } from './foundation/FoundationMapPreview';
 import type { WorldLayout } from '../world/model';
@@ -22,6 +22,7 @@ interface ArchitectureNode {
   name?: string;
   rootPath?: string;
   fileCount?: number;
+  classification?: string;
 }
 
 interface ArchitectureEdge {
@@ -30,6 +31,7 @@ interface ArchitectureEdge {
   kind?: string;
   confidence?: string;
   evidence?: string;
+  resolution?: string;
 }
 
 interface PreviewFile {
@@ -51,6 +53,12 @@ interface MaterializedDef {
   packageHash?: string | null;
 }
 
+interface GuidanceView {
+  exists?: boolean; state?: string; guidanceId?: string; guidanceHash?: string;
+  inventory?: {inventoryHash?:string;groups?:Array<{rootPath:string;eligibleFiles:number;codeFiles:number;classificationCounts:Record<string,number>}>;pagination?:{total:number};completeness?:{inventoryEntries:number;eligibleFiles:number;truncated:boolean}};
+  plan?: {summary:string;rootScopes?:Array<{path:string;classification:string;reason?:string}>;focusPaths?:string[];maxTotalReadBytes?:number;maxFiles?:number};
+}
+interface RevisionJobView {jobId:string;state:string;dryRun?:boolean;progress?:{phase?:string};error?:{code?:string;message?:string};receipt?:unknown;}
 interface FoundationSessionView {
   sessionId?: string;
   stage?: string;
@@ -88,6 +96,7 @@ interface FoundationSessionView {
     }>;
     proposedSkills?:Array<{id:string}>;
     proposedContracts?:Array<{id:string}>;
+    proposedBoundaryContracts?:Array<{id:string;kind?:string;state?:string;producer?:{systemId:string;path:string};consumer?:{systemId:string;path:string};invariant?:string;verification?:{kind:string}}>;
     selectedGuardians?: Array<{ checkerId: string; category?: string; reason?: string }>;
     proposedDecrees?: Array<{ id: string; title?: string; reason?: string }>;
     systemDossiers?: Array<{ systemId: string; title?: string; dossierPath?: string; observedFacts?: string[] }>;
@@ -111,6 +120,7 @@ interface FoundationSessionView {
       certifiesIntellectualQuality?: boolean;
       complete?: boolean;
       revisionCount?: number;
+      requiredCount?:number; reviewedCount?:number; missing?:string[]; limited?:string[]; requiredEntities?:Array<{entityId:string;entityKind:string;paths:string[]}>;
     };
   };
   materialization?: {
@@ -193,17 +203,31 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const [busy, setBusy] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
 
+  const [guidance,setGuidance]=useState<GuidanceView|null>(null);
+  const [revisionJob,setRevisionJob]=useState<RevisionJobView|null>(null);
+  const [mapFilter,setMapFilter]=useState('all');
+  const [mapPage,setMapPage]=useState(0);
+  const [selectedSystem,setSelectedSystem]=useState('');
+  const abortRef=useRef<AbortController|null>(null);
+  const signatureRef=useRef('');
   const readOnly = demo || replayMode;
+  const jobActive=revisionJob?.state==='queued'||revisionJob?.state==='running';
+  const guidancePending=Boolean(guidance?.exists&&guidance.state!=='composed');
 
   const reload = useCallback(async () => {
     if (!project) return;
-    const ac = new AbortController();
+    abortRef.current?.abort();
+    const ac = new AbortController();abortRef.current=ac;
+    setPreviewData(null);
     try {
       const [st, map] = await Promise.all([
         dashboardApi.foundationStatus(project, token, ac.signal),
         dashboardApi.foundationArchitectureMap(project, token)
       ]);
+      if(ac.signal.aborted)return;
       const sessionObj = (st.session as FoundationSessionView | null) ?? null;
+      signatureRef.current=JSON.stringify([st.stage,sessionObj?.sessionId??null,sessionObj?.proposal?.proposalHash??null]);
+      setGuidance((st.guidance as GuidanceView|null)??null);setRevisionJob((st.revisionJob as RevisionJobView|null)??null);
       setStatusData({
         exists: Boolean(st.exists),
         stage: String(st.stage ?? 'not_started'),
@@ -219,6 +243,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
       if (sessionObj && !demo) {
         try {
           const prev = await dashboardApi.foundationPreview(project, token, ac.signal);
+          if(ac.signal.aborted)return;
           setPreviewData({
             proposalVersion: Number(prev.proposalVersion ?? 1),
             proposalHash: String(prev.proposalHash ?? ''),
@@ -227,7 +252,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             files: (prev.files ?? []) as PreviewFile[]
           });
         } catch {
-          setPreviewData(null);
+          if(!ac.signal.aborted)setPreviewData(null);
         }
       } else {
         setPreviewData(null);
@@ -235,12 +260,32 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
     } catch (e) {
       if (!ac.signal.aborted) onError(e instanceof Error ? e.message : String(e));
     }
-    return () => ac.abort();
   }, [project, token, demo, onError]);
 
   useEffect(() => {
-    reload();
+    setStatusData(null);setGuidance(null);setRevisionJob(null);setArchMap(null);setPreviewData(null);
+    setSelectedSystem('');setMapPage(0);signatureRef.current='';
+    void reload();
+    return ()=>abortRef.current?.abort();
   }, [reload]);
+  useEffect(()=>{
+    if(!project||demo||replayMode)return;
+    const ac=new AbortController();let polling=false;
+    const tick=async()=>{
+      if(polling||ac.signal.aborted)return;polling=true;
+      try{
+        const p=await dashboardApi.foundationProgress(project,token,ac.signal);
+        if(ac.signal.aborted)return;
+        setGuidance((p.guidance as GuidanceView|null)??null);
+        setRevisionJob((p.revisionJob as RevisionJobView|null)??null);
+        const sig=JSON.stringify([p.stage,p.sessionId??null,p.proposalHash??null]);
+        if(signatureRef.current&&sig!==signatureRef.current)await reload();
+      }catch{/* Keep last observed state; explicit actions still report errors. */}
+      finally{polling=false;}
+    };
+    const timer=setInterval(()=>void tick(),2000);
+    return ()=>{clearInterval(timer);ac.abort();};
+  },[project,token,demo,replayMode,reload]);
 
   const runAction = async (label: string, fn: () => Promise<void>) => {
     setBusy(label);
@@ -259,15 +304,22 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const proposal = session?.proposal;
   const discovery = session?.discovery;
   const currentStage = statusData?.stage ?? 'not_started';
-  const curIdx = stageIndex(currentStage);
+  const curIdx = guidancePending ? (guidance?.state==='planned'?1:0) : stageIndex(currentStage);
 
   const nodes = proposal?.architectureMap?.nodes ?? archMap?.nodes ?? [];
   const edges = proposal?.architectureMap?.edges ?? archMap?.edges ?? [];
   const matDefs = session?.materialization?.materializedDefinitions ?? [];
+  const filteredNodes=nodes.filter(n=>mapFilter==='all'||(n.classification??'unknown')===mapFilter);
+  const pageCount=Math.max(1,Math.ceil(filteredNodes.length/12));
+  const shownNodes=filteredNodes.slice(Math.min(mapPage,pageCount-1)*12,Math.min(mapPage,pageCount-1)*12+12);
+  const focusNode=nodes.find(n=>n.id===selectedSystem);
+  const shownEdges=focusNode?edges.filter(e=>e.from===focusNode.id||e.to===focusNode.id):edges;
+  const review=session?.qualityReport?.semanticReview;
+  const missing=new Set(review?.missing??[]);
 
   const copyCommand = async () => {
     try {
-      await navigator.clipboard.writeText('/magicarchive-bootstrap');
+      await navigator.clipboard.writeText('Use get_foundation_guidance (ou begin_foundation_guidance se não existir). Examine o inventário e os arquivos de evidência. Classifique as raízes autorais, externas, geradas e desconhecidas com justificativas e evidência. Use submit_foundation_guidance com guidanceId, expectedGuidanceHash, inventoryHash, rootScopes, focusPaths e orçamento explícito. Depois use propose_foundation com guidanceId e guidanceHash retornados. Revise as entidades obrigatórias em qualityReport.semanticReview.requiredEntities, com evidências do escopo. Use queue_foundation_revision primeiro em dryRun, consulte get_foundation_revision_job e só aplique após conferir o recibo e a versão atual. Não materialize nem confirme discovery do host sem o usuário.');
       setCopiedCmd(true);
       setTimeout(() => setCopiedCmd(false), 1800);
     } catch {
@@ -292,7 +344,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
       <div className="entry">
         <div className="entry-head">
           <strong>Ritual de Fundação da Biblioteca</strong>
-          <span className="badge">{currentStage}</span>
+          <span className="badge">{guidancePending ? guidance?.state : currentStage}</span>
         </div>
         <p className="meta">
           Inventário determinístico, revisão semântica do Arquimago, preview com hash-base, journal durável e confirmação explícita do host.
@@ -325,21 +377,22 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           <button
             type="button"
             className="btn-gold"
-            disabled={readOnly || Boolean(busy) || ['activation','awaiting_host_discovery','partially_confirmed','completed'].includes(currentStage)}
+            disabled={readOnly || Boolean(busy) || jobActive || Boolean(session && (currentStage!=='composition'||session.materialization||proposal?.revisions?.length)) || guidance?.state==='composed'}
             onClick={() =>
               runAction('propose', async () => {
-                await dashboardApi.foundationPropose(project, token, Boolean(session));
+                await dashboardApi.foundationBeginGuidance(project, token, guidance?.exists?{refresh:true,expectedGuidanceHash:guidance.guidanceHash}:{});
               })
             }
           >
-            {busy === 'propose' ? 'Inspecionando…' : session ? 'Reinspecionar Projeto' : 'Iniciar Fundação'}
+            {busy === 'propose' ? 'Inventariando…' : guidancePending ? 'Atualizar inventário' : session ? 'Planejar delimitação' : 'Iniciar Fundação'}
           </button>
 
+          {guidance?.state==='planned'&&<button type="button" className="btn-gold" disabled={readOnly||Boolean(busy)||jobActive} onClick={()=>runAction('compose',async()=>{await dashboardApi.foundationComposeGuided(project,token,{guidanceId:guidance.guidanceId,guidanceHash:guidance.guidanceHash});})}>Compor proposta guiada</button>}
           {session && ['composition', 'rolled_back'].includes(currentStage) && (
             <button
               type="button"
               className="btn-gold"
-              disabled={readOnly || Boolean(busy) || !session?.qualityReport?.foundationSummary?.eligibleForApproval || !previewData?.previewHash || previewData.proposalHash !== proposal?.proposalHash}
+              disabled={readOnly || Boolean(busy) || jobActive || guidancePending || !session?.qualityReport?.foundationSummary?.eligibleForApproval || !previewData?.previewHash || previewData.proposalHash !== proposal?.proposalHash}
               onClick={() =>
                 runAction('approve', async () => {
                   await dashboardApi.foundationApprove(project, token, {
@@ -359,7 +412,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <button
               type="button"
               className="btn-gold"
-              disabled={readOnly || Boolean(busy) || Boolean(previewData?.hasConflicts)}
+              disabled={readOnly || Boolean(busy) || jobActive || guidancePending || !previewData || previewData.proposalHash!==proposal?.proposalHash || Boolean(previewData?.hasConflicts)}
               onClick={() =>
                 runAction('materialize', async () => {
                   await dashboardApi.foundationMaterialize(project, token);
@@ -399,7 +452,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           )}
 
           <button type="button" onClick={copyCommand}>
-            {copiedCmd ? 'Copiado: /magicarchive-bootstrap' : 'Copiar /magicarchive-bootstrap'}
+            {copiedCmd ? 'Instruções copiadas' : 'Copiar instruções do Arquimago'}
           </button>
         </div>
 
@@ -413,6 +466,22 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         )}
       </div>
 
+      {guidance?.exists&&<section className="entry">
+        <div className="entry-head"><strong>Delimitação guiada</strong><span className="badge">{guidance.state}</span></div>
+        <p className="meta">{guidance.state==='awaiting_scope_plan'?'Inventário pronto. Solicite ao Arquimago uma delimitação baseada em evidências antes de compor.':guidance.state==='planned'?'Plano persistido. A composição usa somente este escopo e orçamento.':'Escopo aplicado à proposta. Autoria declarada pelo Arquimago, não certificada.'}</p>
+        <p className="meta">Entradas: {guidance.inventory?.completeness?.inventoryEntries??0} · elegíveis: {guidance.inventory?.completeness?.eligibleFiles??0} · leitura de código no inventário: 0 bytes · raízes: {guidance.inventory?.pagination?.total??0}{guidance.inventory?.completeness?.truncated?' · inventário parcial':''}</p>
+        <details><summary>Examinar raízes inventariadas ({guidance.inventory?.groups?.length??0} exibidas)</summary>{guidance.inventory?.groups?.map(g=><p key={g.rootPath} className="meta"><code>{g.rootPath}</code> · {g.codeFiles} arquivos de código / {g.eligibleFiles} elegíveis · {Object.entries(g.classificationCounts).map(([k,v])=>k+': '+v).join(', ')}</p>)}</details>
+        {guidance.plan&&<><p>{guidance.plan.summary}</p><p className="meta">Orçamento: {guidance.plan.maxTotalReadBytes} bytes / {guidance.plan.maxFiles} arquivos · focos: {guidance.plan.focusPaths?.join(', ')||'nenhum'}</p><details><summary>Classificações declaradas</summary>{guidance.plan.rootScopes?.map((g,i)=><p className="meta" key={i}><code>{g.path}</code> · {g.classification} — {g.reason}</p>)}</details></>}
+        <code className="meta">Plano: {guidance.guidanceId} · {guidance.guidanceHash?.slice(0,12)}</code>
+      </section>}
+      {revisionJob&&<section className="entry" aria-label="Operação de revisão da Fundação">
+        <div className="entry-head"><strong>Revisão persistente {revisionJob.dryRun?'· simulação':''}</strong><span className="badge">{revisionJob.state}</span></div>
+        <p className="meta" role="status">Fase observada: {revisionJob.progress?.phase??'—'} · ID <code>{revisionJob.jobId}</code></p>
+        {jobActive&&<p className="meta">Não reenvie a revisão. Acompanhe o mesmo identificador; a proposta permanece bloqueada para aprovação durante o processamento.</p>}
+        {revisionJob.error&&<p role="alert">{revisionJob.error.code}: {revisionJob.error.message}</p>}
+        {revisionJob.receipt!=null&&<details><summary>Recibo persistido</summary><pre style={{whiteSpace:'pre-wrap',maxHeight:260,overflow:'auto'}}>{JSON.stringify(revisionJob.receipt,null,2)}</pre></details>}
+        {revisionJob.state==='queued'&&<button type="button" disabled={readOnly||Boolean(busy)} onClick={()=>runAction('cancel-job',async()=>{await dashboardApi.foundationCancelRevisionJob(project,token,revisionJob.jobId);})}>Cancelar revisão na fila</button>}
+      </section>}
       {!replayMode && !demo && (regenPlan?.projectId === project || proposal) && currentLayout.projectId === project && (
         <FoundationMapPreview project={project} current={currentLayout} catalog={currentCatalog} snapshot={snapshot}
           proposed={regenPlan?.projectId === project ? regenPlan.proposedSpecialists ?? [] : proposal?.proposedSpecialists ?? []}/>
@@ -578,7 +647,11 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               Decretos propostos: {proposal.proposedDecrees?.map(d => d.title ?? d.id).join('; ')}
             </p>
           )}
-          {session?.qualityReport?.foundationSummary && <p role="status">{session.qualityReport.foundationSummary.readyToMaterialize ? 'Proposta aprovada para instalação.' : session.qualityReport.foundationSummary.eligibleForApproval ? 'Revisão completa. Confira o preview antes de aprovar.' : 'Instalação bloqueada: resolva os bloqueios e conclua a revisão semântica de cada especialista.'} Configuração MCP, descoberta pelo host e ativação são verificações distintas.</p>}
+          {session?.qualityReport?.foundationSummary && <p role="status">{session.qualityReport.foundationSummary.readyToMaterialize ? 'Proposta aprovada para instalação.' : session.qualityReport.foundationSummary.eligibleForApproval ? 'Revisão completa. Confira o preview antes de aprovar.' : 'Instalação bloqueada: resolva os bloqueios e conclua a revisão semântica das entidades obrigatórias.'} Configuração MCP, descoberta pelo host e ativação são verificações distintas.</p>}
+          {review&&<details open><summary>Revisão semântica: {review.reviewedCount??0}/{review.requiredCount??0} entidades · {review.limited?.length??0} com lacunas</summary>
+            {review.requiredEntities?.map(e=><p key={e.entityId} className="meta"><strong>{missing.has(e.entityId)?'Pendente':review.limited?.includes(e.entityId)?'Com lacunas':'Revisada'}</strong> · {e.entityKind} · <code>{e.entityId}</code> · {e.paths.join(', ')}</p>)}
+          </details>}
+          {Boolean(proposal.proposedBoundaryContracts?.length)&&<details><summary>Contratos entre sistemas ({proposal.proposedBoundaryContracts?.length})</summary>{proposal.proposedBoundaryContracts?.map(c=><div key={c.id}><p><strong>{c.id}</strong> · {c.state} · {c.verification?.kind}</p><p className="meta">{c.producer?.systemId} ({c.producer?.path}) → {c.consumer?.systemId} ({c.consumer?.path})</p><p>{c.invariant}</p></div>)}</details>}
           {session?.qualityReport?.deterministicValidation && (
             <p className="meta" style={{ marginTop: 6 }}>
               Validação estrutural: {session.qualityReport.deterministicValidation.passed ? 'passou' : 'bloqueada'} · bloqueios: {session.qualityReport.deterministicValidation.blockingCount ?? 0} · avisos: {session.qualityReport.deterministicValidation.warningCount ?? 0} · lacunas: {session.qualityReport.deterministicValidation.acceptableGapCount ?? 0} · revisão semântica: {session.qualityReport.semanticReview?.status ?? 'pendente'}
@@ -626,21 +699,23 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           <p className="meta">Nenhum mapa arquitetônico gerado ainda. Inicie a Fundação para mapear os sistemas.</p>
         ) : (
           <>
+            <label>Classificação <select value={mapFilter} onChange={e=>{setMapFilter(e.target.value);setMapPage(0);setSelectedSystem('');}}><option value="all">Todas</option>{[...new Set(nodes.map(n=>n.classification??'unknown'))].map(c=><option key={c} value={c}>{c}</option>)}</select></label>
+            <div className="entry-actions"><button type="button" disabled={mapPage===0} onClick={()=>setMapPage(p=>Math.max(0,p-1))}>Anterior</button><span>Página {Math.min(mapPage+1,pageCount)} / {pageCount}</span><button type="button" disabled={mapPage>=pageCount-1} onClick={()=>setMapPage(p=>p+1)}>Próxima</button></div>
             <svg
-              viewBox="0 0 360 150"
-              style={{ width: '100%', height: 150, background: 'rgba(13,10,20,0.72)', border: '1px solid rgba(200,155,75,0.22)', borderRadius: 4, marginTop: 6 }}
+              viewBox="0 0 480 210"
+              style={{ width: '100%', height: 210, background: 'rgba(13,10,20,0.72)', border: '1px solid rgba(200,155,75,0.22)', borderRadius: 4, marginTop: 6 }}
               aria-label="Mapa de dependências dos sistemas"
             >
-              {nodes.slice(0, 8).map((n, idx, list) => {
+              {shownNodes.map((n, idx, list) => {
                 const cols = Math.min(4, Math.max(1, list.length));
-                const nx = 48 + (idx % cols) * 84;
+                const nx = 60 + (idx % cols) * 120;
                 const ny = 38 + Math.floor(idx / cols) * 66;
                 return edges
                   .filter(e => e.from === n.id)
                   .map(e => {
                     const targetIdx = list.findIndex(x => x.id === e.to);
                     if (targetIdx < 0) return null;
-                    const tx = 48 + (targetIdx % cols) * 84;
+                    const tx = 60 + (targetIdx % cols) * 120;
                     const ty = 38 + Math.floor(targetIdx / cols) * 66;
                     return (
                       <line
@@ -655,27 +730,25 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
                     );
                   });
               })}
-              {nodes.slice(0, 8).map((n, idx, list) => {
+              {shownNodes.map((n, idx, list) => {
                 const cols = Math.min(4, Math.max(1, list.length));
-                const nx = 48 + (idx % cols) * 84;
+                const nx = 60 + (idx % cols) * 120;
                 const ny = 38 + Math.floor(idx / cols) * 66;
                 return (
                   <g key={n.id}>
-                    <rect x={nx - 36} y={ny - 15} width={72} height={30} rx={4} fill="#1f1731" stroke="#c89b4b" strokeWidth={1.2} />
+                    <rect x={nx - 54} y={ny - 15} width={108} height={30} rx={4} fill="#1f1731" stroke="#c89b4b" strokeWidth={1.2} />
                     <text x={nx} y={ny + 3} textAnchor="middle" fill="#efe4cf" fontSize="9">
-                      {(n.label ?? n.name ?? n.id).slice(0, 12)}
+                      {(n.label ?? n.name ?? n.id).slice(0, 18)}
                     </text>
                   </g>
                 );
               })}
             </svg>
-            <div style={{ display: 'grid', gap: 4, marginTop: 6 }}>
-              {edges.slice(0, 8).map((e, i) => (
-                <p key={i} className="meta">
-                  <code>{e.from}</code> → <code>{e.to}</code> [{e.kind ?? 'rel'}] ({e.evidence ?? 'dependência observada'})
-                </p>
-              ))}
-            </div>
+            <div className="entry-actions"><button type="button" aria-pressed={!selectedSystem} onClick={()=>setSelectedSystem('')}>Todas as relações</button>{shownNodes.map(n=><button key={n.id} type="button" aria-pressed={selectedSystem===n.id} onClick={()=>setSelectedSystem(n.id)}>{n.label??n.name??n.id}</button>)}</div>
+            {focusNode&&<p className="meta"><code>{focusNode.rootPath??focusNode.id}</code> · {focusNode.classification??'unknown'} · {focusNode.fileCount??0} arquivos</p>}
+            <details open={Boolean(focusNode)}><summary>Relações {focusNode?'do sistema':'completas'} ({shownEdges.length})</summary>
+              {shownEdges.map((e,i)=><p key={i} className="meta"><code>{e.from}</code> → <code>{e.to}</code> [{e.kind??'rel'}; {e.resolution??'resolução não registrada'}] ({e.evidence??'sem evidência exibida'})</p>)}
+            </details>
           </>
         )}
       </div>
