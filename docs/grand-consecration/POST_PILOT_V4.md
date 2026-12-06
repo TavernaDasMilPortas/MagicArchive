@@ -31,3 +31,7 @@ Usar o protocolo PP4-01–PP4-10 do Plano de Execução V4 Revisão 2: fixar SHA
 - Omissões projetadas refletem atribuição builder explícita e escopo; histórico preserva omissões retiradas. Não é planejamento prévio de guilda nem aumento automático de permissão.
 - Registros de revisão recebem fingerprint canônico de alvo, escopo e dependências; revisões não afetadas permanecem intactas, mudanças desconhecidas são conservadoras; recibo relata retidos, invalidados, removidos e revisados. Gate continua validando evidências no disco. Testes específicos adicionados; CI do novo SHA pendente.
 - M1/M2/M3 cumulativo/M4 planejamento/M5 profundidade/M6 preview/filas adicionais/M7/M8/M9 permanecem pendentes. Sem validação local ou declaração BUILD_READY.
+
+## M1 — seleção inicial de porta
+
+- Launcher consulta bind real loopback via Node, escolhe porta alternativa do SO quando a padrão não está disponível e o usuário não fixou -Port; mensagens mostram código de socket e porta. Porta explícita e retomada de recibo não mudam silenciosamente. Segunda checagem continua fail-closed; corrida entre probe e bind final ainda possível e não permite alterar recibo. Nenhum processo estrangeiro é encerrado. Testes reais de socket e falhas injetadas; CI pendente. Broker, renovação sem prompt, instâncias existentes e host ainda pendentes.

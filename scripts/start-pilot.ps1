@@ -3,9 +3,15 @@ $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source
 if ([version](& $node -p 'process.versions.node') -lt [version]'22.13.0'){throw 'Node.js 22.13+ required'}
-function Assert-PilotPortAvailable([int]$RequestedPort) {
- $listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,$RequestedPort)
- try{$listener.Start()}catch{throw 'Pilot port occupied. Choose a different port. No foreign process will be stopped.'}finally{$listener.Stop()}
+$ExplicitPort=$PSBoundParameters.ContainsKey('Port')
+function Select-PilotPort([int]$RequestedPort,[bool]$AllowAlternative) {
+ $flags=@()
+ if($AllowAlternative){$flags+='--allow-alternative'}
+ $raw=& $node (Join-Path $PSScriptRoot 'pilot-port.mjs') $RequestedPort @flags 2>&1
+ if($LASTEXITCODE -ne 0){throw ($raw -join ' ')}
+ $result=($raw -join "`n")|ConvertFrom-Json
+ if($result.alternative){Write-Warning "Pilot port $RequestedPort unavailable ($($result.reason)); selected $($result.port). No foreign process stopped."}
+ return [int]$result.port
 }
 $parent=Join-Path $env:LOCALAPPDATA 'MagicArchive-Pilots'
 if ($ResumeReceipt) {
@@ -26,7 +32,7 @@ if (!$ConfirmDisposable){
  Add-Type -AssemblyName System.Windows.Forms
  if([System.Windows.Forms.MessageBox]::Show('This will register and change MCP configuration in the selected project COPY. Do not select your official project. Continue?','MagicArchive isolated pilot','YesNo') -ne 'Yes'){return}
 }
-if(!$PrepareOnly){Assert-PilotPortAvailable $Port}
+if(!$PrepareOnly){$Port=Select-PilotPort $Port (!$ExplicitPort)}
 $parent=Join-Path $env:LOCALAPPDATA 'MagicArchive-Pilots'
 New-Item -ItemType Directory -Force $parent | Out-Null
 $workspaceConfig=Join-Path $ProjectRoot '.agents/mcp_config.json'
@@ -45,11 +51,12 @@ if($LASTEXITCODE -ne 0){throw ('Pilot preparation failed: '+($raw -join ' '))}
 $pilot=($raw -join "`n")|ConvertFrom-Json
 }
 Write-Host "Pilot data: $($pilot.data)"
+Write-Host "Pilot port: $Port"
 Write-Host "Project configuration: $($pilot.config)"
 Write-Host "Package commit: $($pilot.package.sourceCommit)"
 if($PrepareOnly){return}
-$listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,$Port)
-try{$listener.Start()}catch{throw 'Pilot port occupied. No foreign process will be stopped.'}finally{$listener.Stop()}
+# Receipt and project configuration now bind the selected port. A race fails closed.
+$null=Select-PilotPort $Port $false
 $env:MAGICARCHIVE_DATA=$pilot.data
 $env:MAGICARCHIVE_PORT=[string]$Port
 $env:MAGICARCHIVE_CONFIG=$pilot.config
