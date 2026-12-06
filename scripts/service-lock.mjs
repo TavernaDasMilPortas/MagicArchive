@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync,renameSync,lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
 
 export function getServiceLockPath(dataDir, { demo = false } = {}) {
   return join(dataDir, demo ? 'demo-service.lock' : 'service.lock');
@@ -61,6 +61,7 @@ export function assertServiceStopped(dataDir, operation = 'operation') {
 export function acquireServiceLock(dataDir, { demo = false, port } = {}) {
   mkdirSync(dataDir, { recursive: true });
   const lockPath = getServiceLockPath(dataDir, { demo });
+  if(existsSync(lockPath+'.recovery'))throw Error('Service lock recovery in progress');
   const owner = { pid: process.pid, port, demo, bootId: randomUUID(),
     processFingerprint: processFingerprint(process.pid), startedAt: new Date().toISOString() };
   try {
@@ -78,4 +79,26 @@ export function acquireServiceLock(dataDir, { demo = false, port } = {}) {
     }
   };
   return { lockPath, owner, release };
+}
+
+export function inspectOrphanLock(dataDir,{demo=false}={}){
+ const path=getServiceLockPath(dataDir,{demo});
+ const lock=readLiveServiceLock(dataDir,{demo});
+ if(!lock)return {present:false,canArchive:false};
+ let hash=null;try{if(lstatSync(path).isFile()&&!lstatSync(path).isSymbolicLink())hash=createHash('sha256').update(readFileSync(path)).digest('hex')}catch{}
+ return {present:true,status:lock.status,reason:lock.reason??null,pid:lock.pid??null,hash,canArchive:!!hash&&lock.status==='recovery_required'&&lock.reason==='owner_not_running'&&Number.isSafeInteger(lock.pid)};
+}
+// Explicit offline recovery of a provably dead owner only; preserve original
+// bytes, never terminate any process. This is cooperative, not hostile OS CAS.
+export function archiveOrphanLock(dataDir,{demo=false,expectedHash,confirm=false}={}){
+ if(confirm!==true)throw Error('Explicit recovery confirmation required');
+ const path=getServiceLockPath(dataDir,{demo}),guard=path+'.recovery';
+ writeFileSync(guard,randomUUID(),{flag:'wx',mode:0o600});
+ try{
+  const proof=inspectOrphanLock(dataDir,{demo});
+  if(!proof.canArchive||proof.hash!==expectedHash||isProcessAlive(proof.pid))throw Error('Lock changed or owner not provably dead');
+  const destination=path+'.orphan-'+randomUUID();
+  renameSync(path,destination);
+  return {archived:true,archivePath:destination,hash:proof.hash};
+ }finally{rmSync(guard,{force:true})}
 }

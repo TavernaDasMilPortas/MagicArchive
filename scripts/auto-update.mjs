@@ -73,7 +73,7 @@ export async function beginUpdate({target,data,port,channel,expectedTag,activeMi
 }
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(fn,ms){const end=Date.now()+ms;while(Date.now()<end){const value=await fn();if(value)return value;await sleep(300);}throw Error('Tempo limite do atualizador');}
-async function startService(target,data,port,version,jobId){
+async function startService(target,data,port,version,jobId,{requireMaintenance=false}={}){
  const child=spawn(process.execPath,[join(target,'apps/local-service/server.mjs')],{cwd:target,detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,MAGICARCHIVE_DATA:data,MAGICARCHIVE_PORT:String(port),MAGICARCHIVE_UPDATE_BOOT:jobId}});
  let spawnFailed=false;child.on('error',()=>{spawnFailed=true;});child.unref();
  try{
@@ -83,12 +83,13 @@ async function startService(target,data,port,version,jobId){
     if(!response.ok)return false;const j=await response.json();
     const lock=readLiveServiceLock(data);
     if(j.version!==version||lock?.pid!==child.pid||!Array.isArray(j.projects))return false;
+    if(requireMaintenance){const m=j.maintenance;if(m?.protocol!==1||m.frozen!==true||m.jobId!==jobId||m.health?.integrity!==true||m.health?.foreignKeys!==0)throw Error('Maintenance boot proof unavailable');}
     const page=await fetch('http://127.0.0.1:'+port+'/',{signal:AbortSignal.timeout(1500)});return page.ok;
    }catch{return false;}},25000);
   return child;
  }catch(e){if(child.pid&&isProcessAlive(child.pid)){child.kill();await waitFor(()=>!isProcessAlive(child.pid),10000);}throw e;}
 }
-export async function runUpdateWorker(configPath,{download=null}={}){
+export async function runUpdateWorker(configPath,{download=null,_beforeActivate=null}={}){
  const {target,data,port,parentPid,job,release}=JSON.parse(readFileSync(configPath,'utf8'));
  const dir=resolve(configPath,'..');let stopped=false,backup=null,unsafe=false;
  let state={...job,workerPid:process.pid};const mark=(phase,extra={})=>{state=setUpdateStatus(data,state,phase,extra);};
@@ -115,11 +116,11 @@ export async function runUpdateWorker(configPath,{download=null}={}){
   const result=await applyUpdate({zipPath:zip,expectedSha256:checksum,targetDir:target,dataDir:data,pruneManaged:true,healthCheck:async()=>{
     await runLiveServiceHealthCheck(target);
     mark('restarting');
-    try{await startService(target,data,port,job.to,job.id);}
+    try{await startService(target,data,port,job.to,job.id,{requireMaintenance:true});}
     catch(e){try{assertServiceStopped(data,'rollback');restoreBackup({backupDir:backup,dataDir:data,confirm:true});}catch(restoreError){unsafe=true;throw restoreError;}throw e;}
   }});
   if(!result.updated){if(unsafe)throw Error('Restauração de dados requer intervenção');await startService(target,data,port,job.from,job.id);mark('rolled_back',{message:'Nova versão falhou na verificação; versão anterior restaurada.'});}
-  else mark('completed',{message:'Nova edição instalada. Revise a Fundação separadamente.',hostReviewRequired:true});
+  else {if(_beforeActivate)await _beforeActivate();mark('completed',{activationEpoch:job.id,activatedAt:new Date().toISOString(),message:'Nova edição instalada. Revise a Fundação separadamente.',hostReviewRequired:true});}
  }catch(e){
   const phase=updateStatus(data)?.phase;
   if(stopped&&!unsafe&&!['installing','restarting'].includes(phase)){

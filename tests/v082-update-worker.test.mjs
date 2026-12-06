@@ -48,11 +48,16 @@ test('portable update restarts a real service and preserves project knowledge; f
    writeFileSync(join(data,'updates','update.lock'),JSON.stringify({id:job.id}),{flag:'wx'});
    const cfg=join(jobDir,'job.json');writeFileSync(cfg,JSON.stringify({target,data,port,parentPid:lock.pid,job,release:fixture.release}));
    setUpdateStatus(data,job,'downloading');
-   await runUpdateWorker(cfg,{download:async(_,dest)=>{copyFileSync(fixture.zip,join(dest,fixture.release.zipName));copyFileSync(fixture.sums,join(dest,'SHA256SUMS.txt'));}});
+   await runUpdateWorker(cfg,{download:async(_,dest)=>{copyFileSync(fixture.zip,join(dest,fixture.release.zipName));copyFileSync(fixture.sums,join(dest,'SHA256SUMS.txt'));},_beforeActivate:async()=>{
+    const health=await status(port,data);assert.equal(health.maintenance.frozen,true);assert.equal(health.maintenance.health.integrity,true);
+    const token=readFileSync(join(data,'token'),'utf8').trim();
+    const frozen=await fetch('http://127.0.0.1:'+port+'/api/snapshot?project=p',{headers:{Authorization:'Bearer '+token}});assert.equal(frozen.status,503);
+    const write=await fetch('http://127.0.0.1:'+port+'/api/events',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({eventType:'run.started',eventId:'forbidden',projectId:'p',source:'agent'})});assert.equal(write.status,503);
+   }});
    return updateStatus(data);
   }
   const newer='0.8.3';
-  const result=await update(newer);assert.equal(result.phase,'completed',JSON.stringify(result));assert.equal((await status(port,data)).version,newer);assert.equal(installedVersion(target),newer);
+  const result=await update(newer);assert.equal(result.phase,'completed',JSON.stringify(result));assert.equal(result.activationEpoch,result.id);assert.equal((await status(port,data)).version,newer);assert.equal(installedVersion(target),newer);
   assert.equal(readFileSync(learned,'utf8'),'User learned: do not reorder initialization\n');
   let db=new DatabaseSync(join(data,'events.sqlite'),{readOnly:true});assert.equal(JSON.parse(db.prepare('SELECT body FROM foundation_learning_archives WHERE archive_id=?').get('prior').body).note,'prior learning');db.close();
   writeFileSync(join(data,'fixture-bad-boot'),'1');

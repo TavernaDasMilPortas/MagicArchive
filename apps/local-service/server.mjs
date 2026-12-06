@@ -38,6 +38,7 @@ import { semanticReviewCoverage } from '../../packages/project-kit/foundation/se
 import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan, readRegenerationLearning, reviewRegenerationLearning } from '../../packages/project-kit/foundation/regeneration.mjs';
 import { listLearningArchives, readLearningArchive, listLearningEvents } from '../../packages/project-kit/foundation/learning-continuity.mjs';
 import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
+import {maintenanceState,maintenanceHealth} from '../../scripts/maintenance.mjs';
 import { acquireServiceLock, isProcessAlive, readLiveServiceLock } from '../../scripts/service-lock.mjs';
 import { checkUpdates, beginUpdate, updateStatus, setUpdateStatus, installedVersion, updateEligibility, isUpdateActive } from '../../scripts/auto-update.mjs';
 
@@ -50,7 +51,8 @@ const port = Number(process.env.MAGICARCHIVE_PORT ?? (demo ? 47832 : 47831));
 const installRoot=fileURLToPath(new URL('../..',import.meta.url));
 const currentVersion=installedVersion(installRoot);
 const bootJob=updateStatus(data);
-if(!demo&&existsSync(join(data,'updates','update.lock'))&&(isUpdateActive(bootJob)||bootJob?.phase==='recovery_required')&&process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id)throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
+const bootMaintenance=maintenanceState(data);
+if(existsSync(join(data,'updates','update.lock'))&&(demo||!bootJob?.id||bootMaintenance.jobId!==bootJob.id||process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id))throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
 // Own the data directory before opening/migrating SQLite or creating tokens.
 const lockHandle = acquireServiceLock(data, { demo, port });
 const cleanupLock = () => lockHandle.release();
@@ -63,6 +65,8 @@ const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { de
 const delegations = openDelegations(store.db);
 const metrics = openMetrics(store.db);
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
+const startupHealth=bootMaintenance.frozen?maintenanceHealth(store.db):null;
+if(startupHealth&&(!startupHealth.integrity||startupHealth.foreignKeys!==0))throw Error('Maintenance database integrity check failed');
 
 const selWorldLayout = store.db.prepare('SELECT version, seed, revision, body, updated_at FROM world_layouts WHERE project_id = ?');
 const upsertWorldLayout = store.db.prepare(
@@ -182,8 +186,8 @@ function redactValue(v) {
 }
 
 let activeRequests=0,closingForUpdate=false;
-const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase),onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
-if(!demo)operations.recoverInterrupted();
+const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
 function activeMissions(){
@@ -223,6 +227,8 @@ const server = createServer(async (req, res) => {
     const actor = auth(req);
     if (!actor) return json(res, 401, { error: 'Unauthorized' });
 
+    const maintenance=maintenanceState(data);
+    if(!demo&&(closingForUpdate||maintenance.frozen)&&!(['/api/status','/api/update/status'].includes(u.pathname)&&req.method==='GET'))return json(res,503,{error:'Maintenance epoch: service mutations and cache-producing reads paused'});
     if(u.pathname.startsWith('/api/update/')){
       if(!actor.admin||demo)return json(res,403,{error:'Atualização requer administrador local em modo real'});
       if(req.method==='GET'&&u.pathname==='/api/update/status')return json(res,200,{version:currentVersion,job:updateStatus(data),reason:updateEligibility(installRoot,data),activeMissions:activeMissions()});
@@ -237,6 +243,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         demo,
         version:currentVersion,
+        maintenance:{protocol:1,...maintenance,health:startupHealth},
         projects: actor.admin ? [...new Set([...store.projects(), ...configs().map(c => c.projectId)])] : [actor.project],
         catalog,
         coverage: 'MCP declarations and unverified hook mapping; no internal thoughts'
@@ -996,7 +1003,7 @@ const server = createServer(async (req, res) => {
 setInterval(() => {
   for (const s of streams) s.res.write(': heartbeat\n\n');
 }, 15000).unref();
-if (!demo) setInterval(() => {if(!closingForUpdate&&!['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase))drain(join(data, 'queue'), event => { assertHookIngress(event); if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); return publish(event); });}, 750).unref();
+if (!demo) setInterval(() => {if(!closingForUpdate&&!maintenanceState(data).frozen)drain(join(data, 'queue'), event => { assertHookIngress(event); if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); return publish(event); });}, 750).unref();
 if(!demo)setInterval(()=>{
  const job=updateStatus(data);if(closingForUpdate||job?.phase!=='ready')return;
  if(!isProcessAlive(job.workerPid)){setUpdateStatus(data,job,'recovery_required',{message:'Atualizador encerrou antes da troca. A instalação continua intacta; revise o lock.'});return;}
