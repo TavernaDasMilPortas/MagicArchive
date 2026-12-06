@@ -18,6 +18,7 @@ import {
 } from './world/model';
 import { SimulationEngine } from './world/simulation';
 import { AcademyPanel } from './components/AcademyPanel';
+import {CatacombsPanel,ForgeToolsPanel,EvaluationReviewPanel,LearningReviewPanel} from './components/ReviewWorkbench';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { EntitiesPanel } from './components/EntitiesPanel';
 import { FoundationPanel } from './components/FoundationPanel';
@@ -610,7 +611,9 @@ export const App: React.FC = () => {
             searchQuery={searchQuery}
           />
         )}
-        {activeDrawer === 'academy' && (
+        {activeDrawer === 'academy' && (<>
+          {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><LearningReviewPanel project={project} token={token}/><EvaluationReviewPanel project={project} token={token}/><CatacombsPanel project={project} token={token}/></React.Fragment>}
+          {(demo||replayCursor!==null)&&<p className="meta">Provas e arquivos persistentes disponíveis apenas no projeto real em modo ao vivo.</p>}
           <AcademyPanel
             project={project}
             token={token}
@@ -621,8 +624,9 @@ export const App: React.FC = () => {
             onRefresh={async () => { await loadProjectData(project); }}
             onError={setErrorText}
           />
-        )}
-        {activeDrawer === 'guardians' && (
+        </>)}
+        {activeDrawer === 'guardians' && (<>
+          {!demo&&replayCursor===null&&project&&<ForgeToolsPanel key={project} project={project} token={token}/>}
           <GuardiansPanel
             project={project}
             token={token}
@@ -630,7 +634,7 @@ export const App: React.FC = () => {
             checkers={checkers}
             onError={setErrorText}
           />
-        )}
+        </>)}
         {activeDrawer === 'chronicle' && (
           <ReplayBar
             history={history}

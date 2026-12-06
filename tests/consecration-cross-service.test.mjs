@@ -52,6 +52,8 @@ test('Cross-wave integration: actual service, mission context, Codex, research, 
   const unity=await req('/api/v1/unity/inspect',token,{maxFiles:100,maxBytes:1000000});assert.equal(unity.status,200,JSON.stringify(unity.body));assert.equal(unity.body.editorVerified,false);
   const learning=await req('/api/v1/learning?missionId='+mid);assert.equal(learning.status,200);assert.equal(learning.body.items.length,0);
   assert.equal((await req('/api/v1/evaluations')).status,403);
+  assert.equal((await req('/api/v1/evaluations/trial?id=unknown',token)).status,403);
+  assert.equal((await req('/api/v1/evaluations/trial?id=unknown',admin)).status,404);
   const prepared=await req('/api/academy/prepare',token,{candidateId:'archive-fixture',title:'Archive fixture',role:'builder',targetKind:'skill'});
   assert.equal(prepared.status,200,JSON.stringify(prepared.body));
   const archive={entityId:'archive-fixture',version:prepared.body.manifest.version,expectedLatestVersion:0,expectedHash:prepared.body.manifest.packageHash,parents:[],reason:'Review fixture'};

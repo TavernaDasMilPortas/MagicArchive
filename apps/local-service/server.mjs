@@ -725,6 +725,7 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/evaluations')return json(res,200,evaluations.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/suites')return json(res,201,evaluations.prepare(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/trials')return json(res,201,evaluations.trial(ctx,await body(req)));
+       if(req.method==='GET'&&u.pathname==='/api/v1/evaluations/trial')return json(res,200,evaluations.read(ctx,u.searchParams.get('id')));
       if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/compare')return json(res,200,evaluations.compare(ctx,await body(req)));
        if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/reproduce')return json(res,200,evaluations.reproduce(ctx,await body(req)));
        if(req.method==='GET'&&u.pathname==='/api/v1/evaluations/reproduction')return json(res,200,evaluations.readReproduction(ctx,u.searchParams.get('id')));

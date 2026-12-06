@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 68/108 requisitos funcionais IN_PROGRESS, 40/108 TODO, 0 com aceite integral declarado. Último código verificado: `418786aa34ede814aac7e2090f4330293bcdada5`, [CI 47598466166](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47598466166) — 141 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 15 verificado apenas em fixtures; schema 16 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 71/108 requisitos funcionais IN_PROGRESS, 37/108 TODO, 0 com aceite integral declarado. Último código verificado: `d7276ba5e01293379d17732bb65cc6ec8ebb2aac`, [CI 47598686309](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47598686309) — 142 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 15 verificado apenas em fixtures; schema 16 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -21,7 +21,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | AC01–AC04/AC06/AC09/AC11 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
 | O01/O02/O04/O08/O12 | IN_PROGRESS | preview DAG e guarda de lease | replanejar, worktrees, integração, evidências de host |
-| UI01/UI02/UI05/UI06/UI10/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
+| UI01–UI06/UI09/UI10/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
 | RC01–RC06/V101–V105 | TODO | nenhuma prova C final | implementação restante e gates |
  
 ## Registro por fatia
@@ -31,16 +31,16 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: 418786aa34ede814aac7e2090f4330293bcdada5
+lastVerifiedCommit: d7276ba5e01293379d17732bb65cc6ec8ebb2aac
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 68
-requirementsTodo: 40
+requirementsInProgress: 71
+requirementsTodo: 37
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
 migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only]
-tests: [CI-47598466166-Ubuntu-141pass-1skip,CI-47598466166-Windows-141pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166]
+tests: [CI-47598686309-Ubuntu-142pass-1skip,CI-47598686309-Windows-142pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
 nextCommand: "Reconcile HEAD and CI; finish context contracts/manifests, Foundation quality and independent Portal/Forge slices; do not activate unsafe gates"
 ```
@@ -249,3 +249,8 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 - CI 47598466166, SHA 418786a: 141 pass/0 fail/1 skip por SO. E12/B12 CI ainda em execução no início desta fatia.
 - Academia revalida trial, suite, caso, ambiente e bytes reais de staging antes de reproduzir falha; baseline já aprovado não é evidência de correção, regressões/critical failures distinguíveis. Schema 16 armazena reprodução imutável com IDs/hashes de trials, suite, caso, bytes observados e resultado; leitura e execução estática local-user, sem heldout MCP. Provider de continuidade incluído. Testes positivos, negativos, replay, escopo, adulteração e ambiente incompatível.
 - AC03 IN_PROGRESS: não há ainda fixture de incidente real vinculada à execução comportamental isolada nem prova causal; não libera promoção, execução de código ou modelo. CI pendente.
+
+## E12/B12 CI / UI03/UI04/UI09.1 — revisão operacional no dashboard (CI pendente)
+- CI 47598686309, SHA d7276ba: 142 pass/0 fail/1 skip por SO. AC03 CI ainda em execução no início desta fatia.
+- Painéis do projeto real ao vivo: Biblioteca Viva (classificações paginadas), Academia (trials por versão, casos estáticos, comparação/reprodução), Catacumbas (busca de versões, genealogia, leitura explícita de fonte, preview sem alteração) e Forja de Engenharia (lista, versões, manifesto, testes declarados, distinção permissões solicitadas/efetivas). Integrados aos drawers existentes, Forja de engenharia em Guardiões e não na Forja visual. Fonte/heldout continuam sob autorização do Core; requests cancelados no unmount/troca de seleção; dados não exibidos no replay/demo. Não cria novo botão de promoção/execução/restore.
+- UI03/UI04/UI09 IN_PROGRESS; não há browser E2E, criação de suites/arquivamento na UI, graduação, navegação no mapa/rooms ou operações finais comprovadas. CI pendente.
