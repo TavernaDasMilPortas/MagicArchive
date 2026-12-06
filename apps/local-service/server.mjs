@@ -232,7 +232,7 @@ const server = createServer(async (req, res) => {
     if(!demo&&(closingForUpdate||maintenance.frozen)&&!(['/api/status','/api/update/status'].includes(u.pathname)&&req.method==='GET'))return json(res,503,{error:'Maintenance epoch: service mutations and cache-producing reads paused'});
     if(u.pathname.startsWith('/api/update/')){
       if(!actor.admin||demo)return json(res,403,{error:'Atualização requer administrador local em modo real'});
-      if(req.method==='GET'&&u.pathname==='/api/update/status')return json(res,200,{version:currentVersion,job:updateStatus(data),reason:updateEligibility(installRoot,data),activeMissions:activeMissions()});
+      if(req.method==='GET'&&u.pathname==='/api/update/status')return json(res,200,{version:currentVersion,job:updateStatus(data),reason:updateEligibility(installRoot,data),activeMissions:maintenance.frozen?true:activeMissions()});
       if(req.method==='GET'&&u.pathname==='/api/update/check')return json(res,200,await checkUpdates(installRoot,data,u.searchParams.get('channel')??'stable'));
       if(req.method==='POST'&&u.pathname==='/api/update/apply'){
         const a=await body(req);return json(res,202,{job:await beginUpdate({target:installRoot,data,port,channel:a.channel,expectedTag:a.tag,activeMissions})});
@@ -269,7 +269,7 @@ const server = createServer(async (req, res) => {
     }
 
     const project = id(u.searchParams.get('project') ?? (demo ? 'demo' : 'default'));
-    if (!actor.admin && project !== actor.project) return json(res, 403, { error: 'Project mismatch' });
+    if (!actor.admin && project !== actor.project) return json(res,403,u.pathname.startsWith('/api/v1/')?{error:{code:'SCOPE_DENIED',message:'Project mismatch',retryable:false},requestId:randomUUID()}:{error:'Project mismatch'});
     const conf = configs().find(c => c.projectId === project);
 
     if(u.pathname.startsWith('/api/v1/operations')){

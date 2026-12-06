@@ -3,7 +3,6 @@ import {assertShape,assertKey,assertRevision,digest,fail} from '../../../package
 import {id} from '../../../packages/domain/index.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {authorizeOperation,policyDigest} from './policy.mjs';
-const terminal=new Set(['completed','failed','cancelled','recovery_required','unknown_effect']);
 const EVENT={pending:'requested',running:'started',completed:'completed',failed:'failed',cancelled:'cancelled',recovery_required:'recovery_required'};
 export function openOperations(db,{handlers={},onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString()}={}){
  const row=db.prepare('SELECT * FROM operations WHERE scope_id=? AND operation_id=?');
@@ -61,7 +60,8 @@ export function openOperations(db,{handlers={},onEvent=()=>{},isPaused=()=>false
    if(prior){if(prior.input_hash!==inputHash)fail('IDEMPOTENCY_CONFLICT','Key already used for different input',409);return view(prior)}
    if(isPaused())fail('RECOVERY_REQUIRED','Operations temporarily paused',503,true);
    ensureProjectScope(db,ctx.projectId);
-   const r={operation_id:randomUUID(),scope_id:scope,principal_id:ctx.principalId,kind:command.kind,idempotency_key:key,input_hash:inputHash,state:'pending',revision:0,epoch:0,body:JSON.stringify({input,policy,createdAt:now(),updatedAt:now()})};
+   const binding=handler.bind?handler.bind(ctx):null;
+   const r={operation_id:randomUUID(),scope_id:scope,principal_id:ctx.principalId,kind:command.kind,idempotency_key:key,input_hash:inputHash,state:'pending',revision:0,epoch:0,body:JSON.stringify({input,policy,binding,createdAt:now(),updatedAt:now()})};
    insert.run(r.operation_id,scope,r.principal_id,r.kind,key,inputHash,r.state,0,0,r.body);
    outbox.run(r.operation_id,r.kind,'pending',JSON.stringify({revision:0,epoch:0}));
    journal(r,events);return view(r);
@@ -117,7 +117,7 @@ export function openOperations(db,{handlers={},onEvent=()=>{},isPaused=()=>false
   let output;
   try{
    if(!handler||handler.readOnly!==true)throw Error('Handler unavailable');
-   output=await handler.run(job.input,{projectId:projects.get(job.scopeId).project_id,operationId:job.operationId});
+   output=await handler.run(job.input,{projectId:projects.get(job.scopeId).project_id,operationId:job.operationId,binding:job.binding});
    if(!output||typeof output!=='object'||Array.isArray(output)||Buffer.byteLength(JSON.stringify(output))>256000)throw Error('Invalid operation output');
   }catch{return finish(job,'failed',{reason:'Operation could not complete; inspect local configuration or path constraints'})}
   return finish(job,'completed',output);

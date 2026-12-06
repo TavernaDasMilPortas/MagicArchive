@@ -135,3 +135,7 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 ## A04.4 / F06 — hash-bound offline DB recovery (CI pending)
 - Restore journal v2 records original and incoming DB hashes before swap; rollback reconciles expected bytes, blocks unknown divergent changes, retains snapshots and marker. Explicit `recover -- --inspect-restore --data <dir>` and `--restore-db --expected-hash <sha> --confirm` support recovery only with matching hashes and exclusive locks. Human edits require manual reconciliation; no auto-kill. Test injects divergent bytes during restore, proves no overwrite, then recovers original after explicit fixture reconciliation.
 - Still partial: manual recovery of unknown/malformed journals and interrupted installer file swaps, Windows process-identity proof, complete distributed artifact restore and independent security review remain.
+
+## A06.4 / A08.3 — transport and root binding (CI pending)
+- Inspection jobs pin a canonical root fingerprint at submission; a changed registration fails instead of redirecting an old job. New v1 scope errors structured; maintenance status no longer triggers active mission/cache scans while frozen.
+- Real service fixture exercises HTTP + MCP same-key retry, different-input conflict, nested invalid input, two-project isolation, v2 ingress spoof and durable journal. Added root redirection negative fixture. Coverage remains limited to implemented broker, not every legacy API/schema.

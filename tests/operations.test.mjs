@@ -58,3 +58,15 @@ test('T-A08-N: relative paths reject devices, encoded traversal, sibling prefixe
  assert.throws(()=>resolveSafeProjectPath(dir,'docs/link/a'),/link/);
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test('T-A08: changed registered root cannot redirect a queued inspection',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-binding-'));const db=openStore(join(dir,'db'));
+ try{
+  const first=join(dir,'a'),second=join(dir,'b');mkdirSync(first);mkdirSync(second);
+  writeFileSync(join(first,'same.txt'),'first');writeFileSync(join(second,'same.txt'),'second');
+  let root=first;const o=openOperations(db.db,{handlers:{'workspace.inspect':workspaceInspection(()=>root)}});
+  const j=o.submitOperation(ctx('p'),cmd(['same.txt']),'binding');root=second;
+  const failed=await o.workOnce();assert.equal(failed.status,'failed');assert.equal(failed.result,undefined);
+  assert.equal(db.db.prepare('SELECT COUNT(*) AS n FROM evidence WHERE operation_id=?').get(j.operationId).n,0);
+ }finally{db.close();rmSync(dir,{recursive:true,force:true})}
+});

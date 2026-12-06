@@ -18,8 +18,15 @@ export function validateInspection(input){
  return {paths:paths.sort()};
 }
 export function workspaceInspection(getRoot,{protectedRoots=[]}={}){
- return {readOnly:true,validate:validateInspection,run(input,ctx){
-  const root=getRoot(ctx.projectId);if(!root)throw Error('Project unavailable');
+ function identity(ctx){
+  const configured=getRoot(ctx.projectId);if(!configured)throw Error('Project unavailable');
+  const root=realpathSync(configured),st=lstatSync(root);
+  if(!st.isDirectory()||st.isSymbolicLink())throw Error('Invalid project root');
+  return {root,rootFingerprint:digest({root,dev:st.dev,ino:st.ino})};
+ }
+ return {readOnly:true,validate:validateInspection,bind(ctx){return {rootFingerprint:identity(ctx).rootFingerprint}},run(input,ctx){
+  const {root,rootFingerprint}=identity(ctx);
+  if(ctx.binding?.rootFingerprint!==rootFingerprint)throw Error('Registered project root changed since submission');
   let total=0;const files=[];
   for(const rel of input.paths){
    const {fullPath}=resolveSafeProjectPath(root,rel,{allowMissingLeaf:false});
