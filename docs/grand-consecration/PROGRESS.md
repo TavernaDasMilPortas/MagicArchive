@@ -93,3 +93,7 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 ## A04.1 / F27 — exclusão de serviço (implementada, CI pendente)
 - Lock exclusivo wx antes de abrir/migrar DB, identidade por nonce/bootId, fingerprint de processo no Linux; lock ambíguo ou órfão bloqueia escrita, não é removido automaticamente. Release exige ownership. Testes de dupla aquisição e release tardio adicionados.
 - Windows ainda não tem fingerprint externo comprovado; estado live_identity_unverified é conservador. Recuperação offline/maintenance epoch continuam pendentes (A04/F27 parcial, BL05). A fixture S7 foi adaptada para o canal interno após CI 47588383592 detectar uso de append genérico. Não relaxamos o gate.
+
+## A05.1 — diagnóstico de capacidades (implementado, CI pendente)
+- `node scripts/diagnose.mjs --capabilities-only`: versões e ajuda de Node/Git/agy/Unity/gh, manifesto Core/Companion/UPM, projeto Unity opcional via config. Não inicia inferência, slash commands ou Editor; stdout bruto não é publicado no relatório. Distingue binário ausente, timeout, falha e anúncio de ajuda. Host discovery, permissões efetivas, CLI operacional e quota continuam not_tested.
+- Teste determinístico com runner injetado; A05 permanece parcial até piloto local e diagnóstico de permissões. Sem alterações no Fragmentos.
