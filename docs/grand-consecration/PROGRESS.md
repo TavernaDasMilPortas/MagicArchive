@@ -367,3 +367,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### Pré-Consagração 1 — robustez da Fundação e continuidade
 - CI e0da5e4 (47607369584) verde. Fundação passa a orientar revisão por símbolo/caminho observado, consumidores/dependências confirmadas, lacunas e testes reais; não usa regra .meta para projeto não Unity nem caminho inventado para Guardião. Inventário de regeneração inclui stores locais dos schemas 27–31 (Forja, experimentos, gates e aprovações/adopções), mantendo somente hashes/contagens. Testes positivos/negativos e CI pendente; nenhuma certificação C03/C05.
+
+### Pré-Consagração 2 — pacote piloto isolado
+- Verificador local exige inventário SHA256 completo, candidato Git-bound e clean, sem arquivo extra/link. Novo Start-MagicArchive-Pilot.cmd usa cópia descartável, storage próprio, porta separada, configuração MCP preservada e token privado; não instala plugin global, não muda produção, não habilita Unity batchmode. Fixture de integridade, conflito e isolamento. Não autoriza release ou prova host real. CI pendente.
