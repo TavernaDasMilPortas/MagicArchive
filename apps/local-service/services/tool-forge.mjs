@@ -1,5 +1,5 @@
-import {assertShape,assertRevision,fail} from '../../../packages/domain/commands.mjs';
-import {identifier} from '../../../packages/domain/missions.mjs';
+import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
+import {identifier,shortText} from '../../../packages/domain/missions.mjs';
 import {normalizeToolPackage,validateStoredPackage} from '../../../packages/tool-forge/manifest.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
@@ -13,8 +13,44 @@ export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
   if(pkg.packageHash!==r.package_hash||pkg.manifest.toolId!==r.tool_id)fail('INTEGRITY_FAILED','Stored tool package integrity failed',422);
   return pkg;
  }
+ function disposition(r){
+  const rows=db.prepare('SELECT * FROM engineering_tool_dispositions WHERE project_id=? AND tool_id=? AND version=? ORDER BY revision').all(r.project_id,r.tool_id,r.version);
+  let prior={revision:0,state:'staged_review_only',reason:null,at:null,actorRef:null,recordHash:null};
+  for(const entry of rows){
+   const record=JSON.parse(entry.body);
+   if(entry.revision!==prior.revision+1||digest(record)!==entry.body_hash||record.previousHash!==prior.recordHash||record.revision!==entry.revision||record.packageHash!==r.package_hash||record.projectId!==r.project_id||record.toolId!==r.tool_id||record.version!==r.version||record.actorRef!=='local-user'||!['quarantined','retired'].includes(record.state)||prior.state==='retired'||prior.state===record.state)fail('INTEGRITY_FAILED','Tool disposition history integrity failed',422);
+   prior={...record,recordHash:entry.body_hash};
+  }
+  return prior;
+ }
+ function setDisposition(ctx,input){
+  const p=user(ctx);assertShape(input,['toolId','version','expectedPackageHash','expectedRevision','action','reason']);assertRevision(input.expectedRevision);
+  const id=identifier(input.toolId),v=version(input.version),reason=shortText(input.reason,1000);
+  if(!['quarantine','retire'].includes(input.action))fail('INVALID_INPUT','Unsupported tool disposition');
+  const state=input.action==='quarantine'?'quarantined':'retired';
+  db.exec('BEGIN IMMEDIATE');try{
+   const r=row(p,id,v);if(!r)fail('NOT_FOUND','Tool version not found',404);
+   if(r.package_hash!==input.expectedPackageHash)fail('REVISION_CONFLICT','Tool package changed',409,true);
+   // Do not require valid source to quarantine a corrupted package.
+   const previous=disposition(r);
+   if(previous.revision!==input.expectedRevision){
+    if(previous.revision===input.expectedRevision+1&&previous.state===state&&previous.reason===reason){db.exec('COMMIT');return {...previous,executionAuthorized:false}}
+    fail('REVISION_CONFLICT','Tool disposition changed',409,true)
+   }
+   if(previous.state==='retired'||previous.state===state)fail('INVALID_TRANSITION','Disposition terminal or already applied',422);
+   const record={projectId:p,toolId:id,version:v,packageHash:r.package_hash,revision:previous.revision+1,state,reason,at:now(),actorRef:'local-user',previousHash:previous.recordHash};
+   const recordHash=digest(record);
+   db.prepare('INSERT INTO engineering_tool_dispositions VALUES(?,?,?,?,?,?)').run(p,id,v,record.revision,JSON.stringify(record),recordHash);
+   db.exec('COMMIT');return {...record,recordHash,executionAuthorized:false};
+  }catch(e){db.exec('ROLLBACK');throw e}
+ }
+ function history(ctx,id,v){
+  const r=row(project(ctx),identifier(id),version(v));if(!r)fail('NOT_FOUND','Tool version not found',404);
+  const current=disposition(r);
+  return {current,items:db.prepare('SELECT body,body_hash FROM engineering_tool_dispositions WHERE project_id=? AND tool_id=? AND version=? ORDER BY revision').all(r.project_id,r.tool_id,r.version).map(x=>({...JSON.parse(x.body),recordHash:x.body_hash})),executionAuthorized:false};
+ }
  function view(r,pkg=validated(r)){
-  return {toolId:r.tool_id,version:r.version,packageHash:pkg.packageHash,manifest:pkg.manifest,files:pkg.fileManifest,bytes:pkg.bytes,proposedBy:r.proposed_by,createdAt:r.created_at,state:'staged_review_only',executionAuthorized:false,effectivePermissions:{readPaths:[],writePaths:[],network:false},limitations:['Provenance, risk and permissions are declarations, not independently verified grants.','Local dependency hashes and source bytes verified; imports, compilation, tests and sandbox not executed.','No promotion, install, dependency resolution or tool execution. Source is local-only and not comprehensively secret-scanned.']};
+  return {toolId:r.tool_id,version:r.version,packageHash:pkg.packageHash,manifest:pkg.manifest,files:pkg.fileManifest,bytes:pkg.bytes,proposedBy:r.proposed_by,createdAt:r.created_at,state:disposition(r).state,disposition:disposition(r),executionAuthorized:false,effectivePermissions:{readPaths:[],writePaths:[],network:false},limitations:['Provenance, risk and permissions are declarations, not independently verified grants.','Local dependency hashes and source bytes verified; imports, compilation, tests and sandbox not executed.','No promotion, install, dependency resolution or tool execution. Source is local-only and not comprehensively secret-scanned.']};
  }
  function stage(ctx,input){
   const p=project(ctx);assertShape(input,['expectedVersion','manifest','files']);assertRevision(input.expectedVersion);
@@ -39,6 +75,6 @@ export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
   if(!file)fail('NOT_FOUND','Source file not found',404);
   return {toolId,version:v,packageHash:pkg.packageHash,...file,executionAuthorized:false};
  }
- function list(ctx){const p=project(ctx),rows=db.prepare('SELECT tool_id AS toolId,version,package_hash AS packageHash,created_at AS createdAt FROM engineering_tool_versions WHERE project_id=? ORDER BY tool_id,version DESC LIMIT 200').all(p);return {items:rows.map(r=>({...r,state:'staged_review_only',executionAuthorized:false})),limitations:['Metadata only; read an explicit version to revalidate source integrity.','At most 200 immutable versions per project.']}}
- return {stage,read,source,list};
+ function list(ctx){const p=project(ctx),rows=db.prepare('SELECT * FROM engineering_tool_versions WHERE project_id=? ORDER BY tool_id,version DESC LIMIT 200').all(p);return {items:rows.map(r=>({toolId:r.tool_id,version:r.version,packageHash:r.package_hash,createdAt:r.created_at,state:disposition(r).state,disposition:disposition(r),executionAuthorized:false})),limitations:['Metadata only; read an explicit version to revalidate source integrity.','At most 200 immutable versions per project.']}}
+ return {stage,read,source,list,setDisposition,history};
 }

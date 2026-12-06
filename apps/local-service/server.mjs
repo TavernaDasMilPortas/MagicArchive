@@ -690,6 +690,8 @@ const server = createServer(async (req, res) => {
       if(u.pathname==='/api/v1/tool-forge'&&req.method==='GET')return json(res,200,toolForge.list(ctx));
       if(u.pathname==='/api/v1/tool-forge'&&req.method==='POST')return json(res,201,toolForge.stage(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/version'&&req.method==='GET')return json(res,200,toolForge.read(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
+      if(u.pathname==='/api/v1/tool-forge/disposition'&&req.method==='POST')return json(res,200,toolForge.setDisposition(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/history'&&req.method==='GET')return json(res,200,toolForge.history(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
       if(u.pathname==='/api/v1/tool-forge/source'&&req.method==='GET')return json(res,200,toolForge.source(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version')),u.searchParams.get('path')));
       return json(res,404,{error:'Tool Forge route not found; execution unavailable'});
     }

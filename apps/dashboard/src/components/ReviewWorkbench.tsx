@@ -65,7 +65,7 @@ export function CatacombsPanel({project,token}:Props){
  </section>
 }
 type ToolRef={toolId:string;version:number;packageHash:string};
-type ForgeDetail=ToolRef&{manifest:{title:string;purpose:string;runtime:string;risk:string;entrypoint:string;license:string;origin:string;timeoutMs:number;maxMemoryMiB:number;permissions:{readPaths:string[];writePaths:string[];network:boolean};tests:string[];dependencies:{path:string;sha256:string}[]};files:{path:string;sha256:string;bytes:number}[];effectivePermissions:{readPaths:string[];writePaths:string[];network:boolean};limitations:string[];executionAuthorized:false;state:string};
+type ForgeDetail=ToolRef&{disposition:{revision:number;state:string;reason:string|null};manifest:{title:string;purpose:string;runtime:string;risk:string;entrypoint:string;license:string;origin:string;timeoutMs:number;maxMemoryMiB:number;permissions:{readPaths:string[];writePaths:string[];network:boolean};tests:string[];dependencies:{path:string;sha256:string}[]};files:{path:string;sha256:string;bytes:number}[];effectivePermissions:{readPaths:string[];writePaths:string[];network:boolean};limitations:string[];executionAuthorized:false;state:string};
 const toolKey=(x:ToolRef)=>JSON.stringify([x.toolId,x.version]);
 export function ForgeToolsPanel({project,token}:Props){
  const listing=useRemote<{items:ToolRef[];limitations:string[]}>(url('/api/v1/tool-forge',project),token);
@@ -75,16 +75,20 @@ export function ForgeToolsPanel({project,token}:Props){
  const detail=useRemote<ForgeDetail>(params?url('/api/v1/tool-forge/version',project,params):null,token);
  const source=useRemote<Source>(params&&sourcePath?url('/api/v1/tool-forge/source',project,{...params,path:sourcePath}):null,token);
  const d=detail.data,m=d?.manifest;
+ const [reason,setReason]=useState('');const disposition=useCommand<unknown>(token);
+ useEffect(()=>{if(disposition.data){listing.reload();detail.reload()}},[disposition.data]);
  return <section className="entry"><div className="entry-head"><strong>Forja de Engenharia</strong><span className="badge">somente revisão</span></div>
  <p className="meta">Ferramentas de desenvolvimento versionadas, separadas da Forja visual. Sandbox e execução de código candidato não habilitados.</p>
  <button type="button" onClick={()=>{setSelected('');setSourcePath('');listing.reload()}}>Atualizar ferramentas</button>
  <Feedback {...listing}/>
- {listing.data&&<><label>Ferramenta e versão <select value={selected} onChange={e=>{setSelected(e.target.value);setSourcePath('')}}><option value="">Selecionar versão</option>{listing.data.items.map(t=><option key={toolKey(t)} value={toolKey(t)}>{t.toolId} · v{t.version}</option>)}</select></label>{!listing.data.items.length&&<p className="meta">Nenhuma ferramenta registrada.</p>}<Limitations items={listing.data.limitations}/></>}
+ {listing.data&&<><label>Ferramenta e versão <select value={selected} onChange={e=>{setSelected(e.target.value);setSourcePath('');setReason('');disposition.clear()}}><option value="">Selecionar versão</option>{listing.data.items.map(t=><option key={toolKey(t)} value={toolKey(t)}>{t.toolId} · v{t.version}</option>)}</select></label>{!listing.data.items.length&&<p className="meta">Nenhuma ferramenta registrada.</p>}<Limitations items={listing.data.limitations}/></>}
  <Feedback {...detail}/>
  {d&&m&&<div className="entry"><strong>{m.title}</strong><p>{m.purpose}</p><p className="meta">{m.runtime} · risco declarado {m.risk} · licença {m.license} · origem {m.origin}</p>
  <p className="meta">Hash: <code>{d.packageHash}</code></p><p className="meta">Entrypoint: {m.entrypoint} · limites declarados: {m.timeoutMs} ms / {m.maxMemoryMiB} MiB</p>
  <p>Permissões solicitadas: leitura {m.permissions.readPaths.join(', ')||'nenhuma'}; escrita {m.permissions.writePaths.join(', ')||'nenhuma'}; rede {m.permissions.network?'solicitada':'não solicitada'}.</p>
  <p>Permissões efetivas: leitura {d.effectivePermissions.readPaths.join(', ')||'nenhuma'}; escrita {d.effectivePermissions.writePaths.join(', ')||'nenhuma'}; rede {d.effectivePermissions.network?'permitida':'negada'}.</p>
+ <p className="meta">Estado da versão: {d.state} · revisão {d.disposition.revision} · {d.disposition.reason??'sem decisão de quarentena'}</p>
+ <Feedback {...disposition}/>{d.state!=='retired'&&<><label>Motivo da decisão<textarea value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label><div className="btn-row">{d.state!=='quarantined'&&<button disabled={disposition.loading||!reason.trim()} onClick={()=>void disposition.run(url('/api/v1/tool-forge/disposition',project),{toolId:d.toolId,version:d.version,expectedPackageHash:d.packageHash,expectedRevision:d.disposition.revision,action:'quarantine',reason})}>Colocar em quarentena</button>}<button disabled={disposition.loading||!reason.trim()} onClick={()=>void disposition.run(url('/api/v1/tool-forge/disposition',project),{toolId:d.toolId,version:d.version,expectedPackageHash:d.packageHash,expectedRevision:d.disposition.revision,action:'retire',reason})}>Aposentar versão</button></div></>}
  <p className="meta">Testes declarados (não executados): {m.tests.join(', ')}</p>
  <p className="meta">Dependências locais verificadas por hash: {m.dependencies.map(x=>x.path).join(', ')||'nenhuma'}</p>
  <label>Fonte candidata <select value={sourcePath} onChange={e=>setSourcePath(e.target.value)}><option value="">Não exibir fonte</option>{d.files.map(f=><option key={f.path} value={f.path}>{f.path}</option>)}</select></label>

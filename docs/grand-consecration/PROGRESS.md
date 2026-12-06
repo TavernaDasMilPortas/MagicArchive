@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 81/108 requisitos funcionais IN_PROGRESS, 27/108 TODO, 0 com aceite integral declarado. Último código verificado: `95c245ed132254cc7f3a95d2b1262afe1f48bef6`, [CI 47600633434](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47600633434) — 146 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 19 verificado apenas em fixtures; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 82/108 requisitos funcionais IN_PROGRESS, 26/108 TODO, 0 com aceite integral declarado. Último código verificado: `95c245ed132254cc7f3a95d2b1262afe1f48bef6`, [CI 47600633434](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47600633434) — 146 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 19 verificado apenas em fixtures; schema 20 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -16,7 +16,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | A01/A03–A10 | IN_PROGRESS | Sanctuary + regressões atuais | A02 instalação real, recovery distribuído, política independente |
 | M02–M11 | IN_PROGRESS | missões, consultas, hooks opt-in, risco/preview | M01 descoberta real, M07 política completa, associação host/quota |
 | E01–E12 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear, revisão de documentos posteriores, providers DB | E05/E09 robustez/aceite, E11 e completude E12 |
-| P01–P04/P08/P09 | IN_PROGRESS | descoberta CLI, preview semântico, inspeção YAML e guard de recibo | CLI/Pipeline, Roslyn, Forja, Unity real |
+| P01–P04/P08/P09/P12 | IN_PROGRESS | descoberta CLI, preview semântico, inspeção YAML e guard de recibo | CLI/Pipeline, Roslyn, Forja, Unity real |
 | B01–B05/B07/B09–B12 | IN_PROGRESS | recibos, classificação e arquivo de versões | curadoria/evolução/genealogia/continuidade, gate de promoção |
 | AC01–AC04/AC06/AC09–AC12 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
@@ -34,8 +34,8 @@ branch: magicarchive-v0.9.0-companion
 lastVerifiedCommit: 95c245ed132254cc7f3a95d2b1262afe1f48bef6
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 81
-requirementsTodo: 27
+requirementsInProgress: 82
+requirementsTodo: 26
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
 migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only,16-test-fixtures-only,17-test-fixtures-only,18-test-fixtures-only,19-test-fixtures-only]
@@ -280,3 +280,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 - UI07: fila/fontes relatadas, reserva simultânea local, configuração CAS, solicitação, reserva, cancelamento e relatório de uma fonte; sem fetch externo nem afirmação de cota/execução. Experimentos vinculados e browser E2E pendentes.
 - UI12: GET prepara prompt ligado à missão/revisão/plano; POST local-user grava relato de cópia após clipboard, CAS e idempotência; nenhum envio, confirmação ou execução presumida. HTTP cobre falsificação de despacho, conflito, escopo e repetição. Host real e browser E2E pendentes.
 - CI anterior 47600633434: 146 pass / 0 fail / 1 skip por SO. CI desta fatia pendente.
+
+### Fatia P12 — quarentena e aposentadoria de ferramentas
+- Decisões por versão/hash, local-user, CAS, registro encadeado e persistente; sem mutação dos arquivos da ferramenta, sem restauração automática, sem execução autorizada. Lista, histórico e painel expõem estado; testes de isolamento, conflito, retry, restart e integridade. Monitoramento real de regressões e integração com seleção/rollback após sandbox ainda pendentes. Schema 20 / CI pendentes.

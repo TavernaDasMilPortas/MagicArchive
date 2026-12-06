@@ -33,3 +33,24 @@ test('P09: immutable project-scoped tool staging verifies source and never grant
   assert.throws(()=>forge.read(agent,'inspector',1),{code:'INTEGRITY_FAILED'});
  }finally{store.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('P12: local user quarantines or retires exact tool version with CAS; no artifact deletion or activation',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-tool-disposition-'));let st=openStore(join(dir,'db'));
+ const user={kind:'local_user',principalId:'local-user',projectId:'p'},agent={kind:'project_agent',principalId:'agent:p',projectId:'p'},other={...user,projectId:'q'};
+ try{
+  let forge=openToolForge(st.db);const first=forge.stage(agent,request);const second=forge.stage(agent,{...request,expectedVersion:1});
+  const q={toolId:'inspector',version:1,expectedPackageHash:first.packageHash,expectedRevision:0,action:'quarantine',reason:'reported regression; independent review pending'};
+  assert.throws(()=>forge.setDisposition(agent,q),{code:'POLICY_DENIED'});assert.throws(()=>forge.setDisposition(other,q),{code:'NOT_FOUND'});
+  assert.throws(()=>forge.setDisposition(user,{...q,expectedPackageHash:'x'}),{code:'REVISION_CONFLICT'});
+  const quarantined=forge.setDisposition(user,q);assert.equal(quarantined.state,'quarantined');assert.equal(quarantined.executionAuthorized,false);
+  assert.deepEqual(forge.setDisposition(user,q),quarantined);assert.equal(forge.read(agent,'inspector',1).state,'quarantined');assert.equal(forge.read(agent,'inspector',2).state,'staged_review_only');
+  assert.equal(forge.stage(agent,request).state,'quarantined');assert.equal(forge.source(user,'inspector',1,'index.mjs').content,a.content);
+  assert.throws(()=>forge.setDisposition(user,{...q,action:'retire'}),{code:'REVISION_CONFLICT'});
+  const retired=forge.setDisposition(user,{...q,expectedRevision:1,action:'retire',reason:'superseded after review'});assert.equal(retired.previousHash,quarantined.recordHash);
+  assert.throws(()=>forge.setDisposition(user,{...q,expectedRevision:2}),{code:'INVALID_TRANSITION'});
+  assert.equal(forge.history(agent,'inspector',1).items.length,2);assert.equal(forge.list(agent).items.find(x=>x.version===2).packageHash,second.packageHash);
+  st.close();st=openStore(join(dir,'db'));forge=openToolForge(st.db);assert.equal(forge.read(agent,'inspector',1).state,'retired');assert.equal(forge.source(user,'inspector',1,'index.mjs').content,a.content);
+  st.db.prepare("UPDATE engineering_tool_dispositions SET body_hash='tampered' WHERE project_id='p' AND version=1 AND revision=1").run();
+  assert.throws(()=>forge.history(agent,'inspector',1),{code:'INTEGRITY_FAILED'});
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});
