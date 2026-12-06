@@ -200,7 +200,7 @@ function inspectGit(root) {
     return { available: false, branch: null, headCommit: null, recentCommitCount: 0, hotDirectories: [] };
   }
   const branch = spawnSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', timeout: 3000 });
-  const log = spawnSync('git', ['-C', root, 'log', '-n', '20', '--name-only', '--pretty=format:%H'], { encoding: 'utf8', timeout: 4000 });
+  const log = spawnSync('git', ['-C', root, 'log', '-n', '20', '--name-only', '--pretty=format:%H'], { encoding: 'utf8', timeout: 4000, maxBuffer:512*1024 });
   const dirCounts = new Map();
   let commits = 0;
   if (log.status === 0 && log.stdout) {
@@ -211,6 +211,7 @@ function inspectGit(root) {
         commits++;
         continue;
       }
+      if(isSensitiveRelPath(trimmed))continue;
       const top = trimmed.split('/').slice(0, 2).join('/');
       if (top) dirCounts.set(top, (dirCounts.get(top) ?? 0) + 1);
     }

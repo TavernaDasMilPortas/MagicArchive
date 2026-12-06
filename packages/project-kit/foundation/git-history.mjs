@@ -1,14 +1,17 @@
 import {spawnSync} from 'node:child_process';
-import {realpathSync} from 'node:fs';
+import {realpathSync,statSync} from 'node:fs';
 import {relative} from 'node:path';
 // No commit messages, author identities, patches, hooks or executable content.
 // Only bounded commit IDs and paths already admitted by the project inventory.
 export function inspectGitHistory(root,{allowedPaths=new Set(),maxCommits=20,runner=spawnSync}={}){
  const limit=Math.max(1,Math.min(50,Number.isSafeInteger(maxCommits)?maxCommits:20));
  const unknown=reason=>({status:'unknown',reason,commits:[],complete:false});
- const run=args=>runner('git',['-c','core.fsmonitor=false','-C',root,...args],{encoding:'utf8',timeout:3000,maxBuffer:512*1024,windowsHide:true,shell:false,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'}});
+ const deadline=Date.now()+5000;
+ const run=args=>{if(Date.now()>=deadline)throw Error('History time budget');return runner('git',['-c','core.fsmonitor=false','-C',root,...args],{encoding:'utf8',timeout:Math.max(1,Math.min(3000,deadline-Date.now())),maxBuffer:512*1024,windowsHide:true,shell:false,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'}})};
  try{
-  const head=run(['rev-parse','--show-toplevel']);if(head.status!==0||relative(realpathSync.native(root),realpathSync.native(head.stdout.trim()))!=='')return unknown('git_root_unavailable');
+  const head=run(['rev-parse','--show-toplevel']);if(head.status!==0)return unknown('git_root_unavailable');
+  const a=realpathSync.native(root),b=realpathSync.native(head.stdout.trim());if(relative(a,b)!==''){const x=statSync(a,{bigint:true}),y=statSync(b,{bigint:true});if(x.ino===0n||x.ino!==y.ino||x.dev!==y.dev)return unknown('git_root_unavailable');}
+  const prefix=run(['rev-parse','--show-prefix']);if(prefix.status!==0||prefix.stdout.trim()!=='')return unknown('not_git_root');
   const list=run(['log','--format=%H','-n',String(limit+1)]);if(list.status!==0||list.error)return unknown('history_unavailable');
   const ids=list.stdout.trim().split(/\r?\n/).filter(x=>/^[a-f0-9]{40,64}$/.test(x));
   const commits=[];let omitted=0;
