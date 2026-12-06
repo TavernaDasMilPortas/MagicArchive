@@ -14,7 +14,7 @@ export function classifyPath(path, externalRoots=[]) {
  const external=externalRoots.find(root=>path.startsWith(root+'/'));
  if(external)evidence.push({kind:'nested_package_license',path:external});
  if(/(?:^|\/)(?:vendor|vendors|thirdparty|external|plugins)(?:\/|$)/i.test(path))evidence.push({kind:'path_hint',path});
- const classification=/\.(generated|g)\.[^.]+$/i.test(path)?'generated':/(?:^|\/)(?:samples?|examples?|demos?)(?:\/|$)/i.test(path)?'example':/\.(test|spec)\.|(?:^|\/)tests?\//i.test(path)?'test':/\.(md|rst|txt)$/i.test(path)?'documentation':external&&evidence.length>1?'external_dependency':evidence.length?'unknown':'authored_candidate';
+ const classification=/\.(generated|g)\.[^.]+$/i.test(path)?'generated':/(?:^|\/)(?:samples?|examples?|demos?)(?:\/|$)/i.test(path)?'example':/\.(test|spec)\.|(?:^|\/)tests?\//i.test(path)?'test':/\.(md|rst|txt)$/i.test(path)?'documentation':external?'external_dependency':evidence.length?'unknown':'authored_candidate';
  return {classification,confidence:classification==='external_dependency'?'corroborated_metadata':'heuristic',evidence,authorshipVerified:false};
 }
 export const sampleRank = c => ({authored_candidate:0,unknown:1,test:2,documentation:3,external_dependency:4,example:5,generated:6}[c.classification]??1);

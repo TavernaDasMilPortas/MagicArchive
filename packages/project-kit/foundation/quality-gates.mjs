@@ -392,7 +392,10 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   for(const entityId of staleSemanticReviews(root,proposal))addFinding(findings,byEntity,entityId,'semantic_review',{code:'STALE_SEMANTIC_EVIDENCE',classification:'blocking',message:'Evidência alterada ou revisão antiga sem hash; revisar novamente.'});
   // A partial inventory may be useful, but an unobserved authored root cannot be certified.
   for(const system of discovery?.systems??[]){
-    if(!['external_dependency','example','generated'].includes(system.classification)&&system.fileCount>0&&discovery?.evidenceIndex?.systemInvestigationStates?.[system.id]==='not_analyzed')
+    const refined=proposal.knowledgeModel?.systems?.find(s=>s.id===system.id);
+    const retired=proposal.knowledgeModel?.systemHistory?.some(h=>h.system?.id===system.id&&['ignore','remove','split','merge'].includes(h.action));
+    if(!refined&&retired)continue;
+    if(!['external_dependency','example','generated'].includes(refined?.classification??system.classification)&&system.fileCount>0&&discovery?.evidenceIndex?.systemInvestigationStates?.[system.id]==='not_analyzed')
       addFinding(findings,byEntity,system.id,'system',{code:'AUTHOR_ROOT_NOT_OBSERVED',classification:'blocking',message:'Raiz sem leitura de código: '+system.rootPath+'. Execute descoberta focalizada antes de aprovar.'});
   }
   if(discovery?.completeness?.inventoryEntries>=discovery?.completeness?.inventoryLimit)

@@ -627,6 +627,9 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
 }
 
 export function reviseFoundationProposal(db, projectId, root, input = {}) {
+  const started=performance.now(), timings={};
+  let checkpoint=started;
+  const mark=name=>{const now=performance.now();timings[name]=Math.round(now-checkpoint);checkpoint=now;};
   assertRevisionSchema(input);
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found; run discovery/composition first');
@@ -756,6 +759,7 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
       }
     ];
   }
+  mark('modelRecompositionMs');
   const sameModel=hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel));
   const priorReviews=sameModel?(session.proposal.semanticReviewRecords??[]):[];
   const newReviews=input.semanticReviews!==undefined?validateSemanticReviews(root?realpathSync(resolve(root)):session.projectRoot,nextProposal,session.discovery,input.semanticReviews):[];
@@ -763,17 +767,22 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
   const combined=new Map(priorReviews.map(record=>[record.entityId,record]));
   for(const record of newReviews)combined.set(record.entityId,record);
   nextProposal.semanticReviewRecords=[...combined.values()];
+  mark('semanticValidationMs');
   if(sameModel&&hash(JSON.stringify(nextProposal.semanticReviewRecords))===hash(JSON.stringify(session.proposal.semanticReviewRecords??[]))){
-    const revisionReceipt={status:'no_change',operations,baseProposalHash:currentHash,proposalHash:currentHash,modelHash:hash(JSON.stringify(session.proposal.knowledgeModel)),previewHash:buildFoundationPreview(root??session.projectRoot,session).previewHash};
-    if(input.dryRun)return {dryRun:true,revisionReceipt,proposal:session.proposal,qualityReport:evaluateFoundationQuality(root??session.projectRoot,session),preview:buildFoundationPreview(root??session.projectRoot,session)};
+    const preview=buildFoundationPreview(root??session.projectRoot,session);mark('previewMs');
+    const qualityReport=input.dryRun?evaluateFoundationQuality(root??session.projectRoot,session):session.qualityReport;mark('qualityMs');
+    const revisionReceipt={status:'no_change',operations,baseProposalHash:currentHash,proposalHash:currentHash,modelHash:hash(JSON.stringify(session.proposal.knowledgeModel)),previewHash:preview.previewHash,timings:{...timings,totalMs:Math.round(performance.now()-started)}};
+    if(input.dryRun)return {dryRun:true,revisionReceipt,proposal:session.proposal,qualityReport,preview};
     return {...session,revisionReceipt};
   }
   nextProposal.proposalHash = computeProposalHash(nextProposal);
   const absRoot = root ? realpathSync(resolve(root)) : session.projectRoot;
   const qualityReport = evaluateFoundationQuality(absRoot, { discovery: session.discovery, proposal: nextProposal });
 
-  const revisionReceipt={status:input.dryRun?'validated_not_persisted':'applied',operations,baseProposalHash:currentHash,proposalHash:nextProposal.proposalHash,modelHash:hash(JSON.stringify(nextProposal.knowledgeModel)),previewHash:buildFoundationPreview(absRoot,{...session,proposal:nextProposal}).previewHash};
-  if (input.dryRun) return {dryRun:true, revisionReceipt, proposal:nextProposal, qualityReport, preview:buildFoundationPreview(absRoot,{...session,proposal:nextProposal})};
+  mark('qualityMs');
+  const preview=buildFoundationPreview(absRoot,{...session,proposal:nextProposal});mark('previewMs');
+  const revisionReceipt={status:input.dryRun?'validated_not_persisted':'applied',operations,baseProposalHash:currentHash,proposalHash:nextProposal.proposalHash,modelHash:hash(JSON.stringify(nextProposal.knowledgeModel)),previewHash:preview.previewHash,timings:{...timings,totalMs:Math.round(performance.now()-started)}};
+  if (input.dryRun) return {dryRun:true, revisionReceipt, proposal:nextProposal, qualityReport, preview};
   const revisedSession = {
     ...session,
     revisionReceipt,

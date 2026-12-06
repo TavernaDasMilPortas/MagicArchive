@@ -600,7 +600,7 @@ export function discoverProject(root, opts = {}) {
     inspectedRevision
   });
 
-  for(const sys of sysList){const classes=sys.files.map(p=>classifications[p]).filter(Boolean);sys.classification=classes.length&&classes.every(c=>c.classification==='external_dependency')?'external_dependency':classes.length&&classes.every(c=>c.classification==='example')?'example':'authored_candidate';sys.classificationEvidence=classes.slice(0,4);}
+  for(const sys of sysList){const classes=sys.files.map(p=>classifications[p]).filter(Boolean);const substantive=classes.filter(c=>!['example','generated','documentation','test'].includes(c.classification));sys.classification=substantive.length&&substantive.every(c=>c.classification==='external_dependency')?'external_dependency':classes.length&&classes.every(c=>c.classification==='example')?'example':classes.length&&classes.every(c=>c.classification==='generated')?'generated':'authored_candidate';sys.classificationEvidence=classes.slice(0,4);}
 
   // Merge typed edges from semantic/structural evidence engine
   for (const te of evidenceIndex.typedEdges ?? []) {

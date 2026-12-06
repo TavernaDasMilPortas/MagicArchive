@@ -358,6 +358,8 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     name: s.name,
     rootPath: s.rootPath,
     fileCount: s.fileCount,
+    classification: s.classification ?? 'unknown',
+    classificationEvidence: s.classificationEvidence ?? [],
     files: s.files ?? [],
     sampleFiles: s.sampleFiles ?? [],
     entryPoints: s.entryPoints ?? [],
@@ -396,11 +398,13 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       symbolTo: e.symbolTo ?? null,
       evidence: e.evidence ?? null,
       evidenceIds: Array.isArray(e.evidenceIds) ? e.evidenceIds : [],
+      ...(e.legacyKind?{legacyKind:e.legacyKind}:{}),
+      ...(e.resolution?{resolution:e.resolution}:{}),
       discoveryMethod: e.discoveryMethod ?? 'structural_discovery'
     });
   }
 
-  const contracts = (discovery.evidenceIndex?.contractCandidates ?? []).map(c => ({ ...c }));
+  const contracts = (discovery.evidenceIndex?.contractCandidates ?? []).map(c => ({ ...c, ...(['external_dependency','example','generated'].includes(systemsById.get(c.systemId)?.classification)?{status:'rejected',classification:'external_advisory',reason:'External/example source; retained as discovery evidence, not a project invariant'}:{}) }));
   const contractsBySys = new Map();
   for (const c of contracts) {
     if (!contractsBySys.has(c.systemId)) contractsBySys.set(c.systemId, []);
@@ -961,8 +965,13 @@ export function applyModelRevision(model, input = {}) {
     if(ref.action==='externalize'){
       const sys=next.systems.find(s=>s.id===sysId);sys.classification='external_dependency';
       sys.classificationEvidence={source:'archmage_review',evidenceRefs:input.evidenceRefs??[]};
-      next.specialists=next.specialists.filter(s=>!(s.systems??[]).includes(sysId));
-      next.skills=next.skills.filter(s=>!(s.allowedScope?.systems??[]).includes(sysId));
+      const removed=new Set(next.specialists.filter(s=>(s.systems??[]).length===1&&s.systems[0]===sysId).map(s=>s.id));
+      next.specialists=next.specialists.filter(s=>!removed.has(s.id));
+      for(const spec of next.specialists)spec.systems=(spec.systems??[]).filter(id=>id!==sysId);
+      next.skills=next.skills.filter(s=>!removed.has(s.id));
+      for(const skill of next.skills)if(skill.allowedScope)skill.allowedScope.systems=(skill.allowedScope.systems??[]).filter(id=>id!==sysId);
+      next.dossiers=next.dossiers.filter(d=>d.systemId!==sysId);
+      next.contracts=(next.contracts??[]).map(c=>c.systemId===sysId?{...c,status:'rejected',classification:'external_advisory'}:c);
       continue;
     }
     if(ref.action==='split'){
