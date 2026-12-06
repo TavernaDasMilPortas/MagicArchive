@@ -1027,6 +1027,7 @@ const server = createServer(async (req, res) => {
         approvedDecreeIds: a.approvedDecreeIds,
         expectedProposalHash: a.expectedProposalHash,
         expectedVersion: a.expectedVersion,
+        expectedPreviewHash:a.expectedPreviewHash,
         note: a.note,
         actor: 'local-user'
       });

@@ -836,6 +836,7 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     approvedDecrees
   });
 
+  if(opts.expectedPreviewHash!==undefined&&opts.expectedPreviewHash!==preview.previewHash){const e=new Error('Preview changed since inspection; reload before approving');e.code='PREVIEW_HASH_MISMATCH';throw e;}
   const approval = {
     approvedAt: new Date().toISOString(),
     actor: opts.actor ?? 'local-user',
@@ -909,6 +910,9 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     }
   }
 
+  if(session.stage==='approval'&&session.approval.previewHash!==preview.previewHash){
+    const e=new Error('Approved preview differs from the actual planned bytes; review again');e.code='PREVIEW_HASH_MISMATCH';throw e;
+  }
   const unauthorizedConflicts = preview.conflicts.filter(c => opts.approvedDocConflicts
     ? !Object.hasOwn(opts.approvedDocConflicts, c.relativePath) || opts.approvedDocConflicts[c.relativePath] !== c.baseHash
     : opts.overwriteConflicts !== true);

@@ -182,7 +182,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   onError
 }) => {
   const [statusData, setStatusData] = useState<{ exists: boolean; stage: string; session: FoundationSessionView | null } | null>(null);
-  const [previewData, setPreviewData] = useState<{ proposalVersion?: number; proposalHash?: string; hasConflicts?: boolean; files: PreviewFile[] } | null>(null);
+  const [previewData, setPreviewData] = useState<{ proposalVersion?: number; proposalHash?: string; previewHash?: string; hasConflicts?: boolean; files: PreviewFile[] } | null>(null);
   const [archMap, setArchMap] = useState<{ available: boolean; reviewedCommit?: string; investigationState?: string; nodes: ArchitectureNode[]; edges: ArchitectureEdge[] } | null>(null);
   const [recon, setRecon] = useState<ReconnaissanceResult | null>(null);
   const [regenPlan, setRegenPlan] = useState<{ planId?: string; projectId?: string; hasConflicts?: boolean; semanticReviewed?: boolean; learningReviewRequired?:number; learningInventory?:{entries:Array<{path:string;hash:string}>;excluded:Array<{path:string;reason:string}>;events:{count:number;cursor:number}}; learningReviews?:Array<{path:string;disposition:string;summary:string}>; proposedSpecialists?: Array<{id:string;title?:string;role?:string;family?:string}>; proposalHash?: string; proposalVersion?: number; entityPlan?: Array<{ relativePath: string; action: string; reason: string; beforeText?: string|null; afterText?: string|null }> } | null>(null);
@@ -222,6 +222,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           setPreviewData({
             proposalVersion: Number(prev.proposalVersion ?? 1),
             proposalHash: String(prev.proposalHash ?? ''),
+            previewHash: String(prev.previewHash ?? ''),
             hasConflicts: Boolean(prev.hasConflicts),
             files: (prev.files ?? []) as PreviewFile[]
           });
@@ -338,12 +339,13 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <button
               type="button"
               className="btn-gold"
-              disabled={readOnly || Boolean(busy) || !session?.qualityReport?.foundationSummary?.eligibleForApproval}
+              disabled={readOnly || Boolean(busy) || !session?.qualityReport?.foundationSummary?.eligibleForApproval || !previewData?.previewHash || previewData.proposalHash !== proposal?.proposalHash}
               onClick={() =>
                 runAction('approve', async () => {
                   await dashboardApi.foundationApprove(project, token, {
                     expectedProposalHash: proposal?.proposalHash,
                     expectedVersion: proposal?.proposalVersion,
+                    expectedPreviewHash: previewData?.previewHash,
                     note: 'Aprovado pelo usuário no Grimório Vivo após conferência de preview'
                   });
                 })
