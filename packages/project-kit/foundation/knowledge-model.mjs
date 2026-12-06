@@ -55,14 +55,15 @@ function buildContextualSkillContract(spec, sys, modelContext) {
   const sysRoot = (spec.paths?.length?spec.paths:systems.map(s=>s.rootPath)).join(', ')||'.';
   const allSymbols=systems.flatMap(s=>s.keySymbols??[]);
   const keySymbols = [...new Set(allSymbols.map(k=>k.qualifiedName??k.name))];
-  const sampleFiles = [...new Set(systems.flatMap(s=>s.sampleFiles??[]))].slice(0,24);
+  const sampleFiles = [...new Set([...systems.map(s=>s.sampleFiles?.[0]).filter(Boolean),...systems.flatMap(s=>s.sampleFiles??[])])].slice(0,24);
   const outgoingRels = typedRelations.filter(r => systemIds.has(r.from) && r.kind !== 'inferred_unconfirmed');
   const incomingRels = typedRelations.filter(r => systemIds.has(r.to) && r.kind !== 'inferred_unconfirmed');
   const sysContracts = systems.flatMap(s=>contractsBySys.get(s.id)??[]).filter(c=>c.status!=='rejected');
   const boundaries=(modelContext.boundaryContracts??[]).filter(c=>systemIds.has(c.producer.systemId)||systemIds.has(c.consumer.systemId));
+  const generatedDossiers=spec.role==='builder'?systems.map(s=>({id:'dossier-'+slugifyId(s.id),path:modelContext.dossiersBySystem?.get(s.id)?.dossierPath??'docs/magicarchive/dossiers/'+slugifyId(s.id)+'.md',hint:'Consultar responsabilidades, símbolos e contratos deste sistema antes de editar.'})):[];
   const relatedDocs = [
-    ...(spec.dossier ? [{ id: `dossier-${slugifyId(sys?.id ?? spec.id)}`, path: spec.dossier, hint: 'Ler seções relevantes via MCP ler_conhecimento ou get_system_context.' }] : []),
-    ...((spec.role==='builder'&&spec.relatedKnowledge?.length>1)?systems.filter(s=>s.id!==sys?.id).map(s=>({id:'dossier-'+slugifyId(s.id),path:'docs/magicarchive/dossiers/'+slugifyId(s.id)+'.md',hint:'Consultar responsabilidades e contratos deste sistema antes de editar.'})):[]),
+    ...generatedDossiers,
+    ...(spec.dossier&&!generatedDossiers.some(d=>d.path===spec.dossier) ? [{ id: `dossier-${slugifyId(sys?.id ?? spec.id)}`, path: spec.dossier, hint: 'Ler seções relevantes via MCP ler_conhecimento ou get_system_context.' }] : []),
     ...(boundaries.length?[{id:'boundary-contracts',path:BOUNDARY_FILE,hint:'Consultar contratos entre sistemas, estado de evidência e verificações antes de alterar a fronteira.'}]:[]),
     ...docs.filter(d => !d.path.startsWith('docs/magicarchive/dossiers/')).slice(0, 2).map(d => ({
       id: d.path,
@@ -160,9 +161,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
   ];
 
   const limitationsAndEscalation = [
-    ...(sys?.investigationState && sys.investigationState !== 'complete'
-      ? [`Estado de investigação do sistema: ${sys.investigationState}; inspecionar arquivos adicionais antes de assumir ausência de dependências.`]
-      : []),
+    ...systems.filter(s=>s.investigationState&&s.investigationState!=='complete').map(s=>`Investigação de ${s.name} (${s.rootPath}): ${s.investigationState}; inspecionar arquivos adicionais antes de assumir ausência de dependências.`),
     ...(isUnity ? ['Análise estática não comprova compilação nem cena/prefab no Unity Editor; escalar para verificação autorizada no Editor quando necessário.'] : []),
     'Escalar ao coordenador (Arquimago/Rainha) se a mudança exigir alteração em sistema externo ou quebra de contrato entre domínios.'
   ];
@@ -1444,13 +1443,46 @@ export function applyModelRevision(model, input = {}) {
   }
 
   // Reproject derived context after any semantic operation; explicit skill edits remain separate.
+  const scopeKey=s=>JSON.stringify({systems:[...(s?.systems??[])].sort(),paths:[...(s?.paths??[])].sort()});
+  const originalById=new Map((model.specialists??[]).map(s=>[s.id,s]));
+  const explicitSkills=new Map((input.skillRefinements??[]).map(s=>[s.id,Object.fromEntries(Object.entries(s).filter(([k])=>k!=='id'))]));
+  const explicitSpecs=new Map((input.specialistOverrides??[]).map(s=>[s.id,s]));
+  const changedScopes=new Set();
+  for(const spec of next.specialists){
+    const original=originalById.get(spec.id);
+    if(!original||scopeKey(original)===scopeKey(spec))continue;
+    changedScopes.add(spec.id);
+    if(spec.role!=='builder')continue;
+    const members=next.systems.filter(s=>(spec.systems??[]).includes(s.id));
+    const memberIds=new Set(members.map(s=>s.id));
+    const override=explicitSpecs.get(spec.id)??{};
+    // Rebuild derived references, not authority. Paths are still explicitly set
+    // by the approved revision; a missing path remains a coverage failure.
+    const dossiers=next.dossiers.filter(d=>memberIds.has(d.systemId));
+    spec.relatedKnowledge=[...new Set([...(spec.relatedKnowledge??[]).filter(k=>!String(k).startsWith('dossier-')),...dossiers.map(d=>d.id??'dossier-'+slugifyId(d.systemId))])];
+    if(!override.dossier&&(!spec.dossier||spec.dossier.startsWith('docs/magicarchive/dossiers/')))spec.dossier=dossiers[0]?.dossierPath??null;
+    if(!override.symbols)spec.symbols=[...new Set(members.flatMap(s=>(s.keySymbols??[]).map(k=>k.qualifiedName??k.name)))].slice(0,15);
+    if(!override.dependencies)spec.dependencies=[...new Set(next.dependencies.filter(r=>memberIds.has(r.from)&&!memberIds.has(r.to)&&r.kind!=='inferred_unconfirmed').map(r=>r.to))];
+  }
   if(['systemRefinements','specialistOverrides','relationRefinements','contractRefinements','boundaryContractRefinements','skillRefinements'].some(k=>input[k]?.length)){
     const contractsBySys=new Map();for(const c of next.contracts??[])if(c.status!=='rejected'){if(!contractsBySys.has(c.systemId))contractsBySys.set(c.systemId,[]);contractsBySys.get(c.systemId).push(c);}
     next.skills=next.skills.map(previous=>{
       const spec=next.specialists.find(s=>s.id===previous.id);if(!spec)return previous;
       const sys=next.systems.find(s=>(spec.systems??[]).includes(s.id));
-      const generated=buildContextualSkillContract(spec,sys,{systemsById:new Map(next.systems.map(s=>[s.id,s])),typedRelations:next.dependencies,contractsBySys,boundaryContracts:next.boundaryContracts??[],docs:[],isUnity:next.stack?.engines?.some(e=>e.name==='unity')});
-      return {...generated,knowledgeToConsult:[...new Map([...(previous.knowledgeToConsult??[]),...generated.knowledgeToConsult].map(d=>[d.path,d])).values()],...(previous.semanticOverrides??{}),...(previous.semanticOverrides?{semanticOverrides:previous.semanticOverrides}:{})};
+      const generated=buildContextualSkillContract(spec,sys,{systemsById:new Map(next.systems.map(s=>[s.id,s])),dossiersBySystem:new Map(next.dossiers.map(d=>[d.systemId,d])),typedRelations:next.dependencies,contractsBySys,boundaryContracts:next.boundaryContracts??[],docs:[],isUnity:next.stack?.engines?.some(e=>e.name==='unity')});
+      let overrides=previous.semanticOverrides;
+      if(changedScopes.has(spec.id)){
+        const oldSkill=(model.skills??[]).find(s=>s.id===spec.id);
+        // Retain the previous learned text as historical evidence; never
+        // silently apply instructions authored for a different scope.
+        if(oldSkill){next.skillScopeHistory??=[];next.skillScopeHistory.push({id:spec.id,reason:'scope_changed_requires_review',priorScope:oldSkill.allowedScope,priorSkill:oldSkill});}
+        overrides=explicitSkills.get(spec.id);
+      }
+      const priorDocs=(previous.knowledgeToConsult??[]).filter(d=>!String(d.path).startsWith('docs/magicarchive/dossiers/')&&d.path!==BOUNDARY_FILE);
+      const result={...generated,knowledgeToConsult:[...new Map([...priorDocs,...generated.knowledgeToConsult].map(d=>[d.path,d])).values()],...(overrides??{}),...(overrides?{semanticOverrides:overrides}:{})};
+      // A semantic override cannot silently erase a mandatory checker.
+      result.requiredVerifications=[...new Set([...(generated.requiredVerifications??[]),...(result.requiredVerifications??[])])];
+      return result;
     });
   }
 

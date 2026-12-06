@@ -852,6 +852,16 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     ? opts.approvedDecreeIds.filter(x => typeof x === 'string' && allDecreeIds.includes(x))
     : allDecreeIds;
 
+  if(session.proposal.knowledgeModel?.guildPlan){
+    const m=session.proposal.knowledgeModel;
+    // Approval selection is part of coverage, not merely the original proposal.
+    const selected=new Set(approvedSpecialists),dossiers=new Set(approvedDossiers);
+    for(const system of m.systems??[]){
+      if(['external_dependency','example','generated'].includes(system.classification)||!(system.fileCount>=2||system.asmdef))continue;
+      const owners=(m.specialists??[]).filter(s=>selected.has(s.id)&&['builder','specialist','constructor'].includes(s.role)&&(s.systems??[]).includes(system.id)&&(s.paths??[]).some(p=>system.rootPath===p||system.rootPath.startsWith(p+'/')));
+      if(!owners.length||!dossiers.has(system.id))throw Error('V4 approval would omit a significant system owner or dossier: '+system.id);
+    }
+  }
   const targetRoot = opts.projectRoot ?? session.projectRoot;
   const preview = buildFoundationPreview(targetRoot, session, {
     approvedSpecialists,

@@ -59,3 +59,7 @@ A retomada autorizada é reavaliada a cada chamada (sem memorizar indefinidament
 ### M3 — ledger cumulativo de fontes
 
 Novo MCP `advance_foundation_investigation` persiste rodadas com CAS, sem armazenar texto fonte: caminhos, tamanho, hash do prefixo e completude; até oito rodadas e 16 MiB. Cada rodada amostra fontes ainda não observadas; prepare/compose revalidam bytes e tamanho dos prefixos antes de usar evidência. Mudança exige replanejamento. Métricas distinguem rodadas, bytes acumulados e cobertura; arquivos grandes continuam parciais, não há leitura por offsets nem prova de conteúdo fora do prefixo. A revalidação pode ler novamente bytes e não é economia de tokens comprovada. CI pendente.
+
+### M4/M5 — reprojeção de responsabilidades e gate de cobertura
+
+Skills multissistema listam dossiês de todos os membros. Mudança de escopo reprojeta símbolos, dependências e referências derivadas; instruções semânticas antigas ficam em histórico e não são reaplicadas cegamente. Edições explícitas no mesmo lote podem substituí-las. Checkers obrigatórios não são apagados por override. Proposta V4 com sistema significativo omitido recebe gate bloqueante; aprovação parcial não pode remover seu responsável nem seu dossiê. Não ampliar paths implicitamente. CI pendente; reuse explícito anterior à composição ainda pendente.

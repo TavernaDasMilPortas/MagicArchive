@@ -410,6 +410,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     addFinding(findings,byEntity,'discovery','inventory',{code:'INVENTORY_UNIVERSE_UNKNOWN',classification:'blocking',message:'Limite de inventário atingido; raízes adicionais podem estar ausentes.'});
   const model=proposal.knowledgeModel;
   if(model){
+    if(model.guildPlan)for(const omitted of proposal.omittedSystems??[])addFinding(findings,byEntity,omitted.id,'system',{code:'V4_SYSTEM_WITHOUT_OWNER',classification:'blocking',message:'Sistema relevante sem responsável Artífice com escopo explícito: '+omitted.name});
     for(const c of model.boundaryContracts??[]){
       if(boundaryStale(root,c,model.systems))addFinding(findings,byEntity,c.id,'boundary_contract',{code:'BOUNDARY_EVIDENCE_STALE',classification:'blocking',message:'Contrato de fronteira sem evidência atual ou endpoints válidos: '+c.name});
       if(c.verification.kind!=='manual_runtime'&&!model.verifiers.some(v=>v.checkerId===BOUNDARY_CHECKER))addFinding(findings,byEntity,c.id,'boundary_contract',{code:'BOUNDARY_CHECKER_MISSING',classification:'blocking',message:'Verificador estático obrigatório ausente'});
