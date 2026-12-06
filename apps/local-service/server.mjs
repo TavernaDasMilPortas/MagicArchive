@@ -8,6 +8,7 @@ import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
 import {openManagedWorktrees} from './services/managed-worktrees.mjs';
+import {openControlledExperiments} from './services/controlled-experiments.mjs';
 import {openChamber} from './services/chamber.mjs';
 import {openObservatory} from './services/observatory.mjs';
 import {openAssistedQuota,recommendTask} from './services/assisted-quota.mjs';
@@ -232,6 +233,7 @@ const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
+const controlledExperiments=openControlledExperiments(store.db,{missions,worktrees:managedWorktrees,entityHistory});
 if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
@@ -777,6 +779,15 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/source')return json(res,200,entityHistory.source(ctx,eid,v,u.searchParams.get('path')));
       if(req.method==='POST'&&u.pathname==='/api/v1/entity-history/restore-preview')return json(res,200,entityHistory.restorePreview(ctx,await body(req)));
       return json(res,404,{error:'Entity history route not found; restore execution unavailable'});
+    }
+    if(u.pathname==='/api/v1/controlled-experiments'||u.pathname.startsWith('/api/v1/controlled-experiments/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Controlled experiments require local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/controlled-experiments')return json(res,200,controlledExperiments.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/controlled-experiments')return json(res,201,controlledExperiments.prepare(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/controlled-experiments/action')return json(res,200,controlledExperiments.action(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/controlled-experiments/read')return json(res,200,controlledExperiments.read(ctx,u.searchParams.get('experimentId')));
+      return json(res,404,{error:'Controlled experiment route not found'});
     }
     if(u.pathname==='/api/v1/chambers'||u.pathname.startsWith('/api/v1/chambers/')){
       if(demo||!conf||!actor.admin)return json(res,403,{error:'Chamber requires local user'});

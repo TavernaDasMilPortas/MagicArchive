@@ -342,3 +342,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 - P10.2: execução assíncrona do CLI de container com limites de saída e tempo, cleanup observado também em sucesso, erro/timeout de cliente conservador exige recovery. Bloqueio de trials concorrentes/ambíguos e revalidação de pacote/config entre casos; mudança de política impede continuidade. CI pendente.
 
 - CI 47605862639: falha de regressão no teste de migração legado que fixava schema 26; corrigido para comparar LATEST_SCHEMA_VERSION sem remover verificações de preservação de eventos, tabelas, cursor e FK. Nova CI pendente.
+
+### AC05/AC13.1 — comparação assistida em worktrees de baseline comum
+- Schema 28, protocolo/objetivo/permissões/host version fixados antes da execução, dois braços Git separados, controle skill ausente/treatment hash exato e baseline limpo (apenas remoção declarada no controle), sessões locais distintas e janelas sem sobreposição, observações de hook consentidas com pares Pre/Post e modelo quando disponível. Captura e revalida critérios exatos e condição, reporta métricas estratificadas por braço, confusores e inconclusivos sem causalidade, ranking ou tokens inventados. Host dispatch/ativação e controle produto global não comprovados; nenhuma execução Antigravity real nesta entrega. AC05/AC13 IN_PROGRESS. CI pendente.

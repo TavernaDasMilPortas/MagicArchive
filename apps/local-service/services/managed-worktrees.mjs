@@ -176,6 +176,32 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    return next(pending,result.uncertain||stale?'recovery_required':'created',{testResult:{...evidence,baselineCommit:old.commit,planHash:old.planHash,stale,missionAcceptance:false,authority:'local_user_authorized_cli_observation',limitations:['Trusted committed project code only, not OS sandbox. Original project not opened. Generated files preserved.','No automatic merge, rerun or criterion acceptance. Child process tree isolation not established.']},testFinishedAt:now()});
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'UNITY_TEST_EXECUTION_UNCERTAIN'})}
  }
+ function observeExperimentCondition(ctx,input){
+  const p=user(ctx);assertShape(input,['resourceId','expectedManifestHash','skill','arm','initial']);
+  if(!['control','treatment'].includes(input.arm)||typeof input.initial!=='boolean')fail('INVALID_INPUT','Invalid experiment condition');
+  const b=view(row(p,input.resourceId));if(b.state!=='created'||b.manifestHash!==hashValue(input.expectedManifestHash))fail('REVISION_CONFLICT','Owned worktree changed',409);
+  const s=source(p,b.resourceId),owned=inspectOwned(b,s);if(owned.rootHash!==b.worktreeRootHash)fail('SCOPE_DENIED','Worktree changed',403);
+  const status=owned.run(['status','--porcelain=v1','-z','--untracked-files=all','--ignored']);
+  let skillHash=null;
+  if(input.skill!==null){
+   const path=normalizeSafeRelPath(input.skill.path),expected=hashValue(input.skill.sha256);
+   if(!/^\.agents\/skills\/[a-zA-Z0-9._-]+\/SKILL\.md$/.test(path))fail('INVALID_INPUT','Exact skill path required');
+   const file=resolveSafeProjectPath(owned.target,path).fullPath;
+   if(existsSync(file)){
+    const inspection=workspaceInspection(()=>owned.target),binding=inspection.bind(ctx);
+    skillHash=inspection.run(inspection.validate({paths:[path]}),{...ctx,binding}).files[0].sha256;
+   }
+   if(input.arm==='treatment'&&skillHash!==expected||input.arm==='control'&&skillHash!==null)fail('TREATMENT_MISMATCH','Exact skill must be present in treatment and absent in control',422);
+   if(input.initial){
+    const tree=owned.run(['ls-tree','-r','--full-tree',b.commit,'--',path]);
+    if(!tree.trim())fail('STALE_BASELINE','Skill must exist in committed baseline',409);
+    const expectedStatus=input.arm==='control'?' D '+path+'\0':'';
+    if(status!==expectedStatus)fail('DIRTY_WORKTREE','Only the declared unstaged skill removal is allowed before control; treatment must be clean',422);
+   }
+  }else if(input.initial&&status)fail('DIRTY_WORKTREE','Product arms require clean committed baseline',422);
+  const condition={resourceId:b.resourceId,manifestHash:b.manifestHash,commit:b.commit,arm:input.arm,skillHash,coverage:input.skill?'skill_file_presence_only':'product_condition_not_attested',gitVisibleHash:digest(status)};
+  return {...condition,conditionHash:digest(condition)};
+ }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,remove,observe,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','recovery_required') LIMIT 1").get()};
+ return {create,remove,observe,observeExperimentCondition,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','recovery_required') LIMIT 1").get()};
 }
