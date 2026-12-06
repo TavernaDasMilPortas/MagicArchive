@@ -5,8 +5,14 @@ import { homedir } from 'node:os';
 import { join, resolve, sep, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
+import {openOperations} from './services/operations.mjs';
+import {workspaceInspection} from './services/workspace-inspection.mjs';
+import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
+import {incident} from '../../packages/project-kit/knowledge.mjs';
+import {recordDossierReview} from '../../packages/project-kit/dossier-review.mjs';
 import { drain, queueStats } from '../../packages/adapter-antigravity/queue.mjs';
 import { id } from '../../packages/domain/index.mjs';
+import { assertAgentIngress, assertHookIngress } from '../../packages/domain/authority.mjs';
 import { loadCatalog } from '../../packages/project-kit/importer.mjs';
 import { stale, searchIncidents, fingerprintAssociatedPaths } from '../../packages/project-kit/knowledge.mjs';
 import { openKnowledge, suggestedCheckers } from '../../packages/project-kit/index-cache.mjs';
@@ -32,6 +38,7 @@ import { semanticReviewCoverage } from '../../packages/project-kit/foundation/se
 import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan, readRegenerationLearning, reviewRegenerationLearning } from '../../packages/project-kit/foundation/regeneration.mjs';
 import { listLearningArchives, readLearningArchive, listLearningEvents } from '../../packages/project-kit/foundation/learning-continuity.mjs';
 import { evaluateReconnaissance } from '../../packages/project-kit/foundation/reconnaissance.mjs';
+import {maintenanceState,maintenanceHealth} from '../../scripts/maintenance.mjs';
 import { acquireServiceLock, isProcessAlive, readLiveServiceLock } from '../../scripts/service-lock.mjs';
 import { checkUpdates, beginUpdate, updateStatus, setUpdateStatus, installedVersion, updateEligibility, isUpdateActive } from '../../scripts/auto-update.mjs';
 
@@ -44,7 +51,13 @@ const port = Number(process.env.MAGICARCHIVE_PORT ?? (demo ? 47832 : 47831));
 const installRoot=fileURLToPath(new URL('../..',import.meta.url));
 const currentVersion=installedVersion(installRoot);
 const bootJob=updateStatus(data);
-if(!demo&&existsSync(join(data,'updates','update.lock'))&&(isUpdateActive(bootJob)||bootJob?.phase==='recovery_required')&&process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id)throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
+const bootMaintenance=maintenanceState(data);
+if(existsSync(join(data,'restore-recovery.json')))throw Error('Restore recovery is pending; do not open the active database until reconciled');
+if(existsSync(join(data,'updates','update.lock'))&&(demo||!bootJob?.id||bootMaintenance.jobId!==bootJob.id||process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id))throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
+// Own the data directory before opening/migrating SQLite or creating tokens.
+const lockHandle = acquireServiceLock(data, { demo, port });
+const cleanupLock = () => lockHandle.release();
+process.on('exit', cleanupLock);
 const tokenPath = join(data, demo ? 'demo-token' : 'token');
 if (!existsSync(tokenPath)) writeFileSync(tokenPath, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
 const token = readFileSync(tokenPath, 'utf8').trim();
@@ -53,6 +66,8 @@ const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { de
 const delegations = openDelegations(store.db);
 const metrics = openMetrics(store.db);
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
+const startupHealth=bootMaintenance.frozen?maintenanceHealth(store.db):null;
+if(startupHealth&&(!startupHealth.integrity||startupHealth.foreignKeys!==0))throw Error('Maintenance database integrity check failed');
 
 const selWorldLayout = store.db.prepare('SELECT version, seed, revision, body, updated_at FROM world_layouts WHERE project_id = ?');
 const upsertWorldLayout = store.db.prepare(
@@ -126,7 +141,7 @@ const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]
 const hosts = new Set(['127.0.0.1:' + port, 'localhost:' + port]);
 
 function publish(event) {
-  const a = store.append(event);
+  const a = event.source === 'checker' ? store.appendTrustedReceipt(event) : event.source === 'user' ? store.appendUserDecision(event) : store.append(event);
   if (!a.duplicate) {
     for (const s of streams) {
       if (s.project === event.projectId) {
@@ -172,8 +187,12 @@ function redactValue(v) {
 }
 
 let activeRequests=0,closingForUpdate=false;
+const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
+let operationWorkerBusy=false;
+if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
 function activeMissions(){
- return store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
+ return operations.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
@@ -209,9 +228,11 @@ const server = createServer(async (req, res) => {
     const actor = auth(req);
     if (!actor) return json(res, 401, { error: 'Unauthorized' });
 
+    const maintenance=maintenanceState(data);
+    if(!demo&&(closingForUpdate||maintenance.frozen)&&!(['/api/status','/api/update/status'].includes(u.pathname)&&req.method==='GET'))return json(res,503,{error:'Maintenance epoch: service mutations and cache-producing reads paused'});
     if(u.pathname.startsWith('/api/update/')){
       if(!actor.admin||demo)return json(res,403,{error:'Atualização requer administrador local em modo real'});
-      if(req.method==='GET'&&u.pathname==='/api/update/status')return json(res,200,{version:currentVersion,job:updateStatus(data),reason:updateEligibility(installRoot,data),activeMissions:activeMissions()});
+      if(req.method==='GET'&&u.pathname==='/api/update/status')return json(res,200,{version:currentVersion,job:updateStatus(data),reason:updateEligibility(installRoot,data),activeMissions:maintenance.frozen?true:activeMissions()});
       if(req.method==='GET'&&u.pathname==='/api/update/check')return json(res,200,await checkUpdates(installRoot,data,u.searchParams.get('channel')??'stable'));
       if(req.method==='POST'&&u.pathname==='/api/update/apply'){
         const a=await body(req);return json(res,202,{job:await beginUpdate({target:installRoot,data,port,channel:a.channel,expectedTag:a.tag,activeMissions})});
@@ -223,6 +244,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         demo,
         version:currentVersion,
+        maintenance:{protocol:1,...maintenance,health:startupHealth},
         projects: actor.admin ? [...new Set([...store.projects(), ...configs().map(c => c.projectId)])] : [actor.project],
         catalog,
         coverage: 'MCP declarations and unverified hook mapping; no internal thoughts'
@@ -232,11 +254,9 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/events') {
       const e = await body(req);
       if (!actor.admin && e.projectId !== actor.project) return json(res, 403, { error: 'Project mismatch' });
-      if (!demo && ((!actor.admin && e.source !== 'agent') || ['user', 'checker'].includes(e.source))) {
-        return json(res, 403, { error: 'Independent evidence is not accepted via the agent ingress' });
-      }
-      if (!demo && USER_ONLY_EVENTS.has(e.eventType)) {
-        return json(res, 403, { error: `Event ${e.eventType} requires explicit user workflow endpoint` });
+      if (!demo) {
+        try { assertAgentIngress(e); }
+        catch { return json(res, 403, { error: 'Event not permitted at agent ingress' }); }
       }
       return json(res, 200, publish(e));
     }
@@ -249,8 +269,20 @@ const server = createServer(async (req, res) => {
     }
 
     const project = id(u.searchParams.get('project') ?? (demo ? 'demo' : 'default'));
-    if (!actor.admin && project !== actor.project) return json(res, 403, { error: 'Project mismatch' });
+    if (!actor.admin && project !== actor.project) return json(res,403,u.pathname.startsWith('/api/v1/')?{error:{code:'SCOPE_DENIED',message:'Project mismatch',retryable:false},requestId:randomUUID()}:{error:'Project mismatch'});
     const conf = configs().find(c => c.projectId === project);
+
+    if(u.pathname.startsWith('/api/v1/operations')){
+      if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname==='/api/v1/operations'&&req.method==='POST')return json(res,202,operations.submitOperation(ctx,await body(req),req.headers['idempotency-key']));
+      if(u.pathname==='/api/v1/operations'&&req.method==='GET')return json(res,200,operations.listOperations(ctx,{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
+      const match=u.pathname.match(/^\/api\/v1\/operations\/([a-zA-Z0-9._:-]{1,128})(\/cancel|\/reconcile)?$/);
+      if(match&&req.method==='GET'&&!match[2])return json(res,200,operations.getOperation(ctx,match[1]));
+      if(match&&req.method==='POST'&&match[2]==='/cancel'){const a=assertShape(await body(req),['expectedRevision']);return json(res,200,operations.cancelOperation(ctx,match[1],a.expectedRevision))}
+      if(match&&req.method==='POST'&&match[2]==='/reconcile'){const a=assertShape(await body(req),['expectedRevision','reason']);return json(res,200,operations.reconcileReadOnly(ctx,match[1],a.expectedRevision,a.reason))}
+      return json(res,404,{error:{code:'NOT_FOUND',message:'Operation route not found',retryable:false},requestId:randomUUID()});
+    }
 
     if (req.method === 'POST' && u.pathname === '/api/decision') {
       if (demo || !actor.admin) return json(res, 403, { error: 'User decision required' });
@@ -415,11 +447,11 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {
       const a = await body(req);
-      return json(res, 200, delegations.renewLease(project, a.delegationId, a.leaseId));
+      return json(res, 200, delegations.renewLease(project, a.delegationId, a.leaseId, { fencingEpoch: a.fencingEpoch, expectedRevision: a.expectedRevision }));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/release') {
       const a = await body(req);
-      return json(res, 200, delegations.releaseTask(project, a.delegationId, a.leaseId, { state: a.state, reason: a.reason }));
+      return json(res, 200, delegations.releaseTask(project, a.delegationId, a.leaseId, { state: a.state, reason: a.reason, fencingEpoch: a.fencingEpoch, expectedRevision: a.expectedRevision }));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/result') {
       const a = await body(req);
@@ -451,6 +483,26 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       return json(res, 200, knowledgeIndex.refresh(project, conf.root, true));
     }
+    // Legacy Companion facade: move project writes behind the same auth/maintenance gate.
+    // These remain declared reviews, not technical acceptance receipts.
+    if(req.method==='POST'&&u.pathname==='/api/incidents/report'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const a=assertShape(await body(req),['sessionId','runId','taskId','agentDefinitionId','incident'],['incident']);
+      if(!a.incident||typeof a.incident!=='object'||Array.isArray(a.incident))throw Error('Invalid incident');
+      for(const k of ['sessionId','runId','taskId','agentDefinitionId'])if(a[k]!=null)id(a[k],k);
+      const record=incident(conf.root,a.incident);
+      publish({eventType:'incident.reported',source:'agent',projectId:project,sessionId:a.sessionId,runId:a.runId,taskId:a.taskId,agentDefinitionId:a.agentDefinitionId,payload:record});
+      return json(res,200,record);
+    }
+    if(req.method==='POST'&&u.pathname==='/api/dossiers/review'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const a=assertShape(await body(req),['sessionId','runId','taskId','agentDefinitionId','id','evidenceRefs'],['agentDefinitionId','id','evidenceRefs']);
+      for(const k of ['sessionId','runId','taskId','agentDefinitionId','id'])if(a[k]!=null)id(a[k],k);
+      const record=recordDossierReview(conf.root,a.id,a.evidenceRefs,a.agentDefinitionId);
+      publish({eventType:'dossier.reviewed',source:'agent',projectId:project,sessionId:a.sessionId,runId:a.runId,taskId:a.taskId,agentDefinitionId:a.agentDefinitionId,payload:record,evidenceRefs:a.evidenceRefs});
+      return json(res,200,record);
+    }
+
     if (req.method === 'GET' && u.pathname === '/api/incidents/search') {
       if (!conf) throw Error('Project not registered');
       return json(res, 200, searchIncidents(conf.root, u.searchParams.get('q') ?? '', { status: u.searchParams.get('status') ?? undefined, dossier: u.searchParams.get('dossier') ?? undefined }));
@@ -944,7 +996,7 @@ const server = createServer(async (req, res) => {
 
     return json(res, 404, { error: 'Not found' });
   } catch (e) {
-    if (!res.headersSent) json(res, 400, { error: String(e.message).slice(0, 200) });
+    if (!res.headersSent) {if(e instanceof CommandError)json(res,e.status,{error:{code:e.code,message:e.message,retryable:e.retryable},requestId:randomUUID()});else json(res, e.code === 'EVENT_ID_CONFLICT' ? 409 : 400, { error: String(e.message).slice(0, 200) });}
     else res.end();
   } finally { activeRequests--; }
 });
@@ -952,7 +1004,7 @@ const server = createServer(async (req, res) => {
 setInterval(() => {
   for (const s of streams) s.res.write(': heartbeat\n\n');
 }, 15000).unref();
-if (!demo) setInterval(() => {if(!closingForUpdate&&!['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase))drain(join(data, 'queue'), publish);}, 750).unref();
+if (!demo) setInterval(() => {if(!closingForUpdate&&!maintenanceState(data).frozen)drain(join(data, 'queue'), event => { assertHookIngress(event); if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); return publish(event); });}, 750).unref();
 if(!demo)setInterval(()=>{
  const job=updateStatus(data);if(closingForUpdate||job?.phase!=='ready')return;
  if(!isProcessAlive(job.workerPid)){setUpdateStatus(data,job,'recovery_required',{message:'Atualizador encerrou antes da troca. A instalação continua intacta; revise o lock.'});return;}
@@ -965,15 +1017,6 @@ if(!demo)setInterval(()=>{
  server.closeIdleConnections?.();
 },500).unref();
 
-let lockHandle = null;
-const cleanupLock = () => {
-  try {
-    lockHandle?.release();
-  } catch {
-    // ignore
-  }
-};
-process.on('exit', cleanupLock);
 process.on('SIGINT', () => {
   cleanupLock();
   process.exit(0);
@@ -984,7 +1027,6 @@ process.on('SIGTERM', () => {
 });
 
 server.listen(port, '127.0.0.1', () => {
-  lockHandle = acquireServiceLock(data, { demo, port });
   if (!demo && !process.env.MAGICARCHIVE_UPDATE_BOOT) {
     for (const c of configs()) {
       try {

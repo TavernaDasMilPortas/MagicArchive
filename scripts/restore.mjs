@@ -1,12 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, copyFileSync, rmSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, copyFileSync, rmSync, readFileSync, renameSync,writeFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createBackup, sha256File } from './backup.mjs';
 import { LATEST_SCHEMA_VERSION } from '../apps/local-service/migrations.mjs';
-import { assertServiceStopped } from './service-lock.mjs';
+import { assertServiceStopped,acquireServiceLock } from './service-lock.mjs';
+import {reconcileRestoreUnderLock} from './restore-recovery.mjs';
 
 const ALLOWED_BACKUP_FILES = new Set([
   'events.sqlite',
@@ -28,7 +29,7 @@ export function restoreBackup({
   if (!existsSync(manifestPath)) throw new Error('Missing manifest.json in backup directory');
 
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  if (!Array.isArray(manifest.files) || !manifest.files.length) {
+  if (!Array.isArray(manifest.files) || !manifest.files.length || new Set(manifest.files.map(e=>e?.name)).size!==manifest.files.length) {
     throw new Error('Invalid backup manifest');
   }
 
@@ -37,6 +38,7 @@ export function restoreBackup({
   const staging = join(dirname(absData), `.ma-restore-stage-${randomUUID().slice(0, 8)}`);
   const preSwap = join(dirname(absData), `.ma-restore-preswap-${randomUUID().slice(0, 8)}`);
   mkdirSync(staging, { recursive: true });
+  let maintenanceLock=null,demoLock=null,preserveRecovery=false;
 
   try {
     const preview = [];
@@ -79,6 +81,9 @@ export function restoreBackup({
 
     // Require service stopped before mutating active SQLite databases or WAL/SHM sidecars
     assertServiceStopped(absData, 'restoring backup');
+    if(existsSync(join(absData,'restore-recovery.json')))throw Error('Previous restore requires recovery');
+    maintenanceLock=acquireServiceLock(absData,{port:null});
+    demoLock=acquireServiceLock(absData,{demo:true,port:null});
 
     mkdirSync(absData, { recursive: true });
     let preRestoreBackup = null;
@@ -102,6 +107,10 @@ export function restoreBackup({
       }
     }
 
+    const recoveryMarker=join(absData,'restore-recovery.json');
+    writeFileSync(recoveryMarker,JSON.stringify({schemaVersion:2,preSwap,staging,incoming:sqliteEntries.map(e=>({name:e.name,sha256:e.sha256})),files:savedOriginals.map(x=>({name:x.fileName,sha256:sha256File(x.savedPath)})),createdAt:new Date().toISOString()}),{flag:'wx',mode:0o600});
+    const markerHash=sha256File(recoveryMarker);
+    preserveRecovery=true;
     try {
       for (let i = 0; i < sqliteEntries.length; i++) {
         const entry = sqliteEntries[i];
@@ -118,23 +127,22 @@ export function restoreBackup({
         }
       }
     } catch (err) {
-      // Restore all original DBs and WAL/SHM sidecars on any failure
-      for (const entry of sqliteEntries) {
-        for (const suffix of ['', '-wal', '-shm']) {
-          const origPath = join(absData, entry.name + suffix);
-          if (existsSync(origPath)) rmSync(origPath, { force: true });
-        }
-      }
-      for (const item of savedOriginals) {
-        copyFileSync(item.savedPath, item.origPath);
-      }
+      // Reconcile by before/after hashes, never overwrite an unknown human edit.
+      try { reconcileRestoreUnderLock(absData,markerHash); }
+      catch (recoveryError) { throw Error('Restore incomplete; manual recovery required: '+recoveryError.message); }
+      preserveRecovery=false;
       throw err;
     }
+    for(const entry of sqliteEntries)if(sha256File(join(absData,entry.name))!==entry.sha256)throw Error('Restore target changed before commit');
+    if(sha256File(recoveryMarker)!==markerHash)throw Error('Restore journal changed before commit');
+    rmSync(recoveryMarker);
+    preserveRecovery=false;
 
     return { restored: true, dryRun: false, preRestoreBackup, preview };
   } finally {
-    rmSync(staging, { recursive: true, force: true });
-    rmSync(preSwap, { recursive: true, force: true });
+    demoLock?.release();maintenanceLock?.release();
+    if(!preserveRecovery){rmSync(staging, { recursive: true, force: true });rmSync(preSwap, { recursive: true, force: true });}
+    else console.error('Restore incomplete; retain recovery snapshots: '+preSwap+' and '+staging);
   }
 }
 

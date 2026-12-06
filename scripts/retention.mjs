@@ -5,6 +5,9 @@ import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { project } from '../packages/domain/index.mjs';
+import {ensureProjectScope} from '../apps/local-service/services/scopes.mjs';
+import {getSchemaVersion} from '../apps/local-service/migrations.mjs';
+import {assertServiceStopped} from './service-lock.mjs';
 
 const PROTECTED_EVENT_TYPES = new Set([
   'plan.registered',
@@ -31,7 +34,8 @@ const PROTECTED_EVENT_TYPES = new Set([
   'help.opinion_recorded',
   'help.resolved',
   'incident.reported',
-  'dossier.reviewed'
+  'dossier.reviewed',
+  'checker.completed','checkpoint.reported','entity.used','delegation.recorded'
 ]);
 
 function sha256(str) {
@@ -48,11 +52,12 @@ export function runRetention({
   const dbPath = join(dataDir, 'events.sqlite');
   if (!existsSync(dbPath)) return { purged: 0, exported: 0, dryRun: !apply, reason: 'No events database found' };
 
+  if(apply)assertServiceStopped(dataDir,'event retention');
   const cutoffIso = new Date(now - days * 86400_000).toISOString();
   const db = new DatabaseSync(dbPath);
   try {
     db.exec('PRAGMA busy_timeout=5000');
-    const rows = db.prepare('SELECT cursor, project, event_id, body FROM events ORDER BY cursor ASC').all();
+    const rows = db.prepare('SELECT cursor, project, event_id, body FROM events WHERE project IS NOT NULL ORDER BY cursor ASC').all();
 
     // Group events by project so we can evaluate active state projection accurately
     const byProject = new Map();
@@ -89,7 +94,7 @@ export function runRetention({
       const evt = JSON.parse(r.body);
       const ts = evt.receivedAt ?? evt.occurredAt ?? '';
       if (!ts || ts >= cutoffIso) continue;
-      if (PROTECTED_EVENT_TYPES.has(evt.eventType)) continue;
+      if (PROTECTED_EVENT_TYPES.has(evt.eventType) || evt.authority || evt.schemaVersion===2) continue;
 
       const activeRuns = activeRunKeysByProject.get(r.project) ?? new Set();
       const runKey = `${evt.sessionId ?? 'unattributed'}::${evt.runId ?? 'unattributed'}`;
@@ -176,18 +181,21 @@ export function rollbackRetention({
   if (!archivePath || !existsSync(archivePath)) throw new Error('Retention archive not found');
   const dbPath = join(dataDir, 'events.sqlite');
   if (!existsSync(dbPath)) throw new Error('Events database not found');
+  assertServiceStopped(dataDir,'retention restore');
   const parsed = JSON.parse(readFileSync(archivePath, 'utf8'));
   const db = new DatabaseSync(dbPath);
   try {
     db.exec('PRAGMA busy_timeout=5000');
     db.exec('BEGIN IMMEDIATE');
-    const ins = db.prepare('INSERT OR IGNORE INTO events(cursor, project, event_id, body) VALUES(?, ?, ?, ?)');
+    const scoped=getSchemaVersion(db)>=7;
+    const ins = db.prepare(scoped?'INSERT OR IGNORE INTO events(cursor,project,scope_id,event_id,body) VALUES(?,?,?,?,?)':'INSERT OR IGNORE INTO events(cursor, project, event_id, body) VALUES(?, ?, ?, ?)');
     let restored = 0;
     try {
       for (const evt of parsed.events ?? []) {
         const { cursor, project: proj, eventId, ...rest } = evt;
         const body = JSON.stringify({ eventId, projectId: proj ?? rest.projectId, ...rest });
-        const r = ins.run(cursor, proj ?? rest.projectId, eventId, body);
+        const pid=proj??rest.projectId;
+        const r=scoped?ins.run(cursor,pid,ensureProjectScope(db,pid),eventId,body):ins.run(cursor,pid,eventId,body);
         restored += Number(r.changes ?? 0);
       }
       db.exec('COMMIT');

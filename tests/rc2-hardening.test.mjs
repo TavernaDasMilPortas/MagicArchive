@@ -10,6 +10,7 @@ import { buildRelease, createZipArchive } from '../scripts/release/build-release
 import { applyUpdate, extractZipSafe } from '../scripts/update.mjs';
 import { prepareCandidate, installCandidate, rollbackCandidate, recoverPendingAcademyJournal, listAcademyJournal } from '../packages/project-kit/academy/staging.mjs';
 import { openStore } from '../apps/local-service/store.mjs';
+import {ensureProjectScope} from '../apps/local-service/services/scopes.mjs';
 import { runRetention, rollbackRetention } from '../scripts/retention.mjs';
 import { createBackup } from '../scripts/backup.mjs';
 import { restoreBackup } from '../scripts/restore.mjs';
@@ -225,7 +226,8 @@ test('RC.2: retention preserves active run state, restore checks live lock and s
 
   try {
     const oldTs = new Date(Date.now() - 120 * 86400_000).toISOString();
-    const insertRaw = (eid, evt) => store.db.prepare('INSERT INTO events(project, event_id, body) VALUES(?, ?, ?)').run(projectId, eid, JSON.stringify(evt));
+    const scopeId=ensureProjectScope(store.db,projectId);
+    const insertRaw = (eid, evt) => store.db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)').run(projectId,scopeId,eid,JSON.stringify(evt));
 
     // Active run started 120 days ago -> MUST NOT be purged
     insertRaw('active-start', {

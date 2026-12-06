@@ -1,4 +1,5 @@
-export const LATEST_SCHEMA_VERSION = 6;
+import {migrateV7} from './migration-v7.mjs';
+export const LATEST_SCHEMA_VERSION = 7;
 
 const MIGRATIONS = [
   {
@@ -121,7 +122,8 @@ const MIGRATIONS = [
         );
       `);
     }
-  }
+  },
+  { version: 7, name: 'v7_scopes_operations_and_receipts', up: migrateV7 }
 ];
 
 export function getSchemaVersion(db) {
@@ -136,16 +138,18 @@ export function listAppliedMigrations(db) {
 }
 
 export function applyMigrations(db) {
-  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+  db.exec('PRAGMA busy_timeout=5000;');
   const current = getSchemaVersion(db);
   if (current > LATEST_SCHEMA_VERSION) {
     throw new Error(`Database schema version ${current} is newer than supported ${LATEST_SCHEMA_VERSION}`);
   }
 
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
   for (const m of MIGRATIONS) {
     if (m.version <= current) continue;
     db.exec('BEGIN IMMEDIATE');
     try {
+      if (getSchemaVersion(db) >= m.version) { db.exec('COMMIT'); continue; }
       m.up(db);
       db.prepare('INSERT OR IGNORE INTO schema_migrations(version, name, applied_at) VALUES(?, ?, ?)').run(
         m.version,

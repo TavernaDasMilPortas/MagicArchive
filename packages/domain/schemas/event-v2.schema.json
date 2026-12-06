@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MagicArchive internal operation event v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "eventId",
+    "eventType",
+    "scopeId",
+    "projectId",
+    "operationId",
+    "actorRef",
+    "provenance",
+    "receivedAt",
+    "occurredAt",
+    "source",
+    "sessionId",
+    "runId",
+    "agentDefinitionId",
+    "payload",
+    "evidenceRefs"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "eventId": {
+      "type": "string"
+    },
+    "eventType": {
+      "enum": [
+        "operation.requested",
+        "operation.started",
+        "operation.completed",
+        "operation.failed",
+        "operation.cancelled",
+        "operation.recovery_required"
+      ]
+    },
+    "scopeId": {
+      "type": "string"
+    },
+    "projectId": {
+      "type": "string"
+    },
+    "operationId": {
+      "type": "string"
+    },
+    "actorRef": {
+      "type": "string"
+    },
+    "provenance": {
+      "const": "core_operation_journal"
+    },
+    "receivedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "const": "core"
+    },
+    "sessionId": {
+      "const": "unattributed"
+    },
+    "runId": {
+      "const": "unattributed"
+    },
+    "agentDefinitionId": {
+      "const": "unattributed"
+    },
+    "payload": {
+      "type": "object",
+      "required": [
+        "state",
+        "revision",
+        "epoch"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+            "recovery_required"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "evidenceRefs": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

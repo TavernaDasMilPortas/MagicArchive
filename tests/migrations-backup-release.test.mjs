@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { applyMigrations, getSchemaVersion, listAppliedMigrations, LATEST_SCHEMA_VERSION } from '../apps/local-service/migrations.mjs';
 import { openStore } from '../apps/local-service/store.mjs';
+import {ensureProjectScope} from '../apps/local-service/services/scopes.mjs';
 import { createBackup } from '../scripts/backup.mjs';
 import { restoreBackup } from '../scripts/restore.mjs';
 import { runRetention } from '../scripts/retention.mjs';
@@ -143,8 +144,8 @@ test('retention requires verified export archive before purging old events', () 
   const store = openStore(join(dataDir, 'events.sqlite'));
   try {
     const oldTs = new Date(Date.now() - 120 * 86400_000).toISOString();
-    store.db.prepare('INSERT INTO events(project, event_id, body) VALUES(?, ?, ?)').run(
-      'project-1234567890abcdef',
+    store.db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)').run(
+      'project-1234567890abcdef',ensureProjectScope(store.db,'project-1234567890abcdef'),
       'old-tool-evt',
       JSON.stringify({
         schemaVersion: 1,
