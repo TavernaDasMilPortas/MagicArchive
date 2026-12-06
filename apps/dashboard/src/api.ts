@@ -34,20 +34,22 @@ export async function apiFetch<T>(
   token: string,
   body?: unknown,
   signal?: AbortSignal,
-  methodOverride?: 'GET' | 'POST' | 'DELETE'
+  methodOverride?: 'GET' | 'POST' | 'DELETE',
+  idempotencyKey?: string
 ): Promise<T> {
   const method = methodOverride ?? (body ? 'POST' : 'GET');
   const res = await fetch(path, {
     method,
     headers: {
       Authorization: 'Bearer ' + token,
-      ...(body ? { 'Content-Type': 'application/json' } : {})
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {})
     },
     body: body ? JSON.stringify(body) : undefined,
     signal
   });
   const data = (await res.json()) as Record<string, unknown>;
-  if (!res.ok) throw new ApiError(String(data.error ?? 'HTTP ' + res.status), res.status, data);
+  if (!res.ok) {const err=data.error;throw new ApiError(typeof err==='object'&&err!==null&&'message' in err ? String(err.message) : String(err??'HTTP '+res.status),res.status,data);}
   return data as T;
 }
 
@@ -75,7 +77,6 @@ export function subscribeEventStream(
   callbacks: EventStreamCallbacks
 ): () => void {
   const controller = new AbortController();
-  const seenCursors = new Set<number>();
   let cursor = initialCursor;
 
   (async () => {
@@ -102,9 +103,8 @@ export function subscribeEventStream(
             const dataLine = chunk.split('\n').find(l => l.startsWith('data: '));
             if (!dataLine) continue;
             const parsed = JSON.parse(dataLine.slice(6)) as HistoryEvent;
-            if (seenCursors.has(parsed.cursor)) continue;
-            seenCursors.add(parsed.cursor);
-            if (parsed.cursor > cursor) cursor = parsed.cursor;
+            if (!Number.isSafeInteger(parsed.cursor) || parsed.cursor <= cursor) continue;
+            cursor = parsed.cursor;
             callbacks.onEvent(parsed);
           }
         }
@@ -120,7 +120,16 @@ export function subscribeEventStream(
   return () => controller.abort();
 }
 
+export interface OperationView {
+ operationId:string; kind:string; status:string; revision:number; epoch:number;
+ input:{paths:string[]}; createdAt:string; updatedAt:string; reason?:string;
+ result?:{files:{path:string;bytes:number;sha256:string}[];manifestHash:string;limitations:string[]};
+}
 export const dashboardApi = {
+ operations: (project:string,token:string,cursor?:string) => apiFetch<{items:OperationView[];nextCursor:string|null}>(`/api/v1/operations?project=${encodeURIComponent(project)}${cursor?'&cursor='+encodeURIComponent(cursor):''}`,token),
+ inspectWorkspace: (project:string,token:string,paths:string[],key:string) => apiFetch<OperationView>(`/api/v1/operations?project=${encodeURIComponent(project)}`,token,{kind:'workspace.inspect',input:{paths}},undefined,'POST',key),
+ cancelOperation: (project:string,token:string,op:OperationView) => apiFetch<OperationView>(`/api/v1/operations/${encodeURIComponent(op.operationId)}/cancel?project=${encodeURIComponent(project)}`,token,{expectedRevision:op.revision}),
+ reconcileOperation: (project:string,token:string,op:OperationView,reason:string) => apiFetch<OperationView>(`/api/v1/operations/${encodeURIComponent(op.operationId)}/reconcile?project=${encodeURIComponent(project)}`,token,{expectedRevision:op.revision,reason}),
   status: (token: string, signal?: AbortSignal) => apiFetch<StatusResponse>('/api/status', token, undefined, signal),
   catalog: (project: string, token: string, signal?: AbortSignal) =>
     apiFetch<{ agents: CatalogAgent[]; conflicts?: unknown[]; warnings?: string[] }>(`/api/catalog?project=${encodeURIComponent(project)}`, token, undefined, signal),

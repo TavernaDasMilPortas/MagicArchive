@@ -43,13 +43,13 @@ test('T-F05: cancellation and crash fencing never publish stale output or rerun 
   assert.equal(o.recoverInterrupted(),1);release({complete:true});assert.equal(await pending,null);
   assert.equal(o.getOperation(ctx('p'),j.operationId).status,'recovery_required');
   assert.equal(await o.workOnce(),null);assert.equal(o.hasUnsettled(),true);
+  const interrupted=o.getOperation(ctx('p'),j.operationId);assert.throws(()=>o.reconcileReadOnly(ctx('p'),j.operationId,interrupted.revision,'discard'),e=>e.code==='POLICY_DENIED');
+  const resolved=o.reconcileReadOnly({kind:'local_user',principalId:'local-user',projectId:'p'},j.operationId,interrupted.revision,'Discard interrupted read only result');assert.equal(resolved.status,'cancelled');assert.equal(o.hasUnsettled(),false);
  }finally{a.close();rmSync(dir,{recursive:true,force:true})}
 });
 test('T-A08-N: relative paths reject devices, encoded traversal, sibling prefixes and junctions',()=>{
  const dir=mkdtempSync(join(tmpdir(),'ma-path-'));try{
  for(const p of ['../x','C:/x','//server/share','docs/%2e%2e','docs/a:stream','docs/NUL.txt','docs/file.','docs/file ']){
-  // trailing whitespace is normalized on the full input by the legacy path helper.
-  if(p==='docs/file ')continue;
   assert.throws(()=>normalizeSafeRelPath(p));
  }
  assert.throws(()=>resolveSafeProjectPath(dir,'docs-other/a',{allowedPrefixes:['docs']}),/outside allowed/);

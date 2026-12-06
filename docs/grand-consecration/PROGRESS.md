@@ -113,3 +113,8 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 ## A06.3 / A08.1 — durable operations (CI pending)
 - Serviço de operações/outbox com submit idempotente, CAS de revisão/epoch, eventos v2 internos e recibo de observação atomicamente persistidos, polling/cancel HTTP e MCP. Primeira operação real: inspeção limitada de arquivos explícitos por SHA-256, sem execução de código candidato ou promoção. Recovery marca interrupção ambígua sem rerun. Manutenção bloqueada enquanto houver operações inconclusas.
 - Path guard comum endurecido para prefixos, dispositivos/ADS, escapes codificados e erros de lstat. Testes de concorrência, cancelamento, crash, isolamento e replay. Limites: ainda falta scheduler de efeitos externos, política versionada, recovery explícito, eventos v2 de outros domínios e gates locais. Nenhuma prova C final encerrada.
+
+## A08.2 / A09.1 / F08 / F25 (CI pending)
+- New broker policy v1 digest: default deny, R0 explicit inspection, R1 human-only reconciliation of interrupted read-only jobs; no automatic promotion. Pending jobs whose policy digest changed go to recovery. Reconciliation discards the unpublished result, never repeats effects.
+- Core now hosts incident/dossier writes formerly performed directly by new MCP; auth and maintenance gate reused, atomic safe paths and bounded legacy event payload. Legacy installed clients with terminal access and file/event crash gap remain limitations; full publisher journal pending.
+- Diagnostics drawer now exposes durable operation queue/manifest/cancel/reconcile. SSE dedup uses monotonic cursor (bounded). Protected service/install roots excluded from new file hashing. Browser real E2E pending; no UI proof C marked passed.

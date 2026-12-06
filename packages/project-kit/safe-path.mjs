@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export function normalizeSafeRelPath(relPath) {
-  if (typeof relPath !== 'string' || !relPath.trim() || relPath.includes('\0')) {
+  if (typeof relPath !== 'string' || !relPath.trim() || relPath!==relPath.trim() || relPath.includes('\0')) {
     const err = new Error(`Invalid relative path: ${relPath}`);
     err.code = 'UNSAFE_PATH';
     throw err;

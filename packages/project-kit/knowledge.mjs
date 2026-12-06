@@ -2,6 +2,7 @@ import { readFileSync, readdirSync, statSync, realpathSync, existsSync, writeFil
 import { join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hash, id } from '../domain/index.mjs';
+import {resolveSafeProjectPath,ensureSafeDirectory,writeAtomicSafe} from './safe-path.mjs';
 
 const SECRET_FILE_RE = /^(?:\.env|mcp[_-]?config|credentials?|secrets?|tokens?)(?:[._-]|$)|\.(?:pem|key|pfx|p12)$/i;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'Library', 'Temp', 'obj', 'Logs', 'Build', 'Builds']);
@@ -548,14 +549,8 @@ export function incident(root, record) {
   if (['cause_confirmed', 'fix_verified', 'prevention_reviewed', 'closed'].includes(record.status) && !record.evidence?.length) {
     throw new Error('Evidence required');
   }
-  let dir = realpathSync(root);
-  for (const part of ['docs', 'magicarchive', 'incidents']) {
-    const child = join(dir, part);
-    if (!existsSync(child)) mkdirSync(child);
-    dir = safe(root, relative(root, child));
-  }
-  const p = join(dir, record.id + '.json');
-  if (existsSync(p)) safe(root, relative(root, p));
+  const rel='docs/magicarchive/incidents/'+record.id+'.json';
+  const p=resolveSafeProjectPath(root,rel,{allowedPrefixes:['docs/magicarchive/incidents']}).fullPath;
   const previous = existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null;
   const order = ['reported', 'investigating', 'cause_confirmed', 'fix_verified', 'prevention_reviewed', 'closed'];
   if (!previous && record.status !== 'reported') throw new Error('New incident must begin as reported');
@@ -602,7 +597,8 @@ export function incident(root, record) {
     ],
     updatedAt: new Date().toISOString()
   };
-  writeFileSync(p, JSON.stringify(next, null, 2) + '\n');
+  if(Buffer.byteLength(JSON.stringify(next),'utf8')>60000)throw Error('Incident exceeds legacy event budget; preserve existing record');
+  writeAtomicSafe(root,rel,JSON.stringify(next,null,2)+'\n',{allowedPrefixes:['docs/magicarchive/incidents']});
   return next;
 }
 

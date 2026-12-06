@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
-import {CommandError} from '../../packages/domain/commands.mjs';
+import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
+import {incident} from '../../packages/project-kit/knowledge.mjs';
+import {recordDossierReview} from '../../packages/project-kit/dossier-review.mjs';
 import { drain, queueStats } from '../../packages/adapter-antigravity/queue.mjs';
 import { id } from '../../packages/domain/index.mjs';
 import { assertAgentIngress, assertHookIngress } from '../../packages/domain/authority.mjs';
@@ -180,7 +182,7 @@ function redactValue(v) {
 }
 
 let activeRequests=0,closingForUpdate=false;
-const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root)},isPaused:()=>closingForUpdate||['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase),onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase),onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 if(!demo)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
@@ -267,9 +269,10 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
       if(u.pathname==='/api/v1/operations'&&req.method==='POST')return json(res,202,operations.submitOperation(ctx,await body(req),req.headers['idempotency-key']));
       if(u.pathname==='/api/v1/operations'&&req.method==='GET')return json(res,200,operations.listOperations(ctx,{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
-      const match=u.pathname.match(/^\/api\/v1\/operations\/([a-zA-Z0-9._:-]{1,128})(\/cancel)?$/);
+      const match=u.pathname.match(/^\/api\/v1\/operations\/([a-zA-Z0-9._:-]{1,128})(\/cancel|\/reconcile)?$/);
       if(match&&req.method==='GET'&&!match[2])return json(res,200,operations.getOperation(ctx,match[1]));
-      if(match&&req.method==='POST'&&match[2]){const a=await body(req);return json(res,200,operations.cancelOperation(ctx,match[1],a.expectedRevision))}
+      if(match&&req.method==='POST'&&match[2]==='/cancel'){const a=assertShape(await body(req),['expectedRevision']);return json(res,200,operations.cancelOperation(ctx,match[1],a.expectedRevision))}
+      if(match&&req.method==='POST'&&match[2]==='/reconcile'){const a=assertShape(await body(req),['expectedRevision','reason']);return json(res,200,operations.reconcileReadOnly(ctx,match[1],a.expectedRevision,a.reason))}
       return json(res,404,{error:{code:'NOT_FOUND',message:'Operation route not found',retryable:false},requestId:randomUUID()});
     }
 
@@ -472,6 +475,26 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       return json(res, 200, knowledgeIndex.refresh(project, conf.root, true));
     }
+    // Legacy Companion facade: move project writes behind the same auth/maintenance gate.
+    // These remain declared reviews, not technical acceptance receipts.
+    if(req.method==='POST'&&u.pathname==='/api/incidents/report'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const a=assertShape(await body(req),['sessionId','runId','taskId','agentDefinitionId','incident'],['incident']);
+      if(!a.incident||typeof a.incident!=='object'||Array.isArray(a.incident))throw Error('Invalid incident');
+      for(const k of ['sessionId','runId','taskId','agentDefinitionId'])if(a[k]!=null)id(a[k],k);
+      const record=incident(conf.root,a.incident);
+      publish({eventType:'incident.reported',source:'agent',projectId:project,sessionId:a.sessionId,runId:a.runId,taskId:a.taskId,agentDefinitionId:a.agentDefinitionId,payload:record});
+      return json(res,200,record);
+    }
+    if(req.method==='POST'&&u.pathname==='/api/dossiers/review'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const a=assertShape(await body(req),['sessionId','runId','taskId','agentDefinitionId','id','evidenceRefs'],['agentDefinitionId','id','evidenceRefs']);
+      for(const k of ['sessionId','runId','taskId','agentDefinitionId','id'])if(a[k]!=null)id(a[k],k);
+      const record=recordDossierReview(conf.root,a.id,a.evidenceRefs,a.agentDefinitionId);
+      publish({eventType:'dossier.reviewed',source:'agent',projectId:project,sessionId:a.sessionId,runId:a.runId,taskId:a.taskId,agentDefinitionId:a.agentDefinitionId,payload:record,evidenceRefs:a.evidenceRefs});
+      return json(res,200,record);
+    }
+
     if (req.method === 'GET' && u.pathname === '/api/incidents/search') {
       if (!conf) throw Error('Project not registered');
       return json(res, 200, searchIncidents(conf.root, u.searchParams.get('q') ?? '', { status: u.searchParams.get('status') ?? undefined, dossier: u.searchParams.get('dossier') ?? undefined }));

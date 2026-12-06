@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {assertShape,assertKey,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {id} from '../../../packages/domain/index.mjs';
 import {ensureProjectScope} from './scopes.mjs';
+import {authorizeOperation,policyDigest} from './policy.mjs';
 const terminal=new Set(['completed','failed','cancelled','recovery_required','unknown_effect']);
 const EVENT={pending:'requested',running:'started',completed:'completed',failed:'failed',cancelled:'cancelled',recovery_required:'recovery_required'};
 export function openOperations(db,{handlers={},onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString()}={}){
@@ -50,6 +51,7 @@ export function openOperations(db,{handlers={},onEvent=()=>{},isPaused=()=>false
  }
  function submitOperation(ctx,command,key){
   const scope=context(ctx);assertKey(key);assertShape(command,['kind','input']);
+  const policy=authorizeOperation(ctx,command.kind);
   const handler=handlersMap.get(command.kind);
   if(!handler)fail('POLICY_DENIED','Operation kind not registered',403);
   // The handler validates a bounded semantic input; no arbitrary commands.
@@ -59,7 +61,7 @@ export function openOperations(db,{handlers={},onEvent=()=>{},isPaused=()=>false
    if(prior){if(prior.input_hash!==inputHash)fail('IDEMPOTENCY_CONFLICT','Key already used for different input',409);return view(prior)}
    if(isPaused())fail('RECOVERY_REQUIRED','Operations temporarily paused',503,true);
    ensureProjectScope(db,ctx.projectId);
-   const r={operation_id:randomUUID(),scope_id:scope,principal_id:ctx.principalId,kind:command.kind,idempotency_key:key,input_hash:inputHash,state:'pending',revision:0,epoch:0,body:JSON.stringify({input,createdAt:now(),updatedAt:now()})};
+   const r={operation_id:randomUUID(),scope_id:scope,principal_id:ctx.principalId,kind:command.kind,idempotency_key:key,input_hash:inputHash,state:'pending',revision:0,epoch:0,body:JSON.stringify({input,policy,createdAt:now(),updatedAt:now()})};
    insert.run(r.operation_id,scope,r.principal_id,r.kind,key,inputHash,r.state,0,0,r.body);
    outbox.run(r.operation_id,r.kind,'pending',JSON.stringify({revision:0,epoch:0}));
    journal(r,events);return view(r);
@@ -83,11 +85,22 @@ export function openOperations(db,{handlers={},onEvent=()=>{},isPaused=()=>false
    return transition(r,'cancelled',{cancellation:'result publication fenced; no external process killed'},events);
   });
  }
+ function reconcileReadOnly(ctx,operationId,expectedRevision,reason){
+  const scope=context(ctx);authorizeOperation(ctx,'operation.reconcile_readonly');assertRevision(expectedRevision);
+  if(typeof reason!=='string'||!reason.trim()||reason.length>500)fail('INVALID_INPUT','Recovery reason required');
+  return transaction(events=>{
+   const r=row.get(scope,id(operationId,'operationId'));if(!r)fail('NOT_FOUND','Operation not found',404);
+   if(r.revision!==expectedRevision)fail('REVISION_CONFLICT','Operation changed',409,true);
+   if(r.state!=='recovery_required'||handlersMap.get(r.kind)?.readOnly!==true)fail('INVALID_TRANSITION','Only interrupted read-only jobs can be reconciled here',422);
+   return transition(r,'cancelled',{recovery:{decision:'discard_unpublished_read_result',reason,actor:'local-user',at:now()}},events);
+  });
+ }
  function claimNext(){
   return transaction(events=>{
    if(isPaused())return null;
    const r=db.prepare("SELECT o.* FROM operations o JOIN outbox b ON b.operation_id=o.operation_id AND b.sequence=0 WHERE o.state='pending' AND b.state='pending' ORDER BY o.rowid LIMIT 1").get();
    if(!r)return null;
+   if(JSON.parse(r.body).policy?.digest!==policyDigest){transition(r,'recovery_required',{reason:'Policy changed; review the pending operation'},events);return null}
    return transition(r,'running',{},events);
   });
  }
@@ -117,5 +130,5 @@ export function openOperations(db,{handlers={},onEvent=()=>{},isPaused=()=>false
    return rows.length;
   });
  }
- return {submitOperation,getOperation,listOperations,cancelOperation,workOnce,recoverInterrupted,hasUnsettled:()=>!!hasPending.get()};
+ return {submitOperation,getOperation,listOperations,cancelOperation,reconcileReadOnly,workOnce,recoverInterrupted,hasUnsettled:()=>!!hasPending.get()};
 }

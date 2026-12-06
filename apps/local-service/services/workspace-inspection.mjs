@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
-import {lstatSync,openSync,closeSync,fstatSync,readSync,constants,readFileSync} from 'node:fs';
+import {lstatSync,openSync,closeSync,fstatSync,readSync,constants,realpathSync} from 'node:fs';
 import {resolveSafeProjectPath,normalizeSafeRelPath} from '../../../packages/project-kit/safe-path.mjs';
+import {relative,isAbsolute} from 'node:path';
 import {isExcludedRelPath} from '../../../packages/project-kit/knowledge.mjs';
 import {assertShape,fail,digest} from '../../../packages/domain/commands.mjs';
 const maxFile=2*1024*1024,maxTotal=8*1024*1024;
@@ -10,18 +11,19 @@ export function validateInspection(input){
  const paths=input.paths.map(p=>{
   if(typeof p!=='string'||p.length>500)fail('INVALID_INPUT','Invalid relative path');
   let rel;try{rel=normalizeSafeRelPath(p)}catch{fail('INVALID_INPUT','Unsafe relative path')}
-  if(isExcludedRelPath(rel)||/(?:^|\/)(?:\.env[^/]*|[^/]*(?:credential|secret|token|password|auth)[^/]*)(?:\/|$)/i.test(rel))fail('POLICY_DENIED','Sensitive path excluded',403);
+  if(isExcludedRelPath(rel)||/(?:^|\/)(?:\.git|node_modules|library|temp|obj|logs|builds?)(?:\/|$)/i.test(rel)||/(?:^|\/)(?:\.env[^/]*|[^/]*(?:credential|secret|token|password|auth)[^/]*)(?:\/|$)/i.test(rel))fail('POLICY_DENIED','Sensitive path excluded',403);
   return rel;
  });
  if(new Set(paths).size!==paths.length)fail('INVALID_INPUT','Duplicate files');
  return {paths:paths.sort()};
 }
-export function workspaceInspection(getRoot){
+export function workspaceInspection(getRoot,{protectedRoots=[]}={}){
  return {readOnly:true,validate:validateInspection,run(input,ctx){
   const root=getRoot(ctx.projectId);if(!root)throw Error('Project unavailable');
   let total=0;const files=[];
   for(const rel of input.paths){
    const {fullPath}=resolveSafeProjectPath(root,rel,{allowMissingLeaf:false});
+   for(const protectedRoot of protectedRoots){let canonical;try{canonical=realpathSync(protectedRoot)}catch{continue}const delta=relative(canonical,fullPath);if(delta===''||(!isAbsolute(delta)&&delta!=='..'&&!delta.startsWith('..'+(process.platform==='win32'?'\\':'/'))))throw Error('Protected service path');}
    const st=lstatSync(fullPath);
    if(!st.isFile()||st.nlink!==1||st.size>maxFile||total+st.size>maxTotal)throw Error('File or budget unsupported');
    const fd=openSync(fullPath,constants.O_RDONLY|(constants.O_NOFOLLOW??0));

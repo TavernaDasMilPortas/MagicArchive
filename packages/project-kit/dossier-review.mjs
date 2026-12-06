@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { index, safe, fingerprintAssociatedPaths } from './knowledge.mjs';
 import { id, hash } from '../domain/index.mjs';
+import {resolveSafeProjectPath,writeAtomicSafe} from './safe-path.mjs';
 
 function run(root, args) {
   const p = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 10000, maxBuffer: 4e6 });
@@ -34,13 +35,8 @@ export function recordDossierReview(root, key, evidence, reviewer) {
   const baseline = reviewBaseline(root);
   const associatedFilesFingerprint = fingerprintAssociatedPaths(root, entry.paths);
 
-  let dir = realpathSync(root);
-  for (const segment of ['docs', 'magicarchive', 'dossier-reviews']) {
-    const child = join(dir, segment);
-    if (!existsSync(child)) mkdirSync(child);
-    dir = safe(root, relative(root, child));
-  }
-  const p = join(dir, entry.id + '.json');
+  const rel='docs/magicarchive/dossier-reviews/'+entry.id+'.json';
+  const p=resolveSafeProjectPath(root,rel,{allowedPrefixes:['docs/magicarchive/dossier-reviews']}).fullPath;
   const previous = existsSync(p) ? JSON.parse(readFileSync(safe(root, relative(root, p)), 'utf8')) : null;
   const record = {
     type: 'dossier-review',
@@ -58,8 +54,7 @@ export function recordDossierReview(root, key, evidence, reviewer) {
       ? [...(previous.previous ?? []), { version: previous.version, revision: previous.revision, diffHash: previous.diffHash, associatedFilesFingerprint: previous.associatedFilesFingerprint, at: previous.at, evidence: previous.evidence, reviewer: previous.reviewer }]
       : []
   };
-  const temp = join(dir, randomUUID() + '.tmp');
-  writeFileSync(temp, JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
-  renameSync(temp, p);
+  if(Buffer.byteLength(JSON.stringify(record),'utf8')>60000)throw Error('Dossier review exceeds legacy event budget');
+  writeAtomicSafe(root,rel,JSON.stringify(record,null,2)+'\n',{allowedPrefixes:['docs/magicarchive/dossier-reviews']});
   return record;
 }
