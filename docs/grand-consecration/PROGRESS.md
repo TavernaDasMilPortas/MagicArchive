@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 61/108 requisitos funcionais IN_PROGRESS, 47/108 TODO, 0 com aceite integral declarado. Último código verificado: `2e14108499fd12abe1d23d3852a1c6f88bd1b56c`, [CI 47596899686](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47596899686) — 138 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 14 verificado apenas em fixtures; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 62/108 requisitos funcionais IN_PROGRESS, 46/108 TODO, 0 com aceite integral declarado. Último código verificado: `636cbf942eecd590c73cc6d71dec9fffa99076a2`, [CI 47597272797](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47597272797) — 140 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 14 verificado apenas em fixtures; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -17,7 +17,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | M02–M11 | IN_PROGRESS | missões, consultas, hooks opt-in, risco/preview | M01 descoberta real, M07 política completa, associação host/quota |
 | E01–E10 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear, revisão de documentos posteriores | E05/E09 robustez/aceite, E11/E12 e completude |
 | P03/P04/P08/P09 | IN_PROGRESS | inspeção YAML, guard de recibo e registro de candidatas | CLI/Pipeline, Roslyn, Forja, Unity real |
-| B01/B02/B04/B10/B11 | IN_PROGRESS | experiência vinculada a recibos | curadoria/evolução/genealogia/continuidade, gate de promoção |
+| B01–B04/B10/B11 | IN_PROGRESS | experiência vinculada a recibos e classificação | curadoria/evolução/genealogia/continuidade, gate de promoção |
 | AC01/AC02/AC04/AC06/AC09/AC11 | IN_PROGRESS | suites/trials estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
 | O01/O02/O04/O08/O12 | IN_PROGRESS | preview DAG e guarda de lease | replanejar, worktrees, integração, evidências de host |
@@ -31,16 +31,16 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: 2e14108499fd12abe1d23d3852a1c6f88bd1b56c
+lastVerifiedCommit: 636cbf942eecd590c73cc6d71dec9fffa99076a2
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 61
-requirementsTodo: 47
+requirementsInProgress: 62
+requirementsTodo: 46
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
 migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only]
-tests: [CI-47596899686-Ubuntu-138pass-1skip,CI-47596899686-Windows-138pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686]
+tests: [CI-47597272797-Ubuntu-140pass-1skip,CI-47597272797-Windows-140pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
 nextCommand: "Reconcile HEAD and CI; finish context contracts/manifests, Foundation quality and independent Portal/Forge slices; do not activate unsafe gates"
 ```
@@ -231,3 +231,7 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 - P09 registry/staging schema 14: CI 47596899686 verde, 138 pass/0 fail/1 skip por SO; execução e grants continuam negados.
 - Reconhecimento compara amostras do parser documental por SHA-256/bytes/cobertura, retorna reviewId estável e evidências documentais/observadas separadas. Documento novo/alterado, baseline legado ou cobertura inconclusiva pedem revisão; ausência da amostra não prova remoção. Nada modifica fatos, dossiês, decisões ou catálogo.
 - E09 IN_PROGRESS: falta entrevista opcional persistida, fluxo autorizado/CAS de aprovação e validação semântica de contradições. Provas C inalteradas.
+
+## E09 CI / B03.1 — classificação de experiências (CI pendente)
+- E09: 140 pass/0 fail/1 skip por SO no SHA 636cbf9, CI 47597272797.
+- B03: projeção por recibo do Core valida evento, plano, escopo, hashes e gate; hash estável da fonte não muda quando plano vira histórico. Destinos propostos (grimório/incidente/contrato/Guardião/Forja/Conselho) referenciam a mesma fonte, sem duplicar conteúdo nem promover. Observações contraditórias na mesma página vão ao Conselho; recorrência exige baselines distintos. HTTP/MCP e testes de recibos/tampering. Limites: conflito entre páginas não detectado, nenhum fato semântico, causalidade, skill/decreto/mago/decisão ou promoção automática demonstrada. B03 IN_PROGRESS; B04/B11 continuam parciais. CI pendente.

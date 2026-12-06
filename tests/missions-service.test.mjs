@@ -49,5 +49,7 @@ test('T-M03/M06/M10/F12: HTTP and MCP share mission IDs, creator authorization a
   assert.equal((await call(path+'/transitions',token,{expectedRevision:m.revision,targetState:'validated',reason:'spoof'},'spoof')).status,403);
   const resume=await call(path+'/resume',token);assert.equal(resume.body.baselineChanged,false);assert.deepEqual(resume.body.blockingTaskIds,[]);
   assert.equal((await call(path+'/results',token)).body.items.length,1);
+  const classified=await call('/api/v1/learning/classify?missionId='+mid,token);assert.equal(classified.status,200,JSON.stringify(classified.body));assert.equal(classified.body.sources.length,1);assert.equal(classified.body.proposals[0].destination,'grimoire');assert.equal(classified.body.executionAuthorized,false);
+  assert.equal((await call('/api/v1/learning/classify?missionId='+mid,tokenB,null,null,other)).body.sources.length,0);
  }finally{proc.kill();await once(proc,'close').catch(()=>{});rmSync(dir,{recursive:true,force:true})}
 });

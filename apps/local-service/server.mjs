@@ -700,10 +700,11 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname.startsWith('/api/v1/codex/history/'))return json(res,200,codex.history(ctx,u.pathname.slice('/api/v1/codex/history/'.length)));
       return json(res,404,{error:'Codex route not found'});
     }
-    if(req.method==='GET'&&['/api/v1/learning','/api/v1/learning/recurrence'].includes(u.pathname)){
+    if(req.method==='GET'&&['/api/v1/learning','/api/v1/learning/recurrence','/api/v1/learning/classify'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent'};
-      return json(res,200,u.pathname.endsWith('/recurrence')?learning.recurrence(ctx):learning.list(ctx,{missionId:u.searchParams.get('missionId')??undefined,limit:Number(u.searchParams.get('limit')??50),cursor:Number(u.searchParams.get('cursor')??0)}));
+      const opts={missionId:u.searchParams.get('missionId')??undefined,limit:Number(u.searchParams.get('limit')??50),cursor:Number(u.searchParams.get('cursor')??0)};
+      return json(res,200,u.pathname.endsWith('/recurrence')?learning.recurrence(ctx):u.pathname.endsWith('/classify')?learning.classify(ctx,opts):learning.list(ctx,opts));
     }
     if(u.pathname==='/api/v1/evaluations'||u.pathname.startsWith('/api/v1/evaluations/')){
       if(demo||!conf||!actor.admin)return json(res,403,{error:'Evaluation suites require local user; heldout data not exposed to MCP'});

@@ -14,6 +14,7 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};const d
  read_research:[object({researchId:str},['researchId']),'Read reported research sources as unvalidated hypotheses'],
  get_creator_codex:[object({},[]),'Read active project-local Creator Codex context; never execution permission'],
  list_learning:[object({missionId:str,limit:num,cursor:num},[]),'Read bounded Core criterion experience history; no promotion'],
+ classify_learning:[object({missionId:str,limit:num,cursor:num},[]),'Review proposed learning destinations from Core receipts; no facts, promotion or execution granted'],
  inspect_unity_assets:[object({maxFiles:num,maxBytes:num},[]),'Bounded static Unity scene/prefab script-reference inspection; no Editor verification'],
  analyze_impact:[object({paths:{type:'array',items:str},missionId:str},['paths']),'Oracle: bounded observed change impact, uncertainty and specialist relevance; no write authorization'],
  build_context_pack:[object({paths:{type:'array',items:str},missionId:str,maxBytes:num},['paths']),'Tear Arcano: selected evidence and mandatory mission plan within byte budget'],
@@ -108,6 +109,7 @@ case 'request_research':return api('/api/v1/research'+projectQuery,a);
 case 'read_research':return api('/api/v1/research/'+encodeURIComponent(a.researchId)+projectQuery);
 case 'get_creator_codex':return api('/api/v1/codex'+projectQuery);
 case 'list_learning':return api('/api/v1/learning'+projectQuery+(a.missionId?'&missionId='+encodeURIComponent(a.missionId):'')+(a.limit!==undefined?'&limit='+encodeURIComponent(a.limit):'')+(a.cursor!==undefined?'&cursor='+encodeURIComponent(a.cursor):''));
+ case 'classify_learning':return api('/api/v1/learning/classify'+projectQuery+(a.missionId?'&missionId='+encodeURIComponent(a.missionId):'')+(a.limit!==undefined?'&limit='+encodeURIComponent(a.limit):'')+(a.cursor!==undefined?'&cursor='+encodeURIComponent(a.cursor):''));
 case 'inspect_unity_assets':return api('/api/v1/unity/inspect'+projectQuery,a);
 case 'analyze_impact':return api('/api/v1/oracle'+projectQuery,a);
 case 'build_context_pack':return api('/api/v1/context-pack'+projectQuery,a);
