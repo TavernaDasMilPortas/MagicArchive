@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 59/108 requisitos funcionais IN_PROGRESS, 49/108 TODO, 0 com aceite integral declarado. Último código verificado: `73093ec98e4f8411372e86dd62b4fe8553d31228`, [CI 47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47595150382) — 133 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 13 apenas em fixtures. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 60/108 requisitos funcionais IN_PROGRESS, 48/108 TODO, 0 com aceite integral declarado. Último código verificado: `639e3900a4aafada5ce36ae693a76168ed904354`, [CI 47596489922](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47596489922) — 137 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 13 verificado apenas em fixtures; schema 14 aditivo aguardando CI. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -16,7 +16,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | A01/A03–A10 | IN_PROGRESS | Sanctuary + regressões atuais | A02 instalação real, recovery distribuído, política independente |
 | M02–M11 | IN_PROGRESS | missões, consultas, hooks opt-in, risco/preview | M01 descoberta real, M07 política completa, associação host/quota |
 | E01–E08/E10 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear | E05 robustez/aceite, E09/E11/E12 e completude |
-| P03/P04/P08 | IN_PROGRESS | inspeção YAML e guard de recibo | CLI/Pipeline, Roslyn, Forja, Unity real |
+| P03/P04/P08/P09 | IN_PROGRESS | inspeção YAML, guard de recibo e registro de candidatas | CLI/Pipeline, Roslyn, Forja, Unity real |
 | B01/B02/B04/B10/B11 | IN_PROGRESS | experiência vinculada a recibos | curadoria/evolução/genealogia/continuidade, gate de promoção |
 | AC01/AC02/AC04/AC06/AC09/AC11 | IN_PROGRESS | suites/trials estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
@@ -31,16 +31,16 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: 73093ec98e4f8411372e86dd62b4fe8553d31228
+lastVerifiedCommit: 639e3900a4aafada5ce36ae693a76168ed904354
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 59
-requirementsTodo: 49
+requirementsInProgress: 60
+requirementsTodo: 48
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
 migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only]
-tests: [CI-47595150382-Ubuntu-133pass-1skip,CI-47595150382-Windows-133pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382]
+tests: [CI-47596489922-Ubuntu-137pass-1skip,CI-47596489922-Windows-137pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
 nextCommand: "Reconcile HEAD and CI; finish context contracts/manifests, Foundation quality and independent Portal/Forge slices; do not activate unsafe gates"
 ```
@@ -218,3 +218,11 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 ## E05/E08 — explicit existing-definition coverage and relevance (CI pending)
 - Foundation keeps exact existing IDs and explicitly scoped builders without silently asserting competence. Omitted systems record the definition and review requirement. Similarity remains a review hint instead of dropping a system based on generic tags or adjacent path names. Existing custom skills are preserved and not promoted into native agents.
 - Academy path similarity now compares segment boundaries; Oracle ranks imported builders but excludes reference-only skills from delegation candidates. Regression cases for path-prefix collisions, actual discovery and skill identity, and builder ranking added. E05 moves to IN_PROGRESS, not accepted; content-quality and behavioral evaluation gates remain open. CI for this slice not yet observed.
+
+## Checkpoint CI — E05/E07/E08/E10
+- `ba658decaffec8bea16e9ac340c609a968f9be1b`: CI 47596256692 successful, 134 pass / 0 fail / 1 skip per OS.
+- `639e3900a4aafada5ce36ae693a76168ed904354`: CI 47596489922 successful, 137 pass / 0 fail / 1 skip per OS; no local host proof or full requirement acceptance.
+
+## P09 — versioned engineering Tool Forge staging (CI pending)
+- Separate SQLite v14 immutable project-scoped engineering tool versions, explicit text source, manifest and local file hashes, closed bounded input/output schema subset, declared runtime/risk/resource/permission/entrypoint/provenance/test references, CAS and retry handling. No workspace reads, source execution, import resolution, promotion, install or effective permissions. Source review via local-user-only route; agent gets bounded metadata. Separate from pixel art Forge. Limits: 24 files / 128 KiB per package / 200 versions per project; source stays local but not fully secret-scanned. No remote dependencies or network grants. Runtime and resource declarations are not enforced execution limits yet.
+- HTTP and MCP staging/list/read plus service and real HTTP integration tests; upgrade test updated. P09 moves to IN_PROGRESS, not accepted; CI pending. P10–P12 and BL01/BL06 unchanged. Need reviewed publisher, runtime/sandbox, behavioral test and quarantine before any execution; never add an unguarded run route.

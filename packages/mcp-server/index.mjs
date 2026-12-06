@@ -6,6 +6,9 @@ const object=(properties,required=[])=>({type:'object',properties,required,addit
 const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};const defs={
  get_catalog:[object({}),'Project catalog with general fallbacks'],
  plan_orchestration:[object({missionId:str},['missionId']),'Prepare deterministic orchestration strategy from current mission DAG, without dispatch or write authorization'],
+ list_engineering_tools:[object({},[]),'List staged engineering tool versions; no execution authorization'],
+ stage_engineering_tool:[object({expectedVersion:num,manifest:obj,files:{type:'array',items:object({path:str,sha256:str,content:str},['path','sha256','content'])}},['expectedVersion','manifest','files']),'Stage immutable explicit source data for review; no execution, promotion or permissions'],
+ read_engineering_tool:[object({toolId:str,version:num},['toolId','version']),'Read and verify explicit staged tool metadata; source review local user only'],
  list_research:[object({},[]),'Read bounded Scriptorium queue and local reservation budget'],
  request_research:[object({researchId:str,question:str,impact:num,units:num,validUntil:str},['researchId','question','impact','units','validUntil']),'Queue research proposal; does not launch host or reserve resources'],
  read_research:[object({researchId:str},['researchId']),'Read reported research sources as unvalidated hypotheses'],
@@ -97,7 +100,10 @@ const missionPath=id=>'/api/v1/missions/'+encodeURIComponent(id);
 const missionWrite=(action)=>{const {missionId,idempotencyKey,...body}=a;return api(missionPath(missionId)+'/'+action+projectQuery,body,idempotencyKey)};
 switch(n){
 case 'plan_orchestration':return api('/api/v1/orchestration'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
-case 'list_research':return api('/api/v1/research'+projectQuery);
+case 'list_engineering_tools':return api('/api/v1/tool-forge'+projectQuery);
+ case 'stage_engineering_tool':return api('/api/v1/tool-forge'+projectQuery,a);
+ case 'read_engineering_tool':return api('/api/v1/tool-forge/version'+projectQuery+'&toolId='+encodeURIComponent(a.toolId)+'&version='+encodeURIComponent(a.version));
+ case 'list_research':return api('/api/v1/research'+projectQuery);
 case 'request_research':return api('/api/v1/research'+projectQuery,a);
 case 'read_research':return api('/api/v1/research/'+encodeURIComponent(a.researchId)+projectQuery);
 case 'get_creator_codex':return api('/api/v1/codex'+projectQuery);

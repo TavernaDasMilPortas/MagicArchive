@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {spawn,spawnSync} from 'node:child_process';
 import {createServer} from 'node:net';
 import {once} from 'node:events';
+import {createHash} from 'node:crypto';
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 test('Cross-wave integration: actual service, mission context, Codex, research, Unity and strategy remain scoped',{timeout:60000},async()=>{
  const data=mkdtempSync(join(tmpdir(),'ma-cross-wave-'));const root=join(data,'workspace'),other=join(data,'other');
@@ -39,6 +40,15 @@ test('Cross-wave integration: actual service, mission context, Codex, research, 
   assert.equal((await req('/api/v1/research',token,research)).status,201);
   assert.equal((await req('/api/v1/research/transition',token,{researchId:'r',expectedRevision:1,action:'reserve'})).status,403);
   const queue=await req('/api/v1/research');assert.equal(queue.body.items[0].state,'queued');assert.equal(queue.body.budget.accountQuota,null);
+  const tf=(path,content)=>({path,content,sha256:createHash('sha256').update(content).digest('hex')});
+  const schema={type:'object',properties:{},required:[],additionalProperties:false};
+  const tool={expectedVersion:0,manifest:{toolId:'inspect-fixture',title:'Inspect',purpose:'Inspect fixture data',runtime:'node',entrypoint:'index.mjs',origin:'fixture',license:'MIT',dependencies:[],permissions:{readPaths:['Assets'],writePaths:[],network:false},risk:'R0',timeoutMs:1000,maxMemoryMiB:64,inputSchema:schema,outputSchema:schema,tests:['test.mjs']},files:[tf('index.mjs','export const inspect=()=>({});'),tf('test.mjs','export const marker=1;')]};
+  const staged=await req('/api/v1/tool-forge',token,tool);assert.equal(staged.status,201,JSON.stringify(staged.body));assert.equal(staged.body.executionAuthorized,false);
+  assert.equal((await req('/api/v1/tool-forge',token2,undefined,{project:p2})).body.items.length,0);
+  assert.equal((await req('/api/v1/tool-forge/version?toolId=inspect-fixture&version=1',token2,undefined,{project:p2})).status,404);
+  assert.equal((await req('/api/v1/tool-forge/source?toolId=inspect-fixture&version=1&path=index.mjs',token)).status,403);
+  assert.equal((await req('/api/v1/tool-forge/source?toolId=inspect-fixture&version=1&path=index.mjs',admin)).status,200);
+  assert.equal((await req('/api/v1/tool-forge/run',token,{})).status,404);
   const unity=await req('/api/v1/unity/inspect',token,{maxFiles:100,maxBytes:1000000});assert.equal(unity.status,200,JSON.stringify(unity.body));assert.equal(unity.body.editorVerified,false);
   const learning=await req('/api/v1/learning?missionId='+mid);assert.equal(learning.status,200);assert.equal(learning.body.items.length,0);
   assert.equal((await req('/api/v1/evaluations')).status,403);

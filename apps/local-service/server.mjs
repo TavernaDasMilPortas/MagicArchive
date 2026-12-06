@@ -10,6 +10,7 @@ import {openMissions} from './services/missions.mjs';
 import {openObservatory} from './services/observatory.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
 import {openLearning} from './services/learning.mjs';
+import {openToolForge} from './services/tool-forge.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
 import {openScriptorium} from '../../packages/scriptorium/index.mjs';
 import {captureMissionBaseline} from './services/mission-baseline.mjs';
@@ -80,6 +81,7 @@ const metrics = openMetrics(store.db);
 const observatory=openObservatory(store.db,data);
 const evaluations=openEvaluations(store.db,data);
 const learning=openLearning(store.db);
+const toolForge=openToolForge(store.db);
 const codex=openCreatorCodex(store.db);
 const scriptorium=openScriptorium(store.db);
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
@@ -670,6 +672,15 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ...result, checkpointValidated, validationReason });
     }
 
+    if(u.pathname==='/api/v1/tool-forge'||u.pathname.startsWith('/api/v1/tool-forge/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname==='/api/v1/tool-forge'&&req.method==='GET')return json(res,200,toolForge.list(ctx));
+      if(u.pathname==='/api/v1/tool-forge'&&req.method==='POST')return json(res,201,toolForge.stage(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/version'&&req.method==='GET')return json(res,200,toolForge.read(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
+      if(u.pathname==='/api/v1/tool-forge/source'&&req.method==='GET')return json(res,200,toolForge.source(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version')),u.searchParams.get('path')));
+      return json(res,404,{error:'Tool Forge route not found; execution unavailable'});
+    }
     if(u.pathname==='/api/v1/research'||u.pathname.startsWith('/api/v1/research/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
