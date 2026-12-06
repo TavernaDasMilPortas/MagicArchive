@@ -196,3 +196,7 @@ G06/G07/G08 parciais: schema 12, entradas locais de regra/preferência/hipótese
 ### Códice: interface e integração contextual
 
 UI10 parcial: formulário DOM acessível no diagnóstico, editar por revisão, desativar, remoção confirmada e aviso de conflito possível; sem navegador real. Tear inclui regras explícitas do projeto como contexto obrigatório, demais preferências opcionais (hipóteses com menor relevância), sem qualquer autoridade operacional. Inventário truncado bloqueia pack, conflitos retornam separados para revisão. CI pendente.
+
+### Scriptorium e orçamento local
+
+G09/G10/G11/AC11 parciais: schema 13, fila priorizada por impacto/custo, validade, reservas transacionais com limite explicitamente configurado pelo usuário (default zero), liberação por cancelamento ou relato, histórico e fontes HTTPS com versão/licença/datas/compatibilidade. Relatos são hipóteses não validadas, sem fetch ou execução em background; MCP enfileira e lê, usuário reserva/relata. Unidade é reserva local, não cota de conta. Falta ligação com experimento/Academia, orçamento geral e UI. CI pendente.

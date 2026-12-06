@@ -11,6 +11,7 @@ import {openObservatory} from './services/observatory.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
 import {openLearning} from './services/learning.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
+import {openScriptorium} from '../../packages/scriptorium/index.mjs';
 import {captureMissionBaseline} from './services/mission-baseline.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
 import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
@@ -79,6 +80,7 @@ const observatory=openObservatory(store.db,data);
 const evaluations=openEvaluations(store.db,data);
 const learning=openLearning(store.db);
 const codex=openCreatorCodex(store.db);
+const scriptorium=openScriptorium(store.db);
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
 const startupHealth=bootMaintenance.frozen?maintenanceHealth(store.db):null;
 if(startupHealth&&(!startupHealth.integrity||startupHealth.foreignKeys!==0))throw Error('Maintenance database integrity check failed');
@@ -654,6 +656,16 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ...result, checkpointValidated, validationReason });
     }
 
+    if(u.pathname==='/api/v1/research'||u.pathname.startsWith('/api/v1/research/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname==='/api/v1/research'&&req.method==='GET')return json(res,200,scriptorium.list(ctx));
+      if(u.pathname==='/api/v1/research'&&req.method==='POST')return json(res,201,scriptorium.enqueue(ctx,await body(req)));
+      if(u.pathname==='/api/v1/research/budget'&&req.method==='POST')return json(res,200,scriptorium.configure(ctx,await body(req)));
+      if(u.pathname==='/api/v1/research/transition'&&req.method==='POST')return json(res,200,scriptorium.transition(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname.startsWith('/api/v1/research/'))return json(res,200,scriptorium.read(ctx,u.pathname.slice('/api/v1/research/'.length)));
+      return json(res,404,{error:'Research route not found'});
+    }
     if(u.pathname==='/api/v1/codex'||u.pathname.startsWith('/api/v1/codex/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
