@@ -10,6 +10,7 @@ import {openMissions} from './services/missions.mjs';
 import {openObservatory} from './services/observatory.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
 import {openLearning} from './services/learning.mjs';
+import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
 import {captureMissionBaseline} from './services/mission-baseline.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
 import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
@@ -77,6 +78,7 @@ const metrics = openMetrics(store.db);
 const observatory=openObservatory(store.db,data);
 const evaluations=openEvaluations(store.db,data);
 const learning=openLearning(store.db);
+const codex=openCreatorCodex(store.db);
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
 const startupHealth=bootMaintenance.frozen?maintenanceHealth(store.db):null;
 if(startupHealth&&(!startupHealth.integrity||startupHealth.foreignKeys!==0))throw Error('Maintenance database integrity check failed');
@@ -652,6 +654,15 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ...result, checkpointValidated, validationReason });
     }
 
+    if(u.pathname==='/api/v1/codex'||u.pathname.startsWith('/api/v1/codex/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname==='/api/v1/codex'&&req.method==='GET')return json(res,200,codex.list(ctx,{includeDisabled:u.searchParams.get('includeDisabled')==='true'}));
+      if(u.pathname==='/api/v1/codex'&&req.method==='POST')return json(res,200,codex.put(ctx,await body(req)));
+      if(u.pathname==='/api/v1/codex/remove'&&req.method==='POST')return json(res,200,codex.remove(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname.startsWith('/api/v1/codex/history/'))return json(res,200,codex.history(ctx,u.pathname.slice('/api/v1/codex/history/'.length)));
+      return json(res,404,{error:'Codex route not found'});
+    }
     if(req.method==='GET'&&['/api/v1/learning','/api/v1/learning/recurrence'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent'};

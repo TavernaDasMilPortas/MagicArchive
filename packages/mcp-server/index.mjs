@@ -5,6 +5,7 @@ const catalog=JSON.parse(readFileSync(new URL('../project-kit/catalog.json',impo
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});const str={type:'string'},obj={type:'object'},num={type:'number'};
 const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};const defs={
  get_catalog:[object({}),'Project catalog with general fallbacks'],
+ get_creator_codex:[object({},[]),'Read active project-local Creator Codex context; never execution permission'],
  list_learning:[object({missionId:str,limit:num,cursor:num},[]),'Read bounded Core criterion experience history; no promotion'],
  inspect_unity_assets:[object({maxFiles:num,maxBytes:num},[]),'Bounded static Unity scene/prefab script-reference inspection; no Editor verification'],
  analyze_impact:[object({paths:{type:'array',items:str},missionId:str},['paths']),'Oracle: bounded observed change impact, uncertainty and specialist relevance; no write authorization'],
@@ -90,6 +91,7 @@ const projectQuery='?project='+encodeURIComponent(config.projectId);
 const missionPath=id=>'/api/v1/missions/'+encodeURIComponent(id);
 const missionWrite=(action)=>{const {missionId,idempotencyKey,...body}=a;return api(missionPath(missionId)+'/'+action+projectQuery,body,idempotencyKey)};
 switch(n){
+case 'get_creator_codex':return api('/api/v1/codex'+projectQuery);
 case 'list_learning':return api('/api/v1/learning'+projectQuery+(a.missionId?'&missionId='+encodeURIComponent(a.missionId):'')+(a.limit!==undefined?'&limit='+encodeURIComponent(a.limit):'')+(a.cursor!==undefined?'&cursor='+encodeURIComponent(a.cursor):''));
 case 'inspect_unity_assets':return api('/api/v1/unity/inspect'+projectQuery,a);
 case 'analyze_impact':return api('/api/v1/oracle'+projectQuery,a);

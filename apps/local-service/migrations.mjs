@@ -3,7 +3,8 @@ import {migrateV8} from './migration-v8.mjs';
 import {migrateV9} from './migration-v9.mjs';
 import {migrateV10} from './migration-v10.mjs';
 import {migrateV11} from './migration-v11.mjs';
-export const LATEST_SCHEMA_VERSION = 11;
+import {migrateV12} from './migration-v12.mjs';
+export const LATEST_SCHEMA_VERSION = 12;
 
 const MIGRATIONS = [
   {
@@ -131,7 +132,8 @@ const MIGRATIONS = [
   { version: 8, name: 'v8_missions_and_criteria', up: migrateV8 },
   { version: 9, name: 'v9_mission_questions', up: migrateV9 },
   { version: 10, name: 'v10_invocation_observations', up: migrateV10 },
-  { version: 11, name: 'v11_evaluation_suites', up: migrateV11 }
+  { version: 11, name: 'v11_evaluation_suites', up: migrateV11 },
+  { version: 12, name: 'v12_creator_preferences', up: migrateV12 }
 ];
 
 export function getSchemaVersion(db) {

@@ -188,3 +188,7 @@ P03/P04/P08 parciais: inspeção YAML limitada de Assets, GUIDs, ponteiros de sc
 ### Evolução: projeção inicial de experiências
 
 B01/B02/B04/B10/B11 parciais: projeção paginada de tentativas de critério já persistidas pelo Core, checagem de binding e proveniência, referência de evidência/versão/baseline e distinção histórico/current plan (não freshness). Repetição entre baselines gera sugestão de revisão, não causa confirmada ou instalação. HTTP e MCP; nenhum candidato promovido, nenhuma migração adicional. CI pendente.
+
+### Códice do Criador: fatia independente da biblioteca global
+
+G06/G07/G08 parciais: schema 12, entradas locais de regra/preferência/hipótese/decisão contextual, edição explícita do usuário por CAS, histórico, desativação, remoção confirmada de payload ativo (retenção de backups/páginas físicas pendente). MCP somente leitura; conflito potencial por subject sinalizado, não decidido semanticamente. Nenhum conteúdo vira autorização ou é transferido para outros projetos. Ainda falta consulta integrada e UI. CI pendente.
