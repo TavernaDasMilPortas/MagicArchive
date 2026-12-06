@@ -29,6 +29,19 @@ test('AC01/AC02/AC04/AC06: immutable suites, real staged bytes, negative/heldout
   assert.throws(()=>e.compare(user,{baselineTrialId:a.trialId,candidateTrialId:other.trialId}),/environment differs/);
   assert.throws(()=>e.read({...user,projectId:'q'},n.trialId),/not found/);assert.throws(()=>e.list(agent),/local user/);
   assert.throws(()=>run(2,b),/hash mismatch/);
-  writeFileSync(join(data,'staging','p','mage','v2','files',path),'changed');assert.throws(()=>run(2,c),/tampered/);
+  const repro={baselineTrialId:a.trialId,candidateTrialId:n.trialId,caseId:'held'};
+  const proof=e.reproduce(user,repro);assert.equal(proof.status,'static_failure_reproduced_and_corrected');assert.equal(proof.behaviorVerified,false);assert.equal(proof.causeEstablished,false);
+  assert.equal(e.reproduce(user,repro).reproductionId,proof.reproductionId);
+  assert.deepEqual(e.readReproduction(user,proof.reproductionId),proof);
+  assert.throws(()=>e.readReproduction({...user,projectId:'q'},proof.reproductionId),{code:'NOT_FOUND'});
+  assert.throws(()=>e.reproduce(agent,repro),{code:'POLICY_DENIED'});
+  assert.equal(e.reproduce(user,{...repro,caseId:'base'}).status,'baseline_did_not_reproduce');
+  assert.equal(e.reproduce(user,{...repro,candidateTrialId:reg.trialId}).status,'correction_with_regressions_or_critical_failures');
+  assert.throws(()=>e.reproduce(user,{...repro,candidateTrialId:other.trialId}),{code:'INCOMPARABLE'});
+  const altered=JSON.parse(store.db.prepare('SELECT body FROM evaluation_trials WHERE trial_id=?').get(n.trialId).body);altered.cases[0].passed=false;
+  store.db.prepare('UPDATE evaluation_trials SET body=? WHERE trial_id=?').run(JSON.stringify(altered),n.trialId);
+  assert.throws(()=>e.reproduce(user,repro),{code:'INTEGRITY_FAILED'});
+  store.db.prepare('UPDATE evaluation_trials SET body=? WHERE trial_id=?').run(JSON.stringify(n),n.trialId);
+  writeFileSync(join(data,'staging','p','mage','v2','files',path),'changed');assert.throws(()=>run(2,c),/tampered/);assert.throws(()=>e.reproduce(user,repro),/tampered/);
  }finally{store.close();rmSync(data,{recursive:true,force:true})}
 });

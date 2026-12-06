@@ -21,13 +21,14 @@ export function openEvaluations(db,data,{now=()=>new Date().toISOString()}={}){
    db.prepare('INSERT INTO evaluation_suites VALUES(?,?,?,?,?)').run(p,body.suiteId,latest+1,h,JSON.stringify(body));return suite(p,body.suiteId,latest+1);
   });
  }
+ function environmentFor(staged){return digest({evaluatorVersion,platform:process.platform,node:process.versions.node,baseHashes:staged.manifest.baseHashes,role:staged.manifest.role,targetKind:staged.manifest.targetKind})}
  function trial(ctx,input){
   const p=user(ctx);assertShape(input,['suiteId','suiteVersion','candidateId','candidateVersion','expectedHash']);
   const s=suite(p,input.suiteId,input.suiteVersion),candidateId=identifier(input.candidateId);
   if(s.entityId!==candidateId||!Number.isSafeInteger(input.candidateVersion)||input.candidateVersion<1)fail('INVALID_INPUT','Candidate must match suite entity and explicit version');
   const packageHash=hashValue(input.expectedHash),staged=readEvaluationPackage(data,p,candidateId,input.candidateVersion,packageHash);
   // Both variants must have the same staging baseline and evaluator.
-  const environmentHash=digest({evaluatorVersion,platform:process.platform,node:process.versions.node,baseHashes:staged.manifest.baseHashes,role:staged.manifest.role,targetKind:staged.manifest.targetKind});
+  const environmentHash=environmentFor(staged);
   return transaction(()=>{
    const prior=db.prepare('SELECT body FROM evaluation_trials WHERE project_id=? AND suite_id=? AND suite_version=? AND package_hash=? AND environment_hash=?').get(p,s.suiteId,s.version,packageHash,environmentHash);
    if(prior)return JSON.parse(prior.body);
@@ -35,8 +36,46 @@ export function openEvaluations(db,data,{now=()=>new Date().toISOString()}={}){
    db.prepare('INSERT INTO evaluation_trials VALUES(?,?,?,?,?,?,?)').run(p,record.trialId,s.suiteId,s.version,packageHash,environmentHash,JSON.stringify(record));return record;
   });
  }
- function read(ctx,trialId){const p=user(ctx);const row=db.prepare('SELECT body FROM evaluation_trials WHERE project_id=? AND trial_id=?').get(p,identifier(trialId));if(!row)fail('NOT_FOUND','Trial not found',404);return JSON.parse(row.body)}
+ function read(ctx,trialId){
+  const p=user(ctx);const row=db.prepare('SELECT * FROM evaluation_trials WHERE project_id=? AND trial_id=?').get(p,identifier(trialId));
+  if(!row)fail('NOT_FOUND','Trial not found',404);
+  const t=JSON.parse(row.body),s=suite(p,row.suite_id,row.suite_version);
+  if(t.trialId!==row.trial_id||t.suiteId!==row.suite_id||t.suiteVersion!==row.suite_version||t.suiteHash!==s.suiteHash||t.packageHash!==row.package_hash||t.environmentHash!==row.environment_hash||t.entityId!==s.entityId||t.evaluatorVersion!==s.evaluatorVersion||t.authority!=='core_static_artifact_checks'||!Number.isSafeInteger(t.candidateVersion)||t.candidateVersion<1||!Array.isArray(t.cases)||t.cases.length!==s.cases.length||s.cases.some((c,i)=>t.cases[i]?.id!==c.id||t.cases[i]?.caseHash!==digest(c)||t.cases[i]?.split!==c.split||t.cases[i]?.critical!==c.critical||typeof t.cases[i]?.passed!=='boolean'))
+   fail('INTEGRITY_FAILED','Trial or suite binding changed',422);
+  return t;
+ }
+ function replayTrial(ctx,t){
+  const p=user(ctx),s=suite(p,t.suiteId,t.suiteVersion),staged=readEvaluationPackage(data,p,t.entityId,t.candidateVersion,t.packageHash);
+  if(environmentFor(staged)!==t.environmentHash||s.evaluatorVersion!==evaluatorVersion)fail('INCOMPARABLE','Original evaluation environment unavailable',422);
+  if(digest(runSuite(s,staged))!==digest(t.cases))fail('INTEGRITY_FAILED','Recomputed trial results differ',422);
+  return s;
+ }
+ function reproductionView(row){
+  const body=JSON.parse(row.body);
+  if(digest(body)!==row.reproduction_id||body.baselineTrialId!==row.baseline_trial_id||body.candidateTrialId!==row.candidate_trial_id||body.projectId!==row.project_id)fail('INTEGRITY_FAILED','Reproduction record changed',422);
+  return {...body,reproductionId:row.reproduction_id,createdAt:row.created_at};
+ }
+ function reproduce(ctx,input){
+  const p=user(ctx);assertShape(input,['baselineTrialId','candidateTrialId','caseId']);
+  const b=read(ctx,input.baselineTrialId),c=read(ctx,input.candidateTrialId),comparison=compareTrials(b,c),caseId=identifier(input.caseId);
+  const s=replayTrial(ctx,b);replayTrial(ctx,c);
+  const spec=s.cases.find(x=>x.id===caseId);if(!spec)fail('NOT_FOUND','Case not found in immutable suite',404);
+  const before=b.cases.find(x=>x.id===caseId),after=c.cases.find(x=>x.id===caseId);
+  const status=before.passed?'baseline_did_not_reproduce':!after.passed?'candidate_did_not_correct':comparison.regressions.length||comparison.criticalFailed.length?'correction_with_regressions_or_critical_failures':'static_failure_reproduced_and_corrected';
+  const body={schemaVersion:1,projectId:p,baselineTrialId:b.trialId,candidateTrialId:c.trialId,baselinePackageHash:b.packageHash,candidatePackageHash:c.packageHash,baselineTrialHash:digest(b),candidateTrialHash:digest(c),suiteHash:s.suiteHash,environmentHash:b.environmentHash,caseId,caseHash:digest(spec),before:{passed:before.passed,observedHash:before.observedHash},after:{passed:after.passed,observedHash:after.observedHash},status,regressions:comparison.regressions,criticalFailed:comparison.criticalFailed,authority:'core_static_artifact_replay',behaviorVerified:false,causeEstablished:false,promotion:'blocked',limitations:['Replayed exact staged bytes and fixed static checks, not host execution or incident causality.','An already-passing baseline is not reproduction evidence.']};
+  const reproductionId=digest(body);
+  return transaction(()=>{
+   const old=db.prepare('SELECT * FROM evaluation_reproductions WHERE project_id=? AND reproduction_id=?').get(p,reproductionId);
+   if(old)return reproductionView(old);
+   const count=db.prepare('SELECT COUNT(*) AS n FROM evaluation_reproductions WHERE project_id=?').get(p).n;
+   if(count>=1000)fail('CAPACITY_EXCEEDED','Review reproduction archive capacity',409);
+   db.prepare('INSERT INTO evaluation_reproductions VALUES(?,?,?,?,?,?)').run(p,reproductionId,b.trialId,c.trialId,JSON.stringify(body),now());
+   return reproductionView(db.prepare('SELECT * FROM evaluation_reproductions WHERE project_id=? AND reproduction_id=?').get(p,reproductionId));
+  });
+ }
+ function readReproduction(ctx,id){const p=user(ctx),r=db.prepare('SELECT * FROM evaluation_reproductions WHERE project_id=? AND reproduction_id=?').get(p,hashValue(id));if(!r)fail('NOT_FOUND','Reproduction not found',404);return reproductionView(r)}
+
  function compare(ctx,input){user(ctx);assertShape(input,['baselineTrialId','candidateTrialId']);return compareTrials(read(ctx,input.baselineTrialId),read(ctx,input.candidateTrialId))}
  function list(ctx){const p=user(ctx);return {suites:db.prepare('SELECT suite_id AS suiteId,version,suite_hash AS suiteHash FROM evaluation_suites WHERE project_id=? ORDER BY suite_id,version DESC LIMIT 200').all(p),trials:db.prepare('SELECT trial_id AS trialId,suite_id AS suiteId,suite_version AS suiteVersion,package_hash AS packageHash FROM evaluation_trials WHERE project_id=? ORDER BY rowid DESC LIMIT 200').all(p),limitations:['Listing limited to 200 each; no promotion permission']}}
- return {prepare,trial,read,compare,list};
+ return {prepare,trial,read,compare,list,reproduce,readReproduction};
 }

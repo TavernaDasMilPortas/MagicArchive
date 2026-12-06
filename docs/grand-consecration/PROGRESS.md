@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 67/108 requisitos funcionais IN_PROGRESS, 41/108 TODO, 0 com aceite integral declarado. Último código verificado: `02838e15ea0dcfaba710c736c675480c80dd20d9`, [CI 47598233915](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47598233915) — 140 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 14 verificado apenas em fixtures; schema 15 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 68/108 requisitos funcionais IN_PROGRESS, 40/108 TODO, 0 com aceite integral declarado. Último código verificado: `418786aa34ede814aac7e2090f4330293bcdada5`, [CI 47598466166](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47598466166) — 141 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 15 verificado apenas em fixtures; schema 16 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -18,7 +18,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | E01–E10/E12 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear, revisão de documentos posteriores, providers DB | E05/E09 robustez/aceite, E11 e completude E12 |
 | P03/P04/P08/P09 | IN_PROGRESS | inspeção YAML, guard de recibo e registro de candidatas | CLI/Pipeline, Roslyn, Forja, Unity real |
 | B01–B05/B07/B09–B12 | IN_PROGRESS | recibos, classificação e arquivo de versões | curadoria/evolução/genealogia/continuidade, gate de promoção |
-| AC01/AC02/AC04/AC06/AC09/AC11 | IN_PROGRESS | suites/trials estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
+| AC01–AC04/AC06/AC09/AC11 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
 | O01/O02/O04/O08/O12 | IN_PROGRESS | preview DAG e guarda de lease | replanejar, worktrees, integração, evidências de host |
 | UI01/UI02/UI05/UI06/UI10/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
@@ -31,16 +31,16 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: 02838e15ea0dcfaba710c736c675480c80dd20d9
+lastVerifiedCommit: 418786aa34ede814aac7e2090f4330293bcdada5
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 67
-requirementsTodo: 41
+requirementsInProgress: 68
+requirementsTodo: 40
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
-migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only]
-tests: [CI-47598233915-Ubuntu-140pass-1skip,CI-47598233915-Windows-140pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915]
+migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only]
+tests: [CI-47598466166-Ubuntu-141pass-1skip,CI-47598466166-Windows-141pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
 nextCommand: "Reconcile HEAD and CI; finish context contracts/manifests, Foundation quality and independent Portal/Forge slices; do not activate unsafe gates"
 ```
@@ -244,3 +244,8 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 - B03 CI 47598233915 verde, 140 pass/0 fail/1 skip por SO no SHA 02838e1.
 - Inventário de regeneração passa a comparar hashes por provider DB (planos, critérios/recibos, decisões, Códice, pesquisa, suites/trials, Forja, arquivo de entidades e histórico), além de arquivos e eventos existentes. Consultas fixas por projeto, snapshot SQLite read-only lógico, sem texto bruto/heldout na resposta. Dados continuam em suas tabelas; nenhuma mesclagem ou alteração automática. Qualquer provider alterado invalida a prévia; versões de preview anteriores à mudança exigem novo preview. Limites conservadores de 50k linhas/128 MiB; exceder aborta, não trunca silenciosamente.
 - E12/B12 IN_PROGRESS; falta cobertura de staging/journals fora do DB na regeneração, revisão de relações/semântica, restore distribuído. O snapshot offline existente ainda copia SQLite. Teste de mudança posterior de Códice e isolamento entre projetos, persistência após reopen. CI pendente; schema 15 ainda não confirmado em ambos os SO.
+
+## B05/B07/B09 CI / AC03.1 — reprodução estática (CI pendente)
+- CI 47598466166, SHA 418786a: 141 pass/0 fail/1 skip por SO. E12/B12 CI ainda em execução no início desta fatia.
+- Academia revalida trial, suite, caso, ambiente e bytes reais de staging antes de reproduzir falha; baseline já aprovado não é evidência de correção, regressões/critical failures distinguíveis. Schema 16 armazena reprodução imutável com IDs/hashes de trials, suite, caso, bytes observados e resultado; leitura e execução estática local-user, sem heldout MCP. Provider de continuidade incluído. Testes positivos, negativos, replay, escopo, adulteração e ambiente incompatível.
+- AC03 IN_PROGRESS: não há ainda fixture de incidente real vinculada à execução comportamental isolada nem prova causal; não libera promoção, execução de código ou modelo. CI pendente.

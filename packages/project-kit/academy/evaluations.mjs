@@ -29,6 +29,8 @@ export function runSuite(suite,staged){
 }
 export function compareTrials(b,c){
  if(b.suiteHash!==c.suiteHash||b.environmentHash!==c.environmentHash||b.evaluatorVersion!==c.evaluatorVersion)fail('INCOMPARABLE','Suite or environment differs',422);
+ const caseHashes=new Map(b.cases.map(x=>[x.id,x.caseHash]));
+ if(c.cases.length!==caseHashes.size||c.cases.some(x=>caseHashes.get(x.id)!==x.caseHash))fail('INCOMPARABLE','Immutable case definitions differ',422);
  const convert=t=>({entityId:t.entityId,entityHash:t.packageHash,environment:t.environmentHash,cases:t.cases.map(c=>({...c,evidenceRefs:[t.trialId+':'+c.id]}))});
  const result=compareEvals(convert(b),convert(c));
  return {...result,authority:'core_static_artifact_checks',eligibleForHumanReview:result.eligibleForHumanReview,promotion:'blocked_pending_independent_review',limitations:['Static content checks do not prove behavioral or semantic quality.','No OS isolation proof, heldout confidentiality is API-only.','No model executed or token usage measured.']};

@@ -9,7 +9,7 @@ const providers=[
  simple('creator_preferences','preference_id'),simple('creator_preference_revisions','preference_id,revision'),
  simple('research_budget','project_id'),simple('research_queue','research_id'),
  simple('research_sources','research_id,source_id'),simple('research_history','research_id,revision'),
- simple('evaluation_suites','suite_id,version'),simple('evaluation_trials','trial_id'),
+ simple('evaluation_suites','suite_id,version'),simple('evaluation_trials','trial_id'),simple('evaluation_reproductions','reproduction_id'),
  simple('engineering_tool_versions','tool_id,version'),simple('academy_entity_versions','entity_id,version'),
  simple('foundation_learning_archives','archive_id'),
  {id:'criterion_receipts',requires:['evidence','mission_criterion_results'],sql:'SELECT e.* FROM evidence e WHERE e.evidence_id IN (SELECT evidence_id FROM mission_criterion_results WHERE project_id=?) ORDER BY e.evidence_id'},
