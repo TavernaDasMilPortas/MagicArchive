@@ -49,3 +49,7 @@ Usar o protocolo PP4-01–PP4-10 do Plano de Execução V4 Revisão 2: fixar SHA
 - Cobertura agora separa leituras fora do universo elegível, e agrupa contagens por raiz sem varrer o universo para cada sistema. A leitura continua limitada a uma rodada (M3 cumulativo pendente).
 
 Estado: V4 em implementação, **não V4_BUILD_READY nem V4_PILOT_ACCEPTED**. Transporte autenticado entre PCs, broker sem segredo no chat, investigação cumulativa, melhorias de contratos e skills, cache seguro de preview e evidências físicas permanecem em aberto. Não distribuir os commits intermediários como candidata final. Não houve instalação real, alteração em projeto oficial, merge, tag ou release.
+
+### Portal local: ativação por autorização explícita
+
+O launcher permite autorizar o início automático do Core pelo MCP de workspace do piloto descartável. O grant fica fora do Git e vincula recibo, configuração, porta, raiz, commit e fingerprint da credencial. O cliente não envia bearer a um listener desconhecido durante a verificação de retomada: valida um desafio HMAC com nonce e identidade do lock. Não encerra processos externos, não cria binding global e não prova descoberta do host. Revogação local desabilita autostart futuro; não revoga o token de projeto já emitido. Autostart usa a credencial privada já existente do piloto, não implementa cofre DPAPI nem renovação automática de autorização do gateway global. Sem grant, fluxo legado manual preservado. Testes de prova positiva/negativa; validação física e CI pendentes.

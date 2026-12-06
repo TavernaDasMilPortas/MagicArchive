@@ -1,4 +1,4 @@
-param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp,[switch]$ReplaceVerifiedPilot,[switch]$UpgradeAppMcp)
+param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp,[switch]$ReplaceVerifiedPilot,[switch]$UpgradeAppMcp,[switch]$EnableWorkspaceAutostart)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source
@@ -80,6 +80,14 @@ for($i=0;$i -lt 60;$i++){
 if(!$ready){throw 'Pilot did not confirm readiness. Data and process preserved; inspect the dedicated service console.'}
 & $node (Join-Path $PSScriptRoot 'pilot-diagnose.mjs') $pilot.config
 if($LASTEXITCODE -ne 0){throw 'MCP self-test failed. Service and data preserved; inspect diagnostic codes.'}
+if(!$EnableWorkspaceAutostart -and !$NoBrowser -and !$ConfirmDisposable){
+ Add-Type -AssemblyName System.Windows.Forms
+ $EnableWorkspaceAutostart=([System.Windows.Forms.MessageBox]::Show('Allow this verified disposable workspace MCP to start its own local Core when needed? No other process will be terminated. This does not register a global binding.','MagicArchive - Local workspace activation','YesNo') -eq 'Yes')
+}
+if($EnableWorkspaceAutostart){
+ & $node (Join-Path $PSScriptRoot 'pilot-workspace-autostart.mjs') enable (Join-Path $pilot.data 'pilot-receipt.json') --confirm-local
+ if($LASTEXITCODE -ne 0){throw 'Workspace autostart authorization failed; pilot data preserved'}
+}
 if (!$RegisterAppMcp -and !$NoBrowser -and !$ConfirmDisposable) {
  Add-Type -AssemblyName System.Windows.Forms
  $RegisterAppMcp=([System.Windows.Forms.MessageBox]::Show('Register the native Antigravity App MCP automatically? This adds an isolated pilot gateway to your global MCP config, preserving other servers. Project access requires a temporary capability.','MagicArchive - Antigravity App','YesNo') -eq 'Yes')

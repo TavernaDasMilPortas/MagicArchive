@@ -1,3 +1,4 @@
+import {companionProof} from '../../scripts/pilot-workspace-autostart.mjs';
 import {openFoundationJobs} from './services/foundation-jobs.mjs';
 import {openPortableProjectIdentities} from '../../packages/project-kit/project-identity.mjs';
 import {openFoundationGuidance} from '../../packages/project-kit/foundation/guidance.mjs';
@@ -283,6 +284,13 @@ const server = createServer(async (req, res) => {
       return res.end(readFileSync(fallback));
     }
 
+    if(req.method==='GET'&&u.pathname==='/api/companion/local-proof'){
+      const nonce=u.searchParams.get('nonce'),projectId=u.searchParams.get('project');
+      if(demo||!/^[a-f0-9]{64}$/.test(nonce??'')||!/^project-[a-f0-9]{16}$/.test(projectId??''))return json(res,404,{error:'Proof unavailable'});
+      const c=configs().find(x=>x.projectId===projectId&&x.pilot===true&&x.port===port&&typeof x.sourceCommit==='string'&&/^[a-f0-9]{64}$/.test(x.token??''));
+      if(!c)return json(res,404,{error:'Proof unavailable'});
+      return json(res,200,{proof:companionProof(c.token,{nonce,projectId,sourceCommit:c.sourceCommit,port,bootId:lockHandle.owner.bootId})});
+    }
     const actor = auth(req);
     if (!actor) return json(res, 401, { error: 'Unauthorized' });
 
