@@ -8,6 +8,7 @@ interface MiniMapProps {
   camera: CameraState;
   viewportWidth: number;
   viewportHeight: number;
+  reducedMotion: boolean;
   onJumpToWorld: (wx: number, wy: number) => void;
 }
 
@@ -17,6 +18,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   camera,
   viewportWidth,
   viewportHeight,
+  reducedMotion,
   onJumpToWorld
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -33,18 +35,18 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   const oy = (mapH - worldH * scale) / 2;
 
   const hasActiveEntities =
-    avatars.some(a => Boolean(a.activeRun && ['working', 'blocked', 'failed'].includes(a.activeRun.state)) || a.visualState !== 'idle') ||
-    layout.stations.some(s => Boolean(s.activeRun));
+    avatars.some(a => !a.isAmbientDecorative && !a.isStaleUnknown && Boolean(a.activeRun && ['working', 'blocked', 'failed', 'reported_finished'].includes(a.activeRun.state))) ||
+    layout.stations.some(s => Boolean(s.activeRun && ['working', 'blocked', 'failed', 'reported_finished'].includes(s.activeRun.state)));
 
   useEffect(() => {
     if (!hasActiveEntities) return;
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const reduced = reducedMotion;
     if (reduced) return;
     const id = window.setInterval(() => {
       if (!document.hidden) setPulseTick(t => t + 1);
     }, 180);
     return () => window.clearInterval(id);
-  }, [hasActiveEntities]);
+  }, [hasActiveEntities, reducedMotion]);
 
   useEffect(() => {
     const cv = canvasRef.current;
@@ -52,7 +54,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     const ctx = cv.getContext('2d');
     if (!ctx) return;
 
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const reduced = reducedMotion;
     const pulse = glowPulseAlpha(pulseTick, reduced);
 
     ctx.fillStyle = '#e6d3aa';
@@ -118,7 +120,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
 
     // Active stations in use (glowing orb on minimap)
     for (const st of layout.stations) {
-      if (!st.activeRun) continue;
+      if (!st.activeRun || !['working', 'blocked', 'failed', 'reported_finished'].includes(st.activeRun.state)) continue;
       const sx = ox + ((st.x + 0.5) * TILE_SIZE - worldMinX) * scale;
       const sy = oy + ((st.y + 0.5) * TILE_SIZE - worldMinY) * scale;
       const color = activeHighlightColor(
@@ -132,7 +134,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     for (const av of avatars) {
       const mx = ox + ((av.x + 0.5) * TILE_SIZE - worldMinX) * scale;
       const my = oy + ((av.y + 0.5) * TILE_SIZE - worldMinY) * scale;
-      const isActive = Boolean(av.activeRun && ['working', 'blocked', 'failed'].includes(av.activeRun.state)) || av.visualState !== 'idle';
+      const isActive = !av.isAmbientDecorative && !av.isStaleUnknown && Boolean(av.activeRun && ['working', 'blocked', 'failed', 'reported_finished'].includes(av.activeRun.state));
       if (isActive) {
         const color = activeHighlightColor(av.visualState === 'idle' ? 'writing' : av.visualState, av.family) ?? '#c9a6ff';
         drawGlowingOrb(mx, my, color);
@@ -150,12 +152,12 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     ctx.strokeStyle = '#7c2939';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(vx, vy, vwWorld * scale, vhWorld * scale);
-  }, [layout, avatars, camera, viewportWidth, viewportHeight, scale, ox, oy, worldMinX, worldMinY, pulseTick]);
+  }, [layout, avatars, camera, viewportWidth, viewportHeight, scale, ox, oy, worldMinX, worldMinY, pulseTick, reducedMotion]);
 
   const handlePointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const cx = e.clientX - rect.left;
-    const cy = e.clientY - rect.top;
+    const cx = (e.clientX - rect.left) * mapW / Math.max(1, rect.width);
+    const cy = (e.clientY - rect.top) * mapH / Math.max(1, rect.height);
     const wx = worldMinX + (cx - ox) / scale;
     const wy = worldMinY + (cy - oy) / scale;
     onJumpToWorld(wx, wy);
@@ -172,6 +174,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
         width={mapW}
         height={mapH}
         className="minimap-canvas"
+        aria-hidden="true"
         onPointerDown={e => {
           e.currentTarget.setPointerCapture(e.pointerId);
           handlePointer(e);

@@ -308,3 +308,8 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### G12.1 — regressão Windows do checkpoint Companion
 - CI 47602985602 no SHA 4d2d5d9: Windows 151 pass/1 fail/1 skip (G12 root canonicalization), Ubuntu verde. Alinhada canonicalização nativa com managed-worktrees; teste Git real adicional rejeita subdiretório do Core. Nenhum gate relaxado. CI deste fix pendente; hipótese de correção ainda não confirmada no Windows.
+
+### UI13.1 — navegação DOM e fidelidade do minimapa
+- Seletor visível e operável por teclado cobre salas, magos, estações e artefatos do mesmo mapa, inclusive sprites sobrepostos. Inspeciona alvo atual e cancela follow anterior. Teste unitário de equivalência de IDs/geometria e estado vazio.
+- Minimapa respeita preferência de movimento do dashboard, corrige coordenadas quando redimensionado, não destaca repouso ambiental, estado desconhecido ou lifecycle sem execução como trabalho. Estados observados/relatados continuam distintos no fólio.
+- UI13 IN_PROGRESS, CI pendente. Sem teste real de teclado/leitor de tela, contraste em navegador, replay/demo ou prova C30; não declarar aceite visual.

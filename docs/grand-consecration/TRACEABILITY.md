@@ -162,7 +162,7 @@ Existentes a reaproveitar/alterar: `apps/dashboard/src/App.tsx; api.ts; types.ts
 | UI10 | D14,D17 | G06,G07 | Códice editável com escopo/tipo/estado | **T-UI10-P/N:** Desativação afeta contexto seguinte; remoção respeita retenção; autorização/CAS/restart quando houver mutação | C29,C30 | UI / R-UI | IN_PROGRESS |
 | UI11 | D14,D17 | B07,AC07 | MageInspector mostra versões/competências/evidências | **T-UI11-P/N:** Sem amostra sem ranking; ancestral não empresta métricas ao sucessor; autorização/CAS/restart quando houver mutação | C29,C30 | UI / R-UI | IN_PROGRESS |
 | UI12 | D14,D17 | M02,M05,M11 | Preparar missão/enviar ao host ou copiar prompt | **T-UI12-P/N:** Receipt distingue prepared/copied/dispatched/acknowledged; copiar não marca execução; autorização/CAS/restart quando houver mutação | C29,C30 | UI / R-UI | IN_PROGRESS |
-| UI13 | D14,D17 | F00 | Mapa contínuo e salas operacionais com navegação DOM equivalente | **T-UI13-P/N:** Foco/teclado/contraste/reduced motion; idle ambiental não significa agente trabalhando; autorização/CAS/restart quando houver mutação | C29,C30 | UI / R-UI | TODO |
+| UI13 | D14,D17 | F00 | Mapa contínuo e salas operacionais com navegação DOM equivalente | **T-UI13-P/N:** Foco/teclado/contraste/reduced motion; idle ambiental não significa agente trabalhando; autorização/CAS/restart quando houver mutação | C29,C30 | UI / R-UI | IN_PROGRESS |
 | UI14 | D14,D17 | A03,A05,M11,P01 | Diagnostics/UpdateCenter Core/Companion/UPM | **T-UI14-P/N:** Serviço offline ainda oferece instrução recovery; reload somente após versão confirmada; autorização/CAS/restart quando houver mutação | C29,C30 | UI / R-UI | IN_PROGRESS |
 
 ## Requisitos transversais e ressalvas fora da contagem 108
