@@ -714,6 +714,7 @@ const server = createServer(async (req, res) => {
       if(u.pathname==='/api/v1/tool-forge/history'&&req.method==='GET')return json(res,200,toolForge.history(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
       if(u.pathname==='/api/v1/tool-forge/reserved-suite'&&req.method==='POST')return json(res,201,forgeTrials.prepare(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/trial'&&req.method==='POST'){if(forgeMissionUse.hasUnsettled())return json(res,409,{error:'Mission tool execution active or uncertain'});return json(res,201,await forgeTrials.run(ctx,await body(req)));}
+      if(u.pathname==='/api/v1/tool-forge/uses'&&req.method==='GET')return json(res,200,forgeMissionUse.list(ctx));
       if(u.pathname==='/api/v1/tool-forge/use'&&req.method==='POST')return json(res,201,forgeMissionUse.propose(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/use'&&req.method==='GET')return json(res,200,forgeMissionUse.read(ctx,u.searchParams.get('useId')));
       if(u.pathname==='/api/v1/tool-forge/use/review'&&req.method==='POST')return json(res,200,forgeMissionUse.review(ctx,await body(req)));
@@ -768,6 +769,7 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild')return json(res,200,globalGuild.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/global-guild')return json(res,201,globalGuild.stage(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/adoptions')return json(res,200,globalGuild.listAdoptions(ctx));
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/approved')return json(res,200,globalGuild.listApproved(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/approve-summary')return json(res,201,globalGuild.approveSummary(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/revoke-summary')return json(res,200,globalGuild.revokeSummary(ctx,await body(req)));
@@ -831,6 +833,7 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
       if(req.method==='GET'&&u.pathname==='/api/v1/worktrees')return json(res,200,managedWorktrees.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/worktrees')return json(res,201,managedWorktrees.create(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/observe')return json(res,200,managedWorktrees.observe(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/integration')return json(res,201,managedWorktrees.createIntegration(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/integration/review-branch')return json(res,201,managedWorktrees.publishIntegrationReview(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/unity-tests')return json(res,200,await managedWorktrees.testUnity(ctx,await body(req)));

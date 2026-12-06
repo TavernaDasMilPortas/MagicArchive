@@ -373,3 +373,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### Pré-Consagração 3 — Game View e prova Windows Sandbox
 - Fundação fc994b9 CI 47607788822 verde Windows/Ubuntu. UPM menu Game View pede Play Mode humano/graphics/scene, captura próxima frame por API Unity, valida PNG/tamanho e exporta hash + condições; real Editor não executado. Gerador Windows Sandbox de prova sintética .wsb usa mapping read-only, networking/clipboard/devices disable e ProtectedClient; não executa candidatas nem alega BL01 resolvido. Referências oficiais registradas. CI pendente.
+
+### Pré-Consagração 4 — integração funcional do dashboard
+- CI piloto f1c1182 47607967526 verde. Novos painéis controlam experimentos AC05/13, criação/observação/integração/revisão de worktrees, uso único da Forja e aprovação/adoção/revogação de resumo global. Rotas de listagem/observação local-user; mantém todos gates do Core, sem promessa de host, sem execução automática. UI real ainda requer navegador e teste manual. CI pendente.

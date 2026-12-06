@@ -4,9 +4,9 @@ type Props={project:string;token:string};
 type Remote<T>={data:T|null;loading:boolean;error:string|null};
 type QueryState<T>=Remote<T>&{requestKey:string|null};
 const initial=<T,>():Remote<T>=>({data:null,loading:false,error:null});
-const url=(path:string,project:string,params:Record<string,string>={})=>path+'?'+new URLSearchParams({project,...params}).toString();
+export const url=(path:string,project:string,params:Record<string,string>={})=>path+'?'+new URLSearchParams({project,...params}).toString();
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
-function useRemote<T>(path:string|null,token:string){
+export function useRemote<T>(path:string|null,token:string){
  const [revision,setRevision]=useState(0);
  const requestKey=path?JSON.stringify([path,revision]):null;
  const [value,setValue]=useState<QueryState<T>>(()=>({...initial<T>(),requestKey:null}));
@@ -19,7 +19,7 @@ function useRemote<T>(path:string|null,token:string){
  const visible=value.requestKey===requestKey?value:{data:null,loading:!!path,error:null};
  return {...visible,reload:()=>setRevision(n=>n+1)};
 }
-function useCommand<T>(token:string){
+export function useCommand<T>(token:string){
  const [value,setValue]=useState<Remote<T>>(initial),ref=useRef<AbortController|null>(null);
  useEffect(()=>()=>ref.current?.abort(),[token]);
  function clear(){ref.current?.abort();setValue(initial())}
@@ -31,7 +31,7 @@ function useCommand<T>(token:string){
  }
  return {...value,clear,run};
 }
-function Feedback({loading,error}:{loading:boolean;error:string|null}){return <>{loading&&<p role="status" className="meta">Consultando o Core…</p>}{error&&<p role="alert" className="meta">Indisponível: {error}</p>}</>}
+export function Feedback({loading,error}:{loading:boolean;error:string|null}){return <>{loading&&<p role="status" className="meta">Consultando o Core…</p>}{error&&<p role="alert" className="meta">Indisponível: {error}</p>}</>}
 function Limitations({items}:{items?:string[]}){return items?.length?<details><summary>Limites da evidência</summary><ul>{items.map(s=><li key={s}>{s}</li>)}</ul></details>:null}
 type VersionRef={entityId:string;version:number;snapshotHash:string};
 type Archive=VersionRef&{kind:string;role:string;reason:string;packageHash:string;parents:VersionRef[];files:{path:string;sha256:string}[];state:string;createdAt:string};

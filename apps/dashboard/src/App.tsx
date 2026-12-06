@@ -18,6 +18,7 @@ import {
 } from './world/model';
 import { SimulationEngine } from './world/simulation';
 import { AcademyPanel } from './components/AcademyPanel';
+import {ControlledExperimentsPanel,WorktreesPanel,ForgeUsesPanel,GlobalSummaryPanel} from './components/ConsecrationPanels';
 import {CatacombsPanel,ForgeToolsPanel,EvaluationReviewPanel,LearningReviewPanel,ScriptoriumPanel,GlobalGuildPanel,PromotionGatePanel,ForgeTrialsPanel} from './components/ReviewWorkbench';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { EntitiesPanel } from './components/EntitiesPanel';
@@ -604,7 +605,7 @@ export const App: React.FC = () => {
             onError={setErrorText}
           />
         )}
-        {activeDrawer === 'missions' && <>{!demo&&replayCursor===null&&project&&<PersistentMissionsPanel key={project} project={project} token={token} onError={setErrorText}/>}<p className="meta">Execuções legadas / histórico por chat</p><MissionPanel runs={snapshot.runs} searchQuery={searchQuery} /></>}
+        {activeDrawer === 'missions' && <>{!demo&&replayCursor===null&&project&&<React.Fragment key={project+':'+token}><PersistentMissionsPanel project={project} token={token} onError={setErrorText}/><WorktreesPanel project={project} token={token}/></React.Fragment>}<p className="meta">Execuções legadas / histórico por chat</p><MissionPanel runs={snapshot.runs} searchQuery={searchQuery} /></>}
         {activeDrawer === 'grimoires' && (
           <GrimoiresPanel
             results={knowledge.results}
@@ -614,10 +615,10 @@ export const App: React.FC = () => {
             searchQuery={searchQuery}
           />
         )}
-        {activeDrawer === 'global-guild' && (!demo&&replayCursor===null&&project?<GlobalGuildPanel key={project+':'+token} project={project} token={token}/>:<p className="meta">Acervo global disponível apenas no modo real ao vivo.</p>)}
+        {activeDrawer === 'global-guild' && (!demo&&replayCursor===null&&project?<React.Fragment key={project+':'+token}><GlobalGuildPanel project={project} token={token}/><GlobalSummaryPanel project={project} token={token}/></React.Fragment>:<p className="meta">Acervo global disponível apenas no modo real ao vivo.</p>)}
         {activeDrawer === 'scriptorium' && (!demo&&replayCursor===null&&project?<ScriptoriumPanel key={project} project={project} token={token}/>:<p className="meta">Scriptorium disponível apenas no projeto real em modo ao vivo.</p>)}
         {activeDrawer === 'academy' && (<>
-          {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><LearningReviewPanel project={project} token={token}/><EvaluationReviewPanel project={project} token={token}/><PromotionGatePanel project={project} token={token}/><CatacombsPanel project={project} token={token}/></React.Fragment>}
+          {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><LearningReviewPanel project={project} token={token}/><EvaluationReviewPanel project={project} token={token}/><PromotionGatePanel project={project} token={token}/><ControlledExperimentsPanel project={project} token={token}/><CatacombsPanel project={project} token={token}/></React.Fragment>}
           {(demo||replayCursor!==null)&&<p className="meta">Provas e arquivos persistentes disponíveis apenas no projeto real em modo ao vivo.</p>}
           <AcademyPanel
             project={project}
@@ -631,7 +632,7 @@ export const App: React.FC = () => {
           />
         </>)}
         {activeDrawer === 'guardians' && (<>
-          {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><ForgeToolsPanel project={project} token={token}/><ForgeTrialsPanel project={project} token={token}/></React.Fragment>}
+          {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><ForgeToolsPanel project={project} token={token}/><ForgeTrialsPanel project={project} token={token}/><ForgeUsesPanel project={project} token={token}/></React.Fragment>}
           <GuardiansPanel
             project={project}
             token={token}
