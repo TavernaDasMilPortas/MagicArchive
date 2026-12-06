@@ -249,6 +249,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         demo,
         version:currentVersion,
+        capabilities:{apiVersions:[1],eventReadVersions:[1,2],eventWriteVersions:[1],schemaVersion:store.schemaVersion(),features:['durable_missions','mission_questions','exact_file_criterion'],minCompanion:null,hostDiscovery:'not_tested',promotion:'blocked_pending_independent_review'},
         maintenance:{protocol:1,...maintenance,health:startupHealth},
         projects: actor.admin ? [...new Set([...store.projects(), ...configs().map(c => c.projectId)])] : [actor.project],
         catalog,
@@ -277,6 +278,17 @@ const server = createServer(async (req, res) => {
     if (!actor.admin && project !== actor.project) return json(res,403,u.pathname.startsWith('/api/v1/')?{error:{code:'SCOPE_DENIED',message:'Project mismatch',retryable:false},requestId:randomUUID()}:{error:'Project mismatch'});
     const conf = configs().find(c => c.projectId === project);
 
+    if(u.pathname==='/api/v1/questions'||u.pathname.startsWith('/api/v1/questions/')){
+      if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];
+      if(u.pathname==='/api/v1/questions'&&req.method==='POST')return json(res,201,missions.openQuestion(ctx,await body(req),key));
+      if(u.pathname==='/api/v1/questions'&&req.method==='GET')return json(res,200,missions.questions(ctx,u.searchParams.get('missionId'),{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
+      const match=u.pathname.match(/^\/api\/v1\/questions\/([a-zA-Z0-9._:-]{1,128})\/(answers|ack)$/);
+      if(match&&req.method==='POST'){
+       const a=await body(req);return json(res,200,match[2]==='answers'?missions.answerQuestion(ctx,match[1],a,key):missions.acknowledgeQuestion(ctx,match[1],a,key));
+      }
+      return json(res,404,{error:{code:'NOT_FOUND',message:'Question route not found',retryable:false},requestId:randomUUID()});
+    }
     if(u.pathname==='/api/v1/missions'||u.pathname.startsWith('/api/v1/missions/')){
       if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];

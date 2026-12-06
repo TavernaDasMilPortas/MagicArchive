@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {assertShape,assertKey,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
-import {normalizeScope,normalizeMissionPlan,identifier,shortText,TRANSITIONS} from '../../../packages/domain/missions.mjs';
+import {normalizeScope,normalizeMissionPlan,normalizeMissionQuestion,identifier,shortText,TRANSITIONS} from '../../../packages/domain/missions.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
 export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString()}={}){
@@ -110,6 +110,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const resume=['blocked','suspended'].includes(r.state)&&body.resumeState===target;
    if(!resume&&!TRANSITIONS[r.state].includes(target))fail('INVALID_TRANSITION','Transition not permitted',422);
    if(target==='archived'&&ctx.kind!=='local_user')fail('POLICY_DENIED','Archive requires local user',403);
+   if(target==='implemented'&&blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
    if(target==='executing'&&(!plan(r)||live.status!=='observed'||digest(live)!==digest(plan(r).baseline)))fail('STALE_BASELINE','Observe matching plan baseline before execution',409);
    if(['blocked','suspended'].includes(target))body.resumeState=r.state;else if(resume)delete body.resumeState;
    const next=update(r,target,body);journal(ctx,next,'state_changed',{from:r.state,to:target,reason,revision:next.revision},events);return view(next);
@@ -121,11 +122,80 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const rows=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id>? ORDER BY mission_id LIMIT ?').all(p,cursor??'',limit+1);
   return {items:rows.slice(0,limit).map(view),nextCursor:rows.length>limit?rows[limit-1].mission_id:null};
  }
+ function question(p,qid){
+  const row=db.prepare('SELECT * FROM mission_questions WHERE project_id=? AND question_id=?').get(p,identifier(qid));if(!row)fail('NOT_FOUND','Question not found',404);return row;
+ }
+ function questionView(row){
+  const body=JSON.parse(row.body),m=mission(row.project_id,row.mission_id);
+  const answer=db.prepare('SELECT body FROM mission_answers WHERE project_id=? AND question_id=? ORDER BY revision DESC LIMIT 1').get(row.project_id,row.question_id);
+  return {...body,questionId:row.question_id,state:row.state,revision:row.revision,stale:m.current_plan_version!==row.plan_version||m.state==='archived',expired:!!body.expiresAt&&Date.parse(body.expiresAt)<=Date.parse(now()),answer:answer?JSON.parse(answer.body):null};
+ }
+ function liveQuestion(p,qid,expectedRevision,version){
+  const q=question(p,qid),v=questionView(q);assertRevision(expectedRevision);
+  if(q.revision!==expectedRevision||q.plan_version!==version||v.stale)fail('REVISION_CONFLICT','Question/plan revision changed',409,true);
+  if(v.expired)fail('INVALID_TRANSITION','Question expired; open a new question',422);
+  return {q,v,m:mission(p,q.mission_id)};
+ }
+ function openQuestion(ctx,input,key){
+  const body=normalizeMissionQuestion(input);
+  return command(ctx,'question',key,body,(p,events)=>{
+   const m=mission(p,body.missionId),cp=plan(m);
+   if(!cp||cp.version!==body.planVersion||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Question requires current plan',409);
+   if(body.taskId&&!cp.tasks.some(t=>t.id===body.taskId))fail('INVALID_INPUT','Unknown task');
+   if(body.expiresAt&&Date.parse(body.expiresAt)<=Date.parse(now()))fail('INVALID_INPUT','Question expiry must be future');
+   const qid=randomUUID();
+   db.prepare("INSERT INTO mission_questions VALUES(?,?,?,?,0,'open',?)").run(p,qid,m.mission_id,cp.version,JSON.stringify({...body,openedAt:now(),openedBy:ctx.principalId}));
+   journal(ctx,m,'question_opened',{questionId:qid,planVersion:cp.version,taskId:body.taskId,blocking:body.blocking},events);return questionView(question(p,qid));
+  });
+ }
+ function answerQuestion(ctx,qid,input,key){
+  if(ctx.kind!=='local_user')fail('POLICY_DENIED','Only local user can answer a consultation',403);
+  assertShape(input,['expectedRevision','planVersion','action','choiceId','notes'],['expectedRevision','planVersion','action']);
+  if(!['choose','defer'].includes(input.action)||input.action==='choose'&&typeof input.choiceId!=='string'||input.action==='defer'&&input.choiceId!=null)fail('INVALID_INPUT','Invalid decision action');
+  const notes=input.notes==null||input.notes===''?'':shortText(input.notes,2000);
+  return command(ctx,'answer',key,{qid,...input,notes},(p,events)=>{
+   const {q,v,m}=liveQuestion(p,qid,input.expectedRevision,input.planVersion);
+   if(!['open','deferred'].includes(q.state))fail('INVALID_TRANSITION','Question already answered',422);
+   if(input.action==='choose'&&!v.options.some(o=>o.id===input.choiceId))fail('INVALID_INPUT','Unknown option');
+   const next=q.revision+1,answerId=randomUUID(),state=input.action==='defer'?'deferred':'answered';
+   const answer={answerId,action:input.action,choiceId:input.choiceId??null,notes,actorRef:'local-user',at:now(),planVersion:q.plan_version,revision:next,technicalValidation:false};
+   db.prepare('INSERT INTO mission_answers VALUES(?,?,?,?,?,?)').run(p,qid,answerId,next,'local-user',JSON.stringify(answer));
+   if(db.prepare('UPDATE mission_questions SET state=?,revision=? WHERE project_id=? AND question_id=? AND revision=?').run(state,next,p,qid,q.revision).changes!==1)fail('REVISION_CONFLICT','Question changed',409,true);
+   journal(ctx,m,'question_answered',{questionId:qid,answerId,planVersion:q.plan_version,action:input.action,revision:next},events);return questionView(question(p,qid));
+  });
+ }
+ function acknowledgeQuestion(ctx,qid,input,key){
+  assertShape(input,['expectedRevision','planVersion','answerId','sessionId']);identifier(input.answerId);identifier(input.sessionId);
+  return command(ctx,'ack',key,{qid,...input},(p,events)=>{
+   const {q,v,m}=liveQuestion(p,qid,input.expectedRevision,input.planVersion);
+   if(q.state!=='answered'||v.answer?.answerId!==input.answerId)fail('INVALID_TRANSITION','Answer not deliverable',422);
+   const bound=db.prepare("SELECT 1 FROM session_bindings WHERE project_id=? AND mission_id=? AND session_id=? AND state='active' AND is_primary=1").get(p,m.mission_id,input.sessionId);
+   if(!bound)fail('SCOPE_DENIED','Explicit active session binding required',403);
+   const next=q.revision+1;
+   if(db.prepare("UPDATE mission_questions SET state='acknowledged',revision=? WHERE project_id=? AND question_id=? AND revision=?").run(next,p,qid,q.revision).changes!==1)fail('REVISION_CONFLICT','Question changed',409,true);
+   journal(ctx,m,'question_acknowledged',{questionId:qid,answerId:input.answerId,sessionId:input.sessionId,planVersion:q.plan_version,revision:next},events);return questionView(question(p,qid));
+  });
+ }
+ function questions(ctx,mid,{cursor=null,limit=50}={}){
+  const p=projectOf(ctx);mission(p,mid);
+  if(!Number.isSafeInteger(limit)||limit<1||limit>200)fail('INVALID_INPUT','Invalid page');if(cursor!==null)identifier(cursor);
+  const rows=db.prepare('SELECT * FROM mission_questions WHERE project_id=? AND mission_id=? AND question_id>? ORDER BY question_id LIMIT ?').all(p,mid,cursor??'',limit+1);
+  return {items:rows.slice(0,limit).map(questionView),nextCursor:rows.length>limit?rows[limit-1].question_id:null};
+ }
+ function blockers(p,m){
+  if(!m.current_plan_version)return [];
+  // Unacknowledged decisions block only their declared task and descendants.
+  // Expiry is not approval; expired questions stay blocked until replan.
+  const rows=db.prepare("SELECT body FROM mission_questions WHERE project_id=? AND mission_id=? AND plan_version=? AND state<>'acknowledged'").all(p,m.mission_id,m.current_plan_version);
+  const blocked=new Set(rows.map(r=>JSON.parse(r.body)).filter(q=>q.blocking).map(q=>q.taskId)),tasks=plan(m).tasks;
+  for(let i=0;i<tasks.length;i++)for(const t of tasks)if(t.dependsOn.some(d=>blocked.has(d)))blocked.add(t.id);
+  return [...blocked].sort();
+ }
  function resume(ctx,mid){
   const p=projectOf(ctx),r=mission(p,mid),m=view(r),live=baselineFor(p);
   const bindings=db.prepare('SELECT session_id AS sessionId,binding_version AS version,state FROM session_bindings WHERE project_id=? AND mission_id=? ORDER BY session_id,binding_version LIMIT 200').all(p,mid);
   const runs=db.prepare('SELECT session_id AS sessionId,run_id AS runId,attribution FROM mission_run_links WHERE project_id=? AND mission_id=? ORDER BY session_id,run_id LIMIT 200').all(p,mid);
-  return {mission:m,liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review']};
+  return {mission:m,questions:questions(ctx,mid),blockingTaskIds:blockers(p,r),liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review']};
  }
  function checkCriterion(ctx,mid,input,key){
   assertShape(input,['expectedRevision','planVersion','taskId','criterionId']);const p=projectOf(ctx);
@@ -153,5 +223,5 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   });
  }
  function results(ctx,mid){const p=projectOf(ctx),r=mission(p,mid);return db.prepare('SELECT plan_version AS planVersion,task_id AS taskId,criterion_id AS criterionId,result_id AS resultId,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? ORDER BY rowid DESC LIMIT 200').all(p,r.mission_id).map(x=>({...JSON.parse(x.body),planVersion:x.planVersion,taskId:x.taskId,criterionId:x.criterionId,resultId:x.resultId}));}
- return {create,revise,bind,transition,read,list,resume,checkCriterion,results,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
+ return {create,revise,bind,transition,read,list,resume,checkCriterion,results,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
 }

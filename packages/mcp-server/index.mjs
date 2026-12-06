@@ -15,6 +15,10 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};const d
  transition_mission:[object({missionId:str,expectedRevision:num,targetState:str,reason:str,idempotencyKey:str},['missionId','expectedRevision','targetState','reason','idempotencyKey']),'Declare mission state; validated is not a client transition'],
  check_mission_criterion:[object({missionId:str,expectedRevision:num,planVersion:num,taskId:str,criterionId:str,idempotencyKey:str},['missionId','expectedRevision','planVersion','taskId','criterionId','idempotencyKey']),'Run exact-file SHA-256 criterion; not general technical validation or promotion'],
  list_mission_results:[object({missionId:str},['missionId']),'Read criterion history tied to immutable plan versions'],
+ get_companion_capabilities:[object({}),'Observe Core protocol/features; host discovery still requires real proof'],
+ open_mission_question:[object({question:obj,idempotencyKey:str},['question','idempotencyKey']),'Open version-bound creator consultation, not an approval'],
+ list_mission_answers:[object({missionId:str,cursor:str,limit:num},['missionId']),'Read version-bound mission questions and answers; stale responses must not be used'],
+ acknowledge_mission_answer:[object({questionId:str,answerId:str,sessionId:str,planVersion:num,expectedRevision:num,idempotencyKey:str},['questionId','answerId','sessionId','planVersion','expectedRevision','idempotencyKey']),'Acknowledge a user answer from an explicitly bound session'],
  inspect_workspace:[object({paths:{type:'array',items:str},idempotencyKey:str},['paths','idempotencyKey']),'Queue bounded read-only file hash inspection; not a checkpoint validation'],
  get_operation:[object({operationId:str},['operationId']),'Read a durable operation in this project'],
  cancel_operation:[object({operationId:str,expectedRevision:num},['operationId','expectedRevision']),'Cancel pending operation or fence a running read-only result'],
@@ -87,6 +91,10 @@ case 'create_mission':return api('/api/v1/missions'+projectQuery,{objective:a.ob
 case 'read_mission':return api(missionPath(a.missionId)+projectQuery);
 case 'resume_mission':return api(missionPath(a.missionId)+'/resume'+projectQuery);
 case 'list_mission_results':return api(missionPath(a.missionId)+'/results'+projectQuery);
+case 'get_companion_capabilities':{const status=await api('/api/status');return {coreVersion:status.version,companionVersion:rootPkg.version,core:status.capabilities??null,mode:status.capabilities?.features?.includes('durable_missions')?'mission_protocol_available':'legacy',hostDiscovery:'not_tested'}}
+case 'open_mission_question':return api('/api/v1/questions'+projectQuery,a.question,a.idempotencyKey);
+case 'list_mission_answers':return api('/api/v1/questions'+projectQuery+'&missionId='+encodeURIComponent(a.missionId)+(a.cursor?'&cursor='+encodeURIComponent(a.cursor):'')+(a.limit!==undefined?'&limit='+encodeURIComponent(a.limit):''));
+case 'acknowledge_mission_answer':{const {questionId,idempotencyKey,...body}=a;return api('/api/v1/questions/'+encodeURIComponent(questionId)+'/ack'+projectQuery,body,idempotencyKey)}
 case 'revise_mission_plan':return missionWrite('plans');
 case 'bind_mission_session':return missionWrite('bindings');
 case 'branch_mission':return missionWrite('branches');

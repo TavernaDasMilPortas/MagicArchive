@@ -82,3 +82,35 @@ test('T-M05: actual Git baseline detects tracked and untracked edits; missing Gi
   writeFileSync(join(dir,'new.txt'),'one');const untracked=captureMissionBaseline(dir);writeFileSync(join(dir,'new.txt'),'two');assert.notEqual(captureMissionBaseline(dir).dirtyDigest,untracked.dirtyDigest);
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
+
+test('T-M10/F10: creator-only decision, exact version, cross-chat ACK and dependency-local blocking',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-mission-questions-'));const st=openStore(join(dir,'db'));
+ try{
+  const svc=openMissions(st.db,{baselineFor:()=>baseline,inspectFile:()=>({path:'Assets/Player.cs',sha256:hash('good')})});
+  const user={projectId:'p',kind:'local_user',principalId:'local-user'};
+  const three={tasks:[{...plan.tasks[0],weight:.4},{id:'dependent',title:'Dependent',weight:.3,dependsOn:['t'],criteria:[{id:'d',description:'Review',type:'human'}]},{id:'independent',title:'Independent',weight:.3,dependsOn:[],criteria:[{id:'i',description:'Review',type:'human'}]}]};
+  let m=svc.create(ctx('p'),create,'c');const mid=m.missionId;
+  m=svc.revise(ctx('p'),mid,{expectedRevision:0,expectedVersion:0,reason:'plan',plan:three},'p');
+  m=svc.bind(ctx('p'),mid,{expectedRevision:m.revision,sessionId:'chat-a'},'bind-a');
+  const input={missionId:mid,planVersion:1,taskId:'t',context:'Which design?',blocking:true,options:[{id:'a',label:'A',impact:'Impact A'},{id:'b',label:'B',impact:'Impact B'}],recommendation:'a'};
+  let q=svc.openQuestion(ctx('p'),input,'question');
+  assert.equal(svc.openQuestion(ctx('p'),input,'question').questionId,q.questionId);
+  assert.deepEqual(svc.resume(ctx('p'),mid).blockingTaskIds,['dependent','t']);
+  assert.throws(()=>svc.answerQuestion(ctx('p'),q.questionId,{expectedRevision:0,planVersion:1,action:'choose',choiceId:'a'},'spoof'),error('POLICY_DENIED'));
+  assert.throws(()=>svc.answerQuestion({...user,projectId:'q'},q.questionId,{expectedRevision:0,planVersion:1,action:'choose',choiceId:'a'},'cross'),error('NOT_FOUND'));
+  q=svc.answerQuestion(user,q.questionId,{expectedRevision:0,planVersion:1,action:'defer',notes:'later'},'defer');assert.equal(q.state,'deferred');
+  q=svc.answerQuestion(user,q.questionId,{expectedRevision:1,planVersion:1,action:'choose',choiceId:'b',notes:'my decision'},'answer');
+  assert.equal(q.answer.technicalValidation,false);assert.equal(q.answer.notes,'my decision');
+  m=svc.bind(ctx('p'),mid,{expectedRevision:m.revision,sessionId:'chat-b'},'bind-b');
+  const ack={expectedRevision:q.revision,planVersion:1,answerId:q.answer.answerId,sessionId:'chat-b'};
+  assert.throws(()=>svc.acknowledgeQuestion(ctx('p'),q.questionId,{...ack,sessionId:'unbound'},'unbound'),error('SCOPE_DENIED'));
+  q=svc.acknowledgeQuestion(ctx('p'),q.questionId,ack,'ack');assert.equal(q.state,'acknowledged');
+  assert.equal(svc.acknowledgeQuestion(ctx('p'),q.questionId,ack,'ack').revision,q.revision);
+  assert.deepEqual(svc.resume(ctx('p'),mid).blockingTaskIds,[]);
+  const stale=svc.openQuestion(ctx('p'),input,'old-question');
+  m=svc.revise(ctx('p'),mid,{expectedRevision:m.revision,expectedVersion:1,reason:'new baseline',plan:three},'plan2');
+  assert.throws(()=>svc.answerQuestion(user,stale.questionId,{expectedRevision:0,planVersion:1,action:'choose',choiceId:'a'},'old-answer'),error('REVISION_CONFLICT'));
+  assert(svc.questions(ctx('p'),mid).items.every(q=>q.stale));
+  assert.equal(st.db.prepare('SELECT COUNT(*) AS n FROM mission_answers').get().n,2);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});

@@ -10,7 +10,7 @@ function unique(v){if(new Set(v).size!==v.length)fail('INVALID_INPUT','Duplicate
 export function normalizeScope(s){
  assertShape(s,['included','excluded']);return {included:unique(array(s.included,100,1).map(path)).sort(),excluded:unique(array(s.excluded,100).map(path)).sort()};
 }
-const within=(p,root)=>p===root||p.startsWith(root+'/');
+const within=(p,root)=>{p=p.toLowerCase();root=root.toLowerCase();return p===root||p.startsWith(root+'/')};
 export function scopeAllows(scope,p){return scope.included.some(root=>within(p,root))&&!scope.excluded.some(root=>within(p,root))}
 function criterion(c,scope){
  assertShape(c,['id','description','type','check'],['id','description','type']);
@@ -53,3 +53,14 @@ export const TRANSITIONS=Object.freeze({
  implemented:['review','awaiting_creator','suspended'],awaiting_creator:['review','suspended'],
  blocked:[],suspended:[],validated:['archived'],archived:[]
 });
+
+export function normalizeMissionQuestion(q){
+ assertShape(q,['missionId','planVersion','taskId','context','options','recommendation','blocking','expiresAt'],['missionId','planVersion','context','options','recommendation','blocking']);
+ if(!Number.isSafeInteger(q.planVersion)||q.planVersion<1||typeof q.blocking!=='boolean')fail('INVALID_INPUT','Invalid plan version or blocking flag');
+ const options=array(q.options,6,2).map(o=>{assertShape(o,['id','label','impact']);return {id:identifier(o.id),label:shortText(o.label,200),impact:shortText(o.impact,600)}});
+ unique(options.map(o=>o.id));
+ if(!options.some(o=>o.id===q.recommendation))fail('INVALID_INPUT','Recommendation must name an option');
+ if(q.blocking&&q.taskId==null)fail('INVALID_INPUT','Blocking question requires a task');
+ if(q.expiresAt!=null&&(typeof q.expiresAt!=='string'||q.expiresAt.length>40||!Number.isFinite(Date.parse(q.expiresAt))))fail('INVALID_INPUT','Invalid expiry');
+ return {missionId:identifier(q.missionId),planVersion:q.planVersion,taskId:q.taskId==null?null:identifier(q.taskId),context:shortText(q.context,2000),options,recommendation:q.recommendation,blocking:q.blocking,expiresAt:q.expiresAt==null?null:new Date(q.expiresAt).toISOString()};
+}
