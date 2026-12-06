@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import { drain, queueStats } from '../../packages/adapter-antigravity/queue.mjs';
 import { id } from '../../packages/domain/index.mjs';
+import { assertAgentIngress, assertHookIngress } from '../../packages/domain/authority.mjs';
 import { loadCatalog } from '../../packages/project-kit/importer.mjs';
 import { stale, searchIncidents, fingerprintAssociatedPaths } from '../../packages/project-kit/knowledge.mjs';
 import { openKnowledge, suggestedCheckers } from '../../packages/project-kit/index-cache.mjs';
@@ -126,7 +127,7 @@ const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]
 const hosts = new Set(['127.0.0.1:' + port, 'localhost:' + port]);
 
 function publish(event) {
-  const a = store.append(event);
+  const a = event.source === 'checker' ? store.appendTrustedReceipt(event) : event.source === 'user' ? store.appendUserDecision(event) : store.append(event);
   if (!a.duplicate) {
     for (const s of streams) {
       if (s.project === event.projectId) {
@@ -232,11 +233,9 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/events') {
       const e = await body(req);
       if (!actor.admin && e.projectId !== actor.project) return json(res, 403, { error: 'Project mismatch' });
-      if (!demo && ((!actor.admin && e.source !== 'agent') || ['user', 'checker'].includes(e.source))) {
-        return json(res, 403, { error: 'Independent evidence is not accepted via the agent ingress' });
-      }
-      if (!demo && USER_ONLY_EVENTS.has(e.eventType)) {
-        return json(res, 403, { error: `Event ${e.eventType} requires explicit user workflow endpoint` });
+      if (!demo) {
+        try { assertAgentIngress(e); }
+        catch { return json(res, 403, { error: 'Event not permitted at agent ingress' }); }
       }
       return json(res, 200, publish(e));
     }
@@ -944,7 +943,7 @@ const server = createServer(async (req, res) => {
 
     return json(res, 404, { error: 'Not found' });
   } catch (e) {
-    if (!res.headersSent) json(res, 400, { error: String(e.message).slice(0, 200) });
+    if (!res.headersSent) json(res, e.code === 'EVENT_ID_CONFLICT' ? 409 : 400, { error: String(e.message).slice(0, 200) });
     else res.end();
   } finally { activeRequests--; }
 });
@@ -952,7 +951,7 @@ const server = createServer(async (req, res) => {
 setInterval(() => {
   for (const s of streams) s.res.write(': heartbeat\n\n');
 }, 15000).unref();
-if (!demo) setInterval(() => {if(!closingForUpdate&&!['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase))drain(join(data, 'queue'), publish);}, 750).unref();
+if (!demo) setInterval(() => {if(!closingForUpdate&&!['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase))drain(join(data, 'queue'), event => { assertHookIngress(event); if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); return publish(event); });}, 750).unref();
 if(!demo)setInterval(()=>{
  const job=updateStatus(data);if(closingForUpdate||job?.phase!=='ready')return;
  if(!isProcessAlive(job.workerPid)){setUpdateStatus(data,job,'recovery_required',{message:'Atualizador encerrou antes da troca. A instalação continua intacta; revise o lock.'});return;}

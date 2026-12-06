@@ -5,6 +5,9 @@ import { normalize, project, id } from '../../packages/domain/index.mjs';
 import { validateLifecycle } from '../../packages/domain/lifecycle.mjs';
 import { applyMigrations, getSchemaVersion } from './migrations.mjs';
 
+const canonical = value => JSON.stringify(value, (_key, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
+function requestBody(e) { const { receivedAt, ...body } = e; return body; }
+
 export function openStore(file, { demo = false } = {}) {
   mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
@@ -32,12 +35,25 @@ export function openStore(file, { demo = false } = {}) {
     return { cursor, ...project(events) };
   }
 
-  return {
-    append(input) {
+  // Only the service's checker/user workflow calls these privileged methods.
+  // Legacy rows are not rewritten or retroactively upgraded to trusted receipts.
+  function append(input, authority = null) {
       const e = normalize(input, { demo });
+      if (e.source === 'checker' && authority !== 'core_receipt_v1') throw Error('Checker receipt must come from internal executor');
+      if (authority) e.authority = authority;
+      db.exec('BEGIN IMMEDIATE');
+      try {
       const old = row.get(e.eventId);
       if (old) {
-        if (old.project !== e.projectId) throw new Error('Event ID collision');
+        const stored = JSON.parse(old.body);
+        const retry = requestBody(e);
+        if (input.occurredAt == null) retry.occurredAt = stored.occurredAt;
+        if (old.project !== e.projectId || canonical(requestBody(stored)) !== canonical(retry)) {
+          const error = Error('Event ID collision: different event body');
+          error.code = 'EVENT_ID_CONFLICT';
+          throw error;
+        }
+        db.exec('COMMIT');
         return { duplicate: true, cursor: old.cursor };
       }
       if (/^(question\.|candidate\.|decree\.|delegation\.|help\.|entity\.)/.test(e.eventType)) {
@@ -55,7 +71,27 @@ export function openStore(file, { demo = false } = {}) {
         }
       }
       const r = insert.run(e.projectId, e.eventId, JSON.stringify(e));
+      db.exec('COMMIT');
       return { duplicate: false, cursor: Number(r.lastInsertRowid), event: e };
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+
+  return {
+    append: input => append(input),
+    appendTrustedReceipt(input) {
+      if (demo || input?.source !== 'checker' ||
+          !['checker.completed', 'checkpoint.reported'].includes(input.eventType)) {
+        throw Error('Invalid internal checker receipt');
+      }
+      if (input.eventType === 'checkpoint.reported' &&
+          (!input.payload?.checkerExecutionId || !input.evidenceRefs?.length)) {
+        throw Error('Checkpoint receipt requires execution and evidence');
+      }
+      return append(input, 'core_receipt_v1');
+    },
+    appendUserDecision(input) {
+      if (demo || input?.source !== 'user') throw Error('Invalid local user decision');
+      return append(input, 'local_user_decision_v1');
     },
     list,
     replay,
