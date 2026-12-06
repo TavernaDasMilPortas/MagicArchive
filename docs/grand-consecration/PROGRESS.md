@@ -151,3 +151,6 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 
 ## M05.2/M10.2 — platform baseline diagnostics and replan blockers (CI pending)
 - CI 47591706895 found Windows baseline fixture unknown. Root equivalence now uses relative path; unknown baseline includes stage reason for diagnosis. Replan reissues blocking consultations with new IDs/current version; old decisions remain history, no silent removal of blockers. No permission to promote.
+
+## M10.3 / UI mission cards (CI pending)
+- Mission drawer has real create/list/resume prompt, plan criteria and versioned decision cards. Choice/notes/defer use admin-only API. Live panel hidden in historical replay/demo; old chat projections remain separate. No native dispatch, browser E2E or host discovery claimed.

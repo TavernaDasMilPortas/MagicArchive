@@ -25,6 +25,7 @@ import { GrimoiresPanel } from './components/GrimoiresPanel';
 import { GuardiansPanel } from './components/GuardiansPanel';
 import { InboxPanel } from './components/InboxPanel';
 import { MissionPanel } from './components/MissionPanel';
+import {PersistentMissionsPanel} from './components/PersistentMissionsPanel';
 import { ActionBar, type DrawerKind } from './components/shell/ActionBar';
 import { CommandSearch, type SearchResultItem } from './components/shell/CommandSearch';
 import { Drawer } from './components/shell/Drawer';
@@ -599,7 +600,7 @@ export const App: React.FC = () => {
             onError={setErrorText}
           />
         )}
-        {activeDrawer === 'missions' && <MissionPanel runs={snapshot.runs} searchQuery={searchQuery} />}
+        {activeDrawer === 'missions' && <>{!demo&&replayCursor===null&&project&&<PersistentMissionsPanel key={project} project={project} token={token} onError={setErrorText}/>}<p className="meta">Execuções legadas / histórico por chat</p><MissionPanel runs={snapshot.runs} searchQuery={searchQuery} /></>}
         {activeDrawer === 'grimoires' && (
           <GrimoiresPanel
             results={knowledge.results}
