@@ -106,7 +106,22 @@ jobs:
             if (!$cfg.pilot -or $cfg.sourceCommit -ne $env:GITHUB_SHA -or $cfg.allowUnityBatchmode -ne $false) { throw 'Pilot config not bound to tested SHA' }
             if (!(Test-Path -LiteralPath (Join-Path $cfg.data 'pilot-receipt.json'))) { throw 'Pilot receipt missing' }
             if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'MagicArchive')) { throw 'Production storage touched' }
-            Write-Host 'Extracted candidate and actual Windows pilot preparation passed; real host not tested.'
+            $receipt = Join-Path $cfg.data 'pilot-receipt.json'
+            $before = (Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash
+            & (Join-Path $extract 'scripts/start-pilot.ps1') -ResumeReceipt $receipt -PrepareOnly
+            if ((Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash -ne $before) { throw 'Resume changed pilot receipt' }
+            & (Join-Path $extract 'scripts/start-pilot.ps1') -ResumeReceipt $receipt -NoBrowser
+            $owner = Get-Content -Raw -LiteralPath (Join-Path $cfg.data 'service.lock') | ConvertFrom-Json
+            try {
+              Push-Location $project
+              try {
+                $response = node (Join-Path $extract 'scripts/pilot-foundation.mjs') get_foundation_status
+                if ($LASTEXITCODE -ne 0) { throw 'Scoped terminal fallback failed' }
+                $result = $response | ConvertFrom-Json
+                if ($result.transport -ne 'local_terminal_stdio' -or $result.result.projectId -ne $cfg.projectId) { throw 'Terminal fallback binding mismatch' }
+              } finally { Pop-Location }
+            } finally { Stop-Process -Id $owner.pid -ErrorAction SilentlyContinue }
+            Write-Host 'Extracted candidate, Windows pilot start/resume and scoped terminal MCP passed; real host not tested.'
           } finally { $env:LOCALAPPDATA = $oldLocal }
       - uses: actions/upload-artifact@v4
         with:

@@ -46,3 +46,7 @@ Comparação reproduzível (`node scripts/measure-post-pilot.mjs CAMINHO_DO_DISC
 | Inventário parcial declarado | sim | sim |
 
 O relatório do primeiro piloto real documentou 12 sistemas de terceiros e nenhum dos dez sistemas relatados no preview. Não existe segunda execução no projeto real nesta sessão; a tabela compara somente a fixture controlada. Não há estimativa de economia de tokens.
+
+## Continuação após limite do Work
+
+CI 47653372580 (0b925ca) confirmou Windows, Ubuntu e pacote extraído. Esta fatia restringe sessões globais/não vinculadas a três consultas sanitizadas (sem IDs, catálogo autoral ou proposta), anuncia somente essas ferramentas e recusa diagnóstico vencido. Fallback terminal da Fundação valida recibo/manifesto/entrada de workspace e usa stdio real; não é discovery nativo nem permite aprovação/materialização. Launcher retoma recibo do mesmo SHA, sem nova instalação, e não engole falha do diagnóstico após readiness. CI ampliado para preparar, retomar, iniciar e consultar o Core do ZIP extraído. Testes de isolamento e retomada adicionados; novo CI pendente. M1 ainda exige prova real App/CLI/IDE. Sem release ou aceite C01–C30.

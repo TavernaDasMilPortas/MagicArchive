@@ -40,6 +40,11 @@ try{
   const r=JSON.parse(proc.stdout.trim());assert(!r.error&&!r.result.isError,'MCP call failed: '+name);
   return JSON.parse(r.result.content[0].text);
  }
+ // A global or wrong-workspace MCP process must never expose project content.
+ const unbound=(messages,extra={})=>spawnSync(process.execPath,[resolve('packages/mcp-server/index.mjs')],{cwd:dir,env:{...env,...extra},input:messages.map(m=>JSON.stringify({jsonrpc:'2.0',...m})).join('\n')+'\n',encoding:'utf8',timeout:15000,maxBuffer:2*1024*1024}).stdout.trim().split('\n').map(line=>JSON.parse(line));
+ const probe=unbound([{id:1,method:'tools/list'},{id:2,method:'tools/call',params:{name:'get_foundation_status',arguments:{}}},{id:3,method:'tools/call',params:{name:'propose_foundation',arguments:{}}}]);
+ assert.equal(probe[0].result.tools.length,3);assert.equal(JSON.parse(probe[1].result.content[0].text).scope,'diagnostic_only');assert(!JSON.stringify(probe[1]).includes(p));assert.equal(probe[2].result.isError,true);
+ const expired=unbound([{id:1,method:'tools/list'}],{MAGICARCHIVE_DIAGNOSTIC_UNTIL:String(Date.now()-1000)});assert(expired[0].error);
  const diagnostic=await diagnosePilot(config);assert.equal(diagnostic.passed,true,'stdio initialize/list/three Core calls');assert.equal(diagnostic.hostDiscovery,'not_tested');
  browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1440,height:900},reducedMotion:'reduce'}),page=await context.newPage();
  const errors=[];page.on('pageerror',e=>errors.push(e.message.slice(0,200)));

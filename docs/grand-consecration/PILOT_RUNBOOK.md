@@ -4,7 +4,7 @@
 
 ## Instalar e testar
 
-1. Abra [Core checks na branch experimental](https://github.com/TavernaDasMilPortas/MagicArchive/actions/workflows/ci.yml?query=branch%3Amagicarchive-v0.9.0-companion). Baixe **MagicArchive-Windows-portable** somente de uma execução com job `package` concluído com sucesso, incluindo `Verify extracted ZIP and exercise actual pilot preparation`. Este artifact passou nos testes então existentes, mas a auditoria posterior descobriu trackedClean=false devido ao dist versionado. **Não o use para o launcher piloto:** ele será recusado. Prefira o artifact de CI posterior cujo passo Verify staged portable package integrity tenha passado.
+1. Abra [Core checks da branch pós-piloto V2](https://github.com/TavernaDasMilPortas/MagicArchive/actions/workflows/ci.yml?query=branch%3Amagicarchive-post-pilot-v2). Use somente artifact **MagicArchive-Windows-portable** de execução com testes e job package aprovados, incluindo verificação do ZIP extraído. O primeiro piloto e os pacotes rejeitados por trackedClean=false não são candidatos deste reteste.
 2. Extraia o artifact externo. Compare `Get-FileHash .\magicarchive-0.8.2-win-portable.zip -Algorithm SHA256` com o SHA256SUMS.txt externo. Confira RELEASE_MANIFEST.json e o sourceCommit. Extraia o ZIP interno para pasta nova, não sobre o Core instalado. O launcher verifica novamente o inventário interno; não acrescente arquivos ao diretório de distribuição.
 3. Use Node 22.18.0 (mínimo 22.13), Git e um projeto de teste local com commit inicial. Não escolha o repositório oficial. Em cópia descartável que contenha entrada magicarchive de outra instalação, o launcher recusa sobrescrever: prefira um projeto novo. O piloto não instala o plugin global, não abre Unity e não habilita batchmode.
 4. Execute `Start-MagicArchive-Pilot.cmd`, escolha a cópia e confirme. Guarde localmente os caminhos Pilot data e Project configuration exibidos no console (não compartilhe tokens ou config). A porta padrão é 47841. O navegador será aberto somente após verificar que o PID/porta pertencem ao novo serviço. Deixe a janela de serviço aberta.
@@ -13,7 +13,24 @@
 7. No Unity, instale o pacote UPM local somente na cópia (manifest em integrations/unity/com.taverna.magicarchive.editor). Observe import/compilação e registre versão. Para captura, entre manualmente em Play Mode, com cena salva e Game View em foco; menu MagicArchive/Game View/Capture next rendered frame. Não use cena suja nem considere screenshot substituto de compilação/testes.
 8. Para o probe Windows Sandbox, consulte docs/forge-sandbox.md e rode scripts/windows-sandbox-probe.mjs em diretório descartável segundo o comando documentado. O probe não é executor de candidatas; BL01 continua aberto. Não habilite operações de ferramenta arbitrária.
 
+### Antigravity App: fallback explícito, sem registro global mutável
+
+Se o App não descobrir a entrada do workspace, não copie o servidor normal para uma configuração global permanente. O registro global temporário de diagnóstico (scripts/pilot-registration.mjs, opt-in, prazo e recibo privado) anuncia apenas três consultas sanitizadas e não permite Fundação ou acesso aos dados da proposta. Restaure-o após o teste. Se houver a entrada global manual do primeiro piloto, remova somente essa entrada após confirmar seus caminhos; preserve os demais servidores. Não reutilize a credencial do primeiro piloto.
+
+Se a descoberta nativa falhar mas o agente tiver acesso ao terminal local, use o fallback explícito **scripts/pilot-foundation.mjs**, dentro da raiz exata do projeto descartável. Ele valida recibo, SHA do pacote, configuração e workspace e chama o MCP real via stdio, permitindo apenas catálogo e operações de proposta/revisão da Fundação (sem aprovação, materialização ou gameplay). Exemplo PowerShell:
+
+```powershell
+# Execute no diretório raiz do projeto, substituindo o caminho da distribuição.
+node "C:\caminho\magicarchive-0.8.2-win-portable\scripts\pilot-foundation.mjs" get_foundation_status
+node "C:\caminho\magicarchive-0.8.2-win-portable\scripts\pilot-foundation.mjs" discover_project
+# Para revisões, passe o JSON canônico da ferramenta como argumento ou via stdin com "-".
+```
+
+O retorno é marcado local_terminal_stdio; não prova descoberta nativa do App, hooks, ativação ou delegação. Para uso completo de missões, valide workspace MCP no host/CLI/IDE. Se o terminal também estiver indisponível, registre bloqueio; não contorne escopo nem invente execução.
+
 ### Reabrir o mesmo piloto
+
+Para retomar a mesma distribuição, execute `Start-MagicArchive-Pilot.cmd -ResumeReceipt "CAMINHO COMPLETO DO pilot-receipt.json"` após fechar normalmente o serviço. O launcher valida o SHA e a entrada de workspace antes de abrir o mesmo banco. Não é migração entre builds; se os caminhos, o SHA ou a entrada mudaram, ele recusa sem sobrescrever. Para o segundo piloto, use uma nova cópia do projeto e uma distribuição nova.
 
 Enquanto o serviço estiver rodando, reabra a aba do navegador (a sessão autenticada permanece na aba). Não execute o launcher de preparação outra vez sobre a mesma cópia. Para retomar após encerrar normalmente o serviço, abra PowerShell na mesma distribuição, confira pilot-receipt.json na pasta Pilot data e use **somente** os valores exatos de data, config e port desse recibo. Não use caminhos ou portas de produção; confira que não há outro serviço ativo na porta. Exemplo, substituindo os caminhos pelos exibidos na instalação:
 

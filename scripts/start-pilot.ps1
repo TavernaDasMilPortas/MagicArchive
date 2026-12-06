@@ -1,8 +1,15 @@
-param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly)
+param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source
 if ([version](& $node -p 'process.versions.node') -lt [version]'22.13.0'){throw 'Node.js 22.13+ required'}
+if ($ResumeReceipt) {
+ if ($ProjectRoot) { throw 'Select either a new project or an existing receipt, not both' }
+ $raw=& $node (Join-Path $PSScriptRoot 'pilot-resume.mjs') $ResumeReceipt
+ if($LASTEXITCODE -ne 0){throw 'Resume validation failed; original data preserved'}
+ $pilot=$raw|ConvertFrom-Json
+ $Port=$pilot.port
+} else {
 if (!$ProjectRoot) {
  Add-Type -AssemblyName System.Windows.Forms
  $dialog=New-Object System.Windows.Forms.FolderBrowserDialog
@@ -14,17 +21,18 @@ if (!$ConfirmDisposable){
  Add-Type -AssemblyName System.Windows.Forms
  if([System.Windows.Forms.MessageBox]::Show('This will register and change MCP configuration in the selected project COPY. Do not select your official project. Continue?','MagicArchive isolated pilot','YesNo') -ne 'Yes'){return}
 }
-$listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,$Port)
-try{$listener.Start()}catch{throw 'Pilot port occupied. Choose a different port. No foreign process will be stopped.'}finally{$listener.Stop()}
 $parent=Join-Path $env:LOCALAPPDATA 'MagicArchive-Pilots'
 New-Item -ItemType Directory -Force $parent | Out-Null
 $raw=& $node (Join-Path $PSScriptRoot 'pilot.mjs') $ProjectRoot $parent $Port --confirm-disposable
 if($LASTEXITCODE -ne 0){throw 'Pilot preparation failed. Check the diagnostic; do not overwrite the existing project entry.'}
 $pilot=$raw|ConvertFrom-Json
+}
 Write-Host "Pilot data: $($pilot.data)"
 Write-Host "Project configuration: $($pilot.config)"
 Write-Host "Package commit: $($pilot.package.sourceCommit)"
 if($PrepareOnly){return}
+$listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,$Port)
+try{$listener.Start()}catch{throw 'Pilot port occupied. No foreign process will be stopped.'}finally{$listener.Stop()}
 $env:MAGICARCHIVE_DATA=$pilot.data
 $env:MAGICARCHIVE_PORT=[string]$Port
 $env:MAGICARCHIVE_CONFIG=$pilot.config
@@ -38,14 +46,15 @@ for($i=0;$i -lt 60;$i++){
    $tok=(Get-Content -Raw -LiteralPath (Join-Path $pilot.data 'token')).Trim()
    $status=Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/status" -Headers @{Authorization="Bearer $tok"} -TimeoutSec 2
    if(!$status.demo -and ($status.projects -contains $pilot.projectId)){
-    & $node (Join-Path $PSScriptRoot 'pilot-diagnose.mjs') $pilot.config
-    if($LASTEXITCODE -ne 0){throw 'MCP self-test failed. Service and data preserved; inspect diagnostic codes.'}
-    Start-Process "http://127.0.0.1:$Port/#$tok"
-    Write-Host 'Pilot ready. Close the service console normally when finished. No global plugin installed.'
-    return
+    $ready=$true
+    break
    }
   }
  }catch{}
  Start-Sleep -Milliseconds 250
 }
-throw 'Pilot did not confirm readiness. Data and process preserved; inspect the dedicated service console.'
+if(!$ready){throw 'Pilot did not confirm readiness. Data and process preserved; inspect the dedicated service console.'}
+& $node (Join-Path $PSScriptRoot 'pilot-diagnose.mjs') $pilot.config
+if($LASTEXITCODE -ne 0){throw 'MCP self-test failed. Service and data preserved; inspect diagnostic codes.'}
+if(!$NoBrowser){Start-Process "http://127.0.0.1:$Port/#$tok"}
+Write-Host 'Pilot ready. Close the service console normally when finished. No global plugin installed.'

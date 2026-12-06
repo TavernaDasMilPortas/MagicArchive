@@ -5,6 +5,8 @@ import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {verifyPortable} from '../scripts/release/verify-portable.mjs';
+import {validatePilotReceipt} from '../scripts/pilot-resume.mjs';
+import {foundationTerminal} from '../scripts/pilot-foundation.mjs';
 import {preparePilot} from '../scripts/pilot.mjs';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 test('RC pilot: verify exact package bytes, separate data, preserve unrelated workspace settings, deny overwrite',()=>{
@@ -25,6 +27,15 @@ test('RC pilot: verify exact package bytes, separate data, preserve unrelated wo
  const projectConfig=JSON.parse(readFileSync(p.config,'utf8')),workspace=JSON.parse(readFileSync(cfg,'utf8'));
  assert.equal(projectConfig.allowUnityBatchmode,false);assert.equal(projectConfig.pilot,true);assert.equal(projectConfig.data,p.data);
  assert.equal(workspace.mcpServers.other.command,'keep');assert.equal(workspace.mcpServers.magicarchive.env.MAGICARCHIVE_CONFIG,p.config);
+ const receipt=join(p.data,'pilot-receipt.json');const resumeOptions={installRoot:core,dataParent:parent};
+ assert.equal(validatePilotReceipt(receipt,resumeOptions).config,p.config);
+ assert.throws(()=>validatePilotReceipt(receipt,{...resumeOptions,verify:()=>({sourceCommit:'b'.repeat(40)})}),/MISMATCH/);
+ assert.throws(()=>foundationTerminal({name:'materialize_foundation',cwd:root,...resumeOptions}),/DENIED/);
+ const result=foundationTerminal({name:'get_foundation_status',cwd:root,...resumeOptions,runner:(exe,args,opts)=>{assert.equal(opts.cwd,root);assert.equal(opts.env.MAGICARCHIVE_CONFIG,p.config);return {status:0,stdout:JSON.stringify({result:{content:[{text:'{"stage":"not_started"}'}]}})}}});
+ assert.equal(result.transport,'local_terminal_stdio');assert.equal(result.result.stage,'not_started');
+ assert.throws(()=>foundationTerminal({name:'get_foundation_status',cwd:parent,...resumeOptions}));
+ const saved=readFileSync(cfg,'utf8');workspace.mcpServers.magicarchive.env.MAGICARCHIVE_CONFIG=join(parent,'invalid.json');writeFileSync(cfg,JSON.stringify(workspace));
+ assert.throws(()=>validatePilotReceipt(receipt,resumeOptions),/ENTRY_CHANGED/);writeFileSync(cfg,saved);
  assert.equal(p.globalPluginInstalled,false);assert(!JSON.stringify(p).includes(projectConfig.token));
  assert.throws(()=>preparePilot({...opts,confirmDisposable:true}),/already contains/);assert.equal(readdirSync(parent).length,1);
  assert.throws(()=>preparePilot({...opts,dataParent:root,confirmDisposable:true}),/separate/);

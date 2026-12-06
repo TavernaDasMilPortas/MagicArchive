@@ -390,3 +390,5 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 ## Pós-piloto V2 — execução em 06/12/2026
 
 Branch `magicarchive-post-pilot-v2`, derivada de `0daca12`. Ver `POST_PILOT_V2.md` para alterações, evidências e limites por marco. Fundação agora bloqueia aprovação sem revisão; contrato MCP/Core explícito, revisão CAS/dry-run, operações semânticas e descoberta justa em fixture >8.400 entradas. Suíte integrada inicial 178 pass / 0 fail / 1 skip em Node 24 Linux. Sem aceite C01–C30, sem conclusão integral de requisitos, sem release/tag/merge.
+
+- Pós-piloto: 0b925ca CI 47653372580 verde Windows/Linux/package. Continuação restringe diagnóstico fora do workspace, oferece fallback terminal explicitamente local para Fundação, retomada do mesmo SHA e teste de inicialização/consulta do pacote extraído. Documentado em POST_PILOT_V2.md e PILOT_RUNBOOK.md. Nova CI pendente; host nativo não certificado.
