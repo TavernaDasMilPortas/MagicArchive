@@ -180,3 +180,7 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 
 ## AC-base.1 — AC01/AC02/AC04/AC06 deterministic staged-text trials (CI pendente)
 - Schema 11 stores immutable versioned suites and idempotent hash-bound trials. Admin-only suites/heldout API; exact real staged package integrity, bounded files; evaluator runs literal positive/negative/hash/existence checks without executing candidate code. Comparator reuses legacy compareEvals with actual measured case outputs, same suite and staging environment, critical regressions block review. No promotion, no semantic competence claim, no OS heldout isolation, no model/cota data. AC03/AC05 and richer deterministic behavioral fixtures still pending. Staged integrity checks hardened before loading.
+
+### Portal Unity: primeira fatia estática e auditoria transversal
+
+P03/P04/P08 parciais: inspeção YAML limitada de Assets, GUIDs, ponteiros de script nulos, referências externas não resolvidas e cobertura explícita; endpoint real, sem abrir Editor. Identidade de relatório batch vinculada a nonce, checker, revisão, fingerprint e exit code; pedido de testes no fallback de compilação é not_executed. Checkers não passam silenciosamente por limite de inventário/meta. Oráculo normaliza objetos observados e valida paths contra missão antes da descoberta. BL04 continua aberto. CI pendente deste commit.

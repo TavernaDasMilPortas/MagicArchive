@@ -9,7 +9,7 @@ export function impactPaths(input){
  return [...new Set(paths)].sort(cmp);
 }
 export function analyzeImpact(report,requestedPaths){
- const paths=impactPaths(requestedPaths),systems=report.systems??[],edges=report.dependencyGraph?.edges??[];
+ report=JSON.parse(JSON.stringify(report));const paths=impactPaths(requestedPaths),systems=report.systems??[],edges=report.dependencyGraph?.edges??[];
  const known=new Set(systems.map(s=>s.id));
  const direct=new Set(),unmapped=[];
  for(const p of paths){

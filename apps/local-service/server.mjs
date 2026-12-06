@@ -26,7 +26,9 @@ import { registerUnityBridgeCheckers } from '../../packages/project-kit/checkers
 import { prepareCandidate, getCandidateDiff, installCandidate, rollbackCandidate, listAcademyJournal } from '../../packages/project-kit/academy/staging.mjs';
 import { suggestSpecialist, openDelegations } from '../../packages/project-kit/delegation/index.mjs';
 import { openMetrics } from '../../packages/project-kit/metrics/index.mjs';
-import {analyzeImpact,rankSpecialists} from '../../packages/project-kit/context/impact.mjs';
+import {inspectUnityAssets} from '../../packages/portal-unity/inspect.mjs';
+import {scopeAllows} from '../../packages/domain/missions.mjs';
+import {analyzeImpact,rankSpecialists,impactPaths} from '../../packages/project-kit/context/impact.mjs';
 import {buildContextPack} from '../../packages/project-kit/context/select.mjs';
 import { discoverProject, getDiscoveryStage } from '../../packages/project-kit/foundation/discovery.mjs';
 import {
@@ -705,14 +707,21 @@ const server = createServer(async (req, res) => {
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
       return json(res, 200, buildFoundationPreview(conf.root, st.session));
     }
+    if(req.method==='POST'&&u.pathname==='/api/v1/unity/inspect'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const a=assertShape(await body(req),['maxFiles','maxBytes'],[]);
+      return json(res,200,inspectUnityAssets(conf.root,a));
+    }
     if(req.method==='POST'&&['/api/v1/oracle','/api/v1/context-pack'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const a=assertShape(await body(req),['paths','missionId','maxBytes'],['paths']);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
       const mission=a.missionId?missions.read(ctx,a.missionId):null;
+      const requestedPaths=impactPaths(a.paths);
+      if(mission&&requestedPaths.some(p=>!scopeAllows(mission.scope,p)))throw new CommandError('SCOPE_DENIED','Requested path outside mission scope',403);
       // Recompute from server-owned workspace, not a graph submitted by an agent.
       const report=discoverProject(conf.root,{cacheFile:join(data,'foundation-cache',id(project)+'.json')});
-      const impact=analyzeImpact(report,a.paths),ranking=rankSpecialists(loadCatalog(conf.root),impact);
+      const impact=analyzeImpact(report,requestedPaths),ranking=rankSpecialists(loadCatalog(conf.root),impact);
       if(u.pathname==='/api/v1/oracle')return json(res,200,{impact,ranking});
       const pack=buildContextPack({report,impact,mission,maxBytes:a.maxBytes??24000});
       metrics.recordContextBytes(project,'context_pack',pack.bytesUsed);
