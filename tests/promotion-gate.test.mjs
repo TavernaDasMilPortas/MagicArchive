@@ -24,7 +24,7 @@ test('B08: exact lineage, replay, heldout gain, conflict and human review cannot
  const s=evals.prepare(user,{expectedVersion:0,suite:{suiteId:'s',entityId:'mage',description:'fixed checks',cases:[{id:'d',split:'development',critical:true,path,check:'not_contains',expected:'bad'},{id:'h',split:'heldout',critical:true,path,check:'contains',expected:'good'}]}});
  const one=stage(data,'p',1,'baseline'),two=stage(data,'p',2,'good'),three=stage(data,'p',3,'good bad');
  const archive=(v,h,prev)=>history.register(user,{entityId:'mage',version:v,expectedLatestVersion:v-1,expectedHash:h,parents:prev?[{entityId:'mage',version:prev.version,snapshotHash:prev.snapshotHash}]:[],reason:'Archive'});
- const b=archive(1,one),c=archive(2,two);
+ const b=archive(1,one),c=archive(2,two,b);
  const trial=(v,h)=>evals.trial(user,{suiteId:s.suiteId,suiteVersion:s.version,candidateId:'mage',candidateVersion:v,expectedHash:h});
  const bt=trial(1,one),ct=trial(2,two),ref=a=>({entityId:a.entityId,version:a.version,snapshotHash:a.snapshotHash});
  const req={gateId:'g',baseline:ref(b),candidate:ref(c),baselineTrialId:bt.trialId,candidateTrialId:ct.trialId};

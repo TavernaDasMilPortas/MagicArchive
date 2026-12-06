@@ -356,3 +356,5 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### G04.1 — publicação/adopção explícita de resumo generalizado
 - Schema 31, publicação por local-user da origem, replay de suite estática exata integral, confirmação humana de privacidade/licença/generalização; somente resumo revisado (não skill, código, competência ou fatos provados). Adoção local exata e compatível em B, leitura MCP advisory com revogação de aprovação/adopção e aposentadoria da origem bloqueando consumo. Caminho cross-project consulta apenas metadados de validade, nunca lê arquivos brutos A; IDs/hashes privados não retornados. Sem injeção automática de contexto, sem promoção de agentes, avaliação semântica/privacidade independente ainda pendentes. Teste canário cross-project. G04 IN_PROGRESS; CI pendente.
+
+- CI B08 47606681770: fixture da segunda versão não passava o pai obrigatório; corrigida chamada archive(2,two,b), sem alterar gate/validação de genealogia. CI P11 47606386366 verde Windows/Ubuntu, incluindo AC05/AC13 e Forja. Nova CI pendente.
