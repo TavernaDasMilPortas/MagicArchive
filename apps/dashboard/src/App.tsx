@@ -413,10 +413,10 @@ export const App: React.FC = () => {
   const primaryRun = snapshot.runs.find(r => ['working', 'blocked'].includes(r.state)) ?? snapshot.runs[0];
   const inboxCount = snapshot.questions.filter(q => ['open', 'awaiting_delivery'].includes(q.state) && !q.stale).length;
   const staleGrimoiresCount = knowledge.dossiers.filter(d => d.needsReview).length;
-  const activeEntitiesCount =
-    avatars.filter(a => Boolean(a.activeRun && ['working', 'blocked', 'failed'].includes(a.activeRun.state))).length +
-    worldLayout.stations.filter(s => Boolean(s.activeRun && ['working', 'blocked', 'failed'].includes(s.activeRun.state))).length;
-  const totalEntitiesCount = catalog.length + checkers.length + knowledge.dossiers.length;
+  const representedMages=avatars.filter(a=>!a.isAmbientDecorative);
+  const activeEntitiesCount=representedMages.filter(a=>!a.isStaleUnknown&&a.activeRun?.state==='working').length;
+  const totalEntitiesCount = catalog.length;
+  const confirmedHostCount=catalog.filter(c=>snapshot.entityEvidence?.some(e=>e.entityId===c.id&&e.hostDiscovered.confirmed)).length;
   const drawerTitles: Record<DrawerKind, string> = {
     entities: 'Painel de Entidades da Biblioteca',
     foundation: 'Ritual de Fundação & Mapa Arquitetônico',
@@ -523,7 +523,7 @@ export const App: React.FC = () => {
             activeDrawer={activeDrawer}
             onToggleDrawer={d => setActiveDrawer(prev => (prev === d ? null : d))}
             entitiesCount={totalEntitiesCount}
-            entityBreakdown={`${catalog.length} definições no catálogo · ${checkers.length} verificadores · ${knowledge.dossiers.length} dossiês. Disponibilidade no host requer confirmação.`}
+            entityBreakdown={`${catalog.length} definições no catálogo · ${representedMages.length} magos representados · ${confirmedHostCount} confirmações de host registradas · ${checkers.length} verificadores · ${knowledge.dossiers.length} dossiês.`}
             activeEntitiesCount={activeEntitiesCount}
             inboxCount={inboxCount}
             missionsCount={snapshot.runs.length}
@@ -561,6 +561,7 @@ export const App: React.FC = () => {
       <Drawer
         open={activeDrawer !== null}
         title={activeDrawer ? drawerTitles[activeDrawer] : ''}
+        wide={activeDrawer==='foundation'||activeDrawer==='entities'}
         onClose={() => setActiveDrawer(null)}
       >
         {activeDrawer === 'entities' && (
@@ -569,6 +570,7 @@ export const App: React.FC = () => {
             avatars={avatars}
             catalog={catalog}
             checkers={checkers}
+            entityEvidence={snapshot.entityEvidence??[]}
             onInspectTarget={(target, zoom) => {
               setSelectedTarget(target);
               setFollowingAgentId(target.kind === 'mage' && target.agentId ? target.agentId : null);
@@ -581,6 +583,7 @@ export const App: React.FC = () => {
         )}
         {activeDrawer === 'foundation' && (
           <FoundationPanel
+            key={project+':'+token}
             currentLayout={worldLayout}
             currentCatalog={catalog}
             snapshot={snapshot}

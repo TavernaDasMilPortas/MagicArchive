@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import type { CatalogAgent, CheckerDefinition } from '../types';
+import type { CatalogAgent, CheckerDefinition, EntityEvidenceProjection } from '../types';
 import {
   TILE_SIZE,
   type AgentAvatar,
@@ -18,11 +18,12 @@ interface EntitiesPanelProps {
   avatars: AgentAvatar[];
   catalog: CatalogAgent[];
   checkers: CheckerDefinition[];
+  entityEvidence:EntityEvidenceProjection[];
   onInspectTarget: (target: HitTarget, zoom?: number) => void;
   onOpenDrawer: (drawer: DrawerKind) => void;
 }
 
-type EntityGroupKey = 'all' | 'mages' | 'rooms' | 'stations' | 'artifacts' | 'guardians';
+type EntityGroupKey = 'catalog' | 'all' | 'mages' | 'rooms' | 'stations' | 'artifacts' | 'guardians';
 type ActivityFilter = 'all' | 'active' | 'inactive';
 type ViewMode = 'grid' | 'list';
 
@@ -61,11 +62,12 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
   avatars,
   catalog,
   checkers,
+  entityEvidence,
   onInspectTarget,
   onOpenDrawer
 }) => {
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
-  const [groupFilter, setGroupFilter] = useState<EntityGroupKey>('all');
+  const [groupFilter, setGroupFilter] = useState<EntityGroupKey>('catalog');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [query, setQuery] = useState('');
 
@@ -175,7 +177,8 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
     [checkers, activityFilter, q]
   );
 
-  const showGroup = (key: Exclude<EntityGroupKey, 'all'>) => groupFilter === 'all' || groupFilter === key;
+  const filteredCatalog=catalog.filter(c=>matchesQuery(c.title,c.id,c.role,c.description,c.entityKind)&&matchesActivity(avatars.some(a=>a.agentId===c.id&&isMageActive(a))));
+  const showGroup = (key: Exclude<EntityGroupKey, 'all'|'catalog'>) => groupFilter === 'all' || groupFilter === key;
 
   const selectMage = (av: AgentAvatar) => {
     onInspectTarget(
@@ -246,7 +249,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
     );
   };
 
-  const visibleCount =
+  const visibleCount = groupFilter==='catalog'?filteredCatalog.length:
     (showGroup('mages') ? filteredMages.length : 0) +
     (showGroup('rooms') ? filteredRooms.length : 0) +
     (showGroup('stations') ? filteredStations.length : 0) +
@@ -255,6 +258,8 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
 
   return (
     <div className="entities-panel">
+      <div className="foundation-metrics" aria-label="Composição da biblioteca">{[['Definições no catálogo',catalog.length],['Magos representados',avatars.filter(a=>!a.isAmbientDecorative).length],['Host confirmado',catalog.filter(c=>entityEvidence.some(e=>e.entityId===c.id&&e.hostDiscovered.confirmed)).length],['Execuções em trabalho',avatars.filter(a=>!a.isAmbientDecorative&&!a.isStaleUnknown&&a.activeRun?.state==='working').length],['Verificadores',checkers.length],['Artefatos de cenário',artifacts.length]].map(([label,value])=><div key={label}><b>{value}</b><span>{label}</span></div>)}</div>
+      <p className="meta">A contagem do catálogo não equivale à de magos, objetos ou execuções. Confirmações refletem evidência registrada, não um novo teste do host.</p>
       {/* KPI Summary Strip */}
       <div className="entities-kpi-row" role="group" aria-label="Filtrar por estado de atividade">
         <button
@@ -264,7 +269,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
           onClick={() => setActivityFilter('all')}
         >
           <span className="entities-kpi-val">{totals.totalAll}</span>
-          <span className="entities-kpi-label">Total</span>
+          <span className="entities-kpi-label">Itens do mapa e verificadores</span>
         </button>
         <button
           type="button"
@@ -276,7 +281,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
             <span className="entity-dot active" aria-hidden="true" />
             {totals.totalActive}
           </span>
-          <span className="entities-kpi-label">Ativos</span>
+          <span className="entities-kpi-label">Com atividade observada</span>
         </button>
         <button
           type="button"
@@ -288,7 +293,7 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
             <span className="entity-dot inactive" aria-hidden="true" />
             {totals.totalInactive}
           </span>
-          <span className="entities-kpi-label">Inativos</span>
+          <span className="entities-kpi-label">Sem atividade observada</span>
         </button>
       </div>
 
@@ -328,7 +333,8 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
       <div className="entities-type-tabs" role="tablist" aria-label="Filtrar por tipo de entidade">
         {(
           [
-            { id: 'all', label: 'Todos', count: totals.totalAll },
+            { id: 'catalog', label: 'Catálogo', count: catalog.length },
+            { id: 'all', label: 'Mapa e verificadores', count: totals.totalAll },
             { id: 'mages', label: 'Magos', count: avatars.length },
             { id: 'rooms', label: 'Alas', count: layout.rooms.length },
             { id: 'stations', label: 'Estações', count: layout.stations.length },
@@ -356,6 +362,12 @@ export const EntitiesPanel: React.FC<EntitiesPanelProps> = ({
         </div>
       )}
 
+      {groupFilter==='catalog'&&<section className="entities-section" aria-label="Catálogo de definições">
+        <div className="entities-collection grid">{filteredCatalog.map(c=>{
+          const e=entityEvidence.find(e=>e.entityId===c.id),mage=avatars.find(a=>a.agentId===c.id&&!a.isAmbientDecorative);
+          return <article key={c.id} className="entity-card catalog-entry"><strong>{c.title||c.id}</strong><p className="meta">{c.entityKind??'definição'} · {c.role} · {c.executionMode??'modo não informado'}</p><p>{c.description??'Descrição não registrada.'}</p><p className="meta">Instalação: {e?.materialized?'registrada':'sem recibo confirmado'} · Host: {e?.hostDiscovered.confirmed?'confirmação registrada':'não confirmado'}</p><p className="meta">Execuções observadas: {e?.usedInMission.count??0} · validações independentes: {e?.independentlyValidated.count??0}</p><details><summary>Identidade e escopo</summary><code>{c.id}</code><p>{c.paths?.join(', ')||'Escopo não declarado'}</p></details>{mage&&<button type="button" onClick={()=>selectMage(mage)}>Localizar mago</button>}</article>;
+        })}</div>
+      </section>}
       {/* 1. Magos */}
       {showGroup('mages') && filteredMages.length > 0 && (
         <section className="entities-section" aria-label="Magos">

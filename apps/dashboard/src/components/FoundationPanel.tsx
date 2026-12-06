@@ -114,6 +114,7 @@ interface FoundationSessionView {
       blockingCount?: number;
       warningCount?: number;
       acceptableGapCount?: number;
+      findings?:Array<{entityId:string;entityKind:string;code:string;classification:string;message:string}>;
     };
     semanticReview?: {
       status?: string;
@@ -205,6 +206,10 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
 
   const [guidance,setGuidance]=useState<GuidanceView|null>(null);
   const [revisionJob,setRevisionJob]=useState<RevisionJobView|null>(null);
+  const [reviewFilter,setReviewFilter]=useState('all');
+  const [reviewQuery,setReviewQuery]=useState('');
+  const [previewQuery,setPreviewQuery]=useState('');
+  const [previewFilter,setPreviewFilter]=useState('all');
   const [mapFilter,setMapFilter]=useState('all');
   const [mapPage,setMapPage]=useState(0);
   const [selectedSystem,setSelectedSystem]=useState('');
@@ -316,6 +321,15 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const shownEdges=focusNode?edges.filter(e=>e.from===focusNode.id||e.to===focusNode.id):edges;
   const review=session?.qualityReport?.semanticReview;
   const missing=new Set(review?.missing??[]);
+  const limited=new Set(review?.limited??[]);
+  const reviewItems=(review?.requiredEntities??[]).filter(e=>{
+    const state=missing.has(e.entityId)?'pending':limited.has(e.entityId)?'limited':'reviewed';
+    return (reviewFilter==='all'||reviewFilter===state)&&[e.entityId,e.entityKind,...e.paths].join(' ').toLowerCase().includes(reviewQuery.toLowerCase());
+  });
+  const previewItems=(previewData?.files??[]).filter(f=>(previewFilter==='all'||f.action===previewFilter)&&f.relativePath.toLowerCase().includes(previewQuery.toLowerCase()));
+  const nextStep=!statusData?'Consultando o Core…':jobActive?'Acompanhe o recibo da revisão atual. Não envie outra operação.':guidance?.state==='awaiting_scope_plan'?'Copie as instruções e peça ao Arquimago para delimitar o projeto.':guidance?.state==='planned'?'Confira os escopos e componha a proposta guiada.':!session?'Comece pelo inventário. Nenhum arquivo será materializado.':currentStage==='approval'?'Confira o preview aprovado antes de materializar.':currentStage==='completed'?'Fundação concluída segundo os registros do Core.':session.materialization?'Confira a descoberta real das definições no host.':!review?.complete?'Revise as entidades pendentes com o Arquimago.':!session.qualityReport?.foundationSummary?.eligibleForApproval?'Resolva os bloqueios estruturais antes de aprovar.':'Confira o diff e aprove somente se estiver de acordo.';
+  const sections=[{id:'scope',name:'Delimitação',visible:guidance?.exists},{id:'guild',name:'Guilda e revisão',visible:Boolean(proposal)},{id:'architecture',name:'Arquitetura',visible:true},{id:'library',name:'Biblioteca proposta',visible:!replayMode&&!demo&&Boolean(proposal||regenPlan)&&currentLayout.projectId===project},{id:'diff',name:'Arquivos e diff',visible:Boolean(previewData)},{id:'host',name:'Ativação',visible:Boolean(session?.materialization)},{id:'continuity',name:'Continuidade',visible:Boolean(regenPlan||recon)}];
+  const goSection=(id:string)=>document.getElementById('foundation-'+id)?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 
   const copyCommand = async () => {
     try {
@@ -332,7 +346,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   };
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
+    <div className="foundation-workspace">
       {replayMode && (
         <div className="entry" style={{ borderColor: 'var(--gold)' }}>
           <p className="meta" style={{ color: 'var(--gold-soft)' }}>
@@ -341,7 +355,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         </div>
       )}
 
-      <div className="entry">
+      <div className="entry foundation-hero">
         <div className="entry-head">
           <strong>Ritual de Fundação da Biblioteca</strong>
           <span className="badge">{guidancePending ? guidance?.state : currentStage}</span>
@@ -350,22 +364,14 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           Inventário determinístico, revisão semântica do Arquimago, preview com hash-base, journal durável e confirmação explícita do host.
         </p>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-          {STAGE_STEPS.map((st, idx) => (
-            <span
-              key={st.id}
-              className="badge"
-              style={{
-                borderColor: idx <= curIdx ? 'var(--gold)' : 'rgba(200,155,75,0.22)',
-                color: idx <= curIdx ? 'var(--gold-soft)' : 'var(--muted)'
-              }}
-            >
-              {st.label}
-            </span>
-          ))}
+        <ol className="foundation-steps" aria-label="Etapas do ritual">
+          {STAGE_STEPS.map((st,idx)=><li key={st.id} data-state={idx<curIdx?'done':idx===curIdx?'current':'pending'} aria-current={idx===curIdx?'step':undefined}><span>{idx+1}</span>{st.label.replace(/^\d+\. /,'')}</li>)}
+        </ol>
+        <div className="foundation-next"><span className="foundation-eyebrow">Próximo passo</span><p role="status">{nextStep}</p></div>
+        <div className="foundation-metrics" aria-label="Resumo da proposta">
+          {[['Sistemas',nodes.length],['Especialistas propostos',proposal?.proposedSpecialists?.length??0],['Skills propostas',proposal?.proposedSkills?.length??0],['Dossiês',proposal?.systemDossiers?.length??0],['Guardiões selecionados',proposal?.selectedGuardians?.length??0],['Contratos', (proposal?.proposedContracts?.length??0)+(proposal?.proposedBoundaryContracts?.length??0)],['Revisão semântica',review?String(review.reviewedCount??0)+'/'+String(review.requiredCount??0):'—'],['Materializados',matDefs.length]].map(([label,value])=><div key={label}><b>{value}</b><span>{label}</span></div>)}
         </div>
-
-        {proposal && <p className="meta">Papéis gerais: {proposal.universalCore?.length??0} · especialistas propostos: {proposal.proposedSpecialists?.length??0} · skills propostas: {proposal.proposedSkills?.length??0} · verificadores selecionados: {proposal.selectedGuardians?.length??0} · dossiês: {proposal.systemDossiers?.length??0} · contratos propostos: {proposal.proposedContracts?.length??0} · definições materializadas: {matDefs.length}. Propostas não representam agentes ativos.</p>}
+        <p className="meta">Proposta ≠ instalação ≠ descoberta pelo host ≠ execução. Papéis gerais: {proposal?.universalCore?.length??0}.</p>
         {(session?.rollbackConflicts?.length ?? 0) > 0 && (
           <p className="meta" style={{ color: '#ff8a8a', marginTop: 8 }}>
             <strong>Rollback incompleto:</strong> conflitos externos detectados em{' '}
@@ -392,7 +398,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <button
               type="button"
               className="btn-gold"
-              disabled={readOnly || Boolean(busy) || jobActive || guidancePending || !session?.qualityReport?.foundationSummary?.eligibleForApproval || !previewData?.previewHash || previewData.proposalHash !== proposal?.proposalHash}
+              disabled={readOnly || Boolean(busy) || jobActive || guidancePending || !session?.qualityReport?.foundationSummary?.eligibleForApproval || Boolean(previewData?.hasConflicts) || !previewData?.previewHash || previewData.proposalHash !== proposal?.proposalHash}
               onClick={() =>
                 runAction('approve', async () => {
                   await dashboardApi.foundationApprove(project, token, {
@@ -466,7 +472,8 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         )}
       </div>
 
-      {guidance?.exists&&<section className="entry">
+      <nav className="foundation-section-nav" aria-label="Seções da Fundação">{sections.filter(s=>s.visible).map(s=><button key={s.id} type="button" onClick={()=>goSection(s.id)}>{s.name}</button>)}</nav>
+      {guidance?.exists&&<section className="entry foundation-section" id="foundation-scope">
         <div className="entry-head"><strong>Delimitação guiada</strong><span className="badge">{guidance.state}</span></div>
         <p className="meta">{guidance.state==='awaiting_scope_plan'?'Inventário pronto. Solicite ao Arquimago uma delimitação baseada em evidências antes de compor.':guidance.state==='planned'?'Plano persistido. A composição usa somente este escopo e orçamento.':'Escopo aplicado à proposta. Autoria declarada pelo Arquimago, não certificada.'}</p>
         <p className="meta">Entradas: {guidance.inventory?.completeness?.inventoryEntries??0} · elegíveis: {guidance.inventory?.completeness?.eligibleFiles??0} · leitura de código no inventário: 0 bytes · raízes: {guidance.inventory?.pagination?.total??0}{guidance.inventory?.completeness?.truncated?' · inventário parcial':''}</p>
@@ -487,7 +494,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           proposed={regenPlan?.projectId === project ? regenPlan.proposedSpecialists ?? [] : proposal?.proposedSpecialists ?? []}/>
       )}
       {previewData && (
-        <div className="entry">
+        <div className="entry foundation-section" id="foundation-diff">
           <div className="entry-head">
             <strong>Preview & Diff de Materialização (v{previewData.proposalVersion})</strong>
             <span className="badge">{previewData.hasConflicts ? 'Conflito detectado' : `${previewData.files.length} arquivos`}</span>
@@ -495,18 +502,20 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           <p className="meta">
             Hash da proposta: <code>{previewData.proposalHash?.slice(0, 14) ?? '—'}</code>
           </p>
-          {previewData.files.map(f => (
+          <div className="foundation-filters"><label>Filtrar arquivos<input type="search" value={previewQuery} onChange={e=>setPreviewQuery(e.target.value)} placeholder="Caminho do arquivo"/></label><label>Ação<select value={previewFilter} onChange={e=>setPreviewFilter(e.target.value)}><option value="all">Todas</option>{[...new Set(previewData.files.map(f=>f.action))].map(a=><option key={a}>{a}</option>)}</select></label></div>
+          <p className="meta">{previewItems.length} de {previewData.files.length} arquivos · {previewData.files.filter(f=>f.customizedExternally).length} conflitos</p>
+          {!previewItems.length&&<p>Nenhum arquivo corresponde aos filtros.</p>}
+          {previewItems.map(f => (
             <details key={f.relativePath} className="meta" style={{ color: f.customizedExternally ? '#ff9c9c' : undefined }}>
               <summary><code>[{f.action}]</code> {f.relativePath} — {f.diffSummary}</summary>
-              <p>Atual</p><pre style={{whiteSpace:'pre-wrap',maxHeight:180,overflow:'auto'}}>{f.beforeText ?? '(novo arquivo)'}</pre>
-              <p>Proposto</p><pre style={{whiteSpace:'pre-wrap',maxHeight:240,overflow:'auto'}}>{f.afterText ?? '(sem conteúdo de prévia)'}</pre>
+              <div className="foundation-diff-grid"><div><p>Atual</p><pre>{f.beforeText ?? '(novo arquivo)'}</pre></div><div><p>Proposto</p><pre>{f.afterText ?? '(sem conteúdo de prévia)'}</pre></div></div>
             </details>
           ))}
         </div>
       )}
 
       {session && ['activation', 'awaiting_host_discovery', 'partially_confirmed', 'completed'].includes(currentStage) && (
-        <div className="entry">
+        <div className="entry foundation-section" id="foundation-host">
           <div className="entry-head">
             <strong>Discovery & Disponibilidade no Host</strong>
             <span className="badge">
@@ -606,7 +615,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
       )}
 
       {proposal && (
-        <div className="entry">
+        <div className="entry foundation-section" id="foundation-guild">
           <div className="entry-head">
             <strong>Constituição Adaptativa da Guilda (v{proposal.proposalVersion ?? 1})</strong>
             <span className="badge">{proposal.proposedSpecialists?.length ?? 0} novo(s) especialista(s)</span>
@@ -627,6 +636,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               Revisões do Arquimago: {proposal.revisions?.map(rv => `v${rv.version} (${rv.author}: ${rv.summary})`).join(' · ')}
             </p>
           )}
+          <details><summary>Especialistas propostos ({proposal.proposedSpecialists?.length??0})</summary>
           {(proposal.proposedSpecialists ?? []).map(s => (
             <div key={s.id} style={{ padding: '6px 0', borderTop: '1px solid rgba(200,155,75,0.14)' }}>
               <div className="entry-head">
@@ -637,6 +647,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               <p className="meta">Caminhos: {(s.paths ?? []).join(', ') || '—'}</p>
             </div>
           ))}
+          </details>
           {(proposal.selectedGuardians?.length ?? 0) > 0 && (
             <p className="meta" style={{ marginTop: 6 }}>
               Guardiões: {proposal.selectedGuardians?.map(g => g.checkerId).join(', ')}
@@ -648,9 +659,14 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             </p>
           )}
           {session?.qualityReport?.foundationSummary && <p role="status">{session.qualityReport.foundationSummary.readyToMaterialize ? 'Proposta aprovada para instalação.' : session.qualityReport.foundationSummary.eligibleForApproval ? 'Revisão completa. Confira o preview antes de aprovar.' : 'Instalação bloqueada: resolva os bloqueios e conclua a revisão semântica das entidades obrigatórias.'} Configuração MCP, descoberta pelo host e ativação são verificações distintas.</p>}
-          {review&&<details open><summary>Revisão semântica: {review.reviewedCount??0}/{review.requiredCount??0} entidades · {review.limited?.length??0} com lacunas</summary>
-            {review.requiredEntities?.map(e=><p key={e.entityId} className="meta"><strong>{missing.has(e.entityId)?'Pendente':review.limited?.includes(e.entityId)?'Com lacunas':'Revisada'}</strong> · {e.entityKind} · <code>{e.entityId}</code> · {e.paths.join(', ')}</p>)}
-          </details>}
+          {review&&<section className="foundation-review" aria-label="Revisão semântica">
+            <h3>Revisão semântica · {review.reviewedCount??0}/{review.requiredCount??0}</h3>
+            <progress aria-label="Entidades revisadas" max={Math.max(1,review.requiredCount??0)} value={review.reviewedCount??0}/>
+            <p className="meta">{missing.size} pendentes · {limited.size} com lacunas declaradas. Revisão registrada não certifica qualidade intelectual ou runtime.</p>
+            <div className="foundation-filters"><label>Buscar entidade<input type="search" value={reviewQuery} onChange={e=>setReviewQuery(e.target.value)} placeholder="ID, tipo ou caminho"/></label><label>Estado da revisão<select value={reviewFilter} onChange={e=>setReviewFilter(e.target.value)}><option value="all">Todas</option><option value="pending">Pendentes</option><option value="limited">Com lacunas</option><option value="reviewed">Revisadas sem lacunas declaradas</option></select></label></div>
+            <div className="foundation-review-list" aria-label="Entidades da revisão">{reviewItems.map(e=><details key={e.entityId}><summary><span className={'badge '+(missing.has(e.entityId)?'warn':limited.has(e.entityId)?'review':'ok')}>{missing.has(e.entityId)?'Pendente':limited.has(e.entityId)?'Com lacunas':'Revisada'}</span> <span>{e.entityKind}</span> <code>{e.entityId}</code></summary><p className="meta">Escopo: {e.paths.join(', ')||'não declarado'}</p></details>)}{!reviewItems.length&&<p>Nenhuma entidade corresponde aos filtros.</p>}</div>
+          </section>}
+          {Boolean(session?.qualityReport?.deterministicValidation?.findings?.length)&&<details><summary>Diagnóstico estrutural ({session?.qualityReport?.deterministicValidation?.findings?.length})</summary>{session?.qualityReport?.deterministicValidation?.findings?.map((f,i)=><div key={i} className="foundation-finding"><span className={'badge '+(f.classification==='blocking'?'err':f.classification==='warning'?'warn':'')}>{f.classification}</span> <code>{f.code}</code><p>{f.message}</p><p className="meta">{f.entityKind} · {f.entityId}</p></div>)}</details>}
           {Boolean(proposal.proposedBoundaryContracts?.length)&&<details><summary>Contratos entre sistemas ({proposal.proposedBoundaryContracts?.length})</summary>{proposal.proposedBoundaryContracts?.map(c=><div key={c.id}><p><strong>{c.id}</strong> · {c.state} · {c.verification?.kind}</p><p className="meta">{c.producer?.systemId} ({c.producer?.path}) → {c.consumer?.systemId} ({c.consumer?.path})</p><p>{c.invariant}</p></div>)}</details>}
           {session?.qualityReport?.deterministicValidation && (
             <p className="meta" style={{ marginTop: 6 }}>
@@ -661,7 +677,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
       )}
 
       {regenPlan && regenPlan.projectId === project && (
-        <div className="entry">
+        <div className="entry foundation-section" id="foundation-continuity">
           <div className="entry-head">
             <strong>Plano de Regeneração Controlada</strong>
             <span className="badge">{regenPlan.hasConflicts ? 'conflitos preservados' : 'pronto'}</span>
@@ -688,7 +704,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         </div>
       )}
 
-      <div className="entry">
+      <div className="entry foundation-section" id="foundation-architecture">
         <div className="entry-head">
           <strong>Mapa Arquitetônico & Dependências</strong>
           <span className="badge">
@@ -754,7 +770,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
       </div>
 
       {recon && (
-        <div className="entry">
+        <div className="entry foundation-section" id={regenPlan?undefined:"foundation-continuity"}>
           <div className="entry-head">
             <strong>Ritual de Reconhecimento</strong>
             <span className="badge">{recon.signalsCount ?? 0} sinal(is)</span>
