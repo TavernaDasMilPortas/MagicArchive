@@ -148,3 +148,6 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 
 ## M10.1 / M11.1 — versioned creator consultation (CI pending)
 - Migration 9 adds mission question/answer records, preserving schema 8 fixtures; policy/artifact migration originally numbered 9 must follow at 10 or later. Core exposes structured choices/recommendation, optional expiry, deferral and human-only answer with notes. ACK requires current plan and explicit primary session binding; stale answers remain history. Task blockers propagate to DAG dependents, not unrelated tasks; mission implementation transition cannot close with unacknowledged blocking decisions. Replan deliberately invalidates old question versions. MCP has no answer-writing tool. Initial Core protocol capability advertisement added; no host handshake proof.
+
+## M05.2/M10.2 — platform baseline diagnostics and replan blockers (CI pending)
+- CI 47591706895 found Windows baseline fixture unknown. Root equivalence now uses relative path; unknown baseline includes stage reason for diagnosis. Replan reissues blocking consultations with new IDs/current version; old decisions remain history, no silent removal of blockers. No permission to promote.

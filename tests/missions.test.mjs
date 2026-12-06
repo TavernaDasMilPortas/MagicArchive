@@ -77,7 +77,7 @@ test('T-M05: actual Git baseline detects tracked and untracked edits; missing Gi
   assert.equal(captureMissionBaseline(dir).status,'unknown');
   const git=(...args)=>{const r=spawnSync('git',['-C',dir,...args],{encoding:'utf8'});assert.equal(r.status,0,r.stderr)};
   git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture');writeFileSync(join(dir,'a.txt'),'base');git('add','a.txt');git('commit','-m','base');
-  const before=captureMissionBaseline(dir);assert.equal(before.status,'observed');
+  const before=captureMissionBaseline(dir);assert.equal(before.status,'observed',JSON.stringify(before));
   writeFileSync(join(dir,'a.txt'),'changed');const dirty=captureMissionBaseline(dir);assert.notEqual(dirty.dirtyDigest,before.dirtyDigest);
   writeFileSync(join(dir,'new.txt'),'one');const untracked=captureMissionBaseline(dir);writeFileSync(join(dir,'new.txt'),'two');assert.notEqual(captureMissionBaseline(dir).dirtyDigest,untracked.dirtyDigest);
  }finally{rmSync(dir,{recursive:true,force:true})}
@@ -110,7 +110,7 @@ test('T-M10/F10: creator-only decision, exact version, cross-chat ACK and depend
   const stale=svc.openQuestion(ctx('p'),input,'old-question');
   m=svc.revise(ctx('p'),mid,{expectedRevision:m.revision,expectedVersion:1,reason:'new baseline',plan:three},'plan2');
   assert.throws(()=>svc.answerQuestion(user,stale.questionId,{expectedRevision:0,planVersion:1,action:'choose',choiceId:'a'},'old-answer'),error('REVISION_CONFLICT'));
-  assert(svc.questions(ctx('p'),mid).items.every(q=>q.stale));
+  const all=svc.questions(ctx('p'),mid).items;assert(all.filter(q=>q.planVersion===1).every(q=>q.stale));assert(all.filter(q=>q.planVersion===2).every(q=>!q.stale&&q.state==='open'&&q.supersedesQuestionId));assert.deepEqual(svc.resume(ctx('p'),mid).blockingTaskIds,['dependent','t']);
   assert.equal(st.db.prepare('SELECT COUNT(*) AS n FROM mission_answers').get().n,2);
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
