@@ -29,7 +29,7 @@ export function preparePilot({projectRoot,dataParent,port=47841,confirmDisposabl
  const config=join(data,'projects',id+'.json'),token=randomBytes(32).toString('hex');
  const record={projectId:id,root,data,port,token,pilot:true,sourceCommit:packageProof.sourceCommit,allowUnityBatchmode:false};
  writeFileSync(config,JSON.stringify(record,null,2)+'\n',{flag:'wx',mode:0o600});
- const entry={command:process.execPath,args:[join(install,'packages/mcp-server/index.mjs')],env:{MAGICARCHIVE_CONFIG:config}};
+ const entry={command:process.execPath,args:[join(install,'packages/mcp-server/index.mjs')],cwd:root,env:{MAGICARCHIVE_CONFIG:config},tools:{get_catalog:{eager:true},get_foundation_status:{eager:true},get_companion_capabilities:{eager:true}}};
  const result={schemaVersion:1,projectId:id,data,config,port,package:packageProof,workspaceMcp:'pending',globalPluginInstalled:false,productionDataTouched:false,hostDiscovery:'not_tested'};
  const receipt=join(data,'pilot-receipt.json');
  writeFileSync(receipt,JSON.stringify(result,null,2),{flag:'wx',mode:0o600});

@@ -22,7 +22,7 @@ export function validatePilotReceipt(receiptPath,{installRoot=core,dataParent=pr
  const prod=process.env.LOCALAPPDATA?resolve(process.env.LOCALAPPDATA,'MagicArchive'):null;
  if(prod&&[parent,root,install].some(p=>within(prod,p)||within(p,prod)))throw Error('PILOT_PRODUCTION_STORAGE');
  const entry=readPilotJson(resolveSafeProjectPath(root,'.agents/mcp_config.json',{allowMissingLeaf:false}).fullPath).mcpServers?.magicarchive;
- if(!entry||entry.command!==process.execPath||entry.args?.length!==1||entry.args[0]!==join(install,'packages/mcp-server/index.mjs')||entry.env?.MAGICARCHIVE_CONFIG!==config||Object.keys(entry.env).length!==1)throw Error('PILOT_WORKSPACE_ENTRY_CHANGED');
+ if(!entry||entry.command!==process.execPath||entry.args?.length!==1||entry.args[0]!==join(install,'packages/mcp-server/index.mjs')||entry.env?.MAGICARCHIVE_CONFIG!==config||Object.keys(entry.env).length!==1||(entry.cwd!==undefined&&entry.cwd!==root))throw Error('PILOT_WORKSPACE_ENTRY_CHANGED');
  return {schemaVersion:1,projectId:r.projectId,data,config,root,port:r.port,package:proof,workspaceMcp:r.workspaceMcp,hostDiscovery:'not_tested'};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){try{console.log(JSON.stringify(validatePilotReceipt(process.argv[2]),null,2));}catch(e){console.error('Pilot resume rejected: '+e.message);process.exitCode=1;}}

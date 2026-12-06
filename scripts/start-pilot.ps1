@@ -1,4 +1,4 @@
-param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser)
+param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source
@@ -61,5 +61,21 @@ for($i=0;$i -lt 60;$i++){
 if(!$ready){throw 'Pilot did not confirm readiness. Data and process preserved; inspect the dedicated service console.'}
 & $node (Join-Path $PSScriptRoot 'pilot-diagnose.mjs') $pilot.config
 if($LASTEXITCODE -ne 0){throw 'MCP self-test failed. Service and data preserved; inspect diagnostic codes.'}
+if (!$RegisterAppMcp -and !$NoBrowser -and !$ConfirmDisposable) {
+ Add-Type -AssemblyName System.Windows.Forms
+ $RegisterAppMcp=([System.Windows.Forms.MessageBox]::Show('Register the native Antigravity App MCP automatically? This adds an isolated pilot gateway to your global MCP config, preserving other servers. Project access requires a temporary capability.','MagicArchive - Antigravity App','YesNo') -eq 'Yes')
+}
+if($RegisterAppMcp){
+ $registration=& $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') register --confirm-app
+ if($LASTEXITCODE -ne 0){throw 'App MCP registration failed; workspace config, service and data preserved. Inspect the conflict before retrying.'}
+ $registered=$registration|ConvertFrom-Json
+ $binding=& $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') issue (Join-Path $pilot.data 'pilot-receipt.json') --confirm-app
+ if($LASTEXITCODE -ne 0){throw 'App MCP binding issuance failed; data preserved.'}
+ $bound=$binding|ConvertFrom-Json
+ Write-Host 'Native App gateway registered. Restart Antigravity, select this project, then use the prompt below. Host discovery is not yet confirmed.'
+ if($registered.legacyEntryPresent){Write-Warning 'A separate global magicarchive entry exists. Disable/remove the OLD manually configured pilot entry in Customizations, preserving other servers. Use magicarchive-pilot.'}
+ Write-Host "Private pilot prompt: $($bound.promptPath)"
+ if(!$NoBrowser){Start-Process notepad.exe -ArgumentList ('"'+$bound.promptPath+'"')}
+}
 if(!$NoBrowser){Start-Process "http://127.0.0.1:$Port/#$tok"}
-Write-Host 'Pilot ready. Close the service console normally when finished. No global plugin installed.'
+Write-Host 'Pilot ready. Close the service console normally when finished. No global plugin installed; optional App MCP gateway is separate.'
