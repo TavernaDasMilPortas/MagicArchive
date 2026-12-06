@@ -67,6 +67,7 @@ function saveLocalLayout(projectId: string, layout: WorldLayout) {
 export const App: React.FC = () => {
   const [token] = useState<string>(() => getToken());
   const [demo, setDemo] = useState(false);
+  const [projectLabels,setProjectLabels]=useState<Record<string,{name:string;source:string}>>({});
   const [projects, setProjects] = useState<string[]>([]);
   const [project, setProject] = useState('');
   const [loading, setLoading] = useState(true);
@@ -230,6 +231,7 @@ export const App: React.FC = () => {
       setDemo(st.demo);
       const list = st.projects.length ? st.projects : [st.demo ? 'demo' : 'default'];
       setProjects(list);
+      setProjectLabels(st.projectLabels??{});
       const chosen = project && list.includes(project) ? project : list[0];
       activeProjectRef.current = chosen;
       setProject(chosen);
@@ -237,7 +239,7 @@ export const App: React.FC = () => {
       if (ac.signal.aborted) return;
       setErrorText(null);
       setConnectionStatus('connected');
-      setConnectionText('Serviço conectado');
+      setConnectionText('Core conectado · host não verificado');
     } catch (e) {
       if (!ac.signal.aborted) {
         setErrorText(e instanceof Error ? e.message : String(e));
@@ -414,12 +416,7 @@ export const App: React.FC = () => {
   const activeEntitiesCount =
     avatars.filter(a => Boolean(a.activeRun && ['working', 'blocked', 'failed'].includes(a.activeRun.state))).length +
     worldLayout.stations.filter(s => Boolean(s.activeRun && ['working', 'blocked', 'failed'].includes(s.activeRun.state))).length;
-  const totalEntitiesCount =
-    avatars.length +
-    worldLayout.rooms.length +
-    worldLayout.stations.length +
-    worldLayout.decor.filter(d => d.layer !== 'carpet').length +
-    checkers.length;
+  const totalEntitiesCount = catalog.length + checkers.length + knowledge.dossiers.length;
   const drawerTitles: Record<DrawerKind, string> = {
     entities: 'Painel de Entidades da Biblioteca',
     foundation: 'Ritual de Fundação & Mapa Arquitetônico',
@@ -439,6 +436,7 @@ export const App: React.FC = () => {
       <Header
         updateControl={!demo && replayCursor===null ? <UpdateCenter token={token}/> : null}
         projects={projects}
+        projectLabels={projectLabels}
         project={project}
         onProjectChange={handleProjectChange}
         connectionStatus={connectionStatus}
@@ -525,6 +523,7 @@ export const App: React.FC = () => {
             activeDrawer={activeDrawer}
             onToggleDrawer={d => setActiveDrawer(prev => (prev === d ? null : d))}
             entitiesCount={totalEntitiesCount}
+            entityBreakdown={`${catalog.length} definições no catálogo · ${checkers.length} verificadores · ${knowledge.dossiers.length} dossiês. Disponibilidade no host requer confirmação.`}
             activeEntitiesCount={activeEntitiesCount}
             inboxCount={inboxCount}
             missionsCount={snapshot.runs.length}

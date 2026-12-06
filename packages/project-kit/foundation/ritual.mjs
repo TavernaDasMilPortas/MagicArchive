@@ -738,7 +738,7 @@ export function reviseFoundationProposal(db, projectId, root, input = {}) {
       }
     ];
   }
-  nextProposal.semanticReviewRecords = validateSemanticReviews(root ? realpathSync(resolve(root)) : session.projectRoot,nextProposal,session.discovery,input.semanticReviews ?? (hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel))?session.proposal.semanticReviewRecords?.map(({entityId,status,summary,scenarios,gaps,evidenceRefs})=>({entityId,status,summary,scenarios,gaps,evidenceRefs})):[]) ?? []);
+  nextProposal.semanticReviewRecords = input.semanticReviews !== undefined ? validateSemanticReviews(root ? realpathSync(resolve(root)) : session.projectRoot,nextProposal,session.discovery,input.semanticReviews) : hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel)) ? (session.proposal.semanticReviewRecords??[]) : [];
   if(hash(JSON.stringify(nextProposal.knowledgeModel))===hash(JSON.stringify(session.proposal.knowledgeModel))&&hash(JSON.stringify(nextProposal.semanticReviewRecords??[]))===hash(JSON.stringify(session.proposal.semanticReviewRecords??[])))return {...session,revisionReceipt:{status:'no_change',operations,baseProposalHash:currentHash}};
   nextProposal.proposalHash = computeProposalHash(nextProposal);
   const absRoot = root ? realpathSync(resolve(root)) : session.projectRoot;

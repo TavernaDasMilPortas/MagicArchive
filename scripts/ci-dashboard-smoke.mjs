@@ -18,6 +18,7 @@ try{
  mkdirSync(join(data,'projects'),{recursive:true});mkdirSync(join(root,'src'),{recursive:true});writeFileSync(join(root,'src/main.ts'),'export const value = 1;\n');
  const git=(...args)=>{const x=spawnSync('git',['-C',root,...args],{encoding:'utf8',timeout:5000});assert.equal(x.status,0,x.stderr);return x.stdout.trim()};
  git('init');git('config','user.name','CI fixture');git('config','user.email','ci@example.invalid');git('config','core.autocrlf','false');git('add','.');git('commit','-m','fixture baseline');
+ writeFileSync(join(root,'src/other.ts'),'export class FixtureConsumer {}\n');git('add','.');git('commit','-m','second synthetic source');
  const baseline=git('rev-parse','HEAD');
  const listener=createServer();listener.listen(0,'127.0.0.1');await once(listener,'listening');const port=listener.address().port;await new Promise(r=>listener.close(r));
  const base='http://127.0.0.1:'+port,p='project-0123456789abcdef',agent='b'.repeat(64),config=join(data,'projects',p+'.json');
@@ -49,6 +50,17 @@ try{
  for(const label of ['Entidades','Fundação','Corresp\\.','Missões','Grimórios','Grande Biblioteca','Scriptorium','Academia','Guardiões','Crônica','Diagnóstico']){
   const panel=await open(label);assert(await panel.getByRole('heading',{level:2}).count()===1,'Drawer title missing');await close();
  }
+ // Foundation must explain why an incomplete proposal cannot be installed.
+ const foundationPanel=await open('Fundação');
+ await foundationPanel.getByRole('button',{name:'Iniciar Fundação',exact:true}).click();
+ const approveButton=foundationPanel.getByRole('button',{name:/Aprovar Proposta/});await approveButton.waitFor({state:'visible'});assert.equal(await approveButton.isDisabled(),true);
+ const pending=mcp('get_foundation_status',{}).session;
+ const rejected=await api('/api/foundation/revise',agent,{baseProposalHash:pending.proposal.proposalHash,summary:'invalid synthetic revision',evidenceRefs:['src/main.ts'],systemRefinements:[{action:'upsert',system:{id:'bad'}}]});assert.equal(rejected.status,400);assert.equal(rejected.payload.code,'REVISION_SCHEMA_INVALID');
+ const review={baseProposalHash:pending.proposal.proposalHash,summary:'Synthetic browser fixture review',evidenceRefs:['src/main.ts'],semanticReviews:pending.proposal.proposedSpecialists.map(entity=>({entityId:entity.id,status:'limited',summary:'Synthetic static fixture inspected',scenarios:['Preserve source during preview'],gaps:['Host runtime unavailable in this fixture']}))};
+ const dry=mcp('revise_foundation_proposal',{...review,dryRun:true});assert.equal(dry.dryRun,true);assert.equal(mcp('get_foundation_status',{}).session.proposal.proposalVersion,pending.proposal.proposalVersion);
+ mcp('revise_foundation_proposal',review);await close();await open('Fundação');await page.getByRole('button',{name:/Aprovar Proposta/}).waitFor({state:'visible'});assert.equal(await page.getByRole('button',{name:/Aprovar Proposta/}).isEnabled(),true);await close();
+ for(const viewport of [{width:1440,height:900},{width:800,height:700}]){await page.setViewportSize(viewport);await page.getByRole('button',{name:'Ajustar Tudo',exact:true}).click();if(process.env.MA_SCREENSHOT_DIR){mkdirSync(process.env.MA_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:join(process.env.MA_SCREENSHOT_DIR,'library-'+viewport.width+'.png')});}}
+ await page.setViewportSize({width:1440,height:900});
  // A real mission from the UI is read and planned over actual stdio MCP.
  let panel=await open('Missões');
  await panel.getByText('Criar missão',{exact:true}).click();await panel.getByLabel('Objetivo',{exact:true}).fill('Browser fixture mission');

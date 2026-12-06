@@ -1144,6 +1144,8 @@ export function applyModelRevision(model, input = {}) {
       const target = next.specialists.find(s => s.id === specId);
       if (!target) throw new Error(`Unknown specialist in proposal: ${specId}`);
       if (ov.title) target.title = String(ov.title);
+      for(const key of ['systems','relatedDecrees','risks'])if(Array.isArray(ov[key]))target[key]=ov[key].map(String);
+      for(const key of ['delegationCriteria','dossier'])if(ov[key])target[key]=String(ov[key]);
       target.objective = ov.objective ? String(ov.objective) : justification;
       if (Array.isArray(ov.responsibilities)) target.responsibilities = ov.responsibilities.map(String);
       if (Array.isArray(ov.boundaries)) target.boundaries = ov.boundaries.map(String);
@@ -1248,6 +1250,7 @@ export function applyModelRevision(model, input = {}) {
     const skillId = String(sr.id ?? '').trim();
     const sk = (next.skills ?? []).find(x => x.id === skillId);
     requireTarget(sk,skillId);
+    sk.semanticOverrides={...(sk.semanticOverrides??{}),...Object.fromEntries(Object.entries(sr).filter(([k])=>k!=='id'))};
     if (Array.isArray(sr.whenToUse)) sk.whenToUse = sr.whenToUse.map(String);
     if (Array.isArray(sr.whenNotToUse)) sk.whenNotToUse = sr.whenNotToUse.map(String);
     if (sr.objective) sk.objective = String(sr.objective);
@@ -1379,6 +1382,17 @@ export function applyModelRevision(model, input = {}) {
         dos.designDecisions = [...(dos.designDecisions ?? []), `${dd.summary}${dd.rationale ? ` — ${dd.rationale}` : ''}`];
       }
     }
+  }
+
+  // Reproject derived context after any semantic operation; explicit skill edits remain separate.
+  if(['systemRefinements','specialistOverrides','relationRefinements','contractRefinements','skillRefinements'].some(k=>input[k]?.length)){
+    const contractsBySys=new Map();for(const c of next.contracts??[])if(c.status!=='rejected'){if(!contractsBySys.has(c.systemId))contractsBySys.set(c.systemId,[]);contractsBySys.get(c.systemId).push(c);}
+    next.skills=next.skills.map(previous=>{
+      const spec=next.specialists.find(s=>s.id===previous.id);if(!spec)return previous;
+      const sys=next.systems.find(s=>(spec.systems??[]).includes(s.id));
+      const generated=buildContextualSkillContract(spec,sys,{systemsById:new Map(next.systems.map(s=>[s.id,s])),typedRelations:next.dependencies,contractsBySys,docs:[],isUnity:next.stack?.engines?.some(e=>e.name==='unity')});
+      return {...generated,knowledgeToConsult:[...new Map([...(previous.knowledgeToConsult??[]),...generated.knowledgeToConsult].map(d=>[d.path,d])).values()],...(previous.semanticOverrides??{}),...(previous.semanticOverrides?{semanticOverrides:previous.semanticOverrides}:{})};
+    });
   }
 
   return next;

@@ -75,7 +75,7 @@ export function analyzeProjectEvidence(root, ctx) {
   );
 
   // Order files: project code first (entrypoints & core scripts), third-party/vendor later
-  const prioritizedCode = fairOrder(allCodeFiles,p=>fileToSystemId.get(p)??p,p=>sampleRank(ctx.classifications?.[p]??classifyPath(p)));
+  const prioritizedCode = fairOrder(allCodeFiles,p=>fileToSystemId.get(p)??p,p=>(ctx.focusPaths??[]).some(f=>p===f||p.startsWith(f.replace(/\/$/,'')+'/'))?-1:sampleRank(ctx.classifications?.[p]??classifyPath(p)));
 
   for (const relPath of prioritizedCode) {
     const fullPath = join(root, relPath);

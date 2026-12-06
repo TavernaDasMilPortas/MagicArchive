@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listCheckers } from '../checkers/registry.mjs';
 import { stale } from '../knowledge.mjs';
-import { semanticReviewCoverage } from './semantic-review.mjs';
+import { semanticReviewCoverage,staleSemanticReviews } from './semantic-review.mjs';
 
 const GENERIC_BOILERPLATE_PATTERNS = [
   /Contrato completo com evidências independentes\./i,
@@ -388,6 +388,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     }
   }
 
+  for(const entityId of staleSemanticReviews(root,proposal))addFinding(findings,byEntity,entityId,'semantic_review',{code:'STALE_SEMANTIC_EVIDENCE',classification:'blocking',message:'Evidência alterada ou revisão antiga sem hash; revisar novamente.'});
   // A partial inventory may be useful, but an unobserved authored root cannot be certified.
   for(const system of discovery?.systems??[]){
     if(!['external_dependency','example','generated'].includes(system.classification)&&system.fileCount>0&&discovery?.evidenceIndex?.systemInvestigationStates?.[system.id]==='not_analyzed')

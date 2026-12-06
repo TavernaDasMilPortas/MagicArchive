@@ -10,7 +10,7 @@ export function createInitialCamera(layout: WorldLayout, viewportW: number, view
   const cy = ((layout.bounds.minY + layout.bounds.maxY + 1) * TILE_SIZE) / 2;
   const worldW = Math.max(160, layout.bounds.width * TILE_SIZE);
   const worldH = Math.max(160, layout.bounds.height * TILE_SIZE);
-  const fit = Math.min(2.0, Math.max(MIN_ZOOM, Math.min((viewportW * 0.86) / worldW, (viewportH * 0.82) / worldH)));
+  const fit = Math.min(2.0, Math.max(MIN_ZOOM, Math.min((viewportW * 0.96) / worldW, (viewportH * 0.94) / worldH)));
   return {
     centerX: cx,
     centerY: cy,

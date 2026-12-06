@@ -257,7 +257,8 @@ function detectSystemFromPath(relPath) {
       rootPath: `${parts[0]}/${parts[1]}`
     };
   }
-  return null;
+  const rootPath=parts.length>=3?parts.slice(0,2).join('/'):parts.length===2?parts[0]:'.';
+  return {baseId:rootPath==='.'?'project-root':rootPath.toLowerCase().replace(/[^a-z0-9_-]/g,'-'),name:rootPath==='.'?'Project root':parts.length>=3?parts[1]:parts[0],rootPath};
 }
 
 function loadDiscoveryCache(cacheFile) {
@@ -285,6 +286,10 @@ function saveDiscoveryCache(cacheFile, cacheData) {
 
 export function discoverProject(root, opts = {}) {
   const startedAt = Date.now();
+  const focusPaths=opts.focusPaths??[];
+  if(!Array.isArray(focusPaths)||focusPaths.length>32||focusPaths.some(p=>typeof p!=='string'))throw new Error('focusPaths must be an array of at most 32 project-relative paths');
+  for(const path of focusPaths)resolveSafeProjectPath(root,path,{allowMissingLeaf:false});
+  const focusRank=path=>focusPaths.some(p=>path===p||path.startsWith(p.replace(/\/$/,'')+'/'))?-1:0;
 
   if (opts.maxFiles !== undefined && (!Number.isFinite(Number(opts.maxFiles)) || Number(opts.maxFiles) < 1)) {
     throw new Error('Invalid discovery budget parameter: maxFiles must be >= 1');
@@ -370,7 +375,7 @@ export function discoverProject(root, opts = {}) {
       candidates.push(rel);
     }
   }
-  const ordered=fairOrder(candidates,p=>detectSystemFromPath(p)?.rootPath??p.split('/')[0],p=>sampleRank(classifyPath(p,externalRoots)));
+  const ordered=fairOrder(candidates,p=>detectSystemFromPath(p)?.rootPath??p.split('/')[0],p=>focusRank(p)||sampleRank(classifyPath(p,externalRoots)));
   state.maxFilesReached=ordered.length>maxFiles||inventoryEntries>=maxInventoryEntries;
   for(const rel of ordered.slice(0,maxFiles)){
       state.filesScanned++;
@@ -582,6 +587,7 @@ export function discoverProject(root, opts = {}) {
   const evidenceIndex = analyzeProjectEvidence(root, {
     allCodeFiles,
     classifications,
+    focusPaths,
     docFiles,
     testFiles,
     systems: sysList,
@@ -735,7 +741,7 @@ export function discoverProject(root, opts = {}) {
   if(state.readErrors||state.unreadableDirectories)truncationReasons.push('Leituras/diretórios indisponíveis: '+state.readErrors+'/'+state.unreadableDirectories);
   if (state.truncatedByFileSize) truncationReasons.push(`arquivo(s) truncado(s) em maxBytesPerFile (${maxBytesPerFile})`);
   const completeness = {
-    inventoryEntries, inventoryLimit:maxInventoryEntries, eligibleFiles:candidates.length, selectedFiles:state.filesScanned,
+    focusPaths, inventoryEntries, inventoryLimit:maxInventoryEntries, eligibleFiles:candidates.length, selectedFiles:state.filesScanned,
     classificationCounts: Object.values(classifications).reduce((a,c)=>(a[c.classification]=(a[c.classification]??0)+1,a),{}),
     truncated: truncationReasons.length > 0,
     truncationReasons,

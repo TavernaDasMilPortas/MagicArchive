@@ -54,6 +54,7 @@ export async function apiFetch<T>(
 }
 
 export interface StatusResponse {
+  projectLabels?: Record<string,{name:string;source:string}>;
   demo: boolean;
   projects: string[];
   catalog: CatalogAgent[];

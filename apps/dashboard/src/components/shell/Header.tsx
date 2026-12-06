@@ -4,6 +4,7 @@ import type { RunProjection } from '../../types';
 interface HeaderProps {
   updateControl?: React.ReactNode;
   projects: string[];
+  projectLabels?:Record<string,{name:string;source:string}>;
   project: string;
   onProjectChange: (next: string) => void;
   connectionStatus: 'connected' | 'reconnecting' | 'disconnected';
@@ -22,6 +23,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   updateControl,
   projects,
+  projectLabels={},
   project,
   onProjectChange,
   connectionStatus,
@@ -97,8 +99,9 @@ export const Header: React.FC<HeaderProps> = ({
             onChange={e => onProjectChange(e.target.value)}
           >
             {projects.length === 0 && <option value="">Projeto…</option>}
-            {projects.map(p => <option key={p} value={p}>{p}</option>)}
+            {projects.map(p => <option key={p} value={p} title={p}>{projectLabels[p]?.name??p}{projectLabels[p]?.source==='folder_fallback'?' (pasta)':''}</option>)}
           </select>
+          <span className="meta" title="Identificador técnico do projeto">{project}</span>
 
           <button type="button" className="btn-arcane header-search-btn" onClick={onOpenSearch} title="Busca global (Ctrl+K)" aria-label="Buscar (Ctrl+K)">
             <span className="btn-icon" aria-hidden="true">⌕</span>

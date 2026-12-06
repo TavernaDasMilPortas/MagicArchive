@@ -27,3 +27,22 @@ Este documento é checkpoint, não declaração de conclusão dos sete marcos. F
 ## Referência de host
 
 Consulta oficial em 06/12/2026: https://antigravity.google/docs/mcp e https://antigravity.google/docs/cli/mcp/ descrevem configurações global e workspace e o formato mcpServers. Isso não comprova descoberta na versão instalada do usuário. O cache de schemas do App não é modificado. Registro global temporário é diagnóstico, não instalação funcional permanente.
+
+## Auditoria integrada — segunda fatia
+
+A suíte completa passou com 183 testes, 0 falhas, 1 skip em Node 24.22.3 Linux. O Chromium real executou Core/MCP/Git, navegação dos painéis, proposta incompleta bloqueada, erro de schema por HTTP, dry-run sem persistência e revisão válida. Capturas locais foram inspecionadas em 1440×900 e 800×700; isso não certifica acessibilidade integral.
+
+Correções adicionais: raízes genéricas/backend agora produzem sistemas; evidências reviewed recebem SHA-256 e alterações bloqueiam aprovação; registros preservados não recebem hashes novos silenciosamente; descoberta focalizada aceita até 32 caminhos seguros; painel mostra nome configurado ou pasta explicitamente marcada, ID técnico, contagens sem decoração e distingue Core conectado de host. Skills derivadas são atualizadas após alterações em sistemas/relações/contratos, preservando overrides explícitos.
+
+Comparação reproduzível (`node scripts/measure-post-pilot.mjs CAMINHO_DO_DISCOVERY`), mesma fixture sintética e limite 4.000 arquivos / 512.000 bytes:
+
+| Métrica | Base 0daca12 | Correção |
+|---|---:|---:|
+| Raízes autorais com evidência | 2/3 | 3/3 |
+| Raízes autorais representadas como sistemas | 0/3 | 3/3 |
+| Bytes de fontes autorais lidos | 148 | 222 |
+| Bytes totais lidos | 512.000 | 512.000 |
+| Sistemas totais | 1 | 4 |
+| Inventário parcial declarado | sim | sim |
+
+O relatório do primeiro piloto real documentou 12 sistemas de terceiros e nenhum dos dez sistemas relatados no preview. Não existe segunda execução no projeto real nesta sessão; a tabela compara somente a fixture controlada. Não há estimativa de economia de tokens.

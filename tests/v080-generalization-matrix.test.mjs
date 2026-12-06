@@ -172,7 +172,9 @@ public class BaseUnit : MonoBehaviour {
         assert.equal(session.discovery.completeness.truncated, true);
         assert.equal(session.proposal.architectureMap.investigationState, 'partial');
         assert.ok(q.foundationSummary.gaps.length >= 1, 'Partial scan emits acceptable_gap instead of pretending completeness');
-        assert.equal(q.deterministicValidation.passed, true);
+        assert.equal(q.deterministicValidation.passed, false);
+        assert.ok(q.deterministicValidation.findings.some(f=>f.code==='AUTHOR_ROOT_NOT_OBSERVED'));
+        assert.equal(q.foundationSummary.eligibleForApproval,false);
       }
     },
     {

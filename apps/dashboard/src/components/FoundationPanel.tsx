@@ -86,6 +86,8 @@ interface FoundationSessionView {
       evidence?: string[];
       hostAvailability?: string;
     }>;
+    proposedSkills?:Array<{id:string}>;
+    proposedContracts?:Array<{id:string}>;
     selectedGuardians?: Array<{ checkerId: string; category?: string; reason?: string }>;
     proposedDecrees?: Array<{ id: string; title?: string; reason?: string }>;
     systemDossiers?: Array<{ systemId: string; title?: string; dossierPath?: string; observedFacts?: string[] }>;
@@ -310,6 +312,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           ))}
         </div>
 
+        {proposal && <p className="meta">Papéis gerais: {proposal.universalCore?.length??0} · especialistas propostos: {proposal.proposedSpecialists?.length??0} · skills propostas: {proposal.proposedSkills?.length??0} · verificadores selecionados: {proposal.selectedGuardians?.length??0} · dossiês: {proposal.systemDossiers?.length??0} · contratos propostos: {proposal.proposedContracts?.length??0} · definições materializadas: {matDefs.length}. Propostas não representam agentes ativos.</p>}
         {(session?.rollbackConflicts?.length ?? 0) > 0 && (
           <p className="meta" style={{ color: '#ff8a8a', marginTop: 8 }}>
             <strong>Rollback incompleto:</strong> conflitos externos detectados em{' '}

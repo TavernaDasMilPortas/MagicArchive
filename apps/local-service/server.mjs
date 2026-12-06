@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve, sep, extname } from 'node:path';
+import { join, resolve, sep, extname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
@@ -296,6 +296,7 @@ const server = createServer(async (req, res) => {
         version:currentVersion,
         capabilities:{apiVersions:[1],eventReadVersions:[1,2],eventWriteVersions:[1],schemaVersion:store.schemaVersion(),features:['durable_missions','mission_questions','exact_file_criterion'],minCompanion:null,hostDiscovery:'not_tested',promotion:'blocked_pending_independent_review'},
         maintenance:{protocol:1,...maintenance,health:startupHealth},
+        projectLabels:Object.fromEntries(configs().filter(c=>actor.admin||c.projectId===actor.project).map(c=>[c.projectId,{name:typeof c.displayName==='string'&&c.displayName.trim()?c.displayName.slice(0,120):basename(c.root),source:typeof c.displayName==='string'&&c.displayName.trim()?'configuration':'folder_fallback'}])),
         projects: actor.admin ? [...new Set([...store.projects(), ...configs().map(c => c.projectId)])] : [actor.project],
         catalog,
         coverage: 'MCP declarations and unverified hook mapping; no internal thoughts'
@@ -972,6 +973,7 @@ const server = createServer(async (req, res) => {
       const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
       const report = discoverProject(conf.root, {
         maxFiles: a.maxFiles,
+        focusPaths:a.focusPaths,
         maxBytesPerFile: a.maxBytesPerFile,
         maxTotalReadBytes: a.maxTotalReadBytes,
         useCache: a.useCache !== false,
@@ -996,6 +998,7 @@ const server = createServer(async (req, res) => {
         forceRediscover: a.force === true,
         cacheFile,
         maxFiles: a.maxFiles,
+        focusPaths:a.focusPaths,
         maxTotalReadBytes: a.maxTotalReadBytes
       });
       metrics.recordContextBytes(project, 'foundation_propose', resFound.session.observableCosts.discoveryBytesRead);
