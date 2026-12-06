@@ -11,6 +11,7 @@ import {openObservatory} from './services/observatory.mjs';
 import {openAssistedQuota,recommendTask} from './services/assisted-quota.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
 import {openLearning} from './services/learning.mjs';
+import {openContractCandidates} from './services/contract-candidates.mjs';
 import {openEntityHistory} from './services/entity-history.mjs';
 import {openToolForge} from './services/tool-forge.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
@@ -84,6 +85,7 @@ const observatory=openObservatory(store.db,data);
 const assistedQuota=openAssistedQuota(store.db);
 const evaluations=openEvaluations(store.db,data);
 const learning=openLearning(store.db);
+const contractCandidates=openContractCandidates(store.db);
 const toolForge=openToolForge(store.db);
 const codex=openCreatorCodex(store.db);
 const scriptorium=openScriptorium(store.db);
@@ -799,6 +801,15 @@ const server = createServer(async (req, res) => {
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const a=assertShape(await body(req),['maxFiles','maxBytes'],[]);
       return json(res,200,inspectUnityAssets(conf.root,a));
+    }
+    if(u.pathname==='/api/v1/contracts'||u.pathname.startsWith('/api/v1/contracts/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Contract candidates require local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/contracts')return json(res,200,contractCandidates.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/contracts')return json(res,201,contractCandidates.stage(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/contracts/version')return json(res,200,contractCandidates.read(ctx,u.searchParams.get('contractId'),Number(u.searchParams.get('version'))));
+      if(req.method==='POST'&&u.pathname==='/api/v1/contracts/evaluate')return json(res,200,contractCandidates.evaluate(ctx,await body(req)));
+      return json(res,404,{error:'Contract activation unavailable'});
     }
     if(req.method==='POST'&&['/api/v1/oracle','/api/v1/context-pack','/api/v1/context-pack/verify'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
