@@ -18,6 +18,8 @@ import {
 } from './world/model';
 import { SimulationEngine } from './world/simulation';
 import { AcademyPanel } from './components/AcademyPanel';
+import {ControlledExperimentsPanel,WorktreesPanel,ForgeUsesPanel,GlobalSummaryPanel} from './components/ConsecrationPanels';
+import {CatacombsPanel,ForgeToolsPanel,EvaluationReviewPanel,LearningReviewPanel,ScriptoriumPanel,GlobalGuildPanel,PromotionGatePanel,ForgeTrialsPanel} from './components/ReviewWorkbench';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { EntitiesPanel } from './components/EntitiesPanel';
 import { FoundationPanel } from './components/FoundationPanel';
@@ -25,6 +27,7 @@ import { GrimoiresPanel } from './components/GrimoiresPanel';
 import { GuardiansPanel } from './components/GuardiansPanel';
 import { InboxPanel } from './components/InboxPanel';
 import { MissionPanel } from './components/MissionPanel';
+import {PersistentMissionsPanel} from './components/PersistentMissionsPanel';
 import { ActionBar, type DrawerKind } from './components/shell/ActionBar';
 import { CommandSearch, type SearchResultItem } from './components/shell/CommandSearch';
 import { Drawer } from './components/shell/Drawer';
@@ -423,6 +426,8 @@ export const App: React.FC = () => {
     inbox: 'Correspondência & Conselho (Cartas Lacradas)',
     missions: 'Missões & Contratos Ponderados',
     grimoires: 'Grimórios, Decretos & Memoriais',
+    scriptorium: 'Scriptorium · Pesquisa',
+    'global-guild': 'Grande Biblioteca · Acervos',
     academy: 'Academia & Sala de Provas',
     guardians: 'Guardiões & Verificadores',
     chronicle: 'Crônica Histórica & Replay',
@@ -530,6 +535,7 @@ export const App: React.FC = () => {
         </div>
 
         <Inspector
+          evidenceContext={!demo&&replayCursor===null&&project?{project,token}:undefined}
           collapsed={inspectorCollapsed}
           isCompact={isCompact}
           onToggleCollapse={() => setInspectorCollapsed(c => !c)}
@@ -599,7 +605,7 @@ export const App: React.FC = () => {
             onError={setErrorText}
           />
         )}
-        {activeDrawer === 'missions' && <MissionPanel runs={snapshot.runs} searchQuery={searchQuery} />}
+        {activeDrawer === 'missions' && <>{!demo&&replayCursor===null&&project&&<React.Fragment key={project+':'+token}><PersistentMissionsPanel project={project} token={token} onError={setErrorText}/><WorktreesPanel project={project} token={token}/></React.Fragment>}<p className="meta">Execuções legadas / histórico por chat</p><MissionPanel runs={snapshot.runs} searchQuery={searchQuery} /></>}
         {activeDrawer === 'grimoires' && (
           <GrimoiresPanel
             results={knowledge.results}
@@ -609,7 +615,11 @@ export const App: React.FC = () => {
             searchQuery={searchQuery}
           />
         )}
-        {activeDrawer === 'academy' && (
+        {activeDrawer === 'global-guild' && (!demo&&replayCursor===null&&project?<React.Fragment key={project+':'+token}><GlobalGuildPanel project={project} token={token}/><GlobalSummaryPanel project={project} token={token}/></React.Fragment>:<p className="meta">Acervo global disponível apenas no modo real ao vivo.</p>)}
+        {activeDrawer === 'scriptorium' && (!demo&&replayCursor===null&&project?<ScriptoriumPanel key={project} project={project} token={token}/>:<p className="meta">Scriptorium disponível apenas no projeto real em modo ao vivo.</p>)}
+        {activeDrawer === 'academy' && (<>
+          {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><LearningReviewPanel project={project} token={token}/><EvaluationReviewPanel project={project} token={token}/><PromotionGatePanel project={project} token={token}/><ControlledExperimentsPanel project={project} token={token}/><CatacombsPanel project={project} token={token}/></React.Fragment>}
+          {(demo||replayCursor!==null)&&<p className="meta">Provas e arquivos persistentes disponíveis apenas no projeto real em modo ao vivo.</p>}
           <AcademyPanel
             project={project}
             token={token}
@@ -620,8 +630,9 @@ export const App: React.FC = () => {
             onRefresh={async () => { await loadProjectData(project); }}
             onError={setErrorText}
           />
-        )}
-        {activeDrawer === 'guardians' && (
+        </>)}
+        {activeDrawer === 'guardians' && (<>
+          {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><ForgeToolsPanel project={project} token={token}/><ForgeTrialsPanel project={project} token={token}/><ForgeUsesPanel project={project} token={token}/></React.Fragment>}
           <GuardiansPanel
             project={project}
             token={token}
@@ -629,7 +640,7 @@ export const App: React.FC = () => {
             checkers={checkers}
             onError={setErrorText}
           />
-        )}
+        </>)}
         {activeDrawer === 'chronicle' && (
           <ReplayBar
             history={history}

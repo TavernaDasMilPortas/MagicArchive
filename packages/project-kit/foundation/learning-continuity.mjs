@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {hash} from '../../domain/index.mjs';
 import {isExcludedRelPath} from '../knowledge.mjs';
 import {resolveSafeProjectPath} from '../safe-path.mjs';
+import {databaseLearningInventory} from './learning-providers.mjs';
 
 const ROOTS=['.agents','.agent','.claude/agents','.claude/skills','.cursor/rules','.github/instructions','.github/copilot-instructions.md','docs','AGENTS.md','CLAUDE.md','GEMINI.md','README.md','ProjectSettings/MagicArchiveRequiredReferences.json','ProjectSettings/ColmeiaRequiredReferences.json'];
 const MAX_FILES=10000, MAX_BYTES=2*1024*1024, MAX_ARCHIVE=32*1024*1024, MAX_SCAN_BYTES=128*1024*1024;
@@ -42,7 +43,8 @@ export function learningInventory(db,projectId,root){
  }
  for(const rel of ROOTS)walk(rel);
  const events=eventWatermark(db,projectId);
- return {entries,excluded,events,digest:hash(JSON.stringify({entries,excluded,events})),scope:ROOTS};
+ const database=databaseLearningInventory(db,projectId);
+ return {entries,excluded,events,database,digest:hash(JSON.stringify({entries,excluded,events,database})),scope:ROOTS};
 }
 export function readLearningArtifact(root,inventory,path,offset=0){
  const e=inventory.entries.find(x=>x.path===path);if(!e)throw Error('Artifact is not in the learning inventory');

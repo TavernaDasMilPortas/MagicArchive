@@ -5,3 +5,9 @@ node_modules/
 *.zip
 !packages/pixel-assets/source/*.zip
 packages/pixel-assets/source/extracted/
+
+packages/portal-unity/roslyn/bin/
+packages/portal-unity/roslyn/obj/
+
+# Generated dashboard bundle; CI rebuilds before packaging.
+apps/dashboard/dist/

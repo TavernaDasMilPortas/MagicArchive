@@ -1,0 +1,62 @@
+# Piloto pré-Consagração — roteiro de operação e prova
+
+**Não é release v1.0.0, nem autorização de atualização de produção.** Use um projeto descartável, separado do Fragmentos oficial e de seu acervo. A versão nominal permanece 0.8.2; identifique cada pacote pelo sourceCommit e SHA256 do ZIP.
+
+## Instalar e testar
+
+1. Abra [Core checks na branch experimental](https://github.com/TavernaDasMilPortas/MagicArchive/actions/workflows/ci.yml?query=branch%3Amagicarchive-v0.9.0-companion). Baixe **MagicArchive-Windows-portable** somente de uma execução com job `package` concluído com sucesso, incluindo `Verify extracted ZIP and exercise actual pilot preparation`. Este artifact passou nos testes então existentes, mas a auditoria posterior descobriu trackedClean=false devido ao dist versionado. **Não o use para o launcher piloto:** ele será recusado. Prefira o artifact de CI posterior cujo passo Verify staged portable package integrity tenha passado.
+2. Extraia o artifact externo. Compare `Get-FileHash .\magicarchive-0.8.2-win-portable.zip -Algorithm SHA256` com o SHA256SUMS.txt externo. Confira RELEASE_MANIFEST.json e o sourceCommit. Extraia o ZIP interno para pasta nova, não sobre o Core instalado. O launcher verifica novamente o inventário interno; não acrescente arquivos ao diretório de distribuição.
+3. Use Node 22.18.0 (mínimo 22.13), Git e um projeto de teste local com commit inicial. Não escolha o repositório oficial. Em cópia descartável que contenha entrada magicarchive de outra instalação, o launcher recusa sobrescrever: prefira um projeto novo. O piloto não instala o plugin global, não abre Unity e não habilita batchmode.
+4. Execute `Start-MagicArchive-Pilot.cmd`, escolha a cópia e confirme. Guarde localmente os caminhos Pilot data e Project configuration exibidos no console (não compartilhe tokens ou config). A porta padrão é 47841. O navegador será aberto somente após verificar que o PID/porta pertencem ao novo serviço. Deixe a janela de serviço aberta.
+5. Abra Fundação, gere preview, confira escopo, símbolos, evidências, lacunas e contratos antes de aprovar qualquer alteração. Abra Missões, crie um objetivo pequeno; use o MCP do workspace para ler a missão e planejar, depois Câmara para observar worktree autorizada. Explore Academia, Forja, Biblioteca, Scriptorium e Observatório. Verifique recusas, estados unknown/blocked, reabertura do dashboard e preservação de conhecimento.
+6. Abra a cópia no Antigravity; confirme na própria interface do host se MCP foi descoberto. `.agents/mcp_config.json` materializado não prova discovery. Não instale plugin global nem copie credenciais de produção para obter um resultado verde. Sem discovery registre blocked; se a variante permitir configurar MCP do workspace, revise e use somente a configuração piloto. Hooks globais e captura de quota não são comprovados neste modo.
+7. No Unity, instale o pacote UPM local somente na cópia (manifest em integrations/unity/com.taverna.magicarchive.editor). Observe import/compilação e registre versão. Para captura, entre manualmente em Play Mode, com cena salva e Game View em foco; menu MagicArchive/Game View/Capture next rendered frame. Não use cena suja nem considere screenshot substituto de compilação/testes.
+8. Para o probe Windows Sandbox, consulte docs/forge-sandbox.md e rode scripts/windows-sandbox-probe.mjs em diretório descartável segundo o comando documentado. O probe não é executor de candidatas; BL01 continua aberto. Não habilite operações de ferramenta arbitrária.
+
+### Reabrir o mesmo piloto
+
+Enquanto o serviço estiver rodando, reabra a aba do navegador (a sessão autenticada permanece na aba). Não execute o launcher de preparação outra vez sobre a mesma cópia. Para retomar após encerrar normalmente o serviço, abra PowerShell na mesma distribuição, confira pilot-receipt.json na pasta Pilot data e use **somente** os valores exatos de data, config e port desse recibo. Não use caminhos ou portas de produção; confira que não há outro serviço ativo na porta. Exemplo, substituindo os caminhos pelos exibidos na instalação:
+
+```powershell
+$env:MAGICARCHIVE_DATA = 'CAMINHO EXATO DO PILOTO'
+$env:MAGICARCHIVE_CONFIG = 'CAMINHO EXATO DA CONFIG DO PILOTO'
+$env:MAGICARCHIVE_PORT = '47841'
+node apps/local-service/server.mjs
+```
+
+Abra a URL local da porta correspondente. Se pedir autenticação, abra em navegador local a URL com fragmento do token administrativo do arquivo `token` no diretório do piloto, sem colar em chat ou registrar em relatório. Em caso de lock órfão, use o procedimento documentado de recuperação; não apague lock ou mate processos por tentativa. Não copie DB/config entre pilotos; não execute scripts de atualização de produção.
+
+## Sequência das 30 provas formais (todas ainda not_executed)
+
+O procedimento detalhado e os negativos obrigatórios permanecem em CONSECRATION_CHECKLIST.md. Esta ordem agrupa a preparação operacional, não altera os critérios nem atribui aprovação.
+
+| Grupo | IDs | Testar / limite atual |
+|---|---|---|
+| Instalação e host | C01 C02 C06 | ZIP, manifesto, config preservada; discovery real e ack exigem host |
+| Fundação e continuidade | C03 C05 C09 | preview contextual, regeneração/CAS, contratos obrigatórios |
+| Missão | C07 C08 C10 C29 | continuar, ramificar, retomar, três sistemas, conflito e Conselho; host real obrigatório |
+| Unity | C11 C12 C13 C14 | CLI real, erro C#, EditMode/PlayMode XML, cenas/prefabs e limites |
+| Forja | C15 | isolamento e reutilização real; blocked enquanto BL01 |
+| Aprendizado | C16 C17 C18 C19 | reprodução, comparação, genealogia, obsolescência e restauração |
+| Biblioteca/Academia | C20 C21 | dois projetos, privacidade, avaliações reais controladas e confusores |
+| Observatório | C22 C23 | modelo e quota observados, sem inferência inventada |
+| Pesquisa/preferências | C24 C25 | fonte/licença, experimento, preferência e revogação |
+| Manutenção | C04 C26 C27 C28 | atualização autorizada, crash/recovery, regressão e concorrência |
+| Interface | C30 | todas as salas, erros, vazio, offline, reload, teclado |
+
+Para cada prova copie o modelo YAML do checklist, anote SHA, versão do Core/Companion/UPM/host/Unity, resultado observado, logs/hashes e verificador independente. Nunca marque pass de capacidade que não executou. Não compartilhe tokens, payload reservado, código privado ou caminho local sensível. A prova do host ausente, recurso indisponível ou fallback não aceito é blocked, não pass.
+
+## Auditoria pré-piloto — 06/12/2026
+
+Verificação estrutural do TRACEABILITY no commit cc39c1b: 108 linhas normativas únicas, 17 D01–D17 rastreadas, 30 C01–C30 e 6 BL01–BL06 presentes; todas as 108 linhas seguem IN_PROGRESS. Isto não é auditoria de completude funcional individual. CI b1181f6 aprovado Windows/Ubuntu; build/typecheck, suíte e pacote Windows. CI ba3e5d7: 174 pass, 1 skip, zero falhas Node no Ubuntu; smoke de browser falhou antes de abrir por Playwright incompatível com Ubuntu 26.04. Corrigido pin de Ubuntu 24.04 em cc39c1b. CI 47608792023: Chromium e integração real UI/Core/MCP/Git aprovados em Ubuntu; Windows testes/installer passaram, mas verificação do ZIP recusou trackedClean=false. Dist compilado era versionado; passa a ser gerado no CI (checkout fonte exige npm ci + npm run build em apps/dashboard). Reexecução pendente.
+
+| Marco | Situação |
+|---|---|
+| 1 Funcionalidades | Incrementos entregues; 108 requisitos parciais, não concluídos |
+| 2 Integração | Core/MCP/Git e painéis; prova de navegador adicionada, host real e ciclo autônomo pendentes |
+| 3 Segurança/recovery | Gates e preservação, probe sintético; executor Windows e revisão independente pendentes |
+| 4 UI | Novos fluxos expostos; não prova navegação completa, acessibilidade ou todos casos negativos |
+| 5 Auditoria | CI e auditoria estrutural, não aceite das 108 fichas/30 provas |
+| 6 Pacote | ZIP piloto anterior recusado por proveniência; rebuild limpo pendente, não RC homologada; sem tag, sem release e sem merge main |
+
+**Decisão:** permitir exploração isolada do piloto e coleta de evidência local. Não autorizar produção, publicação, promoção autônoma, shell arbitrário ou aceitação formal. Blockers BL01–BL06 permanecem abertos.

@@ -1,0 +1,302 @@
+import {randomUUID} from 'node:crypto';
+import {assertShape,assertKey,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
+import {normalizeScope,normalizeMissionPlan,normalizeMissionQuestion,identifier,shortText,TRANSITIONS} from '../../../packages/domain/missions.mjs';
+import {ensureProjectScope} from './scopes.mjs';
+import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
+import {planStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
+export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString()}={}){
+ const get=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id=?');
+ const current=db.prepare('SELECT * FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?');
+ const event=db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)');
+ const saveOp=db.prepare('INSERT INTO operations(operation_id,scope_id,principal_id,kind,idempotency_key,input_hash,state,revision,epoch,body) VALUES(?,?,?,?,?,?,\'completed\',0,0,?)');
+ const priorOp=db.prepare('SELECT input_hash,body FROM operations WHERE scope_id=? AND principal_id=? AND kind=? AND idempotency_key=?');
+ const projectOf=ctx=>{
+  if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('SCOPE_DENIED','Authenticated project required',403);
+  return identifier(ctx.projectId);
+ };
+ function mission(p,m){const row=get.get(p,identifier(m));if(!row)fail('NOT_FOUND','Mission not found',404);return row}
+ function plan(r){if(!r.current_plan_version)return null;const row=current.get(r.project_id,r.mission_id,r.current_plan_version);if(!row)throw Error('Plan pointer invalid');const body=JSON.parse(row.body);if(digest(body)!==row.hash)throw Error('Plan integrity invalid');return {...body,hash:row.hash,version:row.version}}
+ function view(r){return {...JSON.parse(r.body),missionId:r.mission_id,projectId:r.project_id,scopeId:r.scope_id,parentMissionId:r.parent_id,state:r.state,revision:r.revision,planVersion:r.current_plan_version,plan:plan(r)}}
+ function journal(ctx,r,type,payload,events,evidenceRefs=[]){
+  const at=now(),e={schemaVersion:2,eventId:randomUUID(),eventType:'mission.'+type,scopeId:r.scope_id,projectId:r.project_id,missionId:r.mission_id,actorRef:ctx.principalId,provenance:'core_mission_journal',source:'core',sessionId:'unattributed',runId:'unattributed',agentDefinitionId:'unattributed',occurredAt:at,receivedAt:at,payload,evidenceRefs};
+  const cursor=Number(event.run(r.project_id,r.scope_id,e.eventId,JSON.stringify(e)).lastInsertRowid);db.prepare("INSERT INTO projection_versions(name,version,cursor) VALUES('missions-v2',2,?) ON CONFLICT(name) DO UPDATE SET cursor=MAX(cursor,excluded.cursor)").run(cursor);events.push({cursor,...e});return e;
+ }
+ function retry(ctx,kind,key,input){
+  const p=projectOf(ctx);assertKey(key);
+  const prior=priorOp.get('project:'+p,ctx.principalId,'mission.'+kind,key);
+  if(!prior)return null;
+  if(prior.input_hash!==digest(input))fail('IDEMPOTENCY_CONFLICT','Key already used with another input',409);
+  return JSON.parse(prior.body).result;
+ }
+ function command(ctx,kind,key,input,fn){
+  const p=projectOf(ctx),scope='project:'+p;assertKey(key);const inputHash=digest(input),events=[];
+  if(isPaused())fail('RECOVERY_REQUIRED','Maintenance active',503,true);
+  db.exec('BEGIN IMMEDIATE');let result;
+  try{
+   const prior=priorOp.get(scope,ctx.principalId,'mission.'+kind,key);
+   if(prior){if(prior.input_hash!==inputHash)fail('IDEMPOTENCY_CONFLICT','Key already used with another input',409);result=JSON.parse(prior.body).result}
+   else{
+    ensureProjectScope(db,p);result=fn(p,events);
+    saveOp.run(randomUUID(),scope,ctx.principalId,'mission.'+kind,key,inputHash,JSON.stringify({result}));
+   }
+   db.exec('COMMIT');
+  }catch(e){db.exec('ROLLBACK');throw e}
+  for(const e of events)try{onEvent(e)}catch{}
+  return result;
+ }
+ function checkRev(row,revision){assertRevision(revision);if(row.revision!==revision)fail('REVISION_CONFLICT','Mission changed',409,true)}
+ function update(r,state,body,version=r.current_plan_version){
+  const next={...r,state,revision:r.revision+1,current_plan_version:version,body:JSON.stringify({...body,updatedAt:now()})};
+  if(db.prepare('UPDATE missions SET state=?,revision=?,current_plan_version=?,body=? WHERE project_id=? AND mission_id=? AND revision=?').run(next.state,next.revision,next.current_plan_version,next.body,r.project_id,r.mission_id,r.revision).changes!==1)fail('REVISION_CONFLICT','Mission changed',409,true);
+  return next;
+ }
+ function create(ctx,input,key,parent=null){
+  assertShape(input,['objective','scope']);const normalized={objective:shortText(input.objective),scope:normalizeScope(input.scope)};
+  const p=projectOf(ctx),kind=parent?'branch':'create',request={...normalized,parent};
+  const previous=retry(ctx,kind,key,request);if(previous)return previous;
+  const baseline=baselineFor(p);
+  return command(ctx,kind,key,request,(pid,events)=>{
+   if(parent)mission(pid,parent);
+   const mid=randomUUID(),sid='mission:'+mid,body={...normalized,initialBaseline:baseline,createdAt:now(),updatedAt:now()};
+   db.prepare("INSERT INTO scopes(scope_id,kind,parent_scope_id) VALUES(?,'mission',?)").run(sid,'project:'+pid);
+   db.prepare("INSERT INTO missions(project_id,mission_id,scope_id,parent_id,state,revision,current_plan_version,body) VALUES(?,?,?,?,'preparing',0,NULL,?)").run(pid,mid,sid,parent,JSON.stringify(body));
+   const r=mission(pid,mid);journal(ctx,r,parent?'branched':'created',{revision:0,parentMissionId:parent},events);return view(r);
+  });
+ }
+ function delegationRecords(p,mid){
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='delegations'").get())return [];
+  const rows=db.prepare('SELECT body FROM delegations WHERE project_id=? AND mission_id=? ORDER BY updated_at,delegation_id LIMIT 1001').all(p,mid);
+  if(rows.length>1000)fail('CAPACITY_EXCEEDED','Delegation history exceeds bounded reconciliation; review required',409);
+  return rows.map(x=>JSON.parse(x.body));
+ }
+ function leaseView(p,r){
+  const instant=Date.parse(now());
+  return delegationRecords(p,r.mission_id).map(d=>{
+   const active=['reserved','running_declared','waiting'].includes(d.state);
+   const live=active&&Number.isFinite(d.leaseExpiresAt)&&d.leaseExpiresAt>instant;
+   const state=!active?d.state:!Number.isFinite(d.leaseExpiresAt)?'reconciliation_required':!live?'expired_observed':d.planVersion!==r.current_plan_version?'stale_plan_live_lease':d.state;
+   return {delegationId:d.delegationId,taskId:d.taskId,planVersion:d.planVersion,specialistId:d.specialistId,state,revision:d.revision??null,leaseExpiresAt:d.leaseExpiresAt??null,correctionCount:d.correctionCount??0,evidenceRefs:Array.isArray(d.evidenceRefs)?d.evidenceRefs:[],requiresReconciliation:active,ownershipGranted:false};
+  });
+ }
+ function revise(ctx,mid,input,key){
+  assertShape(input,['expectedRevision','expectedVersion','plan','reason','failedDelegationId'],['expectedRevision','expectedVersion','plan','reason']);const reason=shortText(input.reason,500),p=projectOf(ctx);
+  const request={mid,...input,reason},previous=retry(ctx,'plan',key,request);if(previous)return previous;
+  const baseline=baselineFor(p);
+  return command(ctx,'plan',key,request,(pid,events)=>{
+   const r=mission(pid,mid);checkRev(r,input.expectedRevision);
+   if(input.expectedVersion!==(r.current_plan_version??0))fail('REVISION_CONFLICT','Plan version changed',409,true);
+   if(['archived','validated','executing','blocked','suspended'].includes(r.state))fail('INVALID_TRANSITION','Review or resume mission before revising plan',422);
+   const body=JSON.parse(r.body),old=plan(r),normalized=normalizeMissionPlan(input.plan,body.scope,old);
+   const leases=leaseView(pid,r);
+   if(leases.some(x=>x.requiresReconciliation&&!['expired_observed'].includes(x.state)))fail('RECOVERY_REQUIRED','Release or reconcile live/unknown delegations before revising plan',409);
+   let replan=null;
+   if(input.failedDelegationId!==undefined){
+    const id=identifier(input.failedDelegationId),failure=leases.find(x=>x.delegationId===id);
+    if(!old||!failure||failure.planVersion!==old.version||!['failed','expired','expired_observed'].includes(failure.state))fail('INVALID_INPUT','Replan requires a failed or expired delegation of current plan');
+    const priorTask=old.tasks.find(t=>t.id===failure.taskId),nextTask=normalized.tasks.find(t=>t.id===failure.taskId);
+    if(!priorTask||!nextTask||digest({title:priorTask.title,dependsOn:priorTask.dependsOn})===digest({title:nextTask.title,dependsOn:nextTask.dependsOn}))fail('INVALID_INPUT','Describe changed approach in existing task title or dependencies');
+    replan={failedDelegationId:id,taskId:failure.taskId,priorPlanVersion:old.version,priorPlanHash:old.hash,declaredEvidenceRefs:failure.evidenceRefs,priorResultIds:db.prepare('SELECT result_id FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? AND task_id=? ORDER BY rowid LIMIT 200').all(pid,mid,old.version,failure.taskId).map(x=>x.result_id)};
+   }
+   const version=(r.current_plan_version??0)+1,payload={...normalized,baseline,reason,createdAt:now(),...(replan?{replan}: {})},hash=digest(payload);
+   db.prepare('INSERT INTO mission_plans(project_id,mission_id,version,hash,body) VALUES(?,?,?,?,?)').run(pid,mid,version,hash,JSON.stringify(payload));
+   const next=update(r,'planned',body,version);journal(ctx,next,'plan_revised',{version,hash,revision:next.revision,previousVersion:r.current_plan_version,...(replan?{replan}: {})},events);
+   if(old){
+    const priorQuestions=db.prepare("SELECT question_id,body FROM mission_questions WHERE project_id=? AND mission_id=? AND plan_version=?").all(pid,mid,old.version);
+    for(const q of priorQuestions){
+     const previous=JSON.parse(q.body);if(!previous.blocking)continue;
+     const qid=randomUUID(),replacement={...previous,planVersion:version,openedAt:now(),openedBy:ctx.principalId,supersedesQuestionId:q.question_id,expiresAt:null};
+     db.prepare("INSERT INTO mission_questions VALUES(?,?,?,?,0,'open',?)").run(pid,qid,mid,version,JSON.stringify(replacement));
+     journal(ctx,next,'question_reissued',{questionId:qid,previousQuestionId:q.question_id,planVersion:version,taskId:previous.taskId,blocking:true},events);
+    }
+   }
+   return view(next);
+  });
+ }
+ function bind(ctx,mid,input,key){
+  assertShape(input,['expectedRevision','sessionId','runId','replacePrimary','expectedPrimaryVersion'],['expectedRevision','sessionId']);
+  const session=identifier(input.sessionId),run=input.runId===undefined?null:identifier(input.runId),replace=input.replacePrimary===true;
+  if(input.replacePrimary!==undefined&&typeof input.replacePrimary!=='boolean')fail('INVALID_INPUT','Invalid replacePrimary');
+  if(replace)assertRevision(input.expectedPrimaryVersion);
+  return command(ctx,'bind',key,{mid,session,run,replace,expectedPrimaryVersion:input.expectedPrimaryVersion??null,expectedRevision:input.expectedRevision},(pid,events)=>{
+   const r=mission(pid,mid);checkRev(r,input.expectedRevision);
+   if(r.state==='archived'||session==='unattributed'||run==='unattributed')fail('INVALID_TRANSITION','Explicit observed session/run required',422);
+   const primary=db.prepare("SELECT * FROM session_bindings WHERE project_id=? AND session_id=? AND is_primary=1 AND state='active'").get(pid,session);
+   if(primary&&primary.mission_id!==mid&&(!replace||input.expectedPrimaryVersion!==primary.binding_version))fail('REVISION_CONFLICT','Session already has a primary mission; explicit replacement with current binding version required',409);
+   if(run){
+    const exists=db.prepare('SELECT mission_id FROM mission_run_links WHERE project_id=? AND session_id=? AND run_id=?').get(pid,session,run);
+    if(exists&&exists.mission_id!==mid)fail('REVISION_CONFLICT','Run already linked to another mission',409);
+    if(!exists)db.prepare("INSERT INTO mission_run_links VALUES(?,?,?,?,'explicit')").run(pid,session,run,mid);
+   }
+   if(!primary||primary.mission_id!==mid){
+    if(primary)db.prepare("UPDATE session_bindings SET state='superseded' WHERE project_id=? AND session_id=? AND binding_version=?").run(pid,session,primary.binding_version);
+    const v=db.prepare('SELECT COALESCE(MAX(binding_version),0)+1 AS v FROM session_bindings WHERE project_id=? AND session_id=?').get(pid,session).v;
+    db.prepare("INSERT INTO session_bindings VALUES(?,?,?,?,1,'active')").run(pid,session,v,mid);
+   }
+   const next=update(r,r.state,JSON.parse(r.body));journal(ctx,next,'session_bound',{sessionId:session,runId:run,replacedMissionId:primary&&primary.mission_id!==mid?primary.mission_id:null,attribution:'explicit',revision:next.revision},events);return view(next);
+  });
+ }
+ function transition(ctx,mid,input,key){
+  assertShape(input,['expectedRevision','targetState','reason']);const reason=shortText(input.reason,500);
+  const p=projectOf(ctx),request={mid,...input,reason},previous=retry(ctx,'transition',key,request);if(previous)return previous;
+  const live=baselineFor(p);
+  return command(ctx,'transition',key,request,(pid,events)=>{
+   const r=mission(pid,mid);checkRev(r,input.expectedRevision);const body=JSON.parse(r.body),target=input.targetState;
+   if(target==='validated')fail('POLICY_DENIED','Validation cannot be declared; reviewed acceptance activation pending',403);
+   const resume=['blocked','suspended'].includes(r.state)&&body.resumeState===target;
+   if(!resume&&!TRANSITIONS[r.state].includes(target))fail('INVALID_TRANSITION','Transition not permitted',422);
+   if(target==='archived'&&ctx.kind!=='local_user')fail('POLICY_DENIED','Archive requires local user',403);
+   if(target==='implemented'&&blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
+   if(target==='executing'&&(!plan(r)||live.status!=='observed'||digest(live)!==digest(plan(r).baseline)))fail('STALE_BASELINE','Observe matching plan baseline before execution',409);
+   if(['blocked','suspended'].includes(target))body.resumeState=r.state;else if(resume)delete body.resumeState;
+   const next=update(r,target,body);journal(ctx,next,'state_changed',{from:r.state,to:target,reason,revision:next.revision},events);return view(next);
+  });
+ }
+ function read(ctx,mid){return view(mission(projectOf(ctx),mid))}
+ function list(ctx,{cursor=null,limit=50}={}){
+  const p=projectOf(ctx);if(!Number.isSafeInteger(limit)||limit<1||limit>200)fail('INVALID_INPUT','Invalid page');if(cursor!==null)identifier(cursor);
+  const rows=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id>? ORDER BY mission_id LIMIT ?').all(p,cursor??'',limit+1);
+  return {items:rows.slice(0,limit).map(view),nextCursor:rows.length>limit?rows[limit-1].mission_id:null};
+ }
+ function question(p,qid){
+  const row=db.prepare('SELECT * FROM mission_questions WHERE project_id=? AND question_id=?').get(p,identifier(qid));if(!row)fail('NOT_FOUND','Question not found',404);return row;
+ }
+ function questionView(row){
+  const body=JSON.parse(row.body),m=mission(row.project_id,row.mission_id);
+  const answer=db.prepare('SELECT body FROM mission_answers WHERE project_id=? AND question_id=? ORDER BY revision DESC LIMIT 1').get(row.project_id,row.question_id);
+  return {...body,questionId:row.question_id,state:row.state,revision:row.revision,stale:m.current_plan_version!==row.plan_version||m.state==='archived',expired:!!body.expiresAt&&Date.parse(body.expiresAt)<=Date.parse(now()),answer:answer?JSON.parse(answer.body):null};
+ }
+ function liveQuestion(p,qid,expectedRevision,version){
+  const q=question(p,qid),v=questionView(q);assertRevision(expectedRevision);
+  if(q.revision!==expectedRevision||q.plan_version!==version||v.stale)fail('REVISION_CONFLICT','Question/plan revision changed',409,true);
+  if(v.expired)fail('INVALID_TRANSITION','Question expired; open a new question',422);
+  return {q,v,m:mission(p,q.mission_id)};
+ }
+ function openQuestion(ctx,input,key){
+  const body=normalizeMissionQuestion(input);
+  return command(ctx,'question',key,body,(p,events)=>{
+   const m=mission(p,body.missionId),cp=plan(m);
+   if(!cp||cp.version!==body.planVersion||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Question requires current plan',409);
+   if(body.taskId&&!cp.tasks.some(t=>t.id===body.taskId))fail('INVALID_INPUT','Unknown task');
+   if(body.expiresAt&&Date.parse(body.expiresAt)<=Date.parse(now()))fail('INVALID_INPUT','Question expiry must be future');
+   const qid=randomUUID();
+   db.prepare("INSERT INTO mission_questions VALUES(?,?,?,?,0,'open',?)").run(p,qid,m.mission_id,cp.version,JSON.stringify({...body,openedAt:now(),openedBy:ctx.principalId}));
+   journal(ctx,m,'question_opened',{questionId:qid,planVersion:cp.version,taskId:body.taskId,blocking:body.blocking},events);return questionView(question(p,qid));
+  });
+ }
+ function answerQuestion(ctx,qid,input,key){
+  if(ctx.kind!=='local_user')fail('POLICY_DENIED','Only local user can answer a consultation',403);
+  assertShape(input,['expectedRevision','planVersion','action','choiceId','notes'],['expectedRevision','planVersion','action']);
+  if(!['choose','defer'].includes(input.action)||input.action==='choose'&&typeof input.choiceId!=='string'||input.action==='defer'&&input.choiceId!=null)fail('INVALID_INPUT','Invalid decision action');
+  const notes=input.notes==null||input.notes===''?'':shortText(input.notes,2000);
+  return command(ctx,'answer',key,{qid,...input,notes},(p,events)=>{
+   const {q,v,m}=liveQuestion(p,qid,input.expectedRevision,input.planVersion);
+   if(!['open','deferred'].includes(q.state))fail('INVALID_TRANSITION','Question already answered',422);
+   if(input.action==='choose'&&!v.options.some(o=>o.id===input.choiceId))fail('INVALID_INPUT','Unknown option');
+   const next=q.revision+1,answerId=randomUUID(),state=input.action==='defer'?'deferred':'answered';
+   const answer={answerId,action:input.action,choiceId:input.choiceId??null,notes,actorRef:'local-user',at:now(),planVersion:q.plan_version,revision:next,technicalValidation:false};
+   db.prepare('INSERT INTO mission_answers VALUES(?,?,?,?,?,?)').run(p,qid,answerId,next,'local-user',JSON.stringify(answer));
+   if(db.prepare('UPDATE mission_questions SET state=?,revision=? WHERE project_id=? AND question_id=? AND revision=?').run(state,next,p,qid,q.revision).changes!==1)fail('REVISION_CONFLICT','Question changed',409,true);
+   journal(ctx,m,'question_answered',{questionId:qid,answerId,planVersion:q.plan_version,action:input.action,revision:next},events);return questionView(question(p,qid));
+  });
+ }
+ function acknowledgeQuestion(ctx,qid,input,key){
+  assertShape(input,['expectedRevision','planVersion','answerId','sessionId']);identifier(input.answerId);identifier(input.sessionId);
+  return command(ctx,'ack',key,{qid,...input},(p,events)=>{
+   const {q,v,m}=liveQuestion(p,qid,input.expectedRevision,input.planVersion);
+   if(q.state!=='answered'||v.answer?.answerId!==input.answerId)fail('INVALID_TRANSITION','Answer not deliverable',422);
+   const bound=db.prepare("SELECT 1 FROM session_bindings WHERE project_id=? AND mission_id=? AND session_id=? AND state='active' AND is_primary=1").get(p,m.mission_id,input.sessionId);
+   if(!bound)fail('SCOPE_DENIED','Explicit active session binding required',403);
+   const next=q.revision+1;
+   if(db.prepare("UPDATE mission_questions SET state='acknowledged',revision=? WHERE project_id=? AND question_id=? AND revision=?").run(next,p,qid,q.revision).changes!==1)fail('REVISION_CONFLICT','Question changed',409,true);
+   journal(ctx,m,'question_acknowledged',{questionId:qid,answerId:input.answerId,sessionId:input.sessionId,planVersion:q.plan_version,revision:next},events);return questionView(question(p,qid));
+  });
+ }
+ function questions(ctx,mid,{cursor=null,limit=50}={}){
+  const p=projectOf(ctx);mission(p,mid);
+  if(!Number.isSafeInteger(limit)||limit<1||limit>200)fail('INVALID_INPUT','Invalid page');if(cursor!==null)identifier(cursor);
+  const rows=db.prepare('SELECT * FROM mission_questions WHERE project_id=? AND mission_id=? AND question_id>? ORDER BY question_id LIMIT ?').all(p,mid,cursor??'',limit+1);
+  return {items:rows.slice(0,limit).map(questionView),nextCursor:rows.length>limit?rows[limit-1].question_id:null};
+ }
+ function blockers(p,m){
+  if(!m.current_plan_version)return [];
+  // Unacknowledged decisions block only their declared task and descendants.
+  // Expiry is not approval; expired questions stay blocked until replan.
+  const rows=db.prepare("SELECT body FROM mission_questions WHERE project_id=? AND mission_id=? AND plan_version=? AND state<>'acknowledged'").all(p,m.mission_id,m.current_plan_version);
+  const blocked=new Set(rows.map(r=>JSON.parse(r.body)).filter(q=>q.blocking).map(q=>q.taskId)),tasks=plan(m).tasks;
+  for(let i=0;i<tasks.length;i++)for(const t of tasks)if(t.dependsOn.some(d=>blocked.has(d)))blocked.add(t.id);
+  return [...blocked].sort();
+ }
+ function resume(ctx,mid){
+  const p=projectOf(ctx),r=mission(p,mid),m=view(r),live=baselineFor(p);
+  const bindings=db.prepare('SELECT session_id AS sessionId,binding_version AS version,state FROM session_bindings WHERE project_id=? AND mission_id=? ORDER BY session_id,binding_version LIMIT 200').all(p,mid);
+  const runs=db.prepare('SELECT session_id AS sessionId,run_id AS runId,attribution FROM mission_run_links WHERE project_id=? AND mission_id=? ORDER BY session_id,run_id LIMIT 200').all(p,mid);
+  return {mission:m,questions:questions(ctx,mid),blockingTaskIds:blockers(p,r),liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
+ }
+ function checkCriterion(ctx,mid,input,key){
+  assertShape(input,['expectedRevision','planVersion','taskId','criterionId']);const p=projectOf(ctx);
+  const request={mid,...input},previous=retry(ctx,'check',key,request);if(previous)return previous;
+  const initial=mission(p,mid);checkRev(initial,input.expectedRevision);const initialPlan=plan(initial);if(!initialPlan||!['review','implemented'].includes(initial.state))fail('INVALID_TRANSITION','Current review/implemented plan required',422);
+  if(initialPlan.version!==input.planVersion)fail('REVISION_CONFLICT','Plan version changed',409,true);
+  const criterion=initialPlan.tasks.find(t=>t.id===input.taskId)?.criteria.find(c=>c.id===input.criterionId);
+  if(!criterion||criterion.type!=='technical'||criterion.check.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Only exact-file SHA-256 criterion supported; other checkers remain pending',503);
+  // Capture the live bytes outside the SQLite transaction, then CAS the plan.
+  const before=baselineFor(p);
+  if(before.status!=='observed'||digest(before)!==digest(initialPlan.baseline))fail('STALE_BASELINE','Plan baseline differs from live workspace',409);
+  const observed=inspectFile(p,criterion.check.path);
+  if(observed?.path!==criterion.check.path||!/^[a-f0-9]{64}$/.test(observed.sha256??''))fail('INSUFFICIENT_EVIDENCE','Invalid file observation',422);
+  const after=baselineFor(p);
+  return command(ctx,'check',key,request,(pid,events)=>{
+   const r=mission(pid,mid);checkRev(r,input.expectedRevision);const cp=plan(r);
+   if(!cp||cp.version!==input.planVersion||cp.hash!==initialPlan.hash||!['review','implemented'].includes(r.state))fail('REVISION_CONFLICT','Check requires current review/implemented plan',409);
+   const evidenceId=randomUUID(),resultId=randomUUID();
+   const receipt={evidenceId,scopeId:r.scope_id,missionId:mid,planVersion:cp.version,planHash:cp.hash,taskId:input.taskId,criterionId:criterion.id,criterionHash:digest(criterion),baselineDigest:digest(before),observedSha256:observed.sha256,issuer:'core-file-sha256-v1',trustClass:'deterministic_exact_file',coverage:{complete:true,path:criterion.check.path},status:observed.sha256===criterion.check.sha256?'passed':'failed',capturedAt:now()};
+   const acceptance=evaluateAcceptance({criterion,planHash:cp.hash,planVersion:cp.version,missionId:mid,taskId:input.taskId,baseline:cp.baseline,liveBaseline:after,receipt,scopeId:r.scope_id});
+   const e=journal(ctx,r,'criterion_evaluated',{planVersion:cp.version,taskId:input.taskId,criterionId:criterion.id,resultId,accepted:acceptance.accepted,gateVersion},events,[evidenceId]);
+   db.prepare('INSERT INTO evidence(evidence_id,scope_id,event_id,kind,provenance,baseline_digest,artifact_hash,coverage_json,body) VALUES(?,?,?,?,?,?,?,?,?)').run(evidenceId,r.scope_id,e.eventId,'criterion_check','core_file_sha256_v1',receipt.baselineDigest,receipt.observedSha256,JSON.stringify(receipt.coverage),JSON.stringify(receipt));
+   db.prepare('INSERT INTO mission_criterion_results VALUES(?,?,?,?,?,?,?,?,?)').run(pid,mid,cp.version,input.taskId,criterion.id,resultId,evidenceId,acceptance.accepted?1:0,JSON.stringify(acceptance));
+   return {...acceptance,resultId,planVersion:cp.version,missionId:mid,activation:'blocked_pending_independent_review'};
+  });
+ }
+ function recordStrategy(ctx,mid,input,key){
+  assertShape(input,['expectedRevision','expectedStrategyHash','reason']);const p=projectOf(ctx),reason=shortText(input.reason,500),request={mid,...input,reason};
+  const previous=retry(ctx,'strategy',key,request);if(previous)return previous;
+  const observed=resume(ctx,mid);checkRev({revision:observed.mission.revision},input.expectedRevision);
+  return command(ctx,'strategy',key,request,(pid,events)=>{
+   const r=mission(pid,mid);checkRev(r,input.expectedRevision);
+   const preview=planStrategy(observed,results(ctx,mid),leaseView(pid,r));
+   if(!preview.strategyHash||preview.strategyHash!==input.expectedStrategyHash)fail('REVISION_CONFLICT','Strategy changed; prepare a fresh preview',409,true);
+   const record={strategy:preview.strategy,strategyHash:preview.strategyHash,planVersion:preview.planVersion,planHash:preview.planHash,missionRevision:preview.missionRevision,reason,taskStates:preview.tasks.map(t=>({taskId:t.taskId,state:t.state,criteria:t.criteria})),executionAuthorized:false};
+   const e=journal(ctx,r,'strategy_recorded',record,events);return {...record,eventId:e.eventId,at:e.occurredAt};
+  });
+ }
+ function strategyHistory(ctx,mid,{cursor=0,limit=50}={}){
+  const p=projectOf(ctx),r=mission(p,mid);
+  if(!Number.isSafeInteger(cursor)||cursor<0||!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_INPUT','Invalid strategy page');
+  const rows=db.prepare("SELECT cursor,body FROM events WHERE project=? AND scope_id=? AND cursor>? AND json_extract(body,'$.eventType') IN ('mission.strategy_recorded','mission.plan_revised','mission.state_changed') ORDER BY cursor LIMIT ?").all(p,r.scope_id,cursor,limit+1);
+  const items=rows.slice(0,limit).map(x=>{const e=JSON.parse(x.body);return {cursor:x.cursor,eventId:e.eventId,eventType:e.eventType,at:e.occurredAt,actorRef:e.actorRef,payload:e.payload}});
+  return {items,nextCursor:rows.length>limit?items.at(-1).cursor:null,limitations:['Journaled decisions and state transitions, not private reasoning or host execution evidence.']};
+ }
+ function handoffView(r){
+  const cp=plan(r);
+  const prompt='Use a skill magicarchive-mission. Retome a missão '+r.mission_id+' do projeto '+r.project_id+' pelo MCP resume_mission. Confira baseline, plano v'+(cp?.version??0)+', escopo e consultas pendentes; vincule a sessão somente se o ID real estiver disponível. Não crie outra missão nem declare validação sem evidência.';
+  const binding={missionId:r.mission_id,projectId:r.project_id,missionRevision:r.revision,planHash:cp?.hash??null,prompt};
+  return {...binding,handoffId:digest(binding),state:'prepared',hostDispatched:false,hostAcknowledged:false,executionAuthorized:false};
+ }
+ function prepareHandoff(ctx,mid){const r=mission(projectOf(ctx),mid);if(r.state==='archived')fail('INVALID_TRANSITION','Archived mission cannot be handed off',422);return handoffView(r)}
+ function recordHandoff(ctx,mid,input,key){
+  if(ctx?.kind!=='local_user')fail('POLICY_DENIED','Local user required',403);
+  assertShape(input,['expectedRevision','expectedHandoffId','action']);
+  if(input.action!=='copied')fail('POLICY_DENIED','Host dispatch/acknowledgment requires independently observed capability',403);
+  return command(ctx,'handoff',key,{mid,...input},(p,events)=>{
+   const r=mission(p,mid);checkRev(r,input.expectedRevision);
+   if(r.state==='archived')fail('INVALID_TRANSITION','Archived mission cannot be handed off',422);
+   const current=handoffView(r);
+   if(current.handoffId!==input.expectedHandoffId)fail('REVISION_CONFLICT','Handoff changed; prepare again',409,true);
+   const payload={handoffId:current.handoffId,missionRevision:r.revision,planHash:current.planHash,state:'copied',copyProvenance:'local_user_declared_clipboard_success',hostDispatched:false,hostAcknowledged:false,executionAuthorized:false};
+   const e=journal(ctx,r,'handoff_recorded',payload,events);
+   return {...payload,eventId:e.eventId,at:e.occurredAt};
+  });
+ }
+ function results(ctx,mid){const p=projectOf(ctx),r=mission(p,mid);return db.prepare('SELECT plan_version AS planVersion,task_id AS taskId,criterion_id AS criterionId,result_id AS resultId,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? ORDER BY rowid DESC LIMIT 200').all(p,r.mission_id).map(x=>({...JSON.parse(x.body),planVersion:x.planVersion,taskId:x.taskId,criterionId:x.criterionId,resultId:x.resultId}));}
+ return {create,revise,bind,transition,read,list,resume,checkCriterion,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
+}

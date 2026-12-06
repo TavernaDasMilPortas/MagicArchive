@@ -98,23 +98,20 @@ export function analyzeProjectEvidence(root, ctx) {
     let analysis = null;
     let fileFingerprint = null;
 
-    if (
-      cached &&
-      cached.mtimeMs === Math.floor(st.mtimeMs) &&
-      cached.size === st.size &&
-      cached.evidenceAnalysis
-    ) {
+    // A stat fingerprint is insufficient: users may restore timestamps or
+    // replace a file with equally-sized content. Re-read the bounded sample.
+    const content = readBounded(fullPath,state,Math.min(32768,maxBytesPerFile));
+    if(content===null){
+      if(sysId&&systemStats.has(sysId))systemStats.get(sysId).skippedByBudget++;
+      continue;
+    }
+    const observation=state.fileReads?.[relPath];
+    fileFingerprint=(observation?.sha256??hash(content)).slice(0,16);
+    if(cached&&cached.contentHash===observation?.sha256&&cached.systemId===sysId&&cached.evidenceAnalysis&&observation?.complete===true){
       state.cacheHits++;
-      analysis = cached.evidenceAnalysis;
-      fileFingerprint = cached.fingerprint ?? `size:${st.size}:${Math.floor(st.mtimeMs)}`;
-    } else {
-      const content = readBounded(fullPath, state, Math.min(32768, maxBytesPerFile));
-      if (content === null) {
-        if (sysId && systemStats.has(sysId)) systemStats.get(sysId).skippedByBudget++;
-        continue;
-      }
+      analysis=cached.evidenceAnalysis;
+    }else{
       state.cacheMisses++;
-      fileFingerprint = hash(content).slice(0, 16);
       const ext = extname(relPath).toLowerCase();
       if (ext === '.cs') {
         analysis = analyzeCSharpUnityFile(relPath, content, sysId);
@@ -130,6 +127,8 @@ export function analyzeProjectEvidence(root, ctx) {
       mtimeMs: Math.floor(st.mtimeMs),
       size: st.size,
       fingerprint: fileFingerprint,
+      contentHash:observation?.complete?observation.sha256:null,
+      systemId:sysId,
       evidenceAnalysis: analysis
     };
 
@@ -371,7 +370,9 @@ export function analyzeProjectEvidence(root, ctx) {
     if (content === null) continue;
     const fp = hash(content).slice(0, 16);
     const parsed = analyzeGenericDocFile(docRel, content, systems);
-    docInsights.push({ path: docRel, ...parsed });
+    // Capture provenance at the actual parser read, not a later inventory read.
+    const sourceSample = { ...state.fileReads[docRel] };
+    docInsights.push({ path: docRel, ...parsed, sourceSample });
     const evId = makeEvidenceId('doc', docRel, parsed.headings[0]?.text ?? docRel);
     evidences.push({
       id: evId,
@@ -384,7 +385,7 @@ export function analyzeProjectEvidence(root, ctx) {
       discoveryMethod: 'generic_doc_parser',
       confidence: 'documented_only',
       summary: `Documento ${docRel} menciona ${parsed.mentionedSystems.length} sistema(s).`,
-      details: { mentionedSystems: parsed.mentionedSystems, headingsCount: parsed.headings.length }
+      details: { mentionedSystems: parsed.mentionedSystems, headingsCount: parsed.headings.length, sourceSample }
     });
   }
 
@@ -397,7 +398,7 @@ export function analyzeProjectEvidence(root, ctx) {
       systemInvestigationStates[sys.id] = 'not_analyzed';
     } else if (st.analyzedFiles === 0) {
       systemInvestigationStates[sys.id] = 'not_analyzed';
-    } else if (st.analyzedFiles < st.totalCodeFiles || state.budgetExhausted || state.maxFilesReached) {
+    } else if (st.analyzedFiles < st.totalCodeFiles || state.budgetExhausted || state.maxFilesReached || state.truncatedByFileSize || state.readErrors || state.unreadableDirectories) {
       systemInvestigationStates[sys.id] = 'partial';
     } else if (sysEdges.length === 0) {
       systemInvestigationStates[sys.id] = 'no_relations_in_scope';
@@ -409,7 +410,7 @@ export function analyzeProjectEvidence(root, ctx) {
   const globalInvestigationState =
     allCodeFiles.length === 0
       ? 'not_analyzed'
-      : state.budgetExhausted || state.maxFilesReached || Object.values(systemInvestigationStates).some(s => s === 'partial' || s === 'not_analyzed')
+      : state.budgetExhausted || state.maxFilesReached || state.truncatedByFileSize || state.readErrors || state.unreadableDirectories || Object.values(systemInvestigationStates).some(s => s === 'partial' || s === 'not_analyzed')
       ? 'partial'
       : typedEdges.length === 0
       ? 'no_relations_in_scope'

@@ -125,7 +125,34 @@ export interface OperationView {
  input:{paths:string[]}; createdAt:string; updatedAt:string; reason?:string;
  result?:{files:{path:string;bytes:number;sha256:string}[];manifestHash:string;limitations:string[]};
 }
+export interface MissionCriterion {id:string;description:string;type:'technical'|'human'}
+export interface MissionView {
+ missionId:string;projectId:string;parentMissionId:string|null;objective:string;state:string;revision:number;planVersion:number|null;
+ scope:{included:string[];excluded:string[]};
+ plan:{version:number;hash:string;tasks:{id:string;title:string;weight:number;dependsOn:string[];criteria:MissionCriterion[]}[]}|null;
+}
+export interface MissionQuestionView {
+ questionId:string;missionId:string;planVersion:number;taskId:string|null;context:string;blocking:boolean;options:{id:string;label:string;impact:string}[];recommendation:string;revision:number;state:string;stale:boolean;expired:boolean;
+ answer:{answerId:string;choiceId:string|null;notes:string;action:string;technicalValidation:false}|null;supersedesQuestionId?:string;
+}
+export interface MissionResume {mission:MissionView;baselineChanged:boolean;liveBaseline:{status:string;commit:string|null;dirtyDigest:string|null;reason?:string};bindings:{sessionId:string;version:number;state:string}[];blockingTaskIds:string[];questions:{items:MissionQuestionView[];nextCursor:string|null};limitations:string[]}
+export interface CriterionResult {resultId:string;planVersion:number;taskId:string;criterionId:string;accepted:boolean;reasonCodes:string[];gateVersion:string}
+export interface ObservatorySummary {enabled:boolean;provenance:string;hostDiscovery:string;tokens:{status:string;value:null};quota:{status:string;value:null};attribution:string;observations:number;identifiedInvocations:number;unidentifiedObservations:number;models:{modelName:string|null;count:number}[];conflictingModelInvocations?:number}
+export interface CodexEntry {preferenceId:string;revision:number;type:'rule'|'preference'|'hypothesis'|'context_decision';subject:string;text:string;state:'active'|'disabled';authority:string}
+export interface CodexView {items:CodexEntry[];truncated:boolean;possibleConflicts:{subject:string;preferenceIds:string[];status:string}[]}
 export const dashboardApi = {
+ codex:(project:string,token:string,signal?:AbortSignal)=>apiFetch<CodexView>(`/api/v1/codex?project=${encodeURIComponent(project)}&includeDisabled=true`,token,undefined,signal),
+ saveCodex:(project:string,token:string,entry:Omit<CodexEntry,'revision'|'authority'>&{expectedRevision:number})=>apiFetch<CodexEntry>(`/api/v1/codex?project=${encodeURIComponent(project)}`,token,entry),
+ removeCodex:(project:string,token:string,entry:CodexEntry)=>apiFetch<unknown>(`/api/v1/codex/remove?project=${encodeURIComponent(project)}`,token,{preferenceId:entry.preferenceId,expectedRevision:entry.revision,confirm:true}),
+ observatory: (project:string,token:string,signal?:AbortSignal) => apiFetch<ObservatorySummary>(`/api/v1/observatory?project=${encodeURIComponent(project)}`,token,undefined,signal),
+ setObservatory: (project:string,token:string,enabled:boolean) => apiFetch<{enabled:boolean}>(`/api/v1/observatory?project=${encodeURIComponent(project)}`,token,{enabled}),
+ purgeObservatory: (project:string,token:string) => apiFetch<{deleted:number}>(`/api/v1/observatory?project=${encodeURIComponent(project)}`,token,undefined,undefined,'DELETE'),
+ missions: (project:string,token:string,cursor?:string,signal?:AbortSignal) => apiFetch<{items:MissionView[];nextCursor:string|null}>(`/api/v1/missions?project=${encodeURIComponent(project)}${cursor?'&cursor='+encodeURIComponent(cursor):''}`,token,undefined,signal),
+ createMission: (project:string,token:string,objective:string,scope:MissionView['scope'],key:string) => apiFetch<MissionView>(`/api/v1/missions?project=${encodeURIComponent(project)}`,token,{objective,scope},undefined,'POST',key),
+ resumeMission: (project:string,token:string,id:string,signal?:AbortSignal) => apiFetch<MissionResume>(`/api/v1/missions/${encodeURIComponent(id)}/resume?project=${encodeURIComponent(project)}`,token,undefined,signal),
+ missionResults: (project:string,token:string,id:string,signal?:AbortSignal) => apiFetch<{items:CriterionResult[]}>(`/api/v1/missions/${encodeURIComponent(id)}/results?project=${encodeURIComponent(project)}`,token,undefined,signal),
+ missionQuestions: (project:string,token:string,id:string,cursor:string) => apiFetch<{items:MissionQuestionView[];nextCursor:string|null}>(`/api/v1/questions?project=${encodeURIComponent(project)}&missionId=${encodeURIComponent(id)}&cursor=${encodeURIComponent(cursor)}`,token),
+ answerMissionQuestion: (project:string,token:string,q:MissionQuestionView,action:'choose'|'defer',choiceId:string|null,notes:string,key:string) => apiFetch<MissionQuestionView>(`/api/v1/questions/${encodeURIComponent(q.questionId)}/answers?project=${encodeURIComponent(project)}`,token,{expectedRevision:q.revision,planVersion:q.planVersion,action,choiceId,notes},undefined,'POST',key),
  operations: (project:string,token:string,cursor?:string) => apiFetch<{items:OperationView[];nextCursor:string|null}>(`/api/v1/operations?project=${encodeURIComponent(project)}${cursor?'&cursor='+encodeURIComponent(cursor):''}`,token),
  inspectWorkspace: (project:string,token:string,paths:string[],key:string) => apiFetch<OperationView>(`/api/v1/operations?project=${encodeURIComponent(project)}`,token,{kind:'workspace.inspect',input:{paths}},undefined,'POST',key),
  cancelOperation: (project:string,token:string,op:OperationView) => apiFetch<OperationView>(`/api/v1/operations/${encodeURIComponent(op.operationId)}/cancel?project=${encodeURIComponent(project)}`,token,{expectedRevision:op.revision}),

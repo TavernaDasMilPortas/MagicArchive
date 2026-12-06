@@ -3,7 +3,13 @@ name: magicarchive-mission
 description: Registre missões de programação, procure contexto curado, coordene delegações cooperativas, acompanhe marcos e encerre tarefas com evidências no MagicArchive quando as ferramentas estiverem conectadas.
 ---
 
-# Protocolo de Missão MagicArchive (v0.7.2)
+# Protocolo de Missão MagicArchive (Companion em desenvolvimento)
+
+## Missão persistente — entrada e retomada
+
+Para um marco relevante (não uma pergunta simples), consulte `list_missions` e pergunte somente se houver ambiguidade. Crie com `create_mission` (objetivo, escopo incluído/excluído e chave de idempotência estável), ou recupere o ID existente com `resume_mission`. Não trate uma sessão como a identidade da missão. Se o host fornecer um ID de sessão confiável, vincule explicitamente com `bind_mission_session`; se não fornecer, mantenha sem vínculo. Uma submissão lógica usa `branch_mission`, não cria worktree Git. Cada mutação usa a revisão atual e uma chave nova; retry usa a mesma chave e o mesmo corpo.
+
+Use `revise_mission_plan` com tarefas, pesos somando 1, dependências e critérios `technical` ou `human`. Apenas `file_sha256` tem executor de critérios nesta fatia; `pending_checker` não pode ser considerado passado. Preserve critérios anteriores; mudança de baseline exige revisão explícita. `transition_mission` não permite declarar `validated`. Em seguida use o contexto/fluxo legado abaixo para as execuções e eventos; sua validação histórica não ativa a nova missão. Se tools novas não estiverem disponíveis, declare modo legado, não invente IDs ou descoberta. `/mission` nativo ainda depende de prova real do host; use a skill invocável ou prompt explícito.
 
 1. **Contexto mínimo antes de agir:** Consulte `get_catalog` e use `get_system_context` (com `system`, `paths` e `maxBytes`) ou `buscar_conhecimento` / `ler_conhecimento` por seção para ler apenas o contexto curado necessário. Verifique `search_incidents` para não repetir erros já documentados e separe hipóteses de correções comprovadas. Não presuma que uma definição do catálogo esteja ativa no host sem evidência.
 2. **Início e plano ponderado:** Use `start_run` com `sessionId` e `runId` estáveis (se o ID real da conversa não estiver disponível, declare explicitamente e não alegue correlação). Registre o plano ponderado com `register_plan` (folhas somando fração 1.0, dependências acíclicas e marcos de testes/revisão/documentação).

@@ -175,3 +175,13 @@ test('computeWheelZoomFactor normalizes deltaY, deltaMode and pinch ctrlKey smoo
   assert(computeWheelZoomFactor(1, 2, false) < 1);
   assert(computeWheelZoomFactor(-12, 0, true) > computeWheelZoomFactor(-12, 0, false));
 });
+
+test('UI13: DOM navigation covers every pointer entity class, excluding carpets',async()=>{
+  const {worldNavigationTargets,hitTestWorld}=await import('../apps/dashboard/src/world/hitTest.ts');
+  const layout={rooms:[{roomId:'r',title:'Room',x:0,y:0,width:20,height:20}],stations:[{stationId:'s',roomId:'r',title:'Desk',x:4,y:4,width:1,height:1,agentId:'a'}],decor:[{decorId:'d',roomId:'r',sprite:'shelf',layer:'furniture',x:8,y:8},{decorId:'carpet',roomId:'r',sprite:'rug',layer:'carpet',x:9,y:9}],tiles:{'10,10':{roomId:'r'}}};
+  const avatars=[{agentId:'a',title:'Mage',homeRoomId:'r',stationId:'s',x:2,y:2}];
+  const targets=worldNavigationTargets(layout,avatars);
+  assert.deepEqual(targets.map(t=>t.id),['room:r','mage:a','station:s','decor:d']);
+  for(const t of targets)assert.deepEqual(hitTestWorld(layout,avatars,t.worldX,t.worldY),t);
+  assert.deepEqual(worldNavigationTargets({...layout,rooms:[],stations:[],decor:[]},[]),[]);
+});

@@ -11,6 +11,7 @@ const INCLUDE_PATHS = [
   'package.json',
   'Install-MagicArchive.cmd',
   'Update-MagicArchive.cmd',
+  'Start-MagicArchive-Pilot.cmd',
   'README.md',
   'AGENTS.md',
   'CHANGELOG.md',
@@ -129,6 +130,7 @@ export function buildRelease({
       const norm = p.replaceAll('\\', '/');
       return !p.includes(`${sep}node_modules`) &&
         !norm.endsWith('/packages/pixel-assets/source/extracted') &&
+        !/\/packages\/portal-unity\/roslyn\/(?:bin|obj)(?:\/|$)/.test(norm) &&
         !p.endsWith('.sqlite') &&
         !p.endsWith('.sqlite-wal') &&
         !p.endsWith('.sqlite-shm');

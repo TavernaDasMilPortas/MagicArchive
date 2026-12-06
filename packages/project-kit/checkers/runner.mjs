@@ -47,7 +47,7 @@ function walkFiles(dir, root, filterFn, deadline, maxFiles = 5000) {
       const p = join(cur, d.name);
       if (d.isDirectory()) stack.push(p);
       else if (d.isFile() && filterFn(p, d.name)) out.push(p);
-      if (out.length >= maxFiles) break;
+      if (out.length >= maxFiles) throw Object.assign(new Error('Checker inventory reached file limit; coverage incomplete'), {code:'CHECKER_COVERAGE_INCOMPLETE'});
     }
   }
   return out.sort();
@@ -120,7 +120,7 @@ function runUnityDuplicateGuid(root, deadline) {
   const metas = walkFiles(assets, root, (p, name) => name.endsWith('.meta'), deadline);
   for (const p of metas) {
     if (Date.now() > deadline) throw Object.assign(new Error('Checker timed out'), { code: 'CHECKER_TIMEOUT' });
-    if (statSync(p).size > 1_000_000) continue;
+    if (statSync(p).size > 1_000_000) throw Object.assign(new Error('Oversized meta file; coverage incomplete'), {code:'CHECKER_COVERAGE_INCOMPLETE'});
     const rel = relative(root, p).split(sep).join('/');
     const text = readFileSync(p, 'utf8');
     const guid = text.match(/^guid:\s*([a-f0-9]{32})\s*$/m)?.[1];

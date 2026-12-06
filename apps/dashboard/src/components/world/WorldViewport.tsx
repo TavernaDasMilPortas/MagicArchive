@@ -12,7 +12,7 @@ import {
   stepCamera,
   zoomAtScreenPoint
 } from '../../world/camera';
-import { hitTestWorld } from '../../world/hitTest';
+import { hitTestWorld, worldNavigationTargets } from '../../world/hitTest';
 import {
   TILE_SIZE,
   type AgentAvatar,
@@ -81,6 +81,9 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
   const [viewportSize, setViewportSize] = useState({ width: 960, height: 640 });
   const [isDragging, setIsDragging] = useState(false);
   const [showCompactMinimap, setShowCompactMinimap] = useState(false);
+  const [navigationId, setNavigationId] = useState('');
+  const navigationTargets = worldNavigationTargets(layout, avatars);
+  const selectedNavigation = navigationTargets.find(t => t.id === navigationId);
 
   const viewportSizeRef = useRef(viewportSize);
   viewportSizeRef.current = viewportSize;
@@ -631,56 +634,28 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
         onKeyDown={handleCanvasKeyDown}
       />
 
-      {/* Accessible DOM entity selector targets for keyboard-only / screen-reader navigation */}
-      <div className="sr-only" role="region" aria-label="Entidades acessíveis na Biblioteca">
-        {layout.rooms.map(r => (
-          <button
-            key={r.roomId}
-            type="button"
-            onClick={() => {
-              const wx = (r.x + r.width / 2) * TILE_SIZE;
-              const wy = (r.y + r.height / 2) * TILE_SIZE;
-              onSelectTarget({
-                kind: 'room',
-                id: `room:${r.roomId}`,
-                label: r.title,
-                roomId: r.roomId,
-                worldX: wx,
-                worldY: wy,
-                width: r.width * TILE_SIZE,
-                height: r.height * TILE_SIZE
-              });
-              onCameraChange(c => focusWorldPoint(c, wx, wy, 1.4));
-            }}
-          >
-            Sala {r.title}
-          </button>
-        ))}
-        {avatars.map(av => (
-          <button
-            key={av.agentId}
-            type="button"
-            onClick={() => {
-              const wx = av.x * TILE_SIZE + 8;
-              const wy = av.y * TILE_SIZE + 8;
-              onSelectTarget({
-                kind: 'mage',
-                id: `mage:${av.agentId}`,
-                label: av.title,
-                roomId: av.homeRoomId,
-                worldX: wx,
-                worldY: wy,
-                width: 16,
-                height: 24,
-                agentId: av.agentId
-              });
-              onCameraChange(c => focusWorldPoint(c, wx, wy, 2.0));
-            }}
-          >
-            Mago {av.title} ({av.stateLabel})
-          </button>
-        ))}
-      </div>
+      <details className="world-navigation">
+        <summary>Navegar por entidades</summary>
+        <label htmlFor="world-navigation-target">Entidade no mapa</label>
+        <select id="world-navigation-target" value={selectedNavigation?.id ?? ''} onChange={e => setNavigationId(e.target.value)}>
+          <option value="">Selecionar entidade</option>
+          {(['room','mage','station','decor'] as const).map(kind => (
+            <optgroup key={kind} label={{room:'Salas',mage:'Magos',station:'Estações',decor:'Artefatos'}[kind]}>
+              {navigationTargets.filter(t=>t.kind===kind).map(t=>(
+                <option key={t.id} value={t.id}>{t.label} · {t.roomId}{t.kind==='mage' ? ' · '+(avatars.find(av=>av.agentId===t.agentId)?.stateLabel??'estado desconhecido') : ''}</option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <button type="button" disabled={!selectedNavigation} onClick={()=>{
+          const target=worldNavigationTargets(latestRef.current.layout,[...simEngine.avatars.values()]).find(t=>t.id===navigationId);
+          if(!target)return;
+          onStopFollowing?.();
+          onSelectTarget(target);
+          applyCameraUpdate(c=>focusWorldPoint(c,target.worldX,target.worldY,target.kind==='room'?1.4:2));
+        }}>Inspecionar e localizar</button>
+        <p className="meta">O movimento ambiental não indica execução de uma missão.</p>
+      </details>
 
       {followingAgentId && (
         <div className="follow-pill" role="status" aria-live="polite">
@@ -707,6 +682,7 @@ export const WorldViewport: React.FC<WorldViewportProps> = ({
           camera={camera}
           viewportWidth={viewportSize.width}
           viewportHeight={viewportSize.height}
+          reducedMotion={reducedMotion}
           onJumpToWorld={(wx, wy) => {
             onStopFollowing?.();
             onCameraChange(c => focusWorldPoint(c, wx, wy));

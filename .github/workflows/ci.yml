@@ -6,13 +6,20 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
+      fail-fast: false
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22.18.0'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Roslyn semantic worker self-test (no Unity Editor)
+        working-directory: packages/portal-unity/roslyn
+        run: dotnet run --project MagicArchive.Roslyn.csproj --configuration Release -- --self-test
       - name: Verify pixel atlas manifest
         run: node packages/pixel-assets/verify-atlas.mjs
       - name: Install, typecheck and build React/TS dashboard
@@ -23,17 +30,85 @@ jobs:
           npm run build
       - name: Run full test suite
         run: npm test
+      - name: Real Chromium dashboard and Core/MCP/Git integration smoke (not host)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ma-ui" --no-package-lock --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/ma-ui/node_modules/.bin/playwright" install --with-deps chromium
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/ma-ui/node_modules/playwright/index.mjs" node scripts/ci-dashboard-smoke.mjs
       - name: Release packager dry-run
         run: node scripts/release/build-release.mjs --dry-run --out ./tmp-release-check
       - name: Windows installer smoke test (no host)
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tests/install-smoke.ps1
+      - name: Diagnose tracked changes after tests
+        if: always()
+        run: git status --short --untracked-files=no
+  package:
+    # Never package a worktree used by tests. Build the exact tested SHA again
+    # in a new checkout, independently verify the extracted ZIP and pilot.
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Preserve Git blob line endings on the fresh runner
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18.0'
+      - name: Verify clean source before build
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -ne $env:GITHUB_SHA) { throw 'Checkout SHA mismatch' }
+          $dirty = git status --porcelain --untracked-files=no
+          if ($LASTEXITCODE -ne 0 -or $dirty) { $dirty; throw 'Fresh checkout is not clean' }
+      - name: Rebuild dashboard from locked dependencies
+        working-directory: apps/dashboard
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: Verify clean tracked source after build
+        shell: pwsh
+        run: |
+          $dirty = git status --porcelain --untracked-files=no
+          if ($LASTEXITCODE -ne 0 -or $dirty) { $dirty; throw 'Build changed tracked source files' }
       - name: Build tested portable ZIP
-        if: runner.os == 'Windows'
         run: node scripts/release/build-release.mjs --out ./portable-release
+      - name: Verify extracted ZIP and exercise actual pilot preparation
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $zip = "./portable-release/magicarchive-$version-win-portable.zip"
+          $outer = (Get-Content -Raw "./portable-release/SHA256SUMS.txt").Trim().Split(' ')[0]
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $outer) { throw 'ZIP checksum mismatch' }
+          $extract = Join-Path $env:RUNNER_TEMP 'ma-portable-extracted'
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract
+          $verified = node scripts/release/verify-portable.mjs $extract
+          if ($LASTEXITCODE -ne 0) { throw 'Extracted ZIP rejected' }
+          $proof = $verified | ConvertFrom-Json
+          if ($proof.sourceCommit -ne $env:GITHUB_SHA) { throw 'Extracted ZIP source mismatch' }
+          $oldLocal = $env:LOCALAPPDATA
+          $temp = Join-Path $env:RUNNER_TEMP 'ma-pilot-smoke'
+          try {
+            $env:LOCALAPPDATA = Join-Path $temp 'local'
+            $project = Join-Path $temp 'Disposable Project'
+            New-Item -ItemType Directory -Force $project | Out-Null
+            & (Join-Path $extract 'scripts/start-pilot.ps1') -ProjectRoot $project -ConfirmDisposable -PrepareOnly
+            $mcp = Get-Content -Raw -LiteralPath (Join-Path $project '.agents/mcp_config.json') | ConvertFrom-Json
+            $cfg = Get-Content -Raw -LiteralPath $mcp.mcpServers.magicarchive.env.MAGICARCHIVE_CONFIG | ConvertFrom-Json
+            if (!$cfg.pilot -or $cfg.sourceCommit -ne $env:GITHUB_SHA -or $cfg.allowUnityBatchmode -ne $false) { throw 'Pilot config not bound to tested SHA' }
+            if (!(Test-Path -LiteralPath (Join-Path $cfg.data 'pilot-receipt.json'))) { throw 'Pilot receipt missing' }
+            if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'MagicArchive')) { throw 'Production storage touched' }
+            Write-Host 'Extracted candidate and actual Windows pilot preparation passed; real host not tested.'
+          } finally { $env:LOCALAPPDATA = $oldLocal }
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
         with:
           name: MagicArchive-Windows-portable
           path: |
@@ -44,7 +119,7 @@ jobs:
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-    needs: test
+    needs: package
     runs-on: ubuntu-latest
     permissions:
       contents: write

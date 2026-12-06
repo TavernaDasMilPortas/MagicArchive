@@ -89,3 +89,13 @@ export function hitTestWorld(
 
   return null;
 }
+
+/** DOM navigation exposes the same entity classes as pointer hit-testing, even when sprites overlap. */
+export function worldNavigationTargets(layout: WorldLayout, avatars: AgentAvatar[]): HitTarget[] {
+  return [
+    ...layout.rooms.map((r): HitTarget => ({kind:'room',id:`room:${r.roomId}`,label:r.title,roomId:r.roomId,worldX:(r.x+r.width/2)*TILE_SIZE,worldY:(r.y+r.height/2)*TILE_SIZE,width:r.width*TILE_SIZE,height:r.height*TILE_SIZE})),
+    ...avatars.map((av): HitTarget => ({kind:'mage',id:`mage:${av.agentId}`,label:av.title,roomId:av.homeRoomId,worldX:av.x*TILE_SIZE+8,worldY:av.y*TILE_SIZE+4,width:16,height:24,agentId:av.agentId,stationId:av.stationId??undefined})),
+    ...layout.stations.map((st): HitTarget => ({kind:'station',id:`station:${st.stationId}`,label:st.title,roomId:st.roomId,worldX:st.x*TILE_SIZE+8,worldY:st.y*TILE_SIZE+8,width:st.width*TILE_SIZE,height:st.height*TILE_SIZE,stationId:st.stationId,agentId:st.agentId??undefined})),
+    ...layout.decor.filter(d=>d.layer!=='carpet').map((d): HitTarget => ({kind:'decor',id:`decor:${d.decorId}`,label:d.label??d.sprite,roomId:d.roomId,worldX:d.x*TILE_SIZE+8,worldY:d.y*TILE_SIZE+8,width:16,height:16,decorId:d.decorId}))
+  ];
+}

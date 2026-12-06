@@ -1,8 +1,10 @@
 import React from 'react';
+import {MageEvidencePanel} from '../ReviewWorkbench';
 import type { CatalogAgent, EntityEvidenceProjection, KnowledgeEntry, RunProjection } from '../../types';
 import type { AgentAvatar } from '../../world/model';
 
 interface MageInspectorProps {
+  evidenceContext?: {project:string;token:string};
   avatar: AgentAvatar;
   catalogEntry: CatalogAgent | undefined;
   entityEvidence?: EntityEvidenceProjection;
@@ -13,6 +15,7 @@ interface MageInspectorProps {
 }
 
 export const MageInspector: React.FC<MageInspectorProps> = ({
+  evidenceContext,
   avatar,
   catalogEntry,
   entityEvidence,
@@ -88,6 +91,7 @@ export const MageInspector: React.FC<MageInspectorProps> = ({
         </div>
       )}
 
+      {evidenceContext&&<MageEvidencePanel key={evidenceContext.project+':'+evidenceContext.token+':'+avatar.agentId} {...evidenceContext} entityId={avatar.agentId}/>}
       <div className="folio-card">
         <strong>Execuções Declaradas ({agentRuns.length})</strong>
         {!agentRuns.length && <p className="meta">Nenhuma execução registrada para este mago.</p>}
@@ -98,7 +102,7 @@ export const MageInspector: React.FC<MageInspectorProps> = ({
               <span className="badge">{r.state}</span>
             </div>
             <p className="meta">
-              Sessão {r.sessionId} · {r.progress.percent ?? 0}% validado ({r.progress.coverage ?? 0}% relatado)
+              Sessão {r.sessionId} · {r.progress.percent==null?'validação indisponível':r.progress.percent+'% conforme projeção histórica'} ({r.progress.coverage==null?'cobertura indisponível':r.progress.coverage+'% relatado'})
             </p>
           </div>
         ))}

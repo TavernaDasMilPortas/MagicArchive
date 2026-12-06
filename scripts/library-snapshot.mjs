@@ -8,7 +8,7 @@ import {createBackup,sha256File} from './backup.mjs';
 import {assertServiceStopped,acquireServiceLock} from './service-lock.mjs';
 import {learningInventory} from '../packages/project-kit/foundation/learning-continuity.mjs';
 import {resolveSafeProjectPath} from '../packages/project-kit/safe-path.mjs';
-const DATA_ROOTS=['staging','academy-journal','foundation-journal','artifacts','evaluation-suites','queue'];
+const DATA_ROOTS=['staging','academy-journal','foundation-journal','artifacts','evaluation-suites','telemetry-consent','queue'];
 const EXCLUDED_ROOTS=new Set(['token','demo-token','projects','backups','updates','service.lock','demo-service.lock','events.sqlite','knowledge.sqlite','demo.sqlite','demo-knowledge.sqlite']);
 const MAX_BYTES=256*1024*1024,MAX_FILE=32*1024*1024,MAX_FILES=20000;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');

@@ -6,6 +6,27 @@ import { join, resolve, sep, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
+import {openMissions} from './services/missions.mjs';
+import {openManagedWorktrees} from './services/managed-worktrees.mjs';
+import {openControlledExperiments} from './services/controlled-experiments.mjs';
+import {openChamber} from './services/chamber.mjs';
+import {openObservatory} from './services/observatory.mjs';
+import {openAssistedQuota,recommendTask} from './services/assisted-quota.mjs';
+import {openEvaluations} from './services/evaluations.mjs';
+import {openAlchemist} from './services/alchemist.mjs';
+import {openLearning} from './services/learning.mjs';
+import {openContractCandidates} from './services/contract-candidates.mjs';
+import {openEntityHistory} from './services/entity-history.mjs';
+import {openPromotionGate} from './services/promotion-gate.mjs';
+import {openEntityEvolution} from './services/entity-evolution.mjs';
+import {openGlobalGuild} from './services/global-guild.mjs';
+import {openForgeMissionUse} from './services/forge-mission-use.mjs';
+import {openForgeTrials} from './services/forge-trials.mjs';
+import {openToolForge} from './services/tool-forge.mjs';
+import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
+import {openScriptorium} from '../../packages/scriptorium/index.mjs';
+import {openCoreImprovements} from './services/core-improvements.mjs';
+import {captureMissionBaseline} from './services/mission-baseline.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
 import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
 import {incident} from '../../packages/project-kit/knowledge.mjs';
@@ -20,8 +41,14 @@ import { listCheckers, suggestCheckersWithReasons, getChecker } from '../../pack
 import { runChecker } from '../../packages/project-kit/checkers/runner.mjs';
 import { registerUnityBridgeCheckers } from '../../packages/project-kit/checkers/unity-bridge.mjs';
 import { prepareCandidate, getCandidateDiff, installCandidate, rollbackCandidate, listAcademyJournal } from '../../packages/project-kit/academy/staging.mjs';
+import {planStrategy,guardMissionLease} from '../../packages/project-kit/delegation/strategy.mjs';
 import { suggestSpecialist, openDelegations } from '../../packages/project-kit/delegation/index.mjs';
 import { openMetrics } from '../../packages/project-kit/metrics/index.mjs';
+import {inspectUnityAssets} from '../../packages/portal-unity/inspect.mjs';
+import {openPortalCapabilities} from './services/portal-capabilities.mjs';
+import {scopeAllows} from '../../packages/domain/missions.mjs';
+import {analyzeImpact,rankSpecialists,impactPaths} from '../../packages/project-kit/context/impact.mjs';
+import {buildContextPack,verifyContextPack} from '../../packages/project-kit/context/select.mjs';
 import { discoverProject, getDiscoveryStage } from '../../packages/project-kit/foundation/discovery.mjs';
 import {
   getFoundationStatus,
@@ -65,6 +92,17 @@ const token = readFileSync(tokenPath, 'utf8').trim();
 const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { demo });
 const delegations = openDelegations(store.db);
 const metrics = openMetrics(store.db);
+const observatory=openObservatory(store.db,data);
+const assistedQuota=openAssistedQuota(store.db);
+const evaluations=openEvaluations(store.db,data);
+const alchemist=openAlchemist(store.db,{evaluations});
+const learning=openLearning(store.db);
+const contractCandidates=openContractCandidates(store.db);
+const toolForge=openToolForge(store.db);
+const forgeTrials=openForgeTrials(store.db,{forge:toolForge,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
+const codex=openCreatorCodex(store.db);
+const scriptorium=openScriptorium(store.db);
+const coreImprovements=openCoreImprovements(store.db,{installRoot,scriptorium});
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
 const startupHealth=bootMaintenance.frozen?maintenanceHealth(store.db):null;
 if(startupHealth&&(!startupHealth.integrity||startupHealth.foreignKeys!==0))throw Error('Maintenance database integrity check failed');
@@ -188,11 +226,23 @@ function redactValue(v) {
 
 let activeRequests=0,closingForUpdate=false;
 const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const rootFor=pid=>configs().find(c=>c.projectId===pid)?.root;
+const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
+const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
+const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
+const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations});
+const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
+const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
+const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
+const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
+const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
+const controlledExperiments=openControlledExperiments(store.db,{missions,worktrees:managedWorktrees,entityHistory});
 if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
 function activeMissions(){
- return operations.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
+ return missions.hasActive() || operations.hasUnsettled() || managedWorktrees.hasUnsettled() || forgeTrials.hasUnsettled() || forgeMissionUse.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
@@ -244,6 +294,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         demo,
         version:currentVersion,
+        capabilities:{apiVersions:[1],eventReadVersions:[1,2],eventWriteVersions:[1],schemaVersion:store.schemaVersion(),features:['durable_missions','mission_questions','exact_file_criterion'],minCompanion:null,hostDiscovery:'not_tested',promotion:'blocked_pending_independent_review'},
         maintenance:{protocol:1,...maintenance,health:startupHealth},
         projects: actor.admin ? [...new Set([...store.projects(), ...configs().map(c => c.projectId)])] : [actor.project],
         catalog,
@@ -272,6 +323,45 @@ const server = createServer(async (req, res) => {
     if (!actor.admin && project !== actor.project) return json(res,403,u.pathname.startsWith('/api/v1/')?{error:{code:'SCOPE_DENIED',message:'Project mismatch',retryable:false},requestId:randomUUID()}:{error:'Project mismatch'});
     const conf = configs().find(c => c.projectId === project);
 
+    if(u.pathname==='/api/v1/questions'||u.pathname.startsWith('/api/v1/questions/')){
+      if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];
+      if(u.pathname==='/api/v1/questions'&&req.method==='POST')return json(res,201,missions.openQuestion(ctx,await body(req),key));
+      if(u.pathname==='/api/v1/questions'&&req.method==='GET')return json(res,200,missions.questions(ctx,u.searchParams.get('missionId'),{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
+      const match=u.pathname.match(/^\/api\/v1\/questions\/([a-zA-Z0-9._:-]{1,128})\/(answers|ack)$/);
+      if(match&&req.method==='POST'){
+       const a=await body(req);return json(res,200,match[2]==='answers'?missions.answerQuestion(ctx,match[1],a,key):missions.acknowledgeQuestion(ctx,match[1],a,key));
+      }
+      return json(res,404,{error:{code:'NOT_FOUND',message:'Question route not found',retryable:false},requestId:randomUUID()});
+    }
+    if(u.pathname==='/api/v1/missions'||u.pathname.startsWith('/api/v1/missions/')){
+      if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];
+      if(u.pathname==='/api/v1/missions'&&req.method==='POST')return json(res,201,missions.create(ctx,await body(req),key));
+      if(u.pathname==='/api/v1/missions'&&req.method==='GET')return json(res,200,missions.list(ctx,{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
+      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|criteria|results|strategy|handoff))?$/);
+      if(match){
+       const [,mid,action]=match;
+       if(req.method==='GET'){
+        if(!action)return json(res,200,missions.read(ctx,mid));
+        if(action==='resume')return json(res,200,missions.resume(ctx,mid));
+        if(action==='handoff')return json(res,200,missions.prepareHandoff(ctx,mid));
+        if(action==='results')return json(res,200,{items:missions.results(ctx,mid)});
+        if(action==='strategy')return json(res,200,missions.strategyHistory(ctx,mid,{cursor:Number(u.searchParams.get('cursor')??0),limit:Number(u.searchParams.get('limit')??50)}));
+       }
+       if(req.method==='POST'){
+        const a=await body(req);
+        if(action==='plans')return json(res,200,missions.revise(ctx,mid,a,key));
+        if(action==='strategy')return json(res,201,missions.recordStrategy(ctx,mid,a,key));
+        if(action==='handoff')return json(res,201,missions.recordHandoff(ctx,mid,a,key));
+        if(action==='bindings')return json(res,200,missions.bind(ctx,mid,a,key));
+        if(action==='branches')return json(res,201,missions.create(ctx,a,key,mid));
+        if(action==='transitions')return json(res,200,missions.transition(ctx,mid,a,key));
+        if(action==='criteria')return json(res,200,missions.checkCriterion(ctx,mid,a,key));
+       }
+      }
+      return json(res,404,{error:{code:'NOT_FOUND',message:'Mission route not found',retryable:false},requestId:randomUUID()});
+    }
     if(u.pathname.startsWith('/api/v1/operations')){
       if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
@@ -432,6 +522,12 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    if(req.method==='GET'&&u.pathname==='/api/v1/orchestration'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      const mid=u.searchParams.get('missionId'),resume=missions.resume(ctx,mid);
+      return json(res,200,planStrategy(resume,missions.results(ctx,mid),resume.leaseReconciliation));
+    }
     if (req.method === 'GET' && u.pathname === '/api/delegations') {
       return json(res, 200, delegations.listDelegations(project, { state: u.searchParams.get('state') ?? undefined, missionId: u.searchParams.get('missionId') ?? undefined }));
     }
@@ -443,6 +539,13 @@ const server = createServer(async (req, res) => {
       if (demo) return json(res, 403, { error: 'Demo cannot reserve real workspace leases' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
+      const durable=a.missionId?store.db.prepare('SELECT project_id FROM missions WHERE mission_id=?').get(a.missionId):null;
+      if(durable){
+        if(durable.project_id!==project)throw new CommandError('SCOPE_DENIED','Mission belongs to another project',403);
+        const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+        const resume=missions.resume(ctx,a.missionId);
+        guardMissionLease(resume,a,planStrategy(resume,missions.results(ctx,a.missionId),resume.leaseReconciliation));
+      }
       return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project }));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {
@@ -601,6 +704,184 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ...result, checkpointValidated, validationReason });
     }
 
+    if(u.pathname==='/api/v1/tool-forge'||u.pathname.startsWith('/api/v1/tool-forge/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname==='/api/v1/tool-forge'&&req.method==='GET')return json(res,200,toolForge.list(ctx));
+      if(u.pathname==='/api/v1/tool-forge'&&req.method==='POST')return json(res,201,toolForge.stage(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/version'&&req.method==='GET')return json(res,200,toolForge.read(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
+      if(u.pathname==='/api/v1/tool-forge/disposition'&&req.method==='POST')return json(res,200,toolForge.setDisposition(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/history'&&req.method==='GET')return json(res,200,toolForge.history(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
+      if(u.pathname==='/api/v1/tool-forge/reserved-suite'&&req.method==='POST')return json(res,201,forgeTrials.prepare(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/trial'&&req.method==='POST'){if(forgeMissionUse.hasUnsettled())return json(res,409,{error:'Mission tool execution active or uncertain'});return json(res,201,await forgeTrials.run(ctx,await body(req)));}
+      if(u.pathname==='/api/v1/tool-forge/uses'&&req.method==='GET')return json(res,200,forgeMissionUse.list(ctx));
+      if(u.pathname==='/api/v1/tool-forge/use'&&req.method==='POST')return json(res,201,forgeMissionUse.propose(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/use'&&req.method==='GET')return json(res,200,forgeMissionUse.read(ctx,u.searchParams.get('useId')));
+      if(u.pathname==='/api/v1/tool-forge/use/review'&&req.method==='POST')return json(res,200,forgeMissionUse.review(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/use/execute'&&req.method==='POST')return json(res,200,await forgeMissionUse.execute(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/reuse'&&req.method==='GET')return json(res,200,forgeMissionUse.reuse(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version')),u.searchParams.get('packageHash')));
+      if(u.pathname==='/api/v1/tool-forge/trial'&&req.method==='GET')return json(res,200,forgeTrials.read(ctx,u.searchParams.get('trialId')));
+      if(u.pathname==='/api/v1/tool-forge/trials'&&req.method==='GET')return json(res,200,forgeTrials.list(ctx));
+      if(u.pathname==='/api/v1/tool-forge/source'&&req.method==='GET')return json(res,200,toolForge.source(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version')),u.searchParams.get('path')));
+      return json(res,404,{error:'Tool Forge route not found; execution unavailable'});
+    }
+    if(u.pathname==='/api/v1/core-improvements'||u.pathname.startsWith('/api/v1/core-improvements/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Core improvement review requires local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/core-improvements')return json(res,200,coreImprovements.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/core-improvements')return json(res,201,coreImprovements.propose(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/core-improvements/review')return json(res,200,coreImprovements.review(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/core-improvements/read')return json(res,200,coreImprovements.read(ctx,u.searchParams.get('proposalId')));
+      return json(res,404,{error:'Core mutation unavailable'});
+    }
+    if(u.pathname==='/api/v1/research'||u.pathname.startsWith('/api/v1/research/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname==='/api/v1/research'&&req.method==='GET')return json(res,200,scriptorium.list(ctx));
+      if(u.pathname==='/api/v1/research'&&req.method==='POST')return json(res,201,scriptorium.enqueue(ctx,await body(req)));
+      if(u.pathname==='/api/v1/research/budget'&&req.method==='POST')return json(res,200,scriptorium.configure(ctx,await body(req)));
+      if(u.pathname==='/api/v1/research/transition'&&req.method==='POST')return json(res,200,scriptorium.transition(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname.startsWith('/api/v1/research/'))return json(res,200,scriptorium.read(ctx,u.pathname.slice('/api/v1/research/'.length)));
+      return json(res,404,{error:'Research route not found'});
+    }
+    if(u.pathname==='/api/v1/codex'||u.pathname.startsWith('/api/v1/codex/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname==='/api/v1/codex'&&req.method==='GET')return json(res,200,codex.list(ctx,{includeDisabled:u.searchParams.get('includeDisabled')==='true'}));
+      if(u.pathname==='/api/v1/codex'&&req.method==='POST')return json(res,200,codex.put(ctx,await body(req)));
+      if(u.pathname==='/api/v1/codex/remove'&&req.method==='POST')return json(res,200,codex.remove(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname.startsWith('/api/v1/codex/history/'))return json(res,200,codex.history(ctx,u.pathname.slice('/api/v1/codex/history/'.length)));
+      return json(res,404,{error:'Codex route not found'});
+    }
+    if(req.method==='GET'&&['/api/v1/learning','/api/v1/learning/recurrence','/api/v1/learning/classify'].includes(u.pathname)){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent'};
+      const opts={missionId:u.searchParams.get('missionId')??undefined,limit:Number(u.searchParams.get('limit')??50),cursor:Number(u.searchParams.get('cursor')??0)};
+      return json(res,200,u.pathname.endsWith('/recurrence')?learning.recurrence(ctx):u.pathname.endsWith('/classify')?learning.classify(ctx,opts):learning.list(ctx,opts));
+    }
+    if(u.pathname==='/api/v1/global-guild/summary'&&req.method==='GET'){
+      if(demo||!conf)return json(res,403,{error:'Registered project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      return json(res,200,globalGuild.readSummary(ctx,u.searchParams.get('globalId'),Number(u.searchParams.get('version'))));
+    }
+    if(u.pathname==='/api/v1/global-guild'||u.pathname.startsWith('/api/v1/global-guild/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Global library review requires local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/global-guild')return json(res,200,globalGuild.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild')return json(res,201,globalGuild.stage(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/adoptions')return json(res,200,globalGuild.listAdoptions(ctx));
+      if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/approved')return json(res,200,globalGuild.listApproved(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/approve-summary')return json(res,201,globalGuild.approveSummary(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/revoke-summary')return json(res,200,globalGuild.revokeSummary(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/adopt-summary')return json(res,201,globalGuild.adoptSummary(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/revoke-adoption')return json(res,200,globalGuild.revokeAdoption(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/global-guild/adapt')return json(res,201,globalGuild.adapt(ctx,await body(req)));
+      const gid=u.searchParams.get('globalId'),v=Number(u.searchParams.get('version'));
+      if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/version')return json(res,200,globalGuild.read(ctx,gid,v));
+      if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/origin')return json(res,200,globalGuild.readOrigin(ctx,gid,v));
+      return json(res,404,{error:'Global promotion unavailable'});
+    }
+    if(u.pathname==='/api/v1/promotion-gates'||u.pathname.startsWith('/api/v1/promotion-gates/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Promotion gate requires local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/promotion-gates')return json(res,200,promotionGate.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates')return json(res,201,promotionGate.prepare(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/review')return json(res,200,promotionGate.review(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/promotion-gates/read')return json(res,200,promotionGate.read(ctx,u.searchParams.get('gateId')));
+      return json(res,404,{error:'Promotion gate route not found'});
+    }
+    if(u.pathname==='/api/v1/entity-evolution'||u.pathname.startsWith('/api/v1/entity-evolution/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Structural evolution requires local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-evolution')return json(res,200,entityEvolution.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-evolution')return json(res,201,entityEvolution.propose(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-evolution/review')return json(res,200,entityEvolution.review(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-evolution/read')return json(res,200,entityEvolution.read(ctx,u.searchParams.get('proposalId')));
+      return json(res,404,{error:'Evolution route not found'});
+    }
+    if(u.pathname==='/api/v1/entity-history'||u.pathname.startsWith('/api/v1/entity-history/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      const eid=u.searchParams.get('entityId'),v=Number(u.searchParams.get('version'));
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-history')return json(res,200,entityHistory.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-history')return json(res,201,entityHistory.register(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/version')return json(res,200,entityHistory.read(ctx,eid,v));
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/source')return json(res,200,entityHistory.source(ctx,eid,v,u.searchParams.get('path')));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-history/restore-preview')return json(res,200,entityHistory.restorePreview(ctx,await body(req)));
+      return json(res,404,{error:'Entity history route not found; restore execution unavailable'});
+    }
+    if(u.pathname==='/api/v1/controlled-experiments'||u.pathname.startsWith('/api/v1/controlled-experiments/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Controlled experiments require local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/controlled-experiments')return json(res,200,controlledExperiments.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/controlled-experiments')return json(res,201,controlledExperiments.prepare(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/controlled-experiments/action')return json(res,200,controlledExperiments.action(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/controlled-experiments/read')return json(res,200,controlledExperiments.read(ctx,u.searchParams.get('experimentId')));
+      return json(res,404,{error:'Controlled experiment route not found'});
+    }
+    if(u.pathname==='/api/v1/chambers'||u.pathname.startsWith('/api/v1/chambers/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Chamber requires local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/chambers')return json(res,200,chamber.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/chambers')return json(res,201,chamber.prepare(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/chambers/action')return json(res,200,chamber.action(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/chambers/read')return json(res,200,chamber.read(ctx,u.searchParams.get('chamberId')));
+      return json(res,404,{error:'Chamber route not found'});
+    }
+    if(u.pathname==='/api/v1/worktrees'||u.pathname.startsWith('/api/v1/worktrees/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Managed worktree effects require local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/worktrees')return json(res,200,managedWorktrees.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees')return json(res,201,managedWorktrees.create(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/observe')return json(res,200,managedWorktrees.observe(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/integration')return json(res,201,managedWorktrees.createIntegration(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/integration/review-branch')return json(res,201,managedWorktrees.publishIntegrationReview(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/unity-tests')return json(res,200,await managedWorktrees.testUnity(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/worktrees/remove')return json(res,200,managedWorktrees.remove(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/worktrees/read')return json(res,200,managedWorktrees.read(ctx,u.searchParams.get('resourceId')));
+      return json(res,404,{error:'Worktree route not found'});
+    }
+    if(u.pathname==='/api/v1/experiments'||u.pathname.startsWith('/api/v1/experiments/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Experiments require local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/experiments')return json(res,200,alchemist.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/experiments')return json(res,201,alchemist.prepare(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/experiments/action')return json(res,200,alchemist.act(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/experiments/read')return json(res,200,alchemist.read(ctx,u.searchParams.get('experimentId')));
+      return json(res,404,{error:'Experiment route not found'});
+    }
+    if(u.pathname==='/api/v1/evaluations'||u.pathname.startsWith('/api/v1/evaluations/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Evaluation suites require local user; heldout data not exposed to MCP'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/evaluations')return json(res,200,evaluations.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/suites')return json(res,201,evaluations.prepare(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/trials')return json(res,201,evaluations.trial(ctx,await body(req)));
+       if(req.method==='GET'&&u.pathname==='/api/v1/evaluations/trial')return json(res,200,evaluations.read(ctx,u.searchParams.get('id')));
+      if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/competence')return json(res,200,evaluations.competenceEvidence(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/compare')return json(res,200,evaluations.compare(ctx,await body(req)));
+       if(req.method==='POST'&&u.pathname==='/api/v1/evaluations/reproduce')return json(res,200,evaluations.reproduce(ctx,await body(req)));
+       if(req.method==='GET'&&u.pathname==='/api/v1/evaluations/reproduction')return json(res,200,evaluations.readReproduction(ctx,u.searchParams.get('id')));
+      return json(res,404,{error:'Evaluation route not found'});
+    }
+    if(u.pathname==='/api/v1/observatory/quota'){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Account observations require local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET')return json(res,200,assistedQuota.list(ctx));
+      if(req.method==='POST')return json(res,201,assistedQuota.record(ctx,await body(req)));
+      if(req.method==='DELETE')return json(res,200,assistedQuota.purge(ctx));
+      return json(res,404,{error:'Quota route not found'});
+    }
+    if(u.pathname==='/api/v1/observatory/recommend'&&req.method==='POST'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      return json(res,200,recommendTask(await body(req)));
+    }
+    if(u.pathname==='/api/v1/observatory'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      if(req.method==='GET')return json(res,200,observatory.summary(project));
+      if(!actor.admin)return json(res,403,{error:'Local user required'});
+      if(req.method==='POST'){const a=assertShape(await body(req),['enabled']);return json(res,200,observatory.setConsent(project,a.enabled))}
+      if(req.method==='DELETE')return json(res,200,observatory.purge(project));
+    }
     if (req.method === 'GET' && u.pathname === '/api/metrics/settings') {
       return json(res, 200, { projectId: project, optIn: metrics.getOptIn(project) });
     }
@@ -641,6 +922,48 @@ const server = createServer(async (req, res) => {
       const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
       return json(res, 200, buildFoundationPreview(conf.root, st.session));
+    }
+    if(u.pathname==='/api/v1/unity/capabilities'||u.pathname==='/api/v1/unity/plan'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname.endsWith('/capabilities')&&req.method==='GET')return json(res,200,portalCapabilities.read(ctx));
+      if(u.pathname.endsWith('/capabilities')&&req.method==='POST')return json(res,201,portalCapabilities.capture(ctx,await body(req)));
+      if(u.pathname.endsWith('/plan')&&req.method==='POST')return json(res,200,portalCapabilities.plan(ctx,await body(req)));
+      return json(res,404,{error:'Portal execution unavailable'});
+    }
+    if(req.method==='POST'&&u.pathname==='/api/v1/unity/inspect'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const a=assertShape(await body(req),['maxFiles','maxBytes'],[]);
+      return json(res,200,inspectUnityAssets(conf.root,a));
+    }
+    if(u.pathname==='/api/v1/contracts'||u.pathname.startsWith('/api/v1/contracts/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Contract candidates require local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/contracts')return json(res,200,contractCandidates.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/contracts')return json(res,201,contractCandidates.stage(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/contracts/version')return json(res,200,contractCandidates.read(ctx,u.searchParams.get('contractId'),Number(u.searchParams.get('version'))));
+      if(req.method==='POST'&&u.pathname==='/api/v1/contracts/evaluate')return json(res,200,contractCandidates.evaluate(ctx,await body(req)));
+      return json(res,404,{error:'Contract activation unavailable'});
+    }
+    if(req.method==='POST'&&['/api/v1/oracle','/api/v1/context-pack','/api/v1/context-pack/verify'].includes(u.pathname)){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const verify=u.pathname==='/api/v1/context-pack/verify';
+      const a=assertShape(await body(req),verify?['paths','missionId','maxBytes','expectedPackHash']:['paths','missionId','maxBytes'],verify?['paths','expectedPackHash']:['paths']);
+      if(verify&&(typeof a.expectedPackHash!=='string'||! /^[a-f0-9]{64}$/.test(a.expectedPackHash)))throw new CommandError('INVALID_INPUT','Expected a SHA-256 context pack hash',400);
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      const mission=a.missionId?missions.read(ctx,a.missionId):null;
+      const requestedPaths=impactPaths(a.paths);
+      if(mission&&requestedPaths.some(p=>!scopeAllows(mission.scope,p)))throw new CommandError('SCOPE_DENIED','Requested path outside mission scope',403);
+      // Recompute from server-owned workspace, not a graph submitted by an agent.
+      const report=discoverProject(conf.root,{cacheFile:join(data,'foundation-cache',id(project)+'.json')});
+      const impact=analyzeImpact(report,requestedPaths),ranking=rankSpecialists(loadCatalog(conf.root),impact);
+      if(u.pathname==='/api/v1/oracle')return json(res,200,{impact,ranking});
+      const creator=codex.list(ctx,{limit:200});
+      if(creator.truncated)throw new CommandError('INSUFFICIENT_EVIDENCE','Creator context exceeds bounded inventory; review Codex before packing',422);
+      const pack=buildContextPack({report,impact,mission,creatorContext:creator.items,maxBytes:a.maxBytes??24000,projectId:project});
+      if(verify)return json(res,200,verifyContextPack(pack,a.expectedPackHash));
+      metrics.recordContextBytes(project,'context_pack',pack.bytesUsed);
+      return json(res,200,{impact,ranking,pack,creatorConflicts:creator.possibleConflicts,contractActivation:'not_available_pending_independent_review'});
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/discover') {
       if (demo) return json(res, 403, { error: 'Demo mode uses synthetic data; discovery disabled' });
@@ -1004,7 +1327,7 @@ const server = createServer(async (req, res) => {
 setInterval(() => {
   for (const s of streams) s.res.write(': heartbeat\n\n');
 }, 15000).unref();
-if (!demo) setInterval(() => {if(!closingForUpdate&&!maintenanceState(data).frozen)drain(join(data, 'queue'), event => { assertHookIngress(event); if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); return publish(event); });}, 750).unref();
+if (!demo) setInterval(() => {if(!closingForUpdate&&!maintenanceState(data).frozen)drain(join(data, 'queue'), event => { if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); if(event.eventType==='host.invocation_observation')return observatory.ingest(event); assertHookIngress(event); return publish(event); });}, 750).unref();
 if(!demo)setInterval(()=>{
  const job=updateStatus(data);if(closingForUpdate||job?.phase!=='ready')return;
  if(!isProcessAlive(job.workerPid)){setUpdateStatus(data,job,'recovery_required',{message:'Atualizador encerrou antes da troca. A instalação continua intacta; revise o lock.'});return;}

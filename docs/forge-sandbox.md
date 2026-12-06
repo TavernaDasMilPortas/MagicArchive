@@ -1,0 +1,11 @@
+# Forja — ensaios isolados (P10, parcial)
+
+Backend opcional, Linux com Docker rootless já instalado pelo operador e cgroups v2. Não instala Docker, não faz pull, não usa inferência externa. Apenas socket local /run/user/UID/docker.sock, executável /usr/bin/docker e imagem Linux Node aprovada por ID sha256. O usuário configura `forgeSandbox: { "enabled": true, "imageId": "sha256:..." }` no JSON local de registro do projeto (nunca via agente). Windows, Docker rootful/remoto e controles não observados falham fechados. Não é certificação de isolamento contra falhas de kernel ou ator local hostil.
+
+A candidata deve exportar `async function run(input)` de um .mjs, sem permissões de arquivos de projeto ou rede, R0 e recursos limitados. Ela recebe somente os arquivos do pacote e JSON do caso, dentro de /tmp descartável, sem mounts. A saída JSON é avaliada no Core. Os casos reservados e esperados são registrados pelo usuário local e não expostos ao MCP. Um teste aprovado não ativa a ferramenta. Nenhum caso real foi executado nesta entrega; CI usa runner injetado. Windows Sandbox, testes adversariais reais, revogação, gate externo e UI ainda necessários.
+
+## Windows isolation probe (not a candidate runner)
+
+On Windows, create a private temporary directory outside the project and run `node scripts/windows-sandbox-probe.mjs "<existing temporary directory>" --confirm`. Open the generated .wsb only on a Windows Sandbox-capable system. The configuration uses one synthetic read-only mapped folder, disables networking, clipboard and device redirection and requests Protected Client. Check the nonce, write denial, zero active network adapters and inaccessible unmapped synthetic canary in the guest. Close the guest; confirm that the input folder has not changed. Record observations independently. It does not launch the guest automatically, pass candidate code, use writable mounts, verify host identity or establish per-candidate CPU/time/memory limits. Do not enable execution on the basis of this probe alone. BL01 stays open until those guarantees and adversarial tests are verified.
+
+Reference: https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file .

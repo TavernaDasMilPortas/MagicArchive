@@ -70,7 +70,7 @@ export function openOperations(db,{handlers={},onEvent=()=>{},isPaused=()=>false
  function getOperation(ctx,operationId){const r=row.get(context(ctx),id(operationId,'operationId'));if(!r)fail('NOT_FOUND','Operation not found',404);return view(r)}
  function listOperations(ctx,{cursor=null,limit=50}={}){
   const scope=context(ctx);if(!Number.isInteger(limit)||limit<1||limit>200||cursor!==null&&(typeof cursor!=='string'||!/^[0-9a-f-]{36}$/.test(cursor)))fail('INVALID_INPUT','Invalid operation page');
-  const rows=db.prepare('SELECT * FROM operations WHERE scope_id=? AND operation_id>? ORDER BY operation_id LIMIT ?').all(scope,cursor??'',limit+1);
+  const rows=db.prepare('SELECT o.* FROM operations o JOIN outbox b ON b.operation_id=o.operation_id AND b.sequence=0 WHERE o.scope_id=? AND o.operation_id>? ORDER BY o.operation_id LIMIT ?').all(scope,cursor??'',limit+1);
   return {items:rows.slice(0,limit).map(view),nextCursor:rows.length>limit?rows[limit-1].operation_id:null};
  }
  function cancelOperation(ctx,operationId,expectedRevision){

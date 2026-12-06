@@ -110,12 +110,20 @@ function spawnAsync(command, args, { timeoutMs, signal }) {
   });
 }
 
+export function validateBridgeReport(report,{nonce,checkerId,revision,fingerprint,exitCode}){
+ if(!report||report.schemaVersion!==2||report.nonce!==nonce||report.checkerId!==checkerId||report.revision!==revision||report.fingerprint!==fingerprint||report.exitCode!==exitCode||!VALID_REPORT_STATUSES.has(report.status))return false;
+ return !(report.status==='passed'&&exitCode!==0||report.status==='failed'&&exitCode===0);
+}
+
 export async function runUnityBatchBridge(root, opts = {}) {
   const method = opts.batchMethod ?? opts.def?.defaultMethod ?? 'MagicArchive.Editor.MagicArchiveBatchRunner.RunReferenceScan';
   if (!ALLOWLISTED_BATCH_METHODS.has(method)) {
     throw new Error('Disallowed Unity batchmode method: ' + method);
   }
 
+  if(method.endsWith('.RunSelectedTests')&&(opts.testMode||opts.testFilter)){
+    return {status:'not_executed',findings:[],limitations:['Existing UPM runner proves compilation only; Unity Test Runner execution is not implemented by this fallback.']};
+  }
   const env = inspectUnityEnvironment(root, opts.unityPath);
   if (!env.projectVersion) {
     return {
@@ -221,7 +229,7 @@ export async function runUnityBatchBridge(root, opts = {}) {
     rmSync(reportFull, { force: true });
   }
 
-  if (!parsed || typeof parsed !== 'object' || parsed.nonce !== nonce || !VALID_REPORT_STATUSES.has(parsed.status)) {
+  if (!validateBridgeReport(parsed,{nonce,checkerId,revision:String(opts.revision ?? 'unknown'),fingerprint:String(opts.fingerprint ?? 'unknown'),exitCode:proc.status})) {
     return {
       status: 'infrastructure_error',
       findings: [{

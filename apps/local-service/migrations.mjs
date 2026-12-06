@@ -1,5 +1,29 @@
 import {migrateV7} from './migration-v7.mjs';
-export const LATEST_SCHEMA_VERSION = 7;
+import {migrateV8} from './migration-v8.mjs';
+import {migrateV9} from './migration-v9.mjs';
+import {migrateV10} from './migration-v10.mjs';
+import {migrateV11} from './migration-v11.mjs';
+import {migrateV12} from './migration-v12.mjs';
+import {migrateV13} from './migration-v13.mjs';
+import {migrateV14} from './migration-v14.mjs';
+import {migrateV15} from './migration-v15.mjs';
+import {migrateV16} from './migration-v16.mjs';
+import {migrateV17} from './migration-v17.mjs';
+import {migrateV18} from './migration-v18.mjs';
+import {migrateV19} from './migration-v19.mjs';
+import {migrateV20} from './migration-v20.mjs';
+import {migrateV21} from './migration-v21.mjs';
+import {migrateV22} from './migration-v22.mjs';
+import {migrateV23} from './migration-v23.mjs';
+import {migrateV24} from './migration-v24.mjs';
+import {migrateV25} from './migration-v25.mjs';
+import {migrateV26} from './migration-v26.mjs';
+import {migrateV27} from './migration-v27.mjs';
+import {migrateV28} from './migration-v28.mjs';
+import {migrateV29} from './migration-v29.mjs';
+import {migrateV30} from './migration-v30.mjs';
+import {migrateV31} from './migration-v31.mjs';
+export const LATEST_SCHEMA_VERSION = 31;
 
 const MIGRATIONS = [
   {
@@ -123,7 +147,31 @@ const MIGRATIONS = [
       `);
     }
   },
-  { version: 7, name: 'v7_scopes_operations_and_receipts', up: migrateV7 }
+  { version: 7, name: 'v7_scopes_operations_and_receipts', up: migrateV7 },
+  { version: 8, name: 'v8_missions_and_criteria', up: migrateV8 },
+  { version: 9, name: 'v9_mission_questions', up: migrateV9 },
+  { version: 10, name: 'v10_invocation_observations', up: migrateV10 },
+  { version: 11, name: 'v11_evaluation_suites', up: migrateV11 },
+  { version: 12, name: 'v12_creator_preferences', up: migrateV12 },
+  { version: 13, name: 'v13_research_queue_and_budget', up: migrateV13 },
+  { version: 14, name: 'v14_engineering_tool_versions', up: migrateV14 },
+  { version: 15, name: 'v15_academy_entity_versions', up: migrateV15 },
+  { version: 16, name: 'v16_evaluation_reproductions', up: migrateV16 },
+  { version: 17, name: 'v17_assisted_quota_snapshots', up: migrateV17 },
+  { version: 18, name: 'v18_contract_candidates', up: migrateV18 },
+  { version: 19, name: 'v19_portal_capability_snapshots', up: migrateV19 },
+  { version: 20, name: 'v20_engineering_tool_dispositions', up: migrateV20 },
+  { version: 21, name: 'v21_global_guild_candidates', up: migrateV21 },
+  { version: 22, name: 'v22_academy_experiments', up: migrateV22 },
+  { version: 23, name: 'v23_managed_worktrees', up: migrateV23 },
+  { version: 24, name: 'v24_experiment_chambers', up: migrateV24 },
+  { version: 25, name: 'v25_entity_evolution', up: migrateV25 },
+  { version: 26, name: 'v26_core_improvements', up: migrateV26 },
+  { version: 27, name: 'v27_forge_sandbox_trials', up: migrateV27 },
+  { version: 28, name: 'v28_controlled_experiments', up: migrateV28 },
+  { version: 29, name: 'v29_forge_mission_use', up: migrateV29 },
+  { version: 30, name: 'v30_academy_promotion_gate', up: migrateV30 },
+  { version: 31, name: 'v31_guild_summary_approvals', up: migrateV31 }
 ];
 
 export function getSchemaVersion(db) {

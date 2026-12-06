@@ -1,12 +1,58 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, lstatSync, openSync, closeSync, fstatSync, readSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { resolveSafeProjectPath } from '../project-kit/safe-path.mjs';
 import { join } from 'node:path';
 
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const COMPANION_FILES = [
+ ['manifest','plugins/antigravity/plugin.json','manifest'],
+ ['hooks','plugins/antigravity/hooks.json','hooks'],
+ ['observer','plugins/antigravity/scripts/observe.mjs','text'],
+ ['queue','plugins/antigravity/scripts/queue.mjs','text'],
+ ['bootstrap_skill','plugins/antigravity/skills/magicarchive-bootstrap/SKILL.md','text'],
+ ['mission_skill','plugins/antigravity/skills/magicarchive-mission/SKILL.md','text'],
+ ['bootstrap_workflow','plugins/antigravity/workflows/magicarchive-bootstrap.md','text'],
+ ['mcp_server','packages/mcp-server/index.mjs','text']
+];
+function boundedEvidence(root,rel,validate){
+ if(!root)return {status:'not_tested',sha256:null,bytes:null};
+ let fd;
+ try{
+  const {fullPath}=resolveSafeProjectPath(root,rel,{allowMissingLeaf:false});
+  const st=lstatSync(fullPath,{bigint:true});
+  if(!st.isFile()||st.nlink!==1n||st.size<1n||st.size>1048576n)return {status:'unsupported',sha256:null,bytes:null};
+  fd=openSync(fullPath,'r');const opened=fstatSync(fd,{bigint:true});
+  if(opened.dev!==st.dev||opened.ino!==st.ino||opened.size!==st.size)return {status:'changed',sha256:null,bytes:null};
+  const bytes=Buffer.alloc(Number(st.size)+1);let pos=0,n;
+  while(pos<bytes.length&&(n=readSync(fd,bytes,pos,bytes.length-pos,null))>0)pos+=n;
+  const after=fstatSync(fd,{bigint:true});
+  if(pos!==Number(st.size)||after.size!==st.size||after.mtimeNs!==st.mtimeNs||after.ctimeNs!==st.ctimeNs)return {status:'changed',sha256:null,bytes:null};
+  const b=bytes.subarray(0,pos);
+  let valid=false;try{valid=validate(new TextDecoder('utf-8',{fatal:true}).decode(b))===true}catch{}
+  return {status:valid?'materialized':'invalid',sha256:sha(b),bytes:pos};
+ }catch(e){return {status:e.code==='ENOENT'?'missing':'unavailable',sha256:null,bytes:null}}
+ finally{if(fd!==undefined)closeSync(fd)}
+}
+export function inspectCompanionMaterialization({root,installRoot}={}){
+ const files=COMPANION_FILES.map(([id,rel,kind])=>({id,...boundedEvidence(installRoot,rel,s=>{
+  if(kind==='manifest'){const p=JSON.parse(s);return p?.name==='magicarchive'&&packageVersion(p)!==null}
+  if(kind==='hooks'){const p=JSON.parse(s);return p?.['magicarchive-observer']?.enabled===true&&Array.isArray(p['magicarchive-observer'].SessionStart)}
+  return s.trim().length>0;
+ })}));
+ // Do not return a hash of user-owned MCP configuration, which may contain credentials.
+ const workspace=boundedEvidence(root,'.agents/mcp_config.json',s=>{
+  const e=JSON.parse(s)?.mcpServers?.magicarchive;
+  return typeof e?.command==='string'&&Array.isArray(e.args)&&e.args.some(x=>typeof x==='string'&&/(?:^|[\\\\/])packages[\\\\/]mcp-server[\\\\/]index\.mjs$/.test(x))&&typeof e.env?.MAGICARCHIVE_CONFIG==='string';
+ });
+ const state=files.every(x=>x.status==='materialized')?'materialized':files.every(x=>x.status==='not_tested')?'not_tested':'incomplete';
+ return {state,files,workspaceMcp:{status:workspace.status},hosts:['app','cli','ide'].map(variant=>({variant,discovery:'not_tested',invocation:'not_tested'})),executionAuthorized:false,limitations:['Packaged files and workspace configuration are not host discovery, installation receipts, or working invocation.','Workspace MCP content and hashes are omitted; source inspection is bounded and cooperative, not OS isolation.']};
+}
 const VERSION = /\b(\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?)\b/;
 const KNOWN = {
  git: ['status','worktree'],
  agy: ['plugin','skills','mcp','--output-format','--version'],
- unity: ['test','recompile','commands','list','project','--output-format','--version'],
+ unity: ['test','recompile','commands','command','pipeline','list','project','--format','--json','--version'],
  gh: ['release','auth']
 };
 // These are only documented/expected operations, not capabilities certified by version probes.
@@ -42,6 +88,7 @@ export function probeCapabilities({ root, installRoot, runner=spawnSync }={}) {
  return {
   schemaVersion:1, platform:process.platform, node:{version:process.versions.node,compatible:version[0]>22||version[0]===22&&version[1]>=13},
   executables:cmds,
+  companionMaterialization:inspectCompanionMaterialization({root,installRoot}),
   installation:{coreVersion:packageVersion(core),companionVersion:packageVersion(companion),upmVersion:packageVersion(upm),hostDiscovery:'not_tested'},
   project:{unityManifestFound:!!unityManifest,editorVersion,editorVersionSource:editorVersion?'project_file':null,upmDeclared:unityManifest?Object.hasOwn(unityManifest.dependencies??{},'com.taverna.magicarchive.editor'):null},
   limitations:['Version/help only; no real Antigravity invocation, quota query, editor operation or plugin discovery performed.','Help text is an advertisement, not a working capability or permission.','Windows shell wrappers may be reported unavailable; no shell fallback is used.']
