@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 71/108 requisitos funcionais IN_PROGRESS, 37/108 TODO, 0 com aceite integral declarado. Último código verificado: `84a1bf47c100fb73a6a0ee30236bc09b96301fed`, [CI 47598914573](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47598914573) — 142 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 16 verificado apenas em fixtures; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 73/108 requisitos funcionais IN_PROGRESS, 35/108 TODO, 0 com aceite integral declarado. Último código verificado: `1de9c280eabd8e30296e962170e70ae292c5486d`, [CI 47599349608](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47599349608) — 142 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 16 verificado apenas em fixtures; schema 17 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -18,7 +18,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | E01–E10/E12 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear, revisão de documentos posteriores, providers DB | E05/E09 robustez/aceite, E11 e completude E12 |
 | P03/P04/P08/P09 | IN_PROGRESS | inspeção YAML, guard de recibo e registro de candidatas | CLI/Pipeline, Roslyn, Forja, Unity real |
 | B01–B05/B07/B09–B12 | IN_PROGRESS | recibos, classificação e arquivo de versões | curadoria/evolução/genealogia/continuidade, gate de promoção |
-| AC01–AC04/AC06/AC09/AC11 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
+| AC01–AC04/AC06/AC09–AC12 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
 | O01/O02/O04/O08/O12 | IN_PROGRESS | preview DAG e guarda de lease | replanejar, worktrees, integração, evidências de host |
 | UI01–UI06/UI09/UI10/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
@@ -31,16 +31,16 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: 84a1bf47c100fb73a6a0ee30236bc09b96301fed
+lastVerifiedCommit: 1de9c280eabd8e30296e962170e70ae292c5486d
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 71
-requirementsTodo: 37
+requirementsInProgress: 73
+requirementsTodo: 35
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
 migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only,16-test-fixtures-only]
-tests: [CI-47598914573-Ubuntu-142pass-1skip,CI-47598914573-Windows-142pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309,CI-47598914573]
+tests: [CI-47599349608-Ubuntu-142pass-1skip,CI-47599349608-Windows-142pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309,CI-47598914573,CI-47599184393,CI-47599349608]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
 nextCommand: "Reconcile HEAD and CI; implement E11 candidate contract evaluation and P01/P02 capability-bound Portal, then AC07/AC08 and G/O independent slices; preserve security gates"
 ```
@@ -258,3 +258,7 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 ## AC03 CI / B04.2 — revisão transversal (CI pendente)
 - CI 47598914573 verde, 142 pass/0 fail/1 skip por SO no SHA 84a1bf4, schema 16 só fixtures. UI commit a7304cb: Ubuntu build/suite verde; Windows em execução no início desta revisão.
 - Corrigida lacuna de classificação por paginação: Conselho detecta observações conflitantes dentro da página + últimas 1000 observações do projeto, retornando apenas fontes da página e limites de cobertura. Teste demonstra conflito mesmo em páginas de um item. Frontend invalida dados de consulta imediatamente ao mudar seleção/refresh, além do cancelamento da requisição. Sem novos requisitos iniciados nem aceites finais.
+
+## AC10/AC12.1 — cota assistida e categoria de tarefa (CI pendente)
+- CI anterior 47599349608 verde, 142 pass/0 fail/1 skip por SO. Schema 17 registra transcrições explícitas de observação de UI local, por grupo de modelos e projeto, com revisão CAS, origem, versão declarada, instante, expiração, hash e purge. Apenas usuário local acessa quota; não consulta TUI/API, não atribui consumo a missão, não exporta dados de conta ao MCP. Quota antiga é expired. Dados de conta não entram no inventário de aprendizado/contexto.
+- Recomendação por categoria/risco/complexidade (economic/balanced/strategic) sem selecionar modelo ou ranking; sample declarado não é prova. HTTP, interface de consulta/registro e testes. AC10/AC12 IN_PROGRESS; BL03 continua, ausência de evidência real e métricas controladas. CI pendente.

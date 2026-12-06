@@ -50,6 +50,9 @@ test('Cross-wave integration: actual service, mission context, Codex, research, 
   assert.equal((await req('/api/v1/tool-forge/source?toolId=inspect-fixture&version=1&path=index.mjs',admin)).status,200);
   assert.equal((await req('/api/v1/tool-forge/run',token,{})).status,404);
   const unity=await req('/api/v1/unity/inspect',token,{maxFiles:100,maxBytes:1000000});assert.equal(unity.status,200,JSON.stringify(unity.body));assert.equal(unity.body.editorVerified,false);
+  assert.equal((await req('/api/v1/observatory/quota',token)).status,403);
+  assert.equal((await req('/api/v1/observatory/quota',admin)).body.items.length,0);
+  const category=await req('/api/v1/observatory/recommend',token,{category:'architecture',risk:'R2',complexity:'high',sampleSize:0});assert.equal(category.status,200);assert.equal(category.body.selectionAuthorized,false);
   const learning=await req('/api/v1/learning?missionId='+mid);assert.equal(learning.status,200);assert.equal(learning.body.items.length,0);
   assert.equal((await req('/api/v1/evaluations')).status,403);
   assert.equal((await req('/api/v1/evaluations/trial?id=unknown',token)).status,403);
