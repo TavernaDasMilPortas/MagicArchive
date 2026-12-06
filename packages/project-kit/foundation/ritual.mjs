@@ -18,6 +18,7 @@ import { fingerprintAssociatedPaths } from '../knowledge.mjs';
 import { resolveSafeProjectPath, writeAtomicSafe } from '../safe-path.mjs';
 import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
+import {assertGuildPlanFresh} from './guild-plan.mjs';
 import { applyModelRevision, projectProposalFromModel } from './knowledge-model.mjs';
 import { evaluateFoundationQuality } from './quality-gates.mjs';
 import { validateSemanticReviews, retainSemanticReviews } from './semantic-review.mjs';
@@ -586,6 +587,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
   }
 
   const discovery = discoverProject(absRoot, opts);
+  if(opts.guildPlan)assertGuildPlanFresh(absRoot,discovery,opts.guildPlan);
   const existingCatalog = loadCatalog(absRoot);
   const rawProposal = composeGuildProposal(discovery, existingCatalog, opts);
   const nextVersion = existing?.proposal?.proposalVersion ? existing.proposal.proposalVersion + 1 : 1;

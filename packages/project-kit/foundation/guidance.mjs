@@ -4,6 +4,7 @@ import {hash,id} from '../../domain/index.mjs';
 import {discoverProject} from './discovery.mjs';
 import {bindRevisionFiles} from './revision-evidence.mjs';
 import {getFoundationStatus} from './ritual.mjs';
+import {guildPlanningSummary,validateGuildPlan} from './guild-plan.mjs';
 import {realpathSync} from 'node:fs';
 const fail=(code,message)=>{const e=Error(message);e.code=code;throw e;};
 const inventory=(root,opts={})=>discoverProject(root,{inventoryOnly:true,pageSize:100,...opts});
@@ -32,14 +33,15 @@ export function openFoundationGuidance(db){
    return view(projectId,{...next,guidanceHash:digest});
  }
  function begin(projectId,root,input={}){
-   exactKeys(input,['refresh','expectedGuidanceHash']);
+   exactKeys(input,['refresh','expectedGuidanceHash','requireGuildPlan']);
+   if(input.requireGuildPlan!==undefined&&typeof input.requireGuildPlan!=='boolean')throw Error('requireGuildPlan must be boolean');
    const old=load(projectId);
    if(old&&!input.refresh)return view(projectId,old);
    if(old&&input.expectedGuidanceHash!==old.guidanceHash)fail('GUIDANCE_CAS_CONFLICT','Refresh requires current guidance hash');
    const prior=session(projectId);
    if(prior&&(prior.stage!=='composition'||prior.materialization||prior.proposal?.revisions?.length))fail('GUIDANCE_CONTINUITY_REQUIRED','Existing reviewed or materialized Foundation must use continuity-aware regeneration');
    const report=inventory(root);
-   const next={schemaVersion:1,guidanceId:'guide-'+randomUUID(),projectId,state:'awaiting_scope_plan',root:realpathSync(root),inventory:report,baselineProposalHash:prior?.proposal?.proposalHash??null,createdAt:new Date().toISOString(),plan:null};
+   const next={schemaVersion:1,guidanceId:'guide-'+randomUUID(),projectId,state:'awaiting_scope_plan',requireGuildPlan:input.requireGuildPlan===true||old?.requireGuildPlan===true,root:realpathSync(root),inventory:report,baselineProposalHash:prior?.proposal?.proposalHash??null,createdAt:new Date().toISOString(),plan:null};
    return write(projectId,next,old);
  }
  function submit(projectId,root,input){
@@ -54,14 +56,38 @@ export function openFoundationGuidance(db){
    const refs=[...new Set(report.rootScopes.flatMap(s=>s.evidenceRefs))].sort();
    const evidenceHashes=refs.length?bindRevisionFiles(root,refs):{};
    const maxTotalReadBytes=input.maxTotalReadBytes??512000,maxFiles=input.maxFiles??4000;
-   if(!Number.isInteger(maxTotalReadBytes)||maxTotalReadBytes<128||maxTotalReadBytes>2097152||!Number.isInteger(maxFiles)||maxFiles<1||maxFiles>20000)throw Error('Guided read budget outside supported limits');
+   if(!Number.isInteger(maxTotalReadBytes)||maxTotalReadBytes<128||maxTotalReadBytes>2097152||!Number.isInteger(maxFiles)||maxFiles<1||maxFiles>20000)throw Error('Guided read budget outside supported limits: maxFiles 1–20000; maxTotalReadBytes 128–2097152');
    if(input.focusPaths.length>32||input.focusPaths.some(p=>typeof p!=='string'))throw Error('Invalid focusPaths');
-   const {guidanceHash:_,...rest}=old;
+   const {guidanceHash:_,guildPlanning:_planning,guildPlan:_guildPlan,...rest}=old;
    return write(projectId,{...rest,state:'planned',plan:{summary:input.summary,rootScopes:report.rootScopes,focusPaths:input.focusPaths,maxTotalReadBytes,maxFiles,evidenceHashes,classificationAuthority:'archmage_declared_not_verified'},updatedAt:new Date().toISOString()},old);
+ }
+ function currentPlan(projectId,root,input,states){
+   const old=load(projectId);
+   if(!old||old.guidanceId!==input.guidanceId||old.guidanceHash!==input.expectedGuidanceHash||!states.includes(old.state)||view(projectId,old).state==='composed')fail('GUIDANCE_CAS_CONFLICT','Reload the current uncomposed guidance');
+   if(realpathSync(root)!==old.root||inventory(root).inventoryHash!==old.inventory.inventoryHash)fail('GUIDANCE_INVENTORY_CHANGED','Inventory changed; refresh and review guidance');
+   const refs=Object.keys(old.plan.evidenceHashes);
+   if(refs.length&&proof(bindRevisionFiles(root,refs))!==proof(old.plan.evidenceHashes))fail('GUIDANCE_EVIDENCE_CHANGED','Scope evidence changed; resubmit');
+   return old;
+ }
+ function prepareGuild(projectId,root,input){
+   exactKeys(input,['guidanceId','expectedGuidanceHash']);
+   const old=currentPlan(projectId,root,input,['planned','guild_planning','guild_planned']);
+   const report=discoverProject(root,{rootScopes:old.plan.rootScopes,focusPaths:old.plan.focusPaths,maxFiles:old.plan.maxFiles,maxTotalReadBytes:old.plan.maxTotalReadBytes,useCache:false});
+   const {guidanceHash:_,guildPlan:_oldPlan,...rest}=old;
+   return write(projectId,{...rest,requireGuildPlan:true,state:'guild_planning',guildPlanning:guildPlanningSummary(report),updatedAt:new Date().toISOString()},old);
+ }
+ function submitGuild(projectId,root,input){
+   exactKeys(input,['guidanceId','expectedGuidanceHash','discoveryDigest','groups']);
+   const old=currentPlan(projectId,root,input,['guild_planning','guild_planned']);
+   if(input.discoveryDigest!==old.guildPlanning.discoveryDigest)fail('GUILD_DISCOVERY_CONFLICT','Reload the guild planning summary');
+   const guildPlan=validateGuildPlan(root,old.guildPlanning,input.groups);
+   const {guidanceHash:_,...rest}=old;
+   return write(projectId,{...rest,state:'guild_planned',guildPlan,updatedAt:new Date().toISOString()},old);
  }
  function resolvePlan(projectId,root,input){
    const old=load(projectId);
-   if(!old||old.guidanceId!==input.guidanceId||old.guidanceHash!==input.guidanceHash||old.state!=='planned')fail('GUIDANCE_CAS_CONFLICT','Submit a current scope plan before composition');
+   if(!old||old.guidanceId!==input.guidanceId||old.guidanceHash!==input.guidanceHash||!['planned','guild_planned'].includes(old.state))fail('GUIDANCE_CAS_CONFLICT','Submit a current scope and required guild plan before composition');
+   if(old.requireGuildPlan&&old.state!=='guild_planned')fail('GUILD_PLAN_REQUIRED','Prepare and submit the guild plan before composition');
    const previous=session(projectId);
    if(previous?.guidance?.guidanceId===old.guidanceId&&previous.guidance.guidanceHash===old.guidanceHash)return {resumed:true,session:previous};
    if((previous?.proposal?.proposalHash??null)!==old.baselineProposalHash||previous&&(previous.stage!=='composition'||previous.materialization||previous.proposal?.revisions?.length))fail('GUIDANCE_BASELINE_CHANGED','Foundation changed; preserve existing review and replan');
@@ -70,7 +96,7 @@ export function openFoundationGuidance(db){
    if(refs.length&&proof(bindRevisionFiles(root,refs))!==proof(old.plan.evidenceHashes))fail('GUIDANCE_EVIDENCE_CHANGED','Scope evidence changed; refresh and resubmit');
    // Keep the initial proposal baseline for comparison; never silently discard accepted revisions.
    if(previous)archive.run(projectId,old.guidanceId,'baseline:'+old.baselineProposalHash,JSON.stringify({kind:'unmaterialized_baseline',session:previous}));
-   return {opts:{rootScopes:old.plan.rootScopes,focusPaths:old.plan.focusPaths,maxFiles:old.plan.maxFiles,maxTotalReadBytes:old.plan.maxTotalReadBytes,forceRediscover:Boolean(previous),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority}}};
+   return {opts:{...(old.guildPlan?{guildPlan:old.guildPlan}:{}),rootScopes:old.plan.rootScopes,focusPaths:old.plan.focusPaths,maxFiles:old.plan.maxFiles,maxTotalReadBytes:old.plan.maxTotalReadBytes,forceRediscover:Boolean(previous),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority}}};
  }
- return {get:projectId=>view(projectId,load(projectId)),begin,submit,resolvePlan};
+ return {get:projectId=>view(projectId,load(projectId)),begin,submit,prepareGuild,submitGuild,resolvePlan};
 }

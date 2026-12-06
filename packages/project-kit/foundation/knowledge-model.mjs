@@ -62,6 +62,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
   const boundaries=(modelContext.boundaryContracts??[]).filter(c=>systemIds.has(c.producer.systemId)||systemIds.has(c.consumer.systemId));
   const relatedDocs = [
     ...(spec.dossier ? [{ id: `dossier-${slugifyId(sys?.id ?? spec.id)}`, path: spec.dossier, hint: 'Ler seções relevantes via MCP ler_conhecimento ou get_system_context.' }] : []),
+    ...((spec.role==='builder'&&spec.relatedKnowledge?.length>1)?systems.filter(s=>s.id!==sys?.id).map(s=>({id:'dossier-'+slugifyId(s.id),path:'docs/magicarchive/dossiers/'+slugifyId(s.id)+'.md',hint:'Consultar responsabilidades e contratos deste sistema antes de editar.'})):[]),
     ...(boundaries.length?[{id:'boundary-contracts',path:BOUNDARY_FILE,hint:'Consultar contratos entre sistemas, estado de evidência e verificações antes de alterar a fronteira.'}]:[]),
     ...docs.filter(d => !d.path.startsWith('docs/magicarchive/dossiers/')).slice(0, 2).map(d => ({
       id: d.path,
@@ -634,10 +635,15 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
   const proposedSkills = [];
   const omittedSystems = [];
 
-  for (const sys of significantSystems) {
+  const entries=opts.guildPlan?opts.guildPlan.groups.map(group=>({group,members:group.systemIds.map(id=>systemsById.get(id))})):significantSystems.map(sys=>({group:null,members:[sys]}));
+  for (const {group,members} of entries) {
+    if(members.some(s=>!s))throw Error('Guild plan references an unknown system');
+    const sys=members[0], memberIds=new Set(members.map(s=>s.id)), paths=[...new Set(members.map(s=>s.rootPath))];
+    const groupName=group?.name??sys.name;
     const slug = slugifyId(sys.id ?? sys.name);
-    const candidateId = `artifice-${slug}`;
-    const coverage=existingSystemCoverage(reusedDefinitions,sys,candidateId);
+    const candidateId = group?.id??`artifice-${slug}`;
+    if(group&&[...reusedDefinitions,...universalCore,...proposedSpecialists].some(s=>s.id===candidateId))throw Error('Guild plan conflicts with an existing definition; preserve it and use a distinct reviewed group ID');
+    const coverage=group?null:existingSystemCoverage(reusedDefinitions,sys,candidateId);
     if(coverage){
       omittedSystems.push({id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:coverage.reason,definitionId:coverage.definition.id,requiresReview:true});
       continue;
@@ -650,58 +656,59 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     });
     // Similarity remains a review hint, never automatic proof of coverage.
 
-    if (proposedSpecialists.length >= maxSpecialists) {
+    if (!group && proposedSpecialists.length >= maxSpecialists) {
       omittedSystems.push({ id: sys.id, name: sys.name, rootPath: sys.rootPath, reason: `Limite maxSpecialists (${maxSpecialists}) atingido` });
       continue;
     }
 
-    const sysCheckers = suggestCheckersWithReasons(sys.sampleFiles, { closing: false })
+    const sysCheckers = suggestCheckersWithReasons(members.flatMap(s=>s.sampleFiles), { closing: false })
       .map(c => c.checkerId)
       .filter(cid => registeredIds.has(cid));
-    const sysDeps = [...new Set(typedRelations.filter(r => r.from === sys.id && r.kind !== 'inferred_unconfirmed').map(r => r.to))];
-    const sysSymbols = (sys.keySymbols ?? []).map(k => k.qualifiedName ?? k.name);
-    const sysContracts = contractsBySys.get(sys.id) ?? [];
-    const sysEvIds = [...new Set(sys.files.flatMap(f => (evidencesByPath.get(f) ?? []).map(e => e.id)))].slice(0, 20);
+    const sysDeps = [...new Set(typedRelations.filter(r => memberIds.has(r.from) && !memberIds.has(r.to) && r.kind !== 'inferred_unconfirmed').map(r => r.to))];
+    const sysSymbols = members.flatMap(s=>s.keySymbols??[]).map(k => k.qualifiedName ?? k.name);
+    const sysContracts = members.flatMap(s=>contractsBySys.get(s.id)??[]);
+    const sysEvIds = [...new Set(members.flatMap(s=>s.files).flatMap(f => (evidencesByPath.get(f) ?? []).map(e => e.id)))].slice(0, 20);
 
     const spec = {
       id: candidateId,
       family: 'artifice',
       role: 'builder',
-      title: `Artífice · ${sys.name}`,
+      title: `Artífice · ${groupName}`,
       scope: 'project',
       origin: 'foundation-proposal',
       entityKind: 'agent_definition',
       executionMode: 'specialist_definition',
       skillPath: `.agents/skills/${candidateId}/SKILL.md`,
       hostAvailability: 'registered_not_confirmed_in_host',
-      objective: `Manter e evoluir o sistema ${sys.name} (${sys.rootPath}) preservando símbolos, invariantes e contratos com ${sysDeps.join(', ') || 'módulos adjacentes'}.`,
+      objective: `Manter e evoluir ${groupName} (${paths.join(', ')}) preservando símbolos, invariantes e contratos com ${sysDeps.join(', ') || 'módulos adjacentes'}.`,
       responsibilities: [
-        `Implementar e corrigir módulos em ${sys.rootPath}`,
+        ...members.map(s=>`Implementar e corrigir ${s.name} em ${s.rootPath}`),
+        ...(group?[group.justification]:[]),
         ...(sysSymbols.length ? [`Manter coesão de ${sysSymbols.slice(0, 5).join(', ')}`] : []),
         `Preservar contratos com ${sysDeps.join(', ') || 'sistemas vizinhos'}`
       ],
       boundaries: [
-        `Não modificar diretamente código fora de ${sys.rootPath} sem coordenação.`,
+        `Não modificar diretamente código fora de ${paths.join(', ')} sem coordenação.`,
         ...(isUnity?['Não alterar arquivos .meta manualmente sem preservar GUIDs.']:['Não introduzir dependência ou alterar configuração de build sem revisar o contrato do módulo.'])
       ],
       competencies: [slug, ...discovery.stack.languages, ...(sys.lifecycleHooks?.length ? ['unity-lifecycle'] : [])],
       triggers: [
-        `Tarefa altera arquivos em ${sys.rootPath}`,
+        ...paths.map(p=>`Tarefa altera arquivos em ${p}`),
         ...(sysSymbols.length ? [`Tarefa referencia ${sysSymbols.slice(0, 4).join(', ')}`] : [])
       ],
-      systems: [sys.id],
-      symbols: sysSymbols.slice(0, 15),
-      paths: [sys.rootPath],
+      systems: [...memberIds],
+      symbols: [...new Set(sysSymbols)].slice(0, 15),
+      paths,
       dependencies: sysDeps,
       relatedSkills: [candidateId],
       reuseCandidates: similar.slice(0,5).map(({id,score,reasons})=>({id,score,reasons})),
       relatedDecrees: isUnity ? ['decree-unity-meta-integrity', 'decree-verify-before-close'] : ['decree-verify-before-close'],
-      relatedKnowledge: [`dossier-${slug}`],
+      relatedKnowledge: members.map(s=>`dossier-${slugifyId(s.id)}`),
       risks: [
         ...(sysContracts.length ? [`${sysContracts.length} invariante(s) de contrato observado(s) em ${sys.name}.`] : []),
         ...((sys.testFiles?.length ?? 0) === 0 ? ['Sem cobertura de testes automatizados locais.'] : [])
       ],
-      delegationCriteria: `Delegar quando o escopo afetar ${sys.rootPath}${sysSymbols.length ? ` (${sysSymbols.slice(0, 3).join(', ')})` : ''}, respeitando limite máximo de 2 trabalhadores.`,
+      delegationCriteria: `Delegar quando o escopo afetar ${paths.join(', ')}${sysSymbols.length ? ` (${sysSymbols.slice(0, 3).join(', ')})` : ''}, respeitando limite máximo de 2 trabalhadores.`,
       mandatoryCheckers: sysCheckers.length ? sysCheckers : ['knowledge-integrity'],
       acceptanceCriteria: [
         `Verificadores aplicáveis (${(sysCheckers.length ? sysCheckers : ['knowledge-integrity']).join(', ')}) executados após mudança.`,
@@ -709,7 +716,8 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       ],
       dossier: `docs/magicarchive/dossiers/${slug}.md`,
       evidence: [
-        `Sistema detectado com ${sys.fileCount} arquivos em ${sys.rootPath}`,
+        ...members.map(s=>`Sistema detectado com ${s.fileCount} arquivos em ${s.rootPath}`),
+        ...(group?group.evidenceRefs.map(p=>'Evidência do planejamento: '+p):[]),
         ...(sys.asmdef ? [`Assembly Definition: ${sys.asmdef}`] : []),
         ...(sysSymbols.length ? [`Símbolos principais: ${sysSymbols.slice(0, 4).join(', ')}`] : []),
         ...(sys.entryPoints.length ? [`Pontos de entrada: ${sys.entryPoints.slice(0, 3).join(', ')}`] : [])
@@ -873,6 +881,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     dossiers: systemDossiers,
     decrees: proposedDecrees,
     omittedSystems,
+    ...(opts.guildPlan?{guildPlan:opts.guildPlan}:{}),
     completeness: discovery.completeness,
     risks: discovery.risksAndGaps ?? [],
     gaps: (discovery.risksAndGaps ?? []).filter(g => String(g.id).startsWith('gap:')),

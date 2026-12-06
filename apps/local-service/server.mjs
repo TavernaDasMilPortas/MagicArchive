@@ -937,11 +937,11 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'){const a=await body(req);return json(res,u.pathname.endsWith('/cancel')?200:202,u.pathname.endsWith('/cancel')?foundationJobs.cancel(project,a.jobId):foundationJobs.submit(project,a));}
       return json(res,404,{error:'Revision job action unavailable'});
     }
-    if(req.method==='POST'&&['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/propose','/api/foundation/revise','/api/foundation/approve','/api/foundation/materialize','/api/foundation/activate','/api/foundation/regenerate/plan','/api/foundation/regenerate/apply','/api/foundation/regenerate/review-learning'].includes(u.pathname)&&foundationJobs.hasActive(project))return json(res,409,{error:'A Foundation revision job is queued or running; inspect its receipt before changing the proposal',code:'FOUNDATION_JOB_ACTIVE'});
-    if(u.pathname==='/api/foundation/guidance'||u.pathname==='/api/foundation/guidance/plan'){
+    if(req.method==='POST'&&['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit','/api/foundation/propose','/api/foundation/revise','/api/foundation/approve','/api/foundation/materialize','/api/foundation/activate','/api/foundation/regenerate/plan','/api/foundation/regenerate/apply','/api/foundation/regenerate/review-learning'].includes(u.pathname)&&foundationJobs.hasActive(project))return json(res,409,{error:'A Foundation revision job is queued or running; inspect its receipt before changing the proposal',code:'FOUNDATION_JOB_ACTIVE'});
+    if(['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       if(req.method==='GET'&&u.pathname==='/api/foundation/guidance')return json(res,200,foundationGuidance.get(project));
-      if(req.method==='POST'){const a=await body(req);return json(res,200,u.pathname.endsWith('/plan')?foundationGuidance.submit(project,conf.root,a):foundationGuidance.begin(project,conf.root,a));}
+      if(req.method==='POST'){const a=await body(req);const action=u.pathname.endsWith('/prepare')?'prepareGuild':u.pathname.endsWith('/submit')?'submitGuild':u.pathname.endsWith('/plan')?'submit':'begin';return json(res,200,foundationGuidance[action](project,conf.root,a));}
       return json(res,404,{error:'Guidance action unavailable'});
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/preview') {

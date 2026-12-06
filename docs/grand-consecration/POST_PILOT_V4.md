@@ -35,3 +35,7 @@ Usar o protocolo PP4-01–PP4-10 do Plano de Execução V4 Revisão 2: fixar SHA
 ## M1 — seleção inicial de porta
 
 - Launcher consulta bind real loopback via Node, escolhe porta alternativa do SO quando a padrão não está disponível e o usuário não fixou -Port; mensagens mostram código de socket e porta. Porta explícita e retomada de recibo não mudam silenciosamente. Segunda checagem continua fail-closed; corrida entre probe e bind final ainda possível e não permite alterar recibo. Nenhum processo estrangeiro é encerrado. Testes reais de socket e falhas injetadas; CI pendente. Broker, renovação sem prompt, instâncias existentes e host ainda pendentes.
+
+## M4 — planejamento anterior à composição
+
+- Guidance V4 opt-in `requireGuildPlan:true`, prepare/submit persistidos com CAS, digest de observações e hashes de evidência. Cada sistema significativo exige responsável e fonte observada. Composição agrega sistemas explicitamente atribuídos, preserva dossiês, recusa colisões de IDs existentes e mudanças na descoberta; V3 legado continua compatível. Skill instrui o plano. Teste fixture de 28 módulos. UI, reuso explícito de entidades existentes, investigação cumulativa, filas de composição e prova host ainda pendentes; CI pendente. Não tratar como M4 integralmente aceito.
