@@ -316,3 +316,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### M01.1 — inventário materializado do Companion
 - Diagnóstico CLI inclui inventário fixo de manifesto/hooks/skills/workflow/observer/MCP, leitura limitada com verificação de identidade, hashes e estados missing/invalid/unsupported/changed; configuração MCP local tem somente status, sem hash ou conteúdo. App/CLI/IDE continuam discovery/invocation not_tested. Teste de materialização, corrupção e não exposição de segredo. M01 IN_PROGRESS; falta descoberta real, instalação/receipt e validação das variantes, BL02 aberto. CI pendente.
+
+### A02.1 — instalação global do Companion com recibo
+- CI 47603495733 (08ba546) verde Windows/Ubuntu. Instalador explícito chama executor Node local sem shell; inventário hash de plugin, versão CLI, validação, lock exclusivo, intenção antes de instalação, recibo instalado/ambíguo. Repetição consulta lista sem reinstalar mesmo pacote; versão/digest diferente ou falha ambígua exigem revisão local. Não grava saída bruta, não declara discovery. Configurações de projeto permanecem separadas. Testes com runner injetado (não host real), inclusive timeout/retry/lock. Recibo local desconhecido em snapshot é preservado no lugar; recuperação/atualização Companion e prova real pendentes. A02 IN_PROGRESS, CI pendente.

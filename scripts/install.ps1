@@ -60,10 +60,6 @@ if ($MergeWorkspaceMcp) {
 }
 if ($InstallPlugin) {
  $agy=(Get-Command agy -ErrorAction Stop).Source
- $plugin=Join-Path $repo 'plugins/antigravity'
- & $agy plugin validate --strict $plugin
- if($LASTEXITCODE -ne 0){throw 'Native plugin validation failed; no install attempted.'}
- & $agy plugin install $plugin
- if($LASTEXITCODE -ne 0){throw 'Native plugin install failed.'}
- & $agy plugin list
+ & $node (Join-Path $PSScriptRoot 'companion-install.mjs') $data $agy --confirm
+ if($LASTEXITCODE -ne 0){throw 'Native Companion install not confirmed; inspect the local receipt before retrying.'}
 }
