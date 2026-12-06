@@ -2,6 +2,7 @@ import { discoverProject } from './discovery.mjs';
 import { inspectExistingFoundationEntities } from './regeneration.mjs';
 import { loadCatalog } from '../importer.mjs';
 import { stale } from '../knowledge.mjs';
+import { compareDocumentSources } from './document-review.mjs';
 
 export function evaluateReconnaissance(root, baselineSession, opts = {}) {
   const current = discoverProject(root, opts);
@@ -11,6 +12,15 @@ export function evaluateReconnaissance(root, baselineSession, opts = {}) {
   const prevEdgeKeys = new Set((baselineSession?.discovery?.dependencyGraph?.edges ?? []).map(e => `${e.from}->${e.to}`));
 
   const recommendations = [];
+  const documentReview = compareDocumentSources(baselineSession?.discovery, current);
+  for (const item of documentReview.items) {
+    recommendations.push({
+      action: 'review_documented_intention', targetId: item.reviewId,
+      reason: 'Fonte documental nova, alterada ou sem comparação conclusiva; confrontar intenção com evidência observada antes de incorporar.',
+      evidence: [item.path, ...(item.current?.evidenceIds ?? [])],
+      reviewId: item.reviewId
+    });
+  }
 
   // 1. New systems discovered since baseline
   for (const sys of current.systems) {
@@ -129,6 +139,7 @@ export function evaluateReconnaissance(root, baselineSession, opts = {}) {
     schemaVersion: 2,
     evaluatedAt: new Date().toISOString(),
     recommendations,
+    documentReview,
     signalsCount: recommendations.length,
     newSystemsCount: recommendations.filter(r => r.action === 'create_specialist').length,
     newEdgesCount: newEdges.length,

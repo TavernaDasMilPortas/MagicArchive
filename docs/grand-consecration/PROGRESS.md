@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 60/108 requisitos funcionais IN_PROGRESS, 48/108 TODO, 0 com aceite integral declarado. Último código verificado: `639e3900a4aafada5ce36ae693a76168ed904354`, [CI 47596489922](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47596489922) — 137 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 13 verificado apenas em fixtures; schema 14 aditivo aguardando CI. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 61/108 requisitos funcionais IN_PROGRESS, 47/108 TODO, 0 com aceite integral declarado. Último código verificado: `2e14108499fd12abe1d23d3852a1c6f88bd1b56c`, [CI 47596899686](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47596899686) — 138 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 14 verificado apenas em fixtures; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -15,7 +15,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | Auditoria v2 / F00 | COMPLETE | baseline e documentos preservados | — |
 | A01/A03–A10 | IN_PROGRESS | Sanctuary + regressões atuais | A02 instalação real, recovery distribuído, política independente |
 | M02–M11 | IN_PROGRESS | missões, consultas, hooks opt-in, risco/preview | M01 descoberta real, M07 política completa, associação host/quota |
-| E01–E08/E10 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear | E05 robustez/aceite, E09/E11/E12 e completude |
+| E01–E10 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear, revisão de documentos posteriores | E05/E09 robustez/aceite, E11/E12 e completude |
 | P03/P04/P08/P09 | IN_PROGRESS | inspeção YAML, guard de recibo e registro de candidatas | CLI/Pipeline, Roslyn, Forja, Unity real |
 | B01/B02/B04/B10/B11 | IN_PROGRESS | experiência vinculada a recibos | curadoria/evolução/genealogia/continuidade, gate de promoção |
 | AC01/AC02/AC04/AC06/AC09/AC11 | IN_PROGRESS | suites/trials estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
@@ -31,16 +31,16 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: 639e3900a4aafada5ce36ae693a76168ed904354
+lastVerifiedCommit: 2e14108499fd12abe1d23d3852a1c6f88bd1b56c
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 60
-requirementsTodo: 48
+requirementsInProgress: 61
+requirementsTodo: 47
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
-migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only]
-tests: [CI-47596489922-Ubuntu-137pass-1skip,CI-47596489922-Windows-137pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922]
+migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only]
+tests: [CI-47596899686-Ubuntu-138pass-1skip,CI-47596899686-Windows-138pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
 nextCommand: "Reconcile HEAD and CI; finish context contracts/manifests, Foundation quality and independent Portal/Forge slices; do not activate unsafe gates"
 ```
@@ -226,3 +226,8 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 ## P09 — versioned engineering Tool Forge staging (CI pending)
 - Separate SQLite v14 immutable project-scoped engineering tool versions, explicit text source, manifest and local file hashes, closed bounded input/output schema subset, declared runtime/risk/resource/permission/entrypoint/provenance/test references, CAS and retry handling. No workspace reads, source execution, import resolution, promotion, install or effective permissions. Source review via local-user-only route; agent gets bounded metadata. Separate from pixel art Forge. Limits: 24 files / 128 KiB per package / 200 versions per project; source stays local but not fully secret-scanned. No remote dependencies or network grants. Runtime and resource declarations are not enforced execution limits yet.
 - HTTP and MCP staging/list/read plus service and real HTTP integration tests; upgrade test updated. P09 moves to IN_PROGRESS, not accepted; CI pending. P10–P12 and BL01/BL06 unchanged. Need reviewed publisher, runtime/sandbox, behavioral test and quarantine before any execution; never add an unguarded run route.
+
+## P09.1 CI / E09.1 — revisão posterior de documentos (CI pendente)
+- P09 registry/staging schema 14: CI 47596899686 verde, 138 pass/0 fail/1 skip por SO; execução e grants continuam negados.
+- Reconhecimento compara amostras do parser documental por SHA-256/bytes/cobertura, retorna reviewId estável e evidências documentais/observadas separadas. Documento novo/alterado, baseline legado ou cobertura inconclusiva pedem revisão; ausência da amostra não prova remoção. Nada modifica fatos, dossiês, decisões ou catálogo.
+- E09 IN_PROGRESS: falta entrevista opcional persistida, fluxo autorizado/CAS de aprovação e validação semântica de contradições. Provas C inalteradas.

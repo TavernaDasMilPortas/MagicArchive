@@ -370,7 +370,9 @@ export function analyzeProjectEvidence(root, ctx) {
     if (content === null) continue;
     const fp = hash(content).slice(0, 16);
     const parsed = analyzeGenericDocFile(docRel, content, systems);
-    docInsights.push({ path: docRel, ...parsed });
+    // Capture provenance at the actual parser read, not a later inventory read.
+    const sourceSample = { ...state.fileReads[docRel] };
+    docInsights.push({ path: docRel, ...parsed, sourceSample });
     const evId = makeEvidenceId('doc', docRel, parsed.headings[0]?.text ?? docRel);
     evidences.push({
       id: evId,
@@ -383,7 +385,7 @@ export function analyzeProjectEvidence(root, ctx) {
       discoveryMethod: 'generic_doc_parser',
       confidence: 'documented_only',
       summary: `Documento ${docRel} menciona ${parsed.mentionedSystems.length} sistema(s).`,
-      details: { mentionedSystems: parsed.mentionedSystems, headingsCount: parsed.headings.length }
+      details: { mentionedSystems: parsed.mentionedSystems, headingsCount: parsed.headings.length, sourceSample }
     });
   }
 
