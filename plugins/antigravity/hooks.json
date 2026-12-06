@@ -38,6 +38,20 @@
         "command": "node ./scripts/observe.mjs",
         "timeout": 5
       }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/observe.mjs",
+        "timeout": 5
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/observe.mjs",
+        "timeout": 5
+      }
     ]
   }
 }

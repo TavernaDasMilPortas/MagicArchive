@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
+import {openObservatory} from './services/observatory.mjs';
 import {captureMissionBaseline} from './services/mission-baseline.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
 import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
@@ -67,6 +68,7 @@ const token = readFileSync(tokenPath, 'utf8').trim();
 const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { demo });
 const delegations = openDelegations(store.db);
 const metrics = openMetrics(store.db);
+const observatory=openObservatory(store.db,data);
 const knowledgeIndex = openKnowledge(join(data, demo ? 'demo-knowledge.sqlite' : 'knowledge.sqlite'));
 const startupHealth=bootMaintenance.frozen?maintenanceHealth(store.db):null;
 if(startupHealth&&(!startupHealth.integrity||startupHealth.foreignKeys!==0))throw Error('Maintenance database integrity check failed');
@@ -642,6 +644,13 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { ...result, checkpointValidated, validationReason });
     }
 
+    if(u.pathname==='/api/v1/observatory'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      if(req.method==='GET')return json(res,200,observatory.summary(project));
+      if(!actor.admin)return json(res,403,{error:'Local user required'});
+      if(req.method==='POST'){const a=assertShape(await body(req),['enabled']);return json(res,200,observatory.setConsent(project,a.enabled))}
+      if(req.method==='DELETE')return json(res,200,observatory.purge(project));
+    }
     if (req.method === 'GET' && u.pathname === '/api/metrics/settings') {
       return json(res, 200, { projectId: project, optIn: metrics.getOptIn(project) });
     }
@@ -1045,7 +1054,7 @@ const server = createServer(async (req, res) => {
 setInterval(() => {
   for (const s of streams) s.res.write(': heartbeat\n\n');
 }, 15000).unref();
-if (!demo) setInterval(() => {if(!closingForUpdate&&!maintenanceState(data).frozen)drain(join(data, 'queue'), event => { assertHookIngress(event); if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); return publish(event); });}, 750).unref();
+if (!demo) setInterval(() => {if(!closingForUpdate&&!maintenanceState(data).frozen)drain(join(data, 'queue'), event => { if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); if(event.eventType==='host.invocation_observation')return observatory.ingest(event); assertHookIngress(event); return publish(event); });}, 750).unref();
 if(!demo)setInterval(()=>{
  const job=updateStatus(data);if(closingForUpdate||job?.phase!=='ready')return;
  if(!isProcessAlive(job.workerPid)){setUpdateStatus(data,job,'recovery_required',{message:'Atualizador encerrou antes da troca. A instalação continua intacta; revise o lock.'});return;}

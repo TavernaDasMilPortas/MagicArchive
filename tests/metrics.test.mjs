@@ -50,7 +50,7 @@ test('mechanical metrics separate execution vs waiting time and mark missing hos
     // Explicit host token counter is surfaced only when supplied
     m.recordOutcome(projectId, { runId: 'r1', hostTokens: 1500 });
     const withTokens = m.computeMetrics(projectId, { events });
-    assert.equal(withTokens.tokens.status, 'host_supplied');
+    assert.equal(withTokens.tokens.status, 'reported_unverified');
     assert.equal(withTokens.tokens.total, 1500);
   } finally {
     m.close();

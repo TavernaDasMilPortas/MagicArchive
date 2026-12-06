@@ -173,9 +173,10 @@ export function openMetrics(dbOrPath) {
     const hostSuppliedTokens = outcomes.filter(o => o.hostTokens !== null).map(o => o.hostTokens);
     const tokens = hostSuppliedTokens.length
       ? {
-          status: 'host_supplied',
+          status: 'reported_unverified',
           total: hostSuppliedTokens.reduce((a, b) => a + b, 0),
-          samples: hostSuppliedTokens.length
+          samples: hostSuppliedTokens.length,
+          provenance: 'legacy_outcome_claims_not_verified_host_counters'
         }
       : {
           status: 'unavailable',
