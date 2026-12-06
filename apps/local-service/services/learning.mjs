@@ -42,8 +42,10 @@ export function openLearning(db){
   return {items:[...groups.values()].filter(g=>g.distinctBaselines.size>=2).map(g=>({groupId:g.groupId,path:g.path,criterionHash:g.criterionHash,evidenceIds:[...g.evidenceIds].sort(),distinctBaselineCount:g.distinctBaselines.size,suggestion:'review_regression_candidate',promotion:'blocked'})),coverage:'latest_1000_failed_receipts',limitations:['Repeated failure signals, not independently proven incident causes.']};
  }
  function classify(ctx,opts={}){
-  const page=list(ctx,opts);
-  return {...classifyExperiences(page.items,recurrence(ctx).items),nextCursor:page.nextCursor,coverage:'current_page_and_latest_1000_failed_receipts',limitations:[...page.limitations,'Historical or conflicting observations need review; classifications are proposals only.']};
+  const p=project(ctx),page=list(ctx,opts);
+  const history=db.prepare(select+` WHERE r.project_id=? AND ev.project=? ORDER BY ev.cursor DESC LIMIT 1001`).all(p,p);
+  const window=history.slice(0,1000).map(r=>projectObservation(r,p));
+  return {...classifyExperiences(page.items,recurrence(ctx).items,window),nextCursor:page.nextCursor,coverage:'current_page_and_latest_1000_observations_plus_latest_1000_failed_receipts',conflictWindow:{observations:window.length,truncated:history.length>1000},limitations:[...page.limitations,'Historical or conflicting observations need review; classifications are proposals only.','Conflict detection covers current page and bounded project history; absence of a conflict does not prove consistency.']};
  }
  return {list,recurrence,classify};
 }

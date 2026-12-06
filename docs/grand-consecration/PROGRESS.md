@@ -2,11 +2,11 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 71/108 requisitos funcionais IN_PROGRESS, 37/108 TODO, 0 com aceite integral declarado. Último código verificado: `d7276ba5e01293379d17732bb65cc6ec8ebb2aac`, [CI 47598686309](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47598686309) — 142 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 15 verificado apenas em fixtures; schema 16 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 71/108 requisitos funcionais IN_PROGRESS, 37/108 TODO, 0 com aceite integral declarado. Último código verificado: `84a1bf47c100fb73a6a0ee30236bc09b96301fed`, [CI 47598914573](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47598914573) — 142 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 16 verificado apenas em fixtures; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
-Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planejamento. Concluir lacunas de robustez de E01–E12 (índice retomável, entidades de qualidade, contratos, manifests e continuidade); P01/P02/P05–P12 (CLI comprovado, Roslyn, Forja, validação de tools); B03/B05–B09/B12 (curadoria, identidade/versionamento, genealogia, rollback); AC03/05/07–08/10/12–13 (reprodução, comparação controlada, avaliação e métricas). G01–G05/G12 e O03/O05–O11 dependem de revisão/isolamento e gates, mas preparar fatias independentes. UI03/04/07–09/11–13 continuam TODO, outras parciais. Priorizar manifest/contratos/freshness de contexto e testes de integração antes de expandir autonomia. Não habilitar promoção, execução de código candidato, write leases duráveis nem publicar sem evidência/autoridade. Registrar estado por requisito, não declarar RC até cumprir a matriz.
+Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planejamento. Concluir lacunas de robustez de E01–E12 (índice retomável, entidades de qualidade, contratos, manifests e continuidade); P01/P02/P05–P12 (CLI comprovado, Roslyn, Forja, validação de tools); B03/B05–B09/B12 (curadoria, identidade/versionamento, genealogia, rollback); AC03/05/07–08/10/12–13 (reprodução, comparação controlada, avaliação e métricas). G01–G05/G12 e O03/O05–O11 dependem de revisão/isolamento e gates, mas preparar fatias independentes. UI07/08/11–13 continuam TODO, outras parciais. Priorizar manifest/contratos/freshness de contexto e testes de integração antes de expandir autonomia. Não habilitar promoção, execução de código candidato, write leases duráveis nem publicar sem evidência/autoridade. Registrar estado por requisito, não declarar RC até cumprir a matriz.
 
 ## Ledger de execução
 
@@ -31,18 +31,18 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: d7276ba5e01293379d17732bb65cc6ec8ebb2aac
+lastVerifiedCommit: 84a1bf47c100fb73a6a0ee30236bc09b96301fed
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
 requirementsInProgress: 71
 requirementsTodo: 37
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
-migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only]
-tests: [CI-47598686309-Ubuntu-142pass-1skip,CI-47598686309-Windows-142pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309]
+migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only,16-test-fixtures-only]
+tests: [CI-47598914573-Ubuntu-142pass-1skip,CI-47598914573-Windows-142pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309,CI-47598914573]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
-nextCommand: "Reconcile HEAD and CI; finish context contracts/manifests, Foundation quality and independent Portal/Forge slices; do not activate unsafe gates"
+nextCommand: "Reconcile HEAD and CI; implement E11 candidate contract evaluation and P01/P02 capability-bound Portal, then AC07/AC08 and G/O independent slices; preserve security gates"
 ```
 
 Estados de código TODO/IN_PROGRESS/IMPLEMENTED/VERIFIED/BLOCKED não substituem status de testes. Atualizar a cada fatia significativa; SHA de commit final no checkpoint posterior (evitar auto-hash circular). Registrar alterações humanas separadamente sem expô-las em relatório público.
@@ -254,3 +254,7 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 - CI 47598686309, SHA d7276ba: 142 pass/0 fail/1 skip por SO. AC03 CI ainda em execução no início desta fatia.
 - Painéis do projeto real ao vivo: Biblioteca Viva (classificações paginadas), Academia (trials por versão, casos estáticos, comparação/reprodução), Catacumbas (busca de versões, genealogia, leitura explícita de fonte, preview sem alteração) e Forja de Engenharia (lista, versões, manifesto, testes declarados, distinção permissões solicitadas/efetivas). Integrados aos drawers existentes, Forja de engenharia em Guardiões e não na Forja visual. Fonte/heldout continuam sob autorização do Core; requests cancelados no unmount/troca de seleção; dados não exibidos no replay/demo. Não cria novo botão de promoção/execução/restore.
 - UI03/UI04/UI09 IN_PROGRESS; não há browser E2E, criação de suites/arquivamento na UI, graduação, navegação no mapa/rooms ou operações finais comprovadas. CI pendente.
+
+## AC03 CI / B04.2 — revisão transversal (CI pendente)
+- CI 47598914573 verde, 142 pass/0 fail/1 skip por SO no SHA 84a1bf4, schema 16 só fixtures. UI commit a7304cb: Ubuntu build/suite verde; Windows em execução no início desta revisão.
+- Corrigida lacuna de classificação por paginação: Conselho detecta observações conflitantes dentro da página + últimas 1000 observações do projeto, retornando apenas fontes da página e limites de cobertura. Teste demonstra conflito mesmo em páginas de um item. Frontend invalida dados de consulta imediatamente ao mudar seleção/refresh, além do cancelamento da requisição. Sem novos requisitos iniciados nem aceites finais.

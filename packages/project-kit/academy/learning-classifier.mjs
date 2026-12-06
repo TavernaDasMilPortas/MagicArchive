@@ -1,12 +1,17 @@
 import {digest} from '../../domain/commands.mjs';
 // Only server-derived observations enter this projection. No artifact content,
 // write authority, or causal explanation is synthesized from a check result.
-export function classifyExperiences(items,recurrences=[]){
+export function classifyExperiences(items,recurrences=[],comparisonItems=[]){
  const proposals=[],sources=new Map(),groups=new Map();
  for(const e of items){
   if(e.provenance!=='core_exact_file_receipt'||!['criterion_matched','criterion_not_accepted'].includes(e.outcome))continue;
   if(sources.has(e.experienceId))continue;
   sources.set(e.experienceId,{experienceId:e.experienceId,sourceHash:e.sourceHash,evidenceId:e.evidenceId,versionState:e.versionState});
+ }
+ // Compare against bounded history independently of pagination. Only page
+ // sources are returned, while other verified observations supply conflict signals.
+ for(const e of [...items,...comparisonItems]){
+  if(e.provenance!=='core_exact_file_receipt'||!['criterion_matched','criterion_not_accepted'].includes(e.outcome))continue;
   const groupId=digest({criterionHash:e.criterionHash,path:e.path});
   const key=digest({groupId,baselineDigest:e.baselineDigest});
   const group=groups.get(key)??new Set();group.add(e.observedHash);groups.set(key,group);

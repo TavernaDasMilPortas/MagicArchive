@@ -2,18 +2,22 @@ import React,{useEffect,useRef,useState} from 'react';
 import {apiFetch} from '../api';
 type Props={project:string;token:string};
 type Remote<T>={data:T|null;loading:boolean;error:string|null};
+type QueryState<T>=Remote<T>&{requestKey:string|null};
 const initial=<T,>():Remote<T>=>({data:null,loading:false,error:null});
 const url=(path:string,project:string,params:Record<string,string>={})=>path+'?'+new URLSearchParams({project,...params}).toString();
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
 function useRemote<T>(path:string|null,token:string){
- const [value,setValue]=useState<Remote<T>>(initial),[revision,setRevision]=useState(0);
+ const [revision,setRevision]=useState(0);
+ const requestKey=path?JSON.stringify([path,revision]):null;
+ const [value,setValue]=useState<QueryState<T>>(()=>({...initial<T>(),requestKey:null}));
  useEffect(()=>{
-  if(!path){setValue(initial());return}
-  const c=new AbortController();setValue({data:null,loading:true,error:null});
-  void apiFetch<T>(path,token,undefined,c.signal).then(data=>{if(!c.signal.aborted)setValue({data,loading:false,error:null})}).catch(e=>{if(!c.signal.aborted)setValue({data:null,loading:false,error:message(e)})});
+  if(!path){setValue({...initial<T>(),requestKey:null});return}
+  const c=new AbortController();setValue({data:null,loading:true,error:null,requestKey});
+  void apiFetch<T>(path,token,undefined,c.signal).then(data=>{if(!c.signal.aborted)setValue({data,loading:false,error:null,requestKey})}).catch(e=>{if(!c.signal.aborted)setValue({data:null,loading:false,error:message(e),requestKey})});
   return()=>c.abort();
  },[path,token,revision]);
- return {...value,reload:()=>setRevision(n=>n+1)};
+ const visible=value.requestKey===requestKey?value:{data:null,loading:!!path,error:null};
+ return {...visible,reload:()=>setRevision(n=>n+1)};
 }
 function useCommand<T>(token:string){
  const [value,setValue]=useState<Remote<T>>(initial),ref=useRef<AbortController|null>(null);

@@ -60,12 +60,14 @@ test('T-F01/F02/F23: exact file gate uses pinned baseline and criterion; mismatc
   m=svc.transition(ctx('p'),mid,{expectedRevision:m.revision,targetState:'review',reason:'review'},'review');
   const req={expectedRevision:m.revision,planVersion:1,taskId:'t',criterionId:'exact'};
   const failure=svc.checkCriterion(ctx('p'),mid,req,'bad');assert.equal(failure.accepted,false);assert(failure.reasonCodes.includes('CHECK_FAILED'));
+  const beforePass=openLearning(st.db).classify(ctx('p'),{missionId:mid,limit:1});assert.deepEqual(beforePass.proposals.map(p=>p.destination),['incident','contract']);assert.equal(new Set(beforePass.proposals.map(p=>p.sourceId)).size,1);
   observed=hash('good');const pass=svc.checkCriterion(ctx('p'),mid,req,'good');assert.equal(pass.accepted,true);assert.equal(pass.activation,'blocked_pending_independent_review');
   assert.equal(svc.read(ctx('p'),mid).state,'review');
   assert.equal(st.db.prepare("SELECT COUNT(*) AS n FROM evidence WHERE kind='criterion_check'").get().n,2);
   const learning=openLearning(st.db),page=learning.list(ctx('p'),{missionId:mid,limit:1});assert.equal(page.items.length,1);assert.equal(page.items[0].outcome,'criterion_not_accepted');assert.equal(page.items[0].promotion,'blocked');assert(page.nextCursor>0);assert.equal(learning.list(ctx('p'),{cursor:page.nextCursor}).items[0].outcome,'criterion_matched');assert.equal(learning.list(ctx('q')).items.length,0);assert.equal(learning.recurrence(ctx('p')).items.length,0);
   const routed=learning.classify(ctx('p'),{missionId:mid});assert.equal(routed.sources.length,2);assert(routed.proposals.every(p=>p.destination==='council'&&p.promotion==='blocked'));assert.equal(learning.classify(ctx('q')).sources.length,0);
-   const separate=learning.classify(ctx('p'),{missionId:mid,limit:1});assert.deepEqual(separate.proposals.map(p=>p.destination),['incident','contract']);assert.equal(new Set(separate.proposals.map(p=>p.sourceId)).size,1);
+   const separate=learning.classify(ctx('p'),{missionId:mid,limit:1});assert.deepEqual(separate.proposals.map(p=>p.destination),['council']);assert.equal(separate.sources.length,1);assert.equal(separate.conflictWindow.truncated,false);
+   assert.equal(learning.classify(ctx('p'),{missionId:mid,cursor:page.nextCursor,limit:1}).proposals[0].destination,'council');
    const immutableSource=page.items[0].sourceHash;
    live={...baseline,dirtyDigest:'c'.repeat(64)};
   assert.deepEqual(svc.checkCriterion(ctx('p'),mid,req,'good'),pass); // historical retry, not fresh proof
