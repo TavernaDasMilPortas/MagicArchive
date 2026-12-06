@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawn,spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {createServer} from 'node:net';
+import {once} from 'node:events';
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+test('T-M03/M06/M10/F12: HTTP and MCP share mission IDs, creator authorization and real exact-file receipt',{timeout:60000},async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-mission-http-'));
+ const data=join(dir,'data'),root=join(dir,'project');mkdirSync(join(data,'projects'),{recursive:true});mkdirSync(join(root,'Assets'),{recursive:true});
+ const git=(...args)=>{const r=spawnSync('git',['-C',root,...args],{encoding:'utf8'});assert.equal(r.status,0,r.stderr)};
+ git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture');git('config','core.autocrlf','false');writeFileSync(join(root,'Assets','A.txt'),'verified bytes');git('add','.');git('commit','-m','baseline');
+ const net=createServer();net.listen(0,'127.0.0.1');await once(net,'listening');const port=net.address().port;await new Promise(r=>net.close(r));
+ const pid='project-1234567890abcdef',other='project-fedcba0987654321',token='a'.repeat(64),tokenB='b'.repeat(64);
+ const config=join(data,'projects',pid+'.json');
+ writeFileSync(config,JSON.stringify({projectId:pid,root,token,port,data}));mkdirSync(join(dir,'other'));
+ writeFileSync(join(data,'projects',other+'.json'),JSON.stringify({projectId:other,root:join(dir,'other'),token:tokenB,port,data}));
+ const env={...process.env,MAGICARCHIVE_DATA:data,MAGICARCHIVE_PORT:String(port),MAGICARCHIVE_CONFIG:config,MAGICARCHIVE_UPDATE_BOOT:''};
+ const proc=spawn(process.execPath,['apps/local-service/server.mjs'],{env,stdio:['ignore','pipe','pipe']});
+ let out='';proc.stdout.on('data',v=>out+=v);proc.stderr.on('data',v=>out+=v);
+ try{
+  for(let i=0;i<100&&!out.includes('http://');i++)await delay(50);assert(out.includes('http://'),out);
+  const admin=readFileSync(join(data,'token'),'utf8').trim();
+  const call=async(path,who,body,key,project=pid)=>{const response=await fetch('http://127.0.0.1:'+port+path+(path.includes('?')?'&':'?')+'project='+project,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+who,'Content-Type':'application/json',...(key?{'Idempotency-Key':key}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});return {status:response.status,body:await response.json()}};
+  const start={objective:'Fixture mission',scope:{included:['Assets'],excluded:[]}};
+  let m=await call('/api/v1/missions',token,start,'create');assert.equal(m.status,201,JSON.stringify(m.body));m=m.body;
+  assert.equal(m.initialBaseline.status,'observed',JSON.stringify(m.initialBaseline));
+  const mid=m.missionId,path='/api/v1/missions/'+mid;
+  assert.equal((await call(path,tokenB,null,null,other)).status,404);
+  const mcp=spawn(process.execPath,['packages/mcp-server/index.mjs'],{env,stdio:['pipe','pipe','pipe']});let replies='';mcp.stdout.on('data',v=>replies+=v);
+  mcp.stdin.end(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'create_mission',arguments:{...start,idempotencyKey:'create'}}})+'\n');
+  await once(mcp,'close');const reply=JSON.parse(replies.trim());assert(!reply.error&&!reply.result.isError,replies);assert.equal(JSON.parse(reply.result.content[0].text).missionId,mid);
+  const plan={tasks:[{id:'t',title:'Inspect',weight:1,dependsOn:[],criteria:[{id:'hash',type:'technical',description:'Exact bytes',check:{kind:'file_sha256',path:'Assets/A.txt',sha256:createHash('sha256').update('verified bytes').digest('hex')}}]}]};
+  const bad=await call(path+'/plans',token,{expectedRevision:0,expectedVersion:0,reason:'invalid',plan:{tasks:[{...plan.tasks[0],weight:'1'}]}},'bad');assert.equal(bad.status,422);
+  let result=await call(path+'/plans',token,{expectedRevision:0,expectedVersion:0,reason:'initial',plan},'plan');assert.equal(result.status,200,JSON.stringify(result.body));m=result.body;
+  result=await call(path+'/bindings',token,{expectedRevision:m.revision,sessionId:'chat-a'},'bind');assert.equal(result.status,200);m=result.body;
+  const question={missionId:mid,planVersion:1,taskId:'t',context:'Choose',options:[{id:'a',label:'A',impact:'First'},{id:'b',label:'B',impact:'Second'}],recommendation:'a',blocking:true};
+  let q=await call('/api/v1/questions',token,question,'question');assert.equal(q.status,201);q=q.body;
+  const ans='/api/v1/questions/'+q.questionId+'/answers',answer={expectedRevision:0,planVersion:1,action:'choose',choiceId:'b',notes:'chosen'};
+  assert.equal((await call(ans,token,answer,'fake')).status,403);
+  q=await call(ans,admin,answer,'answer');assert.equal(q.status,200);q=q.body;assert.equal(q.answer.technicalValidation,false);
+  const ack=await call('/api/v1/questions/'+q.questionId+'/ack',token,{expectedRevision:q.revision,planVersion:1,answerId:q.answer.answerId,sessionId:'chat-a'},'ack');assert.equal(ack.status,200);
+  for(const state of ['executing','review']){result=await call(path+'/transitions',token,{expectedRevision:m.revision,targetState:state,reason:state},state);assert.equal(result.status,200,JSON.stringify(result.body));m=result.body;}
+  const check=await call(path+'/criteria',token,{expectedRevision:m.revision,planVersion:1,taskId:'t',criterionId:'hash'},'check');
+  assert.equal(check.status,200,JSON.stringify(check.body));assert.equal(check.body.accepted,true);assert.equal(check.body.activation,'blocked_pending_independent_review');
+  assert.equal((await call(path+'/transitions',token,{expectedRevision:m.revision,targetState:'validated',reason:'spoof'},'spoof')).status,403);
+  const resume=await call(path+'/resume',token);assert.equal(resume.body.baselineChanged,false);assert.deepEqual(resume.body.blockingTaskIds,[]);
+  assert.equal((await call(path+'/results',token)).body.items.length,1);
+ }finally{proc.kill();await once(proc,'close').catch(()=>{});rmSync(dir,{recursive:true,force:true})}
+});

@@ -10,7 +10,7 @@ function unique(v){if(new Set(v).size!==v.length)fail('INVALID_INPUT','Duplicate
 export function normalizeScope(s){
  assertShape(s,['included','excluded']);return {included:unique(array(s.included,100,1).map(path)).sort(),excluded:unique(array(s.excluded,100).map(path)).sort()};
 }
-const within=(p,root)=>{p=p.toLowerCase();root=root.toLowerCase();return p===root||p.startsWith(root+'/')};
+const within=(p,root)=>{if(process.platform==='win32'){p=p.toLowerCase();root=root.toLowerCase()}return p===root||p.startsWith(root+'/')};
 export function scopeAllows(scope,p){return scope.included.some(root=>within(p,root))&&!scope.excluded.some(root=>within(p,root))}
 function criterion(c,scope){
  assertShape(c,['id','description','type','check'],['id','description','type']);

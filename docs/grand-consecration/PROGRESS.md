@@ -154,3 +154,6 @@ Checkpoint inicial de implementação: todos os 108 IDs TODO; nenhuma branch de 
 
 ## M10.3 / UI mission cards (CI pending)
 - Mission drawer has real create/list/resume prompt, plan criteria and versioned decision cards. Choice/notes/defer use admin-only API. Live panel hidden in historical replay/demo; old chat projections remain separate. No native dispatch, browser E2E or host discovery claimed.
+
+## M05.3 / M10.4 — native filesystem root and transport fixture (CI pending)
+- Windows CI diagnostic `root_mismatch` in run 47592123120. Use native realpath plus nonzero filesystem directory identity when native spellings differ, and require Git show-prefix empty (not a nested directory). Linux included-scope matching remains case-sensitive. Added actual HTTP/MCP mission and decision flow with real Git fixture and exact-byte check; no host claims.

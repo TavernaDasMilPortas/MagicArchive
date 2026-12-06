@@ -78,6 +78,7 @@ test('T-M05: actual Git baseline detects tracked and untracked edits; missing Gi
   const git=(...args)=>{const r=spawnSync('git',['-C',dir,...args],{encoding:'utf8'});assert.equal(r.status,0,r.stderr)};
   git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture');writeFileSync(join(dir,'a.txt'),'base');git('add','a.txt');git('commit','-m','base');
   const before=captureMissionBaseline(dir);assert.equal(before.status,'observed',JSON.stringify(before));
+  const sub=join(dir,'nested');mkdirSync(sub);assert.equal(captureMissionBaseline(sub).status,'unknown');
   writeFileSync(join(dir,'a.txt'),'changed');const dirty=captureMissionBaseline(dir);assert.notEqual(dirty.dirtyDigest,before.dirtyDigest);
   writeFileSync(join(dir,'new.txt'),'one');const untracked=captureMissionBaseline(dir);writeFileSync(join(dir,'new.txt'),'two');assert.notEqual(captureMissionBaseline(dir).dirtyDigest,untracked.dirtyDigest);
  }finally{rmSync(dir,{recursive:true,force:true})}
