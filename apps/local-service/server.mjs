@@ -973,7 +973,7 @@ const server = createServer(async (req, res) => {
       const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
       const report = discoverProject(conf.root, {
         maxFiles: a.maxFiles,
-        focusPaths:a.focusPaths,
+        focusPaths:a.focusPaths,rootScopes:a.rootScopes,inventoryOnly:a.inventoryOnly===true,page:a.page,pageSize:a.pageSize,
         maxBytesPerFile: a.maxBytesPerFile,
         maxTotalReadBytes: a.maxTotalReadBytes,
         useCache: a.useCache !== false,
@@ -983,7 +983,7 @@ const server = createServer(async (req, res) => {
       return json(
         res,
         200,
-        a.stage
+        a.stage&&a.inventoryOnly!==true
           ? { stage: a.stage, slice: getDiscoveryStage(report, a.stage, { page: a.page, pageSize: a.pageSize }), completeness: report.completeness, metrics: report.metrics }
           : report
       );
@@ -993,12 +993,12 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       const cacheFile = join(data, 'foundation-cache', id(project, 'projectId') + '.json');
-      if(a.force===true&&getFoundationStatus(store.db,project).session?.materialization)return json(res,409,{error:'Use a regeneração com continuidade de aprendizado para uma biblioteca já fundada'});
+      if(a.force===true){const prior=getFoundationStatus(store.db,project).session;if(prior?.materialization)return json(res,409,{error:'Use a regeneração com continuidade de aprendizado para uma biblioteca já fundada'});if(prior?.proposal?.revisions?.length)return json(res,409,{error:'Preserve accepted semantic revisions; use continuity-aware regeneration instead of force'});}
       const resFound = startOrResumeFoundation(store.db, data, project, conf.root, {
         forceRediscover: a.force === true,
         cacheFile,
         maxFiles: a.maxFiles,
-        focusPaths:a.focusPaths,
+        focusPaths:a.focusPaths,rootScopes:a.rootScopes,
         maxTotalReadBytes: a.maxTotalReadBytes
       });
       metrics.recordContextBytes(project, 'foundation_propose', resFound.session.observableCosts.discoveryBytesRead);

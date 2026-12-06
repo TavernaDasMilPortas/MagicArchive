@@ -1,5 +1,6 @@
 import {revisionSchema} from '../project-kit/foundation/revision-schema.mjs';
 const object=(properties,required=[])=>({type:'object',properties,required,additionalProperties:false});const str={type:'string'},obj={type:'object'},num={type:'number'};
+const rootScopes={type:'array',items:object({path:str,classification:{type:'string',enum:['authored_candidate','external_dependency','unknown','example','generated']},reason:str,evidenceRefs:{type:'array',items:str},systemName:str},['path','classification','reason','evidenceRefs'])};
 const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};export const defs={
  get_catalog:[object({}),'Project catalog with general fallbacks'],
  plan_orchestration:[object({missionId:str},['missionId']),'Prepare deterministic orchestration strategy from current mission DAG, without dispatch or write authorization'],
@@ -80,8 +81,8 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};export 
  record_task_result:[object({delegationId:str,result:obj},['delegationId','result']),'Record a task result claim with leaseId, fencingEpoch and expectedRevision; validated is not a reportable state'],
  get_metrics:[object({optIn:{type:'boolean'}},[]),'Read aggregated mechanical project metrics; tokens marked unavailable unless supplied by host'],
  record_outcome:[object({runId:str,taskId:str,knowledgeId:str,checkerExecutionId:str,useful:{type:'boolean'},falsePositive:{type:'boolean'},note:str,hostTokens:num},[]),'Record declared utility or false-positive outcome without storing prompts'],
- discover_project:[object({focusPaths:{type:'array',items:str},stage:str,page:num,pageSize:num,maxFiles:num,maxBytesPerFile:num,maxTotalReadBytes:num,useCache:{type:'boolean'}},[]),'Run deterministic bounded local discovery; query stage overview/systems/docs/agents/dependencies/git/risks with pagination'],
- propose_foundation:[object({focusPaths:{type:'array',items:str},force:{type:'boolean'},maxFiles:num,maxTotalReadBytes:num},[]),'Start or resume Foundation Ritual and compose adaptive Guild proposal without altering gameplay'],
+ discover_project:[object({inventoryOnly:{type:'boolean'},rootScopes,focusPaths:{type:'array',items:str},stage:str,page:num,pageSize:num,maxFiles:num,maxBytesPerFile:num,maxTotalReadBytes:num,useCache:{type:'boolean'}},[]),'Start with inventoryOnly:true for metadata-only root/child summaries; then declare rootScopes with rationale and existing evidence paths, optional systemName for authored roots, and focusPaths. Query stages with pagination.'],
+ propose_foundation:[object({rootScopes,focusPaths:{type:'array',items:str},force:{type:'boolean'},maxFiles:num,maxTotalReadBytes:num},[]),'Start or resume Foundation with the reviewed rootScopes and focusPaths from discovery; no gameplay changes. For an existing unmaterialized session, force:true regenerates only if no accepted revisions.'],
  revise_foundation_proposal:[revisionSchema,'Validate or apply a transactional semantic revision. Set dryRun:true for a non-persistent preview. Canonical semantic review fields: summary, scenarios, evidenceRefs, gaps; status reviewed or limited. Invalid operations reject the entire batch.'],
  get_foundation_status:[object({},[]),'Inspect current Foundation Ritual stage, observable costs, quality gate report and proposal status'],
  get_foundation_preview:[object({},[]),'Preview exact planned writes, base hashes and customization conflicts before approval'],

@@ -2,7 +2,7 @@ import {fairOrder,classifyPath,sampleRank} from './sampling.mjs';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, lstatSync, fstatSync, realpathSync, constants, writeFileSync } from 'node:fs';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { randomUUID,createHash } from 'node:crypto';
-import {resolveSafeProjectPath} from '../safe-path.mjs';
+import {normalizeSafeRelPath,resolveSafeProjectPath} from '../safe-path.mjs';
 import {inspectGitHistory} from './git-history.mjs';
 import { spawnSync } from 'node:child_process';
 import { loadCatalog } from '../importer.mjs';
@@ -286,6 +286,21 @@ function saveDiscoveryCache(cacheFile, cacheData) {
 
 export function discoverProject(root, opts = {}) {
   const startedAt = Date.now();
+  const rawScopes=opts.rootScopes??[];
+  if(!Array.isArray(rawScopes)||rawScopes.length>128)throw Error('rootScopes must have at most 128 entries');
+  const rootScopes=rawScopes.map(scope=>{
+    if(!scope||typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).some(k=>!['path','classification','reason','evidenceRefs','systemName'].includes(k)))throw Error('Invalid root scope');
+    const path=normalizeSafeRelPath(scope.path);
+    if(isSensitiveRelPath(path)||!['authored_candidate','external_dependency','unknown','example','generated'].includes(scope.classification)||typeof scope.reason!=='string'||!scope.reason.trim()||scope.reason.length>1000||!Array.isArray(scope.evidenceRefs)||!scope.evidenceRefs.length||scope.evidenceRefs.length>16)throw Error('Root scope requires classification, rationale and evidence');
+    const full=resolveSafeProjectPath(root,path,{allowMissingLeaf:false}).fullPath;
+    if(!lstatSync(full).isDirectory())throw Error('Root scope must be a directory: '+path);
+    const evidenceRefs=scope.evidenceRefs.map(p=>{const rel=normalizeSafeRelPath(p);if(isSensitiveRelPath(rel))throw Error('Unsafe scope evidence');resolveSafeProjectPath(root,rel,{allowMissingLeaf:false});return rel;});
+    if(scope.systemName!==undefined&&(scope.classification!=='authored_candidate'||typeof scope.systemName!=='string'||!scope.systemName.trim()||scope.systemName.length>100))throw Error('Only author candidates can declare a systemName');
+    return {path,classification:scope.classification,reason:scope.reason,evidenceRefs,...(scope.systemName?{systemName:scope.systemName}:{})};
+  }).sort((a,b)=>b.path.length-a.path.length||a.path.localeCompare(b.path));
+  if(new Set(rootScopes.map(s=>s.path.toLowerCase())).size!==rootScopes.length)throw Error('Duplicate root scope');
+  const scopeFor=p=>rootScopes.find(s=>p===s.path||p.startsWith(s.path+'/'));
+  const detect=p=>{const scope=scopeFor(p);return scope?.systemName?{rootPath:scope.path,baseId:scope.path.toLowerCase().replace(/[^a-z0-9_-]/g,'-'),name:scope.systemName}:detectSystemFromPath(p);};
   const focusPaths=opts.focusPaths??[];
   if(!Array.isArray(focusPaths)||focusPaths.length>32||focusPaths.some(p=>typeof p!=='string'))throw new Error('focusPaths must be an array of at most 32 project-relative paths');
   for(const path of focusPaths)resolveSafeProjectPath(root,path,{allowMissingLeaf:false});
@@ -375,11 +390,31 @@ export function discoverProject(root, opts = {}) {
       candidates.push(rel);
     }
   }
-  const ordered=fairOrder(candidates,p=>detectSystemFromPath(p)?.rootPath??p.split('/')[0],p=>focusRank(p)||sampleRank(classifyPath(p,externalRoots)));
+  const classify=p=>{
+    const base=classifyPath(p,externalRoots),scope=scopeFor(p);
+    if(!scope||['example','generated','documentation','test'].includes(base.classification))return base;
+    return {classification:scope.classification,confidence:'archmage_declared_scope',evidence:[...base.evidence,{kind:'archmage_scope',path:scope.path,reason:scope.reason,evidenceRefs:scope.evidenceRefs}],authorshipVerified:false};
+  };
+  if(opts.inventoryOnly===true){
+    const groups=new Map();
+    for(const p of candidates){
+      const rootPath=detect(p)?.rootPath??'.',c=classify(p),g=groups.get(rootPath)??{rootPath,eligibleFiles:0,codeFiles:0,classificationCounts:{},samplePaths:[],childDirectories:{}};
+      g.eligibleFiles++;if(CODE_EXTS.has(extname(p).toLowerCase()))g.codeFiles++;
+      g.classificationCounts[c.classification]=(g.classificationCounts[c.classification]??0)+1;
+      if(g.samplePaths.length<8)g.samplePaths.push(p);
+      const tail=rootPath==='.'?p:p.slice(rootPath.length+1);const parts=tail.split('/');
+      if(parts.length>1){const k=parts[0];g.childDirectories[k]=(g.childDirectories[k]??0)+1;}
+      groups.set(rootPath,g);
+    }
+    const all=[...groups.values()].sort((a,b)=>b.codeFiles-a.codeFiles||a.rootPath.localeCompare(b.rootPath));
+    const page=Math.max(1,Math.min(10000,Math.floor(Number(opts.page)||1))),pageSize=Math.max(1,Math.min(100,Math.floor(Number(opts.pageSize)||50)));
+    return {schemaVersion:1,phase:'inventory_only',classificationRequiresReview:true,rootScopes,groups:all.slice((page-1)*pageSize,page*pageSize).map(g=>({...g,childDirectories:Object.entries(g.childDirectories).sort((a,b)=>b[1]-a[1]).slice(0,40).map(([path,files])=>({path,files}))})),pagination:{page,pageSize,total:all.length},completeness:{inventoryEntries,inventoryLimit:maxInventoryEntries,eligibleFiles:candidates.length,exclusions:{count:state.excludedCount,byReason:state.exclusions},unreadableDirectories:state.unreadableDirectories,truncated:inventoryEntries>=maxInventoryEntries||state.unreadableDirectories>0},metrics:{contextBytesRead:0,filesRead:0,durationMs:Date.now()-startedAt}};
+  }
+  const ordered=fairOrder(candidates,p=>detect(p)?.rootPath??p.split('/')[0],p=>focusRank(p)||sampleRank(classify(p)));
   state.maxFilesReached=ordered.length>maxFiles||inventoryEntries>=maxInventoryEntries;
   for(const rel of ordered.slice(0,maxFiles)){
       state.filesScanned++;
-      classifications[rel]=classifyPath(rel,externalRoots);
+      classifications[rel]=classify(rel);
       const ext=extname(rel).toLowerCase(); const d={name:rel.split('/').pop()};
       if(rel.startsWith('.agents/')||rel.startsWith('.agent/')||rel.startsWith('docs/magicarchive/agents/'))agentFiles.push(rel);
       if (d.name === 'package.json') {
@@ -494,7 +529,7 @@ export function discoverProject(root, opts = {}) {
   };
 
   for (const codeRel of allCodeFiles) {
-    const det = detectSystemFromPath(codeRel);
+    const det = detect(codeRel);
     if (!det) continue;
     const sys = ensureSystem(det.rootPath, det.baseId, det.name);
     sys.files.push(codeRel);
@@ -504,7 +539,7 @@ export function discoverProject(root, opts = {}) {
   }
 
   for (const tRel of testFiles) {
-    const det = detectSystemFromPath(tRel);
+    const det = detect(tRel);
     if (det && systemsByRoot.has(det.rootPath)) {
       systemsByRoot.get(det.rootPath).testFiles.push(tRel);
     }
@@ -519,7 +554,7 @@ export function discoverProject(root, opts = {}) {
     try {
       const def = JSON.parse(raw);
       const fallbackRoot = asmRel.split('/').slice(0, -1).join('/');
-      const det = detectSystemFromPath(asmRel) ?? {
+      const det = detect(asmRel) ?? {
         baseId: String(def.name ?? asmRel).toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
         name: def.name ?? asmRel,
         rootPath: fallbackRoot
@@ -741,7 +776,7 @@ export function discoverProject(root, opts = {}) {
   if(state.readErrors||state.unreadableDirectories)truncationReasons.push('Leituras/diretórios indisponíveis: '+state.readErrors+'/'+state.unreadableDirectories);
   if (state.truncatedByFileSize) truncationReasons.push(`arquivo(s) truncado(s) em maxBytesPerFile (${maxBytesPerFile})`);
   const completeness = {
-    focusPaths, inventoryEntries, inventoryLimit:maxInventoryEntries, eligibleFiles:candidates.length, selectedFiles:state.filesScanned,
+    focusPaths, rootScopes, inventoryEntries, inventoryLimit:maxInventoryEntries, eligibleFiles:candidates.length, selectedFiles:state.filesScanned,
     classificationCounts: Object.values(classifications).reduce((a,c)=>(a[c.classification]=(a[c.classification]??0)+1,a),{}),
     truncated: truncationReasons.length > 0,
     truncationReasons,
@@ -844,7 +879,7 @@ export function discoverProject(root, opts = {}) {
       edges
     },
     evidenceIndex,
-    inventory:{schemaVersion:1,coverage:'bounded_read_samples',files:Object.entries(state.fileReads).map(([path,v])=>({path,...v,classification:classifications[path]??classifyPath(path,externalRoots)})),exclusions:state.exclusions,complete:!completeness.truncated},
+    inventory:{schemaVersion:1,coverage:'bounded_read_samples',files:Object.entries(state.fileReads).map(([path,v])=>({path,...v,classification:classifications[path]??classify(path)})),exclusions:state.exclusions,complete:!completeness.truncated},
     risksAndGaps,
     metrics: {
       filesScanned: state.filesScanned,

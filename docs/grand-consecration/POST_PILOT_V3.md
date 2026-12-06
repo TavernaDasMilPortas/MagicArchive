@@ -8,3 +8,7 @@ Base fff58cc, MCP nativo relatado pelo Antigravity real no segundo piloto, com i
 
 ## Próximas fatias
 M2 inventário barato + delimitação assistida com confirmação de evidências e orçamento; M3 foco por raízes/pastas e classificação explícita, sem nomes do Celestial Cross hardcoded; M4 partições verificadas, recibos de cascata, revisão incremental e processamento recuperável; M5 contratos cross-layer, entidades e guardiões executáveis; M6 reinstalação segura com backup e migração explícita; M7 UI progresso e evidências; M8 fixture de 15k entradas, 500 scripts, vendors heterogêneos, payload ~2MB e medições reais Windows/Linux, smoke MCP nativo. Não marcar M1 completo antes da medição. Não promover main/tag/release nem substituir o piloto local.
+
+## M2/M3 first slice — guided inventory
+
+Use discover_project with inventoryOnly:true (paged root and child directory summaries, zero source content read; gitignore metadata still read). Archmage supplies rootScopes with path, classification, reason, existing safe evidenceRefs, optional systemName for authored roots, and focusPaths. Longest matching scope wins, evidence remains declared, not verified authorship. Same parameters are passed to propose_foundation and retained in completeness. Force regeneration via API denied if accepted revisions exist; no silent overwrite of learned proposals. This is an opt-in guided path, not yet a mandatory multi-stage persisted ritual. No project/vendor names hardcoded. Tests pending.
