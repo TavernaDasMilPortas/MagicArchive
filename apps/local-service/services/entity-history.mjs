@@ -25,7 +25,9 @@ export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date()
  }
  function view(r){
   const b=decode(r);const {files,...meta}=b;
-  return {...meta,snapshotHash:r.snapshot_hash,files:files.map(({content,...f})=>f),createdAt:r.created_at,state:'registered_review_only',promotion:'blocked',executionAuthorized:false,competenceInherited:false};
+  const retirement=db.prepare('SELECT * FROM entity_archive_retirements WHERE project_id=? AND entity_id=? AND version=?').get(r.project_id,r.entity_id,r.version);
+  let disposition=null;if(retirement){const d=JSON.parse(retirement.body);if(digest(d)!==retirement.body_hash||retirement.snapshot_hash!==r.snapshot_hash||d.snapshotHash!==r.snapshot_hash||d.projectId!==r.project_id||d.entityId!==r.entity_id||d.version!==r.version||d.state!=='retired_review_only')fail('INTEGRITY_FAILED','Archive retirement changed',422);disposition={...d,recordHash:retirement.body_hash}}
+  return {...meta,snapshotHash:r.snapshot_hash,files:files.map(({content,...f})=>f),createdAt:r.created_at,state:disposition?'retired_review_only':'registered_review_only',disposition,promotion:'blocked',executionAuthorized:false,competenceInherited:false};
  }
  function register(ctx,input){
   const p=user(ctx);assertShape(input,['entityId','version','expectedLatestVersion','expectedHash','parents','reason']);

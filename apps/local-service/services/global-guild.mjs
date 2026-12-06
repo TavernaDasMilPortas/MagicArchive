@@ -35,6 +35,7 @@ export function openGlobalGuild(db,{entityHistory,rootFor,now=()=>new Date().toI
   if(input.reviewedGeneralization!==true||!licenseSet.has(input.license))fail('PRIVACY_REVIEW_REQUIRED','Explicit generalization review and supported declared license required',422);
   assertShape(input.source,['entityId','version','snapshotHash']);
   const local=entityHistory.read(ctx,identifier(input.source.entityId),version(input.source.version));
+  if(local.state==='retired_review_only')fail('INVALID_TRANSITION','Retired archive cannot be a new global candidate',422);
   if(local.snapshotHash!==hashValue(input.source.snapshotHash))fail('REVISION_CONFLICT','Local source changed',409);
   const privateIds=[p,local.entityId,...local.files.flatMap(f=>[f.path])];
   sanitized(g,64,privateIds);
@@ -69,6 +70,7 @@ export function openGlobalGuild(db,{entityHistory,rootFor,now=()=>new Date().toI
   const global=decode(row(input.globalId,input.globalVersion));
   if(global.globalHash!==hashValue(input.expectedGlobalHash))fail('REVISION_CONFLICT','Global version changed',409);
   const local=entityHistory.read(ctx,identifier(input.localEntityId),version(input.localVersion));
+  if(local.state==='retired_review_only')fail('INVALID_TRANSITION','Retired archive cannot be a new adaptation',422);
   if(local.snapshotHash!==hashValue(input.expectedLocalHash))fail('REVISION_CONFLICT','Local version changed',409);
   if(local.kind!==global.kind||local.role!==global.role)fail('INVALID_INPUT','Local artifact kind/role differs');
   const observed=unityVersion(rootFor(p)),compatibility=compatible(global.scope,observed);

@@ -16,6 +16,7 @@ import {openAlchemist} from './services/alchemist.mjs';
 import {openLearning} from './services/learning.mjs';
 import {openContractCandidates} from './services/contract-candidates.mjs';
 import {openEntityHistory} from './services/entity-history.mjs';
+import {openEntityEvolution} from './services/entity-evolution.mjs';
 import {openGlobalGuild} from './services/global-guild.mjs';
 import {openToolForge} from './services/tool-forge.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
@@ -221,6 +222,7 @@ const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspac
 const rootFor=pid=>configs().find(c=>c.projectId===pid)?.root;
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
+const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
@@ -738,6 +740,15 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/version')return json(res,200,globalGuild.read(ctx,gid,v));
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/origin')return json(res,200,globalGuild.readOrigin(ctx,gid,v));
       return json(res,404,{error:'Global promotion unavailable'});
+    }
+    if(u.pathname==='/api/v1/entity-evolution'||u.pathname.startsWith('/api/v1/entity-evolution/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Structural evolution requires local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-evolution')return json(res,200,entityEvolution.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-evolution')return json(res,201,entityEvolution.propose(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-evolution/review')return json(res,200,entityEvolution.review(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-evolution/read')return json(res,200,entityEvolution.read(ctx,u.searchParams.get('proposalId')));
+      return json(res,404,{error:'Evolution route not found'});
     }
     if(u.pathname==='/api/v1/entity-history'||u.pathname.startsWith('/api/v1/entity-history/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});

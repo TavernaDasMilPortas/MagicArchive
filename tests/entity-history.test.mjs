@@ -5,6 +5,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {openStore} from '../apps/local-service/store.mjs';
 import {openEntityHistory} from '../apps/local-service/services/entity-history.mjs';
+import {openEntityEvolution} from '../apps/local-service/services/entity-evolution.mjs';
+import {openEvaluations} from '../apps/local-service/services/evaluations.mjs';
 import {workspaceInspection} from '../apps/local-service/services/workspace-inspection.mjs';
 import {prepareCandidate} from '../packages/project-kit/academy/staging.mjs';
 test('B05/B07/B09: immutable archived versions, project-local ancestry and hash-bound restore preview',()=>{
@@ -43,4 +45,30 @@ test('B05/B07/B09: immutable archived versions, project-local ancestry and hash-
   assert.equal(history.list(agent).items.length,3);
   assert.equal(store.db.prepare('PRAGMA foreign_key_check').all().length,0);
  }finally{store.close();rmSync(dir,{recursive:true,force:true})}
+});
+
+test('B06: structural proposals bind exact ancestry, preserve archive and never activate successors',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-evolution-')),root=join(dir,'repo'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);
+ let st=openStore(join(data,'db'));
+ const user={kind:'local_user',principalId:'local-user',projectId:'p'},agent={...user,kind:'project_agent',principalId:'agent:p'};
+ const open=()=>{const history=openEntityHistory(st.db,data);return {history,evo:openEntityEvolution(st.db,{history,evaluations:openEvaluations(st.db,data)})}};
+ try{
+  let {history,evo}=open();
+  function archive(id,parents=[]){const {manifest}=prepareCandidate(data,'p',root,{candidateId:id,title:id,role:'builder',targetKind:'skill'});return history.register(user,{entityId:id,version:manifest.version,expectedLatestVersion:0,expectedHash:manifest.packageHash,parents,reason:'Archive'})}
+  const ref=a=>({entityId:a.entityId,version:a.version,snapshotHash:a.snapshotHash});
+  const a=archive('first'),b=archive('second'),c=archive('merged',[ref(a),ref(b)]),wrong=archive('unrelated');
+  const req={proposalId:'merge',operation:'merge',predecessors:[ref(a),ref(b)],successors:[ref(c)],necessity:'Overlapping ownership requires review',reuseConsidered:'Compare one specialist versus two'};
+  assert.throws(()=>evo.propose(agent,req),{code:'POLICY_DENIED'});
+  assert.throws(()=>evo.propose(user,{...req,successors:[ref(wrong)]}),{code:'INVALID_INPUT'});
+  const proposed=evo.propose(user,req);assert.equal(proposed.evidence[0].staticTrialCount,0);assert.equal(proposed.activationAuthorized,false);assert.equal(evo.propose(user,req).proposalHash,proposed.proposalHash);
+  const reviewed=evo.review(user,{proposalId:'merge',expectedRevision:1,expectedHash:proposed.proposalHash,decision:'recommend',reason:'Review, not activation'});assert.equal(reviewed.state,'reviewed_blocked_pending_gate');assert.equal(reviewed.redirects[0].state,'proposed_not_applied');assert.equal(history.read(user,'first',1).state,'registered_review_only');
+  const x=archive('split-one',[ref(c)]),y=archive('split-two',[ref(c)]);
+  const split=evo.propose(user,{...req,proposalId:'split',operation:'split',predecessors:[ref(c)],successors:[ref(x),ref(y)]});assert.equal(split.redirects[0].successorCandidates.length,2);
+  const retire=evo.propose(user,{...req,proposalId:'retire',operation:'retire',predecessors:[ref(a)],successors:[]});
+  const review={proposalId:'retire',expectedRevision:1,expectedHash:retire.proposalHash,decision:'retire_archive',reason:'Archive no longer candidate'};
+  const retired=evo.review(user,review);assert.equal(retired.state,'archive_retired');assert.deepEqual(evo.review(user,review),retired);assert.equal(history.read(user,'first',1).state,'retired_review_only');
+  assert.match(history.source(user,'first',1,'.agents/skills/first/SKILL.md').content,/first/);
+  assert.throws(()=>evo.propose(user,{...req,proposalId:'second-merge'}),{code:'INVALID_TRANSITION'});
+  st.close();st=openStore(join(data,'db'));({history,evo}=open());assert.equal(history.read(user,'first',1).state,'retired_review_only');assert.equal(evo.read(user,'retire').proposalHash,retired.proposalHash);assert.throws(()=>evo.read({...user,projectId:'q'},'retire'),{code:'NOT_FOUND'});
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
