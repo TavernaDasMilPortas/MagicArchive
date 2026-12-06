@@ -1,4 +1,5 @@
 import {openFoundationJobs} from './services/foundation-jobs.mjs';
+import {openPortableProjectIdentities} from '../../packages/project-kit/project-identity.mjs';
 import {openFoundationGuidance} from '../../packages/project-kit/foundation/guidance.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
@@ -93,6 +94,7 @@ const token = readFileSync(tokenPath, 'utf8').trim();
 
 const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { demo });
 const foundationGuidance=openFoundationGuidance(store.db);
+const portableIdentities=openPortableProjectIdentities(store.db);
 const delegations = openDelegations(store.db);
 const metrics = openMetrics(store.db);
 const observatory=openObservatory(store.db,data);
@@ -919,6 +921,16 @@ const server = createServer(async (req, res) => {
       return json(res, 200, metrics.recordOutcome(project, { ...a, actor: actor.admin ? 'local-user' : 'agent' }));
     }
 
+    if(u.pathname==='/api/v1/project-identity'){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Portable identity requires a registered project and local user'});
+      if(req.method==='GET')return json(res,200,portableIdentities.inspect(project,conf.root));
+      if(req.method==='POST'){
+        const a=await body(req);
+        if(!a||a.confirm!==true||!['initialize','adopt'].includes(a.action))return json(res,400,{error:'Explicit local confirmation and identity action required'});
+        return json(res,200,a.action==='initialize'?portableIdentities.initialize(project,conf.root,a):portableIdentities.adopt(project,conf.root,a));
+      }
+      return json(res,405,{error:'Unsupported identity action'});
+    }
     if(req.method==='GET'&&u.pathname==='/api/foundation/progress'){
       const st=getFoundationStatus(store.db,project),g=demo?null:foundationGuidance.get(project);
       return json(res,200,{projectId:project,stage:st.stage,sessionId:st.session?.sessionId??null,proposalHash:st.session?.proposal?.proposalHash??null,guidance:g,revisionJob:demo?null:foundationJobs.latest(project)});

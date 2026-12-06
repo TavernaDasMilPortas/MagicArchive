@@ -68,6 +68,10 @@ try{
  await foundationPanel.getByText('Delimitação guiada',{exact:true}).waitFor();
  const guide=mcp('get_foundation_guidance',{});
  mcp('submit_foundation_guidance',{guidanceId:guide.guidanceId,expectedGuidanceHash:guide.guidanceHash,inventoryHash:guide.inventory.inventoryHash,rootScopes:[{path:'src',classification:'authored_candidate',reason:'Fixture project sources',evidenceRefs:['src/main.ts'],systemName:'Fixture Core'}],focusPaths:['src'],summary:'Scope fixture source'});
+ const scoped=mcp('get_foundation_guidance',{});
+ const prepared=mcp('prepare_foundation_guild_plan',{guidanceId:scoped.guidanceId,expectedGuidanceHash:scoped.guidanceHash});
+ const planning=prepared.guildPlanning;
+ mcp('submit_foundation_guild_plan',{guidanceId:prepared.guidanceId,expectedGuidanceHash:prepared.guidanceHash,discoveryDigest:planning.discoveryDigest,groups:planning.systems.map((sys,i)=>({id:'artifice-fixture-owner-'+i,name:'Responsável '+sys.name,systemIds:[sys.id],justification:'Responsável por '+sys.rootPath+' conforme os arquivos observados',evidenceRefs:[sys.observedPaths[0]]}))});
  await foundationPanel.getByRole('button',{name:'Compor proposta guiada'}).click();
  const approveButton=foundationPanel.getByRole('button',{name:/Aprovar Proposta/});await approveButton.waitFor({state:'visible'});assert.equal(await approveButton.isDisabled(),true);
  await foundationPanel.getByRole('navigation',{name:'Seções da Fundação'}).getByRole('button',{name:'Guilda e revisão'}).click();
