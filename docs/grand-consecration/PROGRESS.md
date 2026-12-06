@@ -2,31 +2,28 @@
 
 ## Estado atual
 
-Auditoria/planejamento: CONCLUÍDOS. Implementação: EM ANDAMENTO, Wave 2 parcial sobre Wave 1. F00 concluído; A01/A03/A04/A05/A06/A07/A08/A09/A10 e M02/M03/M04/M05/M06/M10/M11 parcialmente implementados. Nenhum aceite integral de requisito funcional ou prova C final é declarado. Último SHA de código verificado: `219328aaadd492b68813e6648656e1dd09b08445`; CI [47592325883](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47592325883), 120 pass/0 fail/1 skip por SO (Ubuntu e Windows); dashboard, atlas, packager e smoke Windows sem host aprovados. Branch Companion derivada de Sanctuary `1a5cc4b987e51674ea1d371e6075bcf887fbfa6e` (CI 47590873842, 115 pass/0 fail/1 skip por SO). C01–C30 not_executed. Sem release ou merge main.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 58/108 requisitos funcionais IN_PROGRESS, 50/108 TODO, 0 com aceite integral declarado. Último código verificado: `73093ec98e4f8411372e86dd62b4fe8553d31228`, [CI 47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47595150382) — 133 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 13 apenas em fixtures. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
-Retomar `magicarchive-v0.9.0-companion`, revalidar HEAD/CI e revisar pendências Wave 1. Próxima fatia independente: M08/M09 (observação passiva com proveniência, idempotência, redaction e atribuição explícita; quota/modelo ausente = desconhecido), M01/M11 (negociação e diagnóstico, host real bloqueado BL02), M07 (política ligada a operações e plano), AC01–AC04/AC06 e E01–E05 conforme dependências. A09 gate atual somente file_sha256, sem ativação de promoção; BL01/BL06 e recuperação distribuída permanecem. Não iniciar execução autônoma nem publicar.
+Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planejamento. Concluir lacunas de robustez de E01–E12 (índice retomável, entidades de qualidade, contratos, manifests e continuidade); P01/P02/P05–P12 (CLI comprovado, Roslyn, Forja, validação de tools); B03/B05–B09/B12 (curadoria, identidade/versionamento, genealogia, rollback); AC03/05/07–08/10/12–13 (reprodução, comparação controlada, avaliação e métricas). G01–G05/G12 e O03/O05–O11 dependem de revisão/isolamento e gates, mas preparar fatias independentes. UI03/04/07–09/11–13 continuam TODO, outras parciais. Priorizar manifest/contratos/freshness de contexto e testes de integração antes de expandir autonomia. Não habilitar promoção, execução de código candidato, write leases duráveis nem publicar sem evidência/autoridade. Registrar estado por requisito, não declarar RC até cumprir a matriz.
 
 ## Ledger de execução
 
-| Registro | Estado | Evidência | Próximo passo |
+| Registro | Estado | Evidência / fatia | Pendências |
 |---|---|---|---|
-| Auditoria v2 | COMPLETE | 27 achados; fontes/código/testes documentados | Entregar plano ao executor |
-| F00 | COMPLETE | 7eb478b95bdeb4d31769fbb20cc9dbea6e100d88; CI 47588065603 | baseline e docs registrados |
-| A01/A03/A04/A05/A06/A07/A08/A09/A10 | IN_PROGRESS | CI 47590873842 e 47592325883 | completar backup/recovery, política, revisão independente e compatibilidade |
-| A02 | TODO | sem aceite | instalação/discovery real |
-| M02/M03/M04/M05/M06/M10/M11 | IN_PROGRESS | CI 47592325883 | melhorar evidência, UI e host handshake; M07/M08/M09 |
-| M01/M07/M08/M09 | TODO | sem nova implementação de fase M | seguir dependências |
-| E01–E12 | TODO | nenhuma | inventário/Fundação/contexto |
-| P01–P12 | TODO | nenhuma | probes + isolamento + CLI-first |
-| B01–B12 | TODO | nenhuma | experiência/evolução após gates |
-| AC01–AC13 | TODO | nenhuma | antecipar AC-base determinístico |
-| G01–G12 | TODO | nenhuma | isolamento/global/Códice/pesquisa |
-| O01–O12 | TODO | nenhuma | DAG/leases/worktrees, sem depender de G inteiro |
-| UI01–UI14 | TODO | nenhuma | UI junto a cada API |
-| RC01–RC06/V101–V105 | TODO | nenhuma | Consagração e release autorizada |
-
+| Auditoria v2 / F00 | COMPLETE | baseline e documentos preservados | — |
+| A01/A03–A10 | IN_PROGRESS | Sanctuary + regressões atuais | A02 instalação real, recovery distribuído, política independente |
+| M02–M11 | IN_PROGRESS | missões, consultas, hooks opt-in, risco/preview | M01 descoberta real, M07 política completa, associação host/quota |
+| E01–E04/E06–E08/E10 | IN_PROGRESS | cache por bytes, histórico, Oráculo, Tear | E05/E09/E11/E12 e completude |
+| P03/P04/P08 | IN_PROGRESS | inspeção YAML e guard de recibo | CLI/Pipeline, Roslyn, Forja, Unity real |
+| B01/B02/B04/B10/B11 | IN_PROGRESS | experiência vinculada a recibos | curadoria/evolução/genealogia/continuidade, gate de promoção |
+| AC01/AC02/AC04/AC06/AC09/AC11 | IN_PROGRESS | suites/trials estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
+| G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
+| O01/O02/O04/O08/O12 | IN_PROGRESS | preview DAG e guarda de lease | replanejar, worktrees, integração, evidências de host |
+| UI01/UI02/UI05/UI06/UI10/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
+| RC01–RC06/V101–V105 | TODO | nenhuma prova C final | implementação restante e gates |
+ 
 ## Registro por fatia
 
 ```yaml
@@ -34,18 +31,18 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: 219328aaadd492b68813e6648656e1dd09b08445
-activeSlice: M08-M09
+lastVerifiedCommit: 73093ec98e4f8411372e86dd62b4fe8553d31228
+activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-files: [apps/local-service/services/missions.mjs, apps/local-service/services/acceptance.mjs, apps/local-service/services/mission-baseline.mjs, apps/local-service/migration-v8.mjs, apps/local-service/migration-v9.mjs, packages/domain/missions.mjs, packages/mcp-server/index.mjs, apps/dashboard/src/components/PersistentMissionsPanel.tsx]
-dependencies: [F00, A06, A07, A08, A09, M03, M06]
+requirementsInProgress: 58
+requirementsTodo: 50
+requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
-migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only]
-operationsPending: [M08,M09,M01,M07,M11,AC-base,E01-E05,A04-recovery,A07-backup,A09-review]
-tests: [CI-47592325883-Ubuntu-120pass-1skip,CI-47592325883-Windows-120pass-1skip]
-evidenceRefs: [CI-47590873842,CI-47592325883]
+migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only]
+tests: [CI-47595150382-Ubuntu-133pass-1skip,CI-47595150382-Windows-133pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
-nextCommand: "Reconcile HEAD and CI; implement M08/M09 independently of local host proof; review BL06 before activation"
+nextCommand: "Reconcile HEAD and CI; finish context contracts/manifests, Foundation quality and independent Portal/Forge slices; do not activate unsafe gates"
 ```
 
 Estados de código TODO/IN_PROGRESS/IMPLEMENTED/VERIFIED/BLOCKED não substituem status de testes. Atualizar a cada fatia significativa; SHA de commit final no checkpoint posterior (evitar auto-hash circular). Registrar alterações humanas separadamente sem expô-las em relatório público.
@@ -208,3 +205,7 @@ O01/O02/O04/O08/O12/M07 parciais: preview determinístico com DAG, baseline, blo
 ### Auditoria transversal de serviço
 
 Fixture real do serviço HTTP local, Git e dois projetos: integração missão/plano/Tear/Códice, escopo e isolamento, estratégia sem autorização, pesquisa sem reserva de agente, Portal estático, experiência vazia, Academia reservada ao usuário. CI pendente; não substitui piloto Windows/Unity/Antigravity.
+
+## Checkpoint de auditoria transversal verificado
+
+CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47595150382) no SHA `73093ec98e4f8411372e86dd62b4fe8553d31228`: 134 casos por SO, 133 aprovados, 0 falhas, 1 skip. Teste `consecration-cross-service.test.mjs` executa serviço local, Git e dois projetos; comprova acesso scoped e interop missão/Tear/Códice/pesquisa/Portal/preview. Não certifica navegador real, host nem sandbox. Fase M/E/P/B/AC/G/O/UI avançada em fatias dependentes sobre Companion, sem criar uma branch por fatia para evitar fragmentar o checkpoint. Sem publicação; versão de pacote não elevada artificialmente. A execução nesta rodada não concluiu RC. Persistem lacunas de repo e validações locais; não marcar C01–C30 pass. Progresso é incremental, não atividade em background.
