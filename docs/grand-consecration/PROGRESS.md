@@ -313,3 +313,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 - Seletor visível e operável por teclado cobre salas, magos, estações e artefatos do mesmo mapa, inclusive sprites sobrepostos. Inspeciona alvo atual e cancela follow anterior. Teste unitário de equivalência de IDs/geometria e estado vazio.
 - Minimapa respeita preferência de movimento do dashboard, corrige coordenadas quando redimensionado, não destaca repouso ambiental, estado desconhecido ou lifecycle sem execução como trabalho. Estados observados/relatados continuam distintos no fólio.
 - UI13 IN_PROGRESS, CI pendente. Sem teste real de teclado/leitor de tela, contraste em navegador, replay/demo ou prova C30; não declarar aceite visual.
+
+### M01.1 — inventário materializado do Companion
+- Diagnóstico CLI inclui inventário fixo de manifesto/hooks/skills/workflow/observer/MCP, leitura limitada com verificação de identidade, hashes e estados missing/invalid/unsupported/changed; configuração MCP local tem somente status, sem hash ou conteúdo. App/CLI/IDE continuam discovery/invocation not_tested. Teste de materialização, corrupção e não exposição de segredo. M01 IN_PROGRESS; falta descoberta real, instalação/receipt e validação das variantes, BL02 aberto. CI pendente.
