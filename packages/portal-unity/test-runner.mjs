@@ -62,9 +62,9 @@ export function readNUnitSummary(bytes){
 function processRun(args,{cwd,timeoutMs}){
  return new Promise(resolve=>{
   const child=spawn('unity',args,{cwd,env:env(),shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
-  let output=[],stderr=[],size=0,timedOut=false,overflow=false,done=false;
-  const finish=x=>{if(done)return;done=true;clearTimeout(timer);resolve(x)};
-  const terminate=()=>{try{child.kill()}catch{}};
+  let output=[],stderr=[],size=0,timedOut=false,overflow=false,done=false,grace=null;
+  const finish=x=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(grace);resolve(x)};
+  const terminate=()=>{try{child.kill()}catch{};if(!grace)grace=setTimeout(()=>{child.stdout?.destroy();child.stderr?.destroy();child.unref();finish({exitCode:null,error:'termination_unconfirmed',stdout:Buffer.concat(output),stderr:Buffer.concat(stderr),uncertain:true})},5000)};
   const timer=setTimeout(()=>{timedOut=true;terminate()},timeoutMs);
   const consume=(chunk,arr)=>{size+=chunk.length;if(size>MAX_OUTPUT){overflow=true;terminate();return}arr.push(chunk)};
   child.stdout?.on('data',b=>consume(b,output));child.stderr?.on('data',b=>consume(b,stderr));

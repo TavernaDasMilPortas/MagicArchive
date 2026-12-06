@@ -65,3 +65,38 @@ test('O06/O07: compare two real separate worktrees with fixed contract and all f
   cancelled=chamber.action(user,{chamberId:'cancel',expectedRevision:cancelled.revision,action:'cancel'});assert.equal(cancelled.state,'cancelled');assert.equal(worktrees.read(user,cancelled.alternatives[0].resourceId).state,'created');
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('P05/O05: local trusted test intent fences removal, preserves reports and rejects changed baseline',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-wt-tests-')),root=join(dir,'repo'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);
+ const git=(...args)=>{const x=spawnSync('git',['-C',root,...args],{encoding:'utf8'});assert.equal(x.status,0,x.stderr);return x.stdout.trim()};
+ const st=openStore(join(data,'db'));
+ try{
+  git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture');git('config','core.autocrlf','false');writeFileSync(join(root,'tracked.txt'),'baseline');git('add','.');git('commit','-m','baseline');
+  const commit=git('rev-parse','HEAD'),plan={version:1,hash:'a'.repeat(64),baseline:{status:'observed',commit}};
+  const user={kind:'local_user',principalId:'local-user',projectId:'p'},agent={...user,kind:'project_agent',principalId:'agent:p'};
+  let allow=false,release,entered,mutate=false,calls=0;
+  const ready=new Promise(r=>{entered=r});
+  const worktrees=openManagedWorktrees(st.db,data,{rootFor:()=>root,missions:{read:()=>({plan,state:'planned'})},allowUnityTests:()=>allow,unityTests:async({root:target,reportPath,mode})=>{
+   calls++;assert.notEqual(target,root);assert.equal(mode,'EditMode');
+   writeFileSync(reportPath,'fixture report');
+   if(mutate){writeFileSync(join(target,'tracked.txt'),'changed');return {status:'passed',uncertain:false,report:{sha256:'a'.repeat(64)}}}
+   entered();await new Promise(r=>{release=r});
+   return {status:'passed',uncertain:false,report:{sha256:'a'.repeat(64)}};
+  }});
+  const create=id=>worktrees.create(user,{resourceId:id,missionId:'m',planVersion:1,planHash:plan.hash,allowDirtySource:false});
+  const input=x=>({resourceId:x.resourceId,expectedRevision:x.revision,expectedManifestHash:x.manifestHash,mode:'EditMode',timeoutSeconds:30,confirmTrustedCommittedCode:true});
+  const w=create('test-one'),req=input(w);
+  await assert.rejects(()=>worktrees.testUnity(user,req),{code:'POLICY_DENIED'});
+  allow=true;await assert.rejects(()=>worktrees.testUnity(agent,req),{code:'POLICY_DENIED'});
+  const pending=worktrees.testUnity(user,req);await ready;
+  const current=worktrees.read(user,w.resourceId);assert.equal(current.state,'testing');assert.equal(worktrees.hasUnsettled(),true);
+  assert.throws(()=>worktrees.remove(user,{resourceId:w.resourceId,expectedRevision:current.revision,expectedManifestHash:current.manifestHash}),{code:'RECOVERY_REQUIRED'});
+  assert.equal((await worktrees.testUnity(user,req)).state,'testing');assert.equal(calls,1);
+  release();const done=await pending;assert.equal(done.state,'created');assert.equal(done.testResult.status,'passed');assert.equal(done.testResult.missionAcceptance,false);
+  assert.equal((await worktrees.testUnity(user,req)).manifestHash,done.manifestHash);assert(existsSync(join(data,done.testReportRel)));
+  mutate=true;const other=create('test-two'),bad=await worktrees.testUnity(user,input(other));
+  assert.equal(bad.state,'recovery_required');assert.equal(bad.testResult.status,'infrastructure_error');assert.equal(bad.testResult.reportedStatus,'passed');
+  assert.equal(readFileSync(join(root,'tracked.txt'),'utf8'),'baseline');assert.equal(readFileSync(join(data,other.targetRel,'tracked.txt'),'utf8'),'changed');
+  assert.equal(calls,2);assert.equal(worktrees.hasUnsettled(),true);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});
