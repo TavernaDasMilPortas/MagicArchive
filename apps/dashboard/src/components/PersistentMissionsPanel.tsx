@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {dashboardApi,type MissionView,type MissionResume,type MissionQuestionView,type CriterionResult} from '../api';
+import {apiFetch,dashboardApi,type MissionView,type MissionResume,type MissionQuestionView,type CriterionResult} from '../api';
 
 function DecisionCard({q,project,token,onChange,onError}:{q:MissionQuestionView;project:string;token:string;onChange:()=>Promise<void>;onError:(s:string)=>void}){
  const [choice,setChoice]=useState(q.recommendation);
@@ -46,7 +46,19 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
   const body=JSON.stringify([objective,scope]);if(retry.current?.body!==body)retry.current={body,key:crypto.randomUUID()};
   setBusy(true);try{const m=await dashboardApi.createMission(project,token,objective,scope,retry.current.key);retry.current=null;if(!mounted.current)return;setObjective('');setSelected(m.missionId);await refresh()}catch(e){onError(String(e))}finally{setBusy(false)}
  };
- const copyPrompt=async(m:MissionView)=>{try{await navigator.clipboard.writeText('Use a skill magicarchive-mission. Retome a missão '+m.missionId+' do projeto '+m.projectId+' pelo MCP resume_mission. Confira baseline, plano v'+(m.planVersion??0)+', escopo e consultas pendentes; vincule a sessão somente se o ID real estiver disponível. Não crie outra missão nem declare validação sem evidência.');}catch(e){onError('Não foi possível copiar: '+String(e))}};
+ const [handoff,setHandoff]=useState<{missionId:string;missionRevision:number;handoffId:string;prompt:string;state:string}|null>(null),[handoffStatus,setHandoffStatus]=useState('');
+ const handoffPath=(id:string)=>'/api/v1/missions/'+encodeURIComponent(id)+'/handoff?project='+encodeURIComponent(project);
+ const preparePrompt=async(m:MissionView)=>{setBusy(true);setHandoff(null);setHandoffStatus('');try{
+  const prepared=await apiFetch<NonNullable<typeof handoff>>(handoffPath(m.missionId),token);
+  if(mounted.current){setHandoff(prepared);setHandoffStatus('Preparado; não enviado ao host.')}
+ }catch(e){if(mounted.current)onError(String(e))}finally{if(mounted.current)setBusy(false)}};
+ const copyPrompt=async()=>{if(!handoff)return;setBusy(true);try{
+  await navigator.clipboard.writeText(handoff.prompt);
+  if(!mounted.current)return;
+  setHandoffStatus('Copiado localmente; registrando recibo.');
+  try{await apiFetch(handoffPath(handoff.missionId),token,{expectedRevision:handoff.missionRevision,expectedHandoffId:handoff.handoffId,action:'copied'},undefined,'POST',crypto.randomUUID());if(mounted.current)setHandoffStatus('Copiado; recibo registrado. Não enviado nem confirmado pelo host.')}
+  catch(e){if(mounted.current)setHandoffStatus('Copiado localmente; recibo não confirmado: '+String(e))}
+ }catch(e){if(mounted.current)setHandoffStatus('Cópia não confirmada: '+String(e))}finally{if(mounted.current)setBusy(false)}};
  return <section className="entry">
   <div className="entry-head"><strong>Missões persistentes</strong><span className="badge">Companion · experimental</span></div>
   <p className="meta">Marcos independentes do chat. O comando nativo /mission ainda não foi verificado no host.</p>
@@ -57,7 +69,8 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
    <button disabled={busy||!objective.trim()||!included.trim()} onClick={()=>void create()}>Criar marco</button>
   </details>
   <button disabled={busy} onClick={()=>void refresh().catch(e=>onError(String(e)))}>Atualizar lista</button>
-  {items.map(m=><div className="entry" key={m.missionId}><strong>{m.objective}</strong><p className="meta">{m.state} · revisão {m.revision} · {m.parentMissionId?'submissão':'missão principal'}</p><button disabled={busy} onClick={()=>setSelected(m.missionId)}>Consultar</button> <button onClick={()=>void copyPrompt(m)}>Copiar prompt de retomada</button></div>)}
+  {items.map(m=><div className="entry" key={m.missionId}><strong>{m.objective}</strong><p className="meta">{m.state} · revisão {m.revision} · {m.parentMissionId?'submissão':'missão principal'}</p><button disabled={busy} onClick={()=>setSelected(m.missionId)}>Consultar</button> <button disabled={busy||m.state==='archived'} onClick={()=>void preparePrompt(m)}>Preparar prompt de retomada</button></div>)}
+  {handoff&&<div className="entry"><strong>Prompt preparado · {handoff.missionId}</strong><p className="meta">Revisão {handoff.missionRevision} · sem autorização de execução</p><textarea readOnly value={handoff.prompt} rows={5} aria-label="Prompt de retomada"/><button disabled={busy} onClick={()=>void copyPrompt()}>Copiar prompt e registrar recibo</button><p role="status">{handoffStatus}</p></div>}
   {cursor&&<button onClick={()=>void refresh(cursor).catch(e=>onError(String(e)))}>Mais missões</button>}
   {details&&details.mission.missionId===selected&&<div className="entry">
    <div className="entry-head"><strong>{details.mission.objective}</strong></div>

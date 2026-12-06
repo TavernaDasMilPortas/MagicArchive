@@ -18,7 +18,7 @@ import {
 } from './world/model';
 import { SimulationEngine } from './world/simulation';
 import { AcademyPanel } from './components/AcademyPanel';
-import {CatacombsPanel,ForgeToolsPanel,EvaluationReviewPanel,LearningReviewPanel} from './components/ReviewWorkbench';
+import {CatacombsPanel,ForgeToolsPanel,EvaluationReviewPanel,LearningReviewPanel,ScriptoriumPanel} from './components/ReviewWorkbench';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { EntitiesPanel } from './components/EntitiesPanel';
 import { FoundationPanel } from './components/FoundationPanel';
@@ -425,6 +425,7 @@ export const App: React.FC = () => {
     inbox: 'Correspondência & Conselho (Cartas Lacradas)',
     missions: 'Missões & Contratos Ponderados',
     grimoires: 'Grimórios, Decretos & Memoriais',
+    scriptorium: 'Scriptorium · Pesquisa',
     academy: 'Academia & Sala de Provas',
     guardians: 'Guardiões & Verificadores',
     chronicle: 'Crônica Histórica & Replay',
@@ -611,6 +612,7 @@ export const App: React.FC = () => {
             searchQuery={searchQuery}
           />
         )}
+        {activeDrawer === 'scriptorium' && (!demo&&replayCursor===null&&project?<ScriptoriumPanel key={project} project={project} token={token}/>:<p className="meta">Scriptorium disponível apenas no projeto real em modo ao vivo.</p>)}
         {activeDrawer === 'academy' && (<>
           {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><LearningReviewPanel project={project} token={token}/><EvaluationReviewPanel project={project} token={token}/><CatacombsPanel project={project} token={token}/></React.Fragment>}
           {(demo||replayCursor!==null)&&<p className="meta">Provas e arquivos persistentes disponíveis apenas no projeto real em modo ao vivo.</p>}

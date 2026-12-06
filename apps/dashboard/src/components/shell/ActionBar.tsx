@@ -5,6 +5,7 @@ export type DrawerKind =
   | 'foundation'
   | 'inbox'
   | 'missions'
+  | 'scriptorium'
   | 'grimoires'
   | 'academy'
   | 'guardians'
@@ -40,6 +41,7 @@ export const ActionBar: React.FC<ActionBarProps> = ({
     { id: 'inbox', label: 'Corresp.', count: inboxCount, warn: inboxCount > 0 },
     { id: 'missions', label: 'Missões', count: missionsCount },
     { id: 'grimoires', label: 'Grimórios', count: staleGrimoiresCount, warn: staleGrimoiresCount > 0 },
+    { id: 'scriptorium', label: 'Scriptorium' },
     { id: 'academy', label: 'Academia', count: academyCount },
     { id: 'guardians', label: 'Guardiões' },
     { id: 'chronicle', label: 'Crônica', count: historyCount },

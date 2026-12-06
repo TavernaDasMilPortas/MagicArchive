@@ -44,6 +44,14 @@ test('T-M03/M06/M10/F12: HTTP and MCP share mission IDs, creator authorization a
   q=await call(ans,admin,answer,'answer');assert.equal(q.status,200);q=q.body;assert.equal(q.answer.technicalValidation,false);
   const ack=await call('/api/v1/questions/'+q.questionId+'/ack',token,{expectedRevision:q.revision,planVersion:1,answerId:q.answer.answerId,sessionId:'chat-a'},'ack');assert.equal(ack.status,200);
   for(const state of ['executing','review']){result=await call(path+'/transitions',token,{expectedRevision:m.revision,targetState:state,reason:state},state);assert.equal(result.status,200,JSON.stringify(result.body));m=result.body;}
+  const prepared=await call(path+'/handoff',admin);assert.equal(prepared.status,200);assert.equal(prepared.body.state,'prepared');assert.equal(prepared.body.hostDispatched,false);assert(prepared.body.prompt.includes(mid));
+  const copy={expectedRevision:m.revision,expectedHandoffId:prepared.body.handoffId,action:'copied'};
+  assert.equal((await call(path+'/handoff',token,copy,'agent-copy')).status,403);
+  assert.equal((await call(path+'/handoff',admin,{...copy,action:'dispatched'},'fake-dispatch')).status,403);
+  assert.equal((await call(path+'/handoff',admin,{...copy,expectedRevision:m.revision-1},'stale-copy')).status,409);
+  assert.equal((await call(path+'/handoff',admin,{...copy,expectedHandoffId:'fake'},'fake-copy')).status,409);
+  const copied=await call(path+'/handoff',admin,copy,'copy');assert.equal(copied.status,201);assert.equal(copied.body.state,'copied');assert.equal(copied.body.hostAcknowledged,false);assert.equal(copied.body.executionAuthorized,false);
+  assert.deepEqual((await call(path+'/handoff',admin,copy,'copy')).body,copied.body);assert.equal((await call(path,admin)).body.revision,m.revision);assert.equal((await call(path,admin)).body.state,'review');
   const check=await call(path+'/criteria',token,{expectedRevision:m.revision,planVersion:1,taskId:'t',criterionId:'hash'},'check');
   assert.equal(check.status,200,JSON.stringify(check.body));assert.equal(check.body.accepted,true);assert.equal(check.body.activation,'blocked_pending_independent_review');
   assert.equal((await call(path+'/transitions',token,{expectedRevision:m.revision,targetState:'validated',reason:'spoof'},'spoof')).status,403);

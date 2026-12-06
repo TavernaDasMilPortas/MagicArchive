@@ -2,11 +2,11 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 79/108 requisitos funcionais IN_PROGRESS, 29/108 TODO, 0 com aceite integral declarado. Último código verificado: `2693ccb353c42f7541d2193b90002dc00ddbf4cb`, [CI 47600043690](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47600043690) — 144 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 17 verificado apenas em fixtures; schemas 18–19 aguardam CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 81/108 requisitos funcionais IN_PROGRESS, 27/108 TODO, 0 com aceite integral declarado. Último código verificado: `95c245ed132254cc7f3a95d2b1262afe1f48bef6`, [CI 47600633434](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47600633434) — 146 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 19 verificado apenas em fixtures; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
-Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planejamento. Concluir lacunas de robustez de E01–E12 (índice retomável, entidades de qualidade, contratos, manifests e continuidade); P01/P02/P05–P12 (CLI comprovado, Roslyn, Forja, validação de tools); B03/B05–B09/B12 (curadoria, identidade/versionamento, genealogia, rollback); AC03/05/07–08/10/12–13 (reprodução, comparação controlada, avaliação e métricas). G01–G05/G12 e O03/O05–O11 dependem de revisão/isolamento e gates, mas preparar fatias independentes. UI07/08/11–13 continuam TODO, outras parciais. Priorizar manifest/contratos/freshness de contexto e testes de integração antes de expandir autonomia. Não habilitar promoção, execução de código candidato, write leases duráveis nem publicar sem evidência/autoridade. Registrar estado por requisito, não declarar RC até cumprir a matriz.
+Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planejamento. Concluir lacunas de robustez de E01–E12 (índice retomável, entidades de qualidade, contratos, manifests e continuidade); P01/P02/P05–P12 (CLI comprovado, Roslyn, Forja, validação de tools); B03/B05–B09/B12 (curadoria, identidade/versionamento, genealogia, rollback); AC03/05/07–08/10/12–13 (reprodução, comparação controlada, avaliação e métricas). G01–G05/G12 e O03/O05–O11 dependem de revisão/isolamento e gates, mas preparar fatias independentes. UI08/11/13 continuam TODO; UI07/12 parciais, outras parciais. Priorizar manifest/contratos/freshness de contexto e testes de integração antes de expandir autonomia. Não habilitar promoção, execução de código candidato, write leases duráveis nem publicar sem evidência/autoridade. Registrar estado por requisito, não declarar RC até cumprir a matriz.
 
 ## Ledger de execução
 
@@ -21,7 +21,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | AC01–AC04/AC06/AC09–AC12 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G06–G11 | IN_PROGRESS | Códice, fila/relatos de pesquisa, fontes e reserva | biblioteca global, revisão, transferência, experimentos vinculados |
 | O01–O04/O08/O10–O12 | IN_PROGRESS | preview DAG, replanejamento e guarda de lease | replanejar, worktrees, integração, evidências de host |
-| UI01–UI06/UI09/UI10/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
+| UI01–UI07/UI09/UI10/UI12/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
 | RC01–RC06/V101–V105 | TODO | nenhuma prova C final | implementação restante e gates |
  
 ## Registro por fatia
@@ -31,16 +31,16 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: 2693ccb353c42f7541d2193b90002dc00ddbf4cb
+lastVerifiedCommit: 95c245ed132254cc7f3a95d2b1262afe1f48bef6
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 79
-requirementsTodo: 29
+requirementsInProgress: 81
+requirementsTodo: 27
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
-migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only,16-test-fixtures-only,17-test-fixtures-only]
-tests: [CI-47600043690-Ubuntu-144pass-1skip,CI-47600043690-Windows-144pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309,CI-47598914573,CI-47599184393,CI-47599349608,CI-47599822405,CI-47600043690]
+migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only,16-test-fixtures-only,17-test-fixtures-only,18-test-fixtures-only,19-test-fixtures-only]
+tests: [CI-47600633434-Ubuntu-146pass-1skip,CI-47600633434-Windows-146pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309,CI-47598914573,CI-47599184393,CI-47599349608,CI-47599822405,CI-47600043690,CI-47600302888,CI-47600633434]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
 nextCommand: "Reconcile HEAD and CI; implement E11 candidate contract evaluation and P01/P02 capability-bound Portal, then AC07/AC08 and G/O independent slices; preserve security gates"
 ```
@@ -275,3 +275,8 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 - CI 47600043690, 144 pass/0 fail/1 skip por SO. E11 CI pendente no início desta fatia.
 - Fontes oficiais consultadas: https://docs.unity.com/en-us/unity-cli/reference/editor-project-commands ; https://docs.unity.com/en-us/unity-cli/reference/output-formats ; https://docs.unity.com/en-us/unity-cli/unity-pipeline/unity-pipeline-package (2026-12-05). CLI documenta commands --format json e command --project-path, recompile/test. Implementada captura explícita de diagnóstico local-user, sem inferência, instalação ou operações mutantes; version/help, JSON allowlist, hashes de streams, projeto/fingerprint e expiração. Env filtrado; não é sandbox. Schema 19 preserva snapshots e CAS. Comandos reais/shape não comprovados; parser desconhecido falha fechado.
 - Preview semântico CLI-first compile/editmode/playmode, fallback compilation-only explícito local-user quando CLI não selecionado. Nenhuma execução, relatório de compilação, XML/test runner, dirty scene ou captura/profiler; P01/P02 IN_PROGRESS e P05/P06 TODO. CI pendente.
+
+### Fatia UI07 / UI12 — painel Scriptorium e handoff explícito
+- UI07: fila/fontes relatadas, reserva simultânea local, configuração CAS, solicitação, reserva, cancelamento e relatório de uma fonte; sem fetch externo nem afirmação de cota/execução. Experimentos vinculados e browser E2E pendentes.
+- UI12: GET prepara prompt ligado à missão/revisão/plano; POST local-user grava relato de cópia após clipboard, CAS e idempotência; nenhum envio, confirmação ou execução presumida. HTTP cobre falsificação de despacho, conflito, escopo e repetição. Host real e browser E2E pendentes.
+- CI anterior 47600633434: 146 pass / 0 fail / 1 skip por SO. CI desta fatia pendente.

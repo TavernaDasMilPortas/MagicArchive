@@ -135,3 +135,34 @@ export function LearningReviewPanel({project,token}:Props){
  {result.data.nextCursor!==null&&<button type="button" onClick={()=>setCursor(result.data!.nextCursor!)}>Próxima página</button>}<Limitations items={result.data.limitations}/></>}
  </section>
 }
+
+type ResearchItem={researchId:string;revision:number;question:string;impact:number;units:number;validUntil:string;state:string;execution:string;knowledgeState:string};
+type ResearchSource={sourceId:string;url:string;title:string;version:string|null;license:string|null;publishedAt:string|null;accessedAt:string;compatibility:string;finding:string;trust:string};
+type ResearchView={items:ResearchItem[];truncated:boolean;budget:{revision:number;maxReserved:number;reserved:number;configured:boolean;accountQuota:null};limitations:string[]};
+export function ScriptoriumPanel({project,token}:Props){
+ const queue=useRemote<ResearchView>(url('/api/v1/research',project),token);
+ const [selected,setSelected]=useState(''),[max,setMax]=useState(0),[question,setQuestion]=useState(''),[impact,setImpact]=useState(3),[units,setUnits]=useState(1),[expiry,setExpiry]=useState('');
+ const [sourceUrl,setSourceUrl]=useState(''),[sourceTitle,setSourceTitle]=useState(''),[finding,setFinding]=useState(''),[compatibility,setCompatibility]=useState(''),[license,setLicense]=useState(''),[version,setVersion]=useState(''),[accessed,setAccessed]=useState('');
+ const detail=useRemote<ResearchItem&{sources:ResearchSource[]}>(selected?url('/api/v1/research/'+encodeURIComponent(selected),project):null,token);
+ const mutation=useCommand<unknown>(token),b=queue.data?.budget,x=detail.data;
+ useEffect(()=>{if(b)setMax(b.maxReserved)},[b?.revision,b?.maxReserved]);
+ useEffect(()=>{if(mutation.data){queue.reload();detail.reload()}},[mutation.data]);
+ function select(id:string){setSelected(id);setSourceUrl('');setSourceTitle('');setFinding('');setCompatibility('');setLicense('');setVersion('');setAccessed('');mutation.clear()}
+ const transition=(action:'reserve'|'cancel'|'report')=>{if(!x)return;void mutation.run(url('/api/v1/research/transition',project),{researchId:x.researchId,expectedRevision:x.revision,action,...(action==='report'?{sources:[{url:sourceUrl,title:sourceTitle,version:version||null,license:license||null,publishedAt:null,accessedAt:new Date(accessed).toISOString(),compatibility,finding}]}:{})})};
+ return <section className="entry"><div className="entry-head"><strong>Scriptorium · pesquisa e fontes</strong><span className="badge">revisão humana</span></div>
+ <p className="meta">Fila persistente por projeto. Nenhuma pesquisa externa é disparada pelo painel; fontes relatadas são hipóteses não verificadas.</p>
+ <button disabled={mutation.loading} onClick={()=>{queue.reload();detail.reload()}}>Atualizar</button><Feedback {...queue}/><Feedback {...mutation}/>
+ {b&&<div className="entry"><strong>Reserva local: {b.reserved}/{b.maxReserved}</strong><p className="meta">{b.configured?'Configurada':'Não configurada'} · cota real de provedor desconhecida. Unidades não equivalem a tokens ou dinheiro.</p>
+ <label>Limite de unidades simultâneas (0–100)<input type="number" min={b.reserved} max={100} value={max} onChange={e=>setMax(Number(e.target.value))}/></label>
+ <button disabled={mutation.loading||!Number.isInteger(max)||max<b.reserved||max>100} onClick={()=>void mutation.run(url('/api/v1/research/budget',project),{expectedRevision:b.revision,maxReserved:max})}>Salvar limite</button></div>}
+ <details><summary>Nova solicitação</summary><form onSubmit={e=>{e.preventDefault();void mutation.run(url('/api/v1/research',project),{researchId:crypto.randomUUID(),question,impact,units,validUntil:new Date(expiry).toISOString()})}}>
+ <label>Pergunta<textarea required maxLength={1500} value={question} onChange={e=>setQuestion(e.target.value)}/></label><label>Impacto (1–5)<input type="number" min={1} max={5} required value={impact} onChange={e=>setImpact(Number(e.target.value))}/></label><label>Unidades<input type="number" min={1} max={100} required value={units} onChange={e=>setUnits(Number(e.target.value))}/></label><label>Validade local<input type="datetime-local" required value={expiry} onChange={e=>setExpiry(e.target.value)}/></label><button disabled={mutation.loading} type="submit">Enfileirar</button></form></details>
+ {queue.data&&<><label>Solicitação<select value={selected} onChange={e=>select(e.target.value)} disabled={mutation.loading}><option value="">Selecionar</option>{queue.data.items.map(item=><option key={item.researchId} value={item.researchId}>{item.state} · {item.question}</option>)}</select></label>{queue.data.truncated&&<p className="meta">Lista limitada a 200 solicitações.</p>}<Limitations items={queue.data.limitations}/></>}
+ <Feedback {...detail}/>{x&&<div className="entry"><strong>{x.question}</strong><p className="meta">{x.state} · revisão {x.revision} · impacto {x.impact} · {x.units} unidades · validade {x.validUntil}</p><p className="meta">Execução: não observada. Conhecimento: não validado.</p>
+ {x.state==='queued'&&<button disabled={mutation.loading||!b?.configured||b.reserved+x.units>b.maxReserved||Date.parse(x.validUntil)<=Date.now()} onClick={()=>transition('reserve')}>Reservar unidades</button>}
+ {['queued','reserved'].includes(x.state)&&<button disabled={mutation.loading} onClick={()=>transition('cancel')}>Cancelar solicitação</button>}
+ {x.state==='reserved'&&<details><summary>Relatar fonte consultada (não validada)</summary><form onSubmit={e=>{e.preventDefault();transition('report')}}><label>URL HTTPS<input type="url" required value={sourceUrl} onChange={e=>setSourceUrl(e.target.value)}/></label><label>Título<input required maxLength={200} value={sourceTitle} onChange={e=>setSourceTitle(e.target.value)}/></label><label>Versão, se conhecida<input value={version} onChange={e=>setVersion(e.target.value)}/></label><label>Licença, se conhecida<input value={license} onChange={e=>setLicense(e.target.value)}/></label><label>Data de consulta local<input type="datetime-local" required value={accessed} onChange={e=>setAccessed(e.target.value)}/></label><label>Compatibilidade declarada<input required maxLength={300} value={compatibility} onChange={e=>setCompatibility(e.target.value)}/></label><label>Achado<textarea required maxLength={1500} value={finding} onChange={e=>setFinding(e.target.value)}/></label><button type="submit" disabled={mutation.loading}>Registrar hipótese e liberar reserva</button></form></details>}
+ {x.sources.map(s=><article key={s.sourceId} className="entry"><strong>{s.title}</strong><p className="meta">Hipótese não validada · {s.url} · consulta {s.accessedAt}</p><p>{s.finding}</p><p className="meta">Versão: {s.version??'desconhecida'} · licença: {s.license??'desconhecida'} · compatibilidade: {s.compatibility}</p></article>)}
+ </div>}
+ </section>
+}

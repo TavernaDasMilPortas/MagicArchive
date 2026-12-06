@@ -276,6 +276,27 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const items=rows.slice(0,limit).map(x=>{const e=JSON.parse(x.body);return {cursor:x.cursor,eventId:e.eventId,eventType:e.eventType,at:e.occurredAt,actorRef:e.actorRef,payload:e.payload}});
   return {items,nextCursor:rows.length>limit?items.at(-1).cursor:null,limitations:['Journaled decisions and state transitions, not private reasoning or host execution evidence.']};
  }
+ function handoffView(r){
+  const cp=plan(r);
+  const prompt='Use a skill magicarchive-mission. Retome a missão '+r.mission_id+' do projeto '+r.project_id+' pelo MCP resume_mission. Confira baseline, plano v'+(cp?.version??0)+', escopo e consultas pendentes; vincule a sessão somente se o ID real estiver disponível. Não crie outra missão nem declare validação sem evidência.';
+  const binding={missionId:r.mission_id,projectId:r.project_id,missionRevision:r.revision,planHash:cp?.hash??null,prompt};
+  return {...binding,handoffId:digest(binding),state:'prepared',hostDispatched:false,hostAcknowledged:false,executionAuthorized:false};
+ }
+ function prepareHandoff(ctx,mid){const r=mission(projectOf(ctx),mid);if(r.state==='archived')fail('INVALID_TRANSITION','Archived mission cannot be handed off',422);return handoffView(r)}
+ function recordHandoff(ctx,mid,input,key){
+  if(ctx?.kind!=='local_user')fail('POLICY_DENIED','Local user required',403);
+  assertShape(input,['expectedRevision','expectedHandoffId','action']);
+  if(input.action!=='copied')fail('POLICY_DENIED','Host dispatch/acknowledgment requires independently observed capability',403);
+  return command(ctx,'handoff',key,{mid,...input},(p,events)=>{
+   const r=mission(p,mid);checkRev(r,input.expectedRevision);
+   if(r.state==='archived')fail('INVALID_TRANSITION','Archived mission cannot be handed off',422);
+   const current=handoffView(r);
+   if(current.handoffId!==input.expectedHandoffId)fail('REVISION_CONFLICT','Handoff changed; prepare again',409,true);
+   const payload={handoffId:current.handoffId,missionRevision:r.revision,planHash:current.planHash,state:'copied',copyProvenance:'local_user_declared_clipboard_success',hostDispatched:false,hostAcknowledged:false,executionAuthorized:false};
+   const e=journal(ctx,r,'handoff_recorded',payload,events);
+   return {...payload,eventId:e.eventId,at:e.occurredAt};
+  });
+ }
  function results(ctx,mid){const p=projectOf(ctx),r=mission(p,mid);return db.prepare('SELECT plan_version AS planVersion,task_id AS taskId,criterion_id AS criterionId,result_id AS resultId,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? ORDER BY rowid DESC LIMIT 200').all(p,r.mission_id).map(x=>({...JSON.parse(x.body),planVersion:x.planVersion,taskId:x.taskId,criterionId:x.criterionId,resultId:x.resultId}));}
- return {create,revise,bind,transition,read,list,resume,checkCriterion,results,recordStrategy,strategyHistory,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
+ return {create,revise,bind,transition,read,list,resume,checkCriterion,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
 }
