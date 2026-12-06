@@ -338,3 +338,5 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### P10.1 — executor rootless opcional, ensaios reservados
 - CI P06 47605025857 verde. Novo schema 27, suite privada local-user vinculada a hash de pacote, intent persistido, resultado por caso com saída esperada fora do container. Backend Linux rootless local opt-in com imagem Node já aprovada por ID imutável, sem pull, rede none, rootfs RO, sem mounts, sem privilégios, limites cgroups/CPU/PID/memória e probe de controles antes de cada caso. Somente funções Node ESM JSON puras R0 sem acesso ao projeto; nenhum uso automático, gate/promoção ou Windows Sandbox. Falha/limites/cleanup ambíguo bloqueiam evidência e manutenção. Configuração manual explícita; host real ainda não verificado, BL01 aberto. CI pendente.
+
+- P10.2: execução assíncrona do CLI de container com limites de saída e tempo, cleanup observado também em sucesso, erro/timeout de cliente conservador exige recovery. Bloqueio de trials concorrentes/ambíguos e revalidação de pacote/config entre casos; mudança de política impede continuidade. CI pendente.

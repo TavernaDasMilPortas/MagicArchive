@@ -25,12 +25,13 @@ export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>ope
    return {suiteId:id,version:b.version,suiteHash:digest(b),caseCount:cases.length};
   });
  }
- function run(ctx,input){
+ async function run(ctx,input){
   const p=user(ctx);assertShape(input,['trialId','suiteId','suiteVersion','expectedSuiteHash','confirmLocalSandbox']);
   if(input.confirmLocalSandbox!==true)fail('POLICY_DENIED','Explicit sandbox trial confirmation required',403);
   const id=identifier(input.trialId),s=suite(p,input.suiteId,input.suiteVersion);
   if(digest(s)!==hashValue(input.expectedSuiteHash))fail('REVISION_CONFLICT','Suite hash mismatch',409);
   const existing=trialRow(p,id);if(existing){const old=view(existing);if(old.suiteHash!==digest(s))fail('IDEMPOTENCY_CONFLICT','Trial ID reused',409);return old}
+  if(db.prepare("SELECT 1 FROM forge_sandbox_trials WHERE json_extract(body,'$.status') IN ('running','recovery_required') LIMIT 1").get())fail('RECOVERY_REQUIRED','An active or uncertain sandbox trial must be resolved before another trial',409);
   const tool=forge.read(ctx,s.toolId,s.toolVersion);
   if(tool.state!=='staged_review_only'||tool.packageHash!==s.packageHash)fail('POLICY_DENIED','Package no longer eligible for trial',403);
   const pkg=forge.packageForTrial(ctx,s.toolId,s.toolVersion);
@@ -42,13 +43,17 @@ export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>ope
   let terminal='observed',environmentHash=null;const results=[];
   try{
    for(const c of s.cases){
-    const result=sandbox.execute(pkg,c.input);
+    const current=forge.read(ctx,s.toolId,s.toolVersion);
+    if(current.state!=='staged_review_only'||current.packageHash!==s.packageHash||digest(configFor(p))!==digest(cfg)){terminal='not_executed';break}
+    const result=await sandbox.execute(pkg,c.input);
     const env=result.evidence?.environmentHash??null;
     const sameEnvironment=environmentHash===null||environmentHash===env;
     if(env&&environmentHash===null)environmentHash=env;
     const passed=result.status==='observed'&&result.isolationVerified===true&&sameEnvironment&&digest(result.output)===digest(c.expected);
     results.push({caseId:c.id,caseHash:digest(c),split:c.split,critical:c.critical,status:result.status,passed,environmentHash:env,evidence:result.evidence??null,reason:result.reason??null});
     if(result.status==='recovery_required'){terminal='recovery_required';break}
+    const after=forge.read(ctx,s.toolId,s.toolVersion);
+    if(after.state!=='staged_review_only'||after.packageHash!==s.packageHash||digest(configFor(p))!==digest(cfg)){terminal='not_executed';break}
     if(!sameEnvironment||result.status==='not_executed'){terminal='not_executed';break}
    }
   }catch{terminal='recovery_required'}
