@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,readdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,readdirSync,realpathSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
@@ -31,7 +31,7 @@ test('RC pilot: verify exact package bytes, separate data, preserve unrelated wo
  assert.equal(validatePilotReceipt(receipt,resumeOptions).config,p.config);
  assert.throws(()=>validatePilotReceipt(receipt,{...resumeOptions,verify:()=>({sourceCommit:'b'.repeat(40)})}),/MISMATCH/);
  assert.throws(()=>foundationTerminal({name:'materialize_foundation',cwd:root,...resumeOptions}),/DENIED/);
- const result=foundationTerminal({name:'get_foundation_status',cwd:root,...resumeOptions,runner:(exe,args,opts)=>{assert.equal(opts.cwd,root);assert.equal(opts.env.MAGICARCHIVE_CONFIG,p.config);return {status:0,stdout:JSON.stringify({result:{content:[{text:'{"stage":"not_started"}'}]}})}}});
+ const result=foundationTerminal({name:'get_foundation_status',cwd:root,...resumeOptions,runner:(exe,args,opts)=>{assert.equal(opts.cwd,realpathSync.native(root));assert.equal(opts.env.MAGICARCHIVE_CONFIG,p.config);return {status:0,stdout:JSON.stringify({result:{content:[{text:'{"stage":"not_started"}'}]}})}}});
  assert.equal(result.transport,'local_terminal_stdio');assert.equal(result.result.stage,'not_started');
  assert.throws(()=>foundationTerminal({name:'get_foundation_status',cwd:parent,...resumeOptions}));
  const saved=readFileSync(cfg,'utf8');workspace.mcpServers.magicarchive.env.MAGICARCHIVE_CONFIG=join(parent,'invalid.json');writeFileSync(cfg,JSON.stringify(workspace));

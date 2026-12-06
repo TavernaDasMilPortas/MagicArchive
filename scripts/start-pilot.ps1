@@ -3,6 +3,10 @@ $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source
 if ([version](& $node -p 'process.versions.node') -lt [version]'22.13.0'){throw 'Node.js 22.13+ required'}
+function Assert-PilotPortAvailable([int]$RequestedPort) {
+ $listener=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,$RequestedPort)
+ try{$listener.Start()}catch{throw 'Pilot port occupied. Choose a different port. No foreign process will be stopped.'}finally{$listener.Stop()}
+}
 if ($ResumeReceipt) {
  if ($ProjectRoot) { throw 'Select either a new project or an existing receipt, not both' }
  $raw=& $node (Join-Path $PSScriptRoot 'pilot-resume.mjs') $ResumeReceipt
@@ -21,6 +25,7 @@ if (!$ConfirmDisposable){
  Add-Type -AssemblyName System.Windows.Forms
  if([System.Windows.Forms.MessageBox]::Show('This will register and change MCP configuration in the selected project COPY. Do not select your official project. Continue?','MagicArchive isolated pilot','YesNo') -ne 'Yes'){return}
 }
+if(!$PrepareOnly){Assert-PilotPortAvailable $Port}
 $parent=Join-Path $env:LOCALAPPDATA 'MagicArchive-Pilots'
 New-Item -ItemType Directory -Force $parent | Out-Null
 $raw=& $node (Join-Path $PSScriptRoot 'pilot.mjs') $ProjectRoot $parent $Port --confirm-disposable
