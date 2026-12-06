@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {openStore} from '../apps/local-service/store.mjs';
+import {openMissions} from '../apps/local-service/services/missions.mjs';
+import {captureMissionBaseline} from '../apps/local-service/services/mission-baseline.mjs';
+import {evaluateAcceptance} from '../apps/local-service/services/acceptance.mjs';
+const ctx=p=>({projectId:p,kind:'project_agent',principalId:'agent:'+p});
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const baseline={status:'observed',commit:'a'.repeat(40),dirtyDigest:'b'.repeat(64),coverage:'fixture'};
+const scope={included:['Assets'],excluded:['Assets/Private']};
+const criterion={id:'exact',description:'Pinned file bytes',type:'technical',check:{kind:'file_sha256',path:'Assets/Player.cs',sha256:hash('good')}};
+const plan={tasks:[{id:'t',title:'Player',weight:1,dependsOn:[],criteria:[criterion]}]};
+const create={objective:'Player system',scope};
+const error=code=>e=>e.code===code;
+test('T-M03/M04/M05/M06: mission identity, explicit aliases, immutable plans, CAS, dependency and scope rejection across restart',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-missions-'));let st=openStore(join(dir,'db'));
+ try{
+  const options={baselineFor:()=>baseline,inspectFile:()=>({path:'Assets/Player.cs',sha256:hash('good')})};
+  let svc=openMissions(st.db,options);
+  let m=svc.create(ctx('p'),create,'create');
+  assert.equal(svc.create(ctx('p'),create,'create').missionId,m.missionId);
+  assert.throws(()=>svc.create(ctx('p'),{...create,objective:'other'},'create'),error('IDEMPOTENCY_CONFLICT'));
+  assert.throws(()=>svc.read(ctx('q'),m.missionId),error('NOT_FOUND'));
+  assert.throws(()=>svc.create(ctx('q'),create,'child',m.missionId),error('NOT_FOUND'));
+  const parent=m.missionId;
+  const child=svc.create(ctx('p'),create,'child',parent);assert.equal(child.parentMissionId,parent);
+  assert.notEqual(child.scopeId,m.scopeId);
+  assert.throws(()=>svc.revise(ctx('p'),parent,{expectedRevision:0,expectedVersion:0,reason:'cycle',plan:{tasks:[{...plan.tasks[0],dependsOn:['t']}]}},'cycle'),error('INVALID_DAG'));
+  assert.throws(()=>svc.revise(ctx('p'),parent,{expectedRevision:0,expectedVersion:0,reason:'weights',plan:{tasks:[{...plan.tasks[0],weight:.7}]}},'weights'),error('INVALID_DAG'));
+  assert.throws(()=>svc.revise(ctx('p'),parent,{expectedRevision:0,expectedVersion:0,reason:'scope',plan:{tasks:[{...plan.tasks[0],criteria:[{...criterion,check:{...criterion.check,path:'Assets/Private/Player.cs'}}]}]}},'scope'),error('SCOPE_DENIED'));
+  m=svc.revise(ctx('p'),parent,{expectedRevision:0,expectedVersion:0,reason:'first',plan},'plan');
+  assert.equal(m.planVersion,1);assert.equal(m.state,'planned');
+  assert.throws(()=>svc.revise(ctx('p'),parent,{expectedRevision:0,expectedVersion:0,reason:'stale',plan},'stale'),error('REVISION_CONFLICT'));
+  assert.throws(()=>svc.revise(ctx('p'),parent,{expectedRevision:m.revision,expectedVersion:1,reason:'drop',plan:{tasks:[{...plan.tasks[0],criteria:[{id:'other',type:'human',description:'different'}]}]}},'drop'),error('POLICY_DENIED'));
+  m=svc.bind(ctx('p'),parent,{expectedRevision:m.revision,sessionId:'chat-a',runId:'run-a'},'bind-a');
+  assert.throws(()=>svc.bind(ctx('p'),child.missionId,{expectedRevision:0,sessionId:'chat-a'},'collision'),error('REVISION_CONFLICT'));
+  assert.throws(()=>svc.bind(ctx('p'),child.missionId,{expectedRevision:0,sessionId:'chat-a',replacePrimary:true,expectedPrimaryVersion:99},'collision2'),error('REVISION_CONFLICT'));
+  m=svc.bind(ctx('p'),parent,{expectedRevision:m.revision,sessionId:'chat-b',runId:'run-b'},'bind-b');
+  st.close();st=openStore(join(dir,'db'));svc=openMissions(st.db,options);
+  const resumed=svc.resume(ctx('p'),parent);assert.equal(resumed.mission.missionId,parent);assert.equal(resumed.bindings.length,2);assert.equal(resumed.runs.length,2);
+  assert.equal(resumed.baselineChanged,false);assert.equal(svc.list(ctx('p')).items.length,2);assert.equal(svc.list(ctx('q')).items.length,0);
+  assert.equal(st.db.prepare('SELECT COUNT(*) AS n FROM mission_plans').get().n,1);
+  assert.equal(st.replay('p').runs.length,0);assert.equal(st.db.prepare('PRAGMA foreign_key_check').all().length,0);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});
+test('T-F01/F02/F23: exact file gate uses pinned baseline and criterion; mismatch never passes, history survives replan',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-gate-'));const st=openStore(join(dir,'db'));
+ try{
+  let live=baseline,observed=hash('bad');const svc=openMissions(st.db,{baselineFor:()=>live,inspectFile:()=>({path:'Assets/Player.cs',sha256:observed})});
+  let m=svc.create(ctx('p'),create,'c'),mid=m.missionId;
+  m=svc.revise(ctx('p'),mid,{expectedRevision:0,expectedVersion:0,reason:'plan',plan},'p');
+  assert.throws(()=>svc.transition(ctx('p'),mid,{expectedRevision:m.revision,targetState:'validated',reason:'claim'},'fake'),error('POLICY_DENIED'));
+  m=svc.transition(ctx('p'),mid,{expectedRevision:m.revision,targetState:'executing',reason:'start'},'exec');
+  m=svc.transition(ctx('p'),mid,{expectedRevision:m.revision,targetState:'review',reason:'review'},'review');
+  const req={expectedRevision:m.revision,planVersion:1,taskId:'t',criterionId:'exact'};
+  const failure=svc.checkCriterion(ctx('p'),mid,req,'bad');assert.equal(failure.accepted,false);assert(failure.reasonCodes.includes('CHECK_FAILED'));
+  observed=hash('good');const pass=svc.checkCriterion(ctx('p'),mid,req,'good');assert.equal(pass.accepted,true);assert.equal(pass.activation,'blocked_pending_independent_review');
+  assert.equal(svc.read(ctx('p'),mid).state,'review');
+  assert.equal(st.db.prepare("SELECT COUNT(*) AS n FROM evidence WHERE kind='criterion_check'").get().n,2);
+  live={...baseline,dirtyDigest:'c'.repeat(64)};
+  assert.deepEqual(svc.checkCriterion(ctx('p'),mid,req,'good'),pass); // historical retry, not fresh proof
+  assert.throws(()=>svc.checkCriterion(ctx('p'),mid,req,'new'),error('STALE_BASELINE'));
+  m=svc.revise(ctx('p'),mid,{expectedRevision:m.revision,expectedVersion:1,reason:'refresh baseline',plan},'p2');
+  assert.equal(m.planVersion,2);assert.equal(svc.results(ctx('p'),mid).filter(x=>x.planVersion===1).length,2);
+  assert.throws(()=>svc.checkCriterion(ctx('p'),mid,{...req,expectedRevision:m.revision},'old'),error('INVALID_TRANSITION'));
+  assert.equal(svc.read(ctx('p'),mid).state,'planned');
+  const bad=evaluateAcceptance({criterion,planHash:m.plan.hash,planVersion:2,missionId:mid,taskId:'t',baseline:live,liveBaseline:live,receipt:{issuer:'agent',status:'passed'},scopeId:m.scopeId});assert.equal(bad.accepted,false);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});
+test('T-M05: actual Git baseline detects tracked and untracked edits; missing Git is unknown',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-git-baseline-'));try{
+  assert.equal(captureMissionBaseline(dir).status,'unknown');
+  const git=(...args)=>{const r=spawnSync('git',['-C',dir,...args],{encoding:'utf8'});assert.equal(r.status,0,r.stderr)};
+  git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture');writeFileSync(join(dir,'a.txt'),'base');git('add','a.txt');git('commit','-m','base');
+  const before=captureMissionBaseline(dir);assert.equal(before.status,'observed');
+  writeFileSync(join(dir,'a.txt'),'changed');const dirty=captureMissionBaseline(dir);assert.notEqual(dirty.dirtyDigest,before.dirtyDigest);
+  writeFileSync(join(dir,'new.txt'),'one');const untracked=captureMissionBaseline(dir);writeFileSync(join(dir,'new.txt'),'two');assert.notEqual(captureMissionBaseline(dir).dirtyDigest,untracked.dirtyDigest);
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});

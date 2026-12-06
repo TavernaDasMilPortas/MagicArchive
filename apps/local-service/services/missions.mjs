@@ -18,7 +18,14 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  function view(r){return {...JSON.parse(r.body),missionId:r.mission_id,projectId:r.project_id,scopeId:r.scope_id,parentMissionId:r.parent_id,state:r.state,revision:r.revision,planVersion:r.current_plan_version,plan:plan(r)}}
  function journal(ctx,r,type,payload,events,evidenceRefs=[]){
   const at=now(),e={schemaVersion:2,eventId:randomUUID(),eventType:'mission.'+type,scopeId:r.scope_id,projectId:r.project_id,missionId:r.mission_id,actorRef:ctx.principalId,provenance:'core_mission_journal',source:'core',sessionId:'unattributed',runId:'unattributed',agentDefinitionId:'unattributed',occurredAt:at,receivedAt:at,payload,evidenceRefs};
-  const cursor=Number(event.run(r.project_id,r.scope_id,e.eventId,JSON.stringify(e)).lastInsertRowid);events.push({cursor,...e});return e;
+  const cursor=Number(event.run(r.project_id,r.scope_id,e.eventId,JSON.stringify(e)).lastInsertRowid);db.prepare("INSERT INTO projection_versions(name,version,cursor) VALUES('missions-v2',2,?) ON CONFLICT(name) DO UPDATE SET cursor=MAX(cursor,excluded.cursor)").run(cursor);events.push({cursor,...e});return e;
+ }
+ function retry(ctx,kind,key,input){
+  const p=projectOf(ctx);assertKey(key);
+  const prior=priorOp.get('project:'+p,ctx.principalId,'mission.'+kind,key);
+  if(!prior)return null;
+  if(prior.input_hash!==digest(input))fail('IDEMPOTENCY_CONFLICT','Key already used with another input',409);
+  return JSON.parse(prior.body).result;
  }
  function command(ctx,kind,key,input,fn){
   const p=projectOf(ctx),scope='project:'+p;assertKey(key);const inputHash=digest(input),events=[];
@@ -44,8 +51,10 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  }
  function create(ctx,input,key,parent=null){
   assertShape(input,['objective','scope']);const normalized={objective:shortText(input.objective),scope:normalizeScope(input.scope)};
-  const p=projectOf(ctx),baseline=baselineFor(p);
-  return command(ctx,parent?'branch':'create',key,{...normalized,parent},(pid,events)=>{
+  const p=projectOf(ctx),kind=parent?'branch':'create',request={...normalized,parent};
+  const previous=retry(ctx,kind,key,request);if(previous)return previous;
+  const baseline=baselineFor(p);
+  return command(ctx,kind,key,request,(pid,events)=>{
    if(parent)mission(pid,parent);
    const mid=randomUUID(),sid='mission:'+mid,body={...normalized,initialBaseline:baseline,createdAt:now(),updatedAt:now()};
    db.prepare("INSERT INTO scopes(scope_id,kind,parent_scope_id) VALUES(?,'mission',?)").run(sid,'project:'+pid);
@@ -55,8 +64,9 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  }
  function revise(ctx,mid,input,key){
   assertShape(input,['expectedRevision','expectedVersion','plan','reason']);const reason=shortText(input.reason,500),p=projectOf(ctx);
+  const request={mid,...input,reason},previous=retry(ctx,'plan',key,request);if(previous)return previous;
   const baseline=baselineFor(p);
-  return command(ctx,'plan',key,{mid,...input,reason},(pid,events)=>{
+  return command(ctx,'plan',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);
    if(input.expectedVersion!==(r.current_plan_version??0))fail('REVISION_CONFLICT','Plan version changed',409,true);
    if(['archived','validated','executing','blocked','suspended'].includes(r.state))fail('INVALID_TRANSITION','Review or resume mission before revising plan',422);
@@ -68,14 +78,15 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   });
  }
  function bind(ctx,mid,input,key){
-  assertShape(input,['expectedRevision','sessionId','runId','replacePrimary'],['expectedRevision','sessionId']);
+  assertShape(input,['expectedRevision','sessionId','runId','replacePrimary','expectedPrimaryVersion'],['expectedRevision','sessionId']);
   const session=identifier(input.sessionId),run=input.runId===undefined?null:identifier(input.runId),replace=input.replacePrimary===true;
   if(input.replacePrimary!==undefined&&typeof input.replacePrimary!=='boolean')fail('INVALID_INPUT','Invalid replacePrimary');
-  return command(ctx,'bind',key,{mid,session,run,replace,expectedRevision:input.expectedRevision},(pid,events)=>{
+  if(replace)assertRevision(input.expectedPrimaryVersion);
+  return command(ctx,'bind',key,{mid,session,run,replace,expectedPrimaryVersion:input.expectedPrimaryVersion??null,expectedRevision:input.expectedRevision},(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);
    if(r.state==='archived'||session==='unattributed'||run==='unattributed')fail('INVALID_TRANSITION','Explicit observed session/run required',422);
    const primary=db.prepare("SELECT * FROM session_bindings WHERE project_id=? AND session_id=? AND is_primary=1 AND state='active'").get(pid,session);
-   if(primary&&primary.mission_id!==mid&&!replace)fail('REVISION_CONFLICT','Session already has a primary mission; explicit replacement required',409);
+   if(primary&&primary.mission_id!==mid&&(!replace||input.expectedPrimaryVersion!==primary.binding_version))fail('REVISION_CONFLICT','Session already has a primary mission; explicit replacement with current binding version required',409);
    if(run){
     const exists=db.prepare('SELECT mission_id FROM mission_run_links WHERE project_id=? AND session_id=? AND run_id=?').get(pid,session,run);
     if(exists&&exists.mission_id!==mid)fail('REVISION_CONFLICT','Run already linked to another mission',409);
@@ -91,8 +102,9 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  }
  function transition(ctx,mid,input,key){
   assertShape(input,['expectedRevision','targetState','reason']);const reason=shortText(input.reason,500);
-  const p=projectOf(ctx),live=baselineFor(p);
-  return command(ctx,'transition',key,{mid,...input,reason},(pid,events)=>{
+  const p=projectOf(ctx),request={mid,...input,reason},previous=retry(ctx,'transition',key,request);if(previous)return previous;
+  const live=baselineFor(p);
+  return command(ctx,'transition',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);const body=JSON.parse(r.body),target=input.targetState;
    if(target==='validated')fail('POLICY_DENIED','Validation cannot be declared; reviewed acceptance activation pending',403);
    const resume=['blocked','suspended'].includes(r.state)&&body.resumeState===target;
@@ -117,15 +129,18 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  }
  function checkCriterion(ctx,mid,input,key){
   assertShape(input,['expectedRevision','planVersion','taskId','criterionId']);const p=projectOf(ctx);
-  const initial=mission(p,mid),initialPlan=plan(initial);if(!initialPlan)fail('INVALID_TRANSITION','Plan required',422);
+  const request={mid,...input},previous=retry(ctx,'check',key,request);if(previous)return previous;
+  const initial=mission(p,mid);checkRev(initial,input.expectedRevision);const initialPlan=plan(initial);if(!initialPlan||!['review','implemented'].includes(initial.state))fail('INVALID_TRANSITION','Current review/implemented plan required',422);
+  if(initialPlan.version!==input.planVersion)fail('REVISION_CONFLICT','Plan version changed',409,true);
   const criterion=initialPlan.tasks.find(t=>t.id===input.taskId)?.criteria.find(c=>c.id===input.criterionId);
   if(!criterion||criterion.type!=='technical'||criterion.check.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Only exact-file SHA-256 criterion supported; other checkers remain pending',503);
   // Capture the live bytes outside the SQLite transaction, then CAS the plan.
   const before=baselineFor(p);
   if(before.status!=='observed'||digest(before)!==digest(initialPlan.baseline))fail('STALE_BASELINE','Plan baseline differs from live workspace',409);
   const observed=inspectFile(p,criterion.check.path);
+  if(observed?.path!==criterion.check.path||!/^[a-f0-9]{64}$/.test(observed.sha256??''))fail('INSUFFICIENT_EVIDENCE','Invalid file observation',422);
   const after=baselineFor(p);
-  return command(ctx,'check',key,{mid,...input},(pid,events)=>{
+  return command(ctx,'check',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);const cp=plan(r);
    if(!cp||cp.version!==input.planVersion||cp.hash!==initialPlan.hash||!['review','implemented'].includes(r.state))fail('REVISION_CONFLICT','Check requires current review/implemented plan',409);
    const evidenceId=randomUUID(),resultId=randomUUID();

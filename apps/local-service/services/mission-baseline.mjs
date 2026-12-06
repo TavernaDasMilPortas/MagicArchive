@@ -8,7 +8,7 @@ const sha=b=>createHash('sha256').update(b).digest('hex');
 export function captureMissionBaseline(root){
  const unknown={status:'unknown',commit:null,dirtyDigest:null,coverage:'unavailable'};
  try{
-  const canonical=realpathSync(root);
+  const canonical=realpathSync(root),rootStat=lstatSync(canonical);
   const run=args=>{const r=spawnSync('git',['-c','core.fsmonitor=false','-C',canonical,...args],{timeout:3500,maxBuffer:8*1024*1024,windowsHide:true,shell:false,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'}});if(r.status!==0||r.error)throw Error('Git unavailable');return r.stdout};
   if(realpathSync(run(['rev-parse','--show-toplevel']).toString().trim())!==canonical)return unknown;
   const commit=run(['rev-parse','--verify','HEAD']).toString().trim();if(!/^[a-f0-9]{40,64}$/.test(commit))return unknown;
@@ -25,6 +25,6 @@ export function captureMissionBaseline(root){
    files.push({path:p,hash:sha(b)});
   }
   if(!status.equals(run(['status','--porcelain=v1','-z','--untracked-files=all']))||!diff.equals(run(['diff','--no-ext-diff','--no-textconv','--binary','HEAD','--']))||commit!==run(['rev-parse','--verify','HEAD']).toString().trim())return unknown;
-  return {status:'observed',commit,dirtyDigest:digest({diff:sha(diff),status:sha(status),untracked:files}),coverage:'git-visible changes; ignored files excluded; cooperative snapshot'};
+  return {status:'observed',commit,dirtyDigest:digest({root:digest({canonical,dev:rootStat.dev,ino:rootStat.ino}),diff:sha(diff),status:sha(status),untracked:files}),coverage:'git-visible changes; ignored files excluded; cooperative snapshot'};
  }catch{return unknown}
 }
