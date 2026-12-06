@@ -10,12 +10,13 @@ const sha=b=>createHash('sha256').update(b).digest('hex');
 const commit=x=>{if(typeof x!=='string'||! /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(x))fail('INVALID_INPUT','Explicit Git commit required');return x};
 const branchName=x=>{if(typeof x!=='string'||x.length>100||! /^magicarchive-improvement\/[a-z0-9][a-z0-9-]{0,70}$/.test(x))fail('INVALID_INPUT','Use a dedicated magicarchive-improvement/<slug> branch');return x};
 function observeBranch(root,branch,base,tip,runner){
- const canonical=realpathSync(root);
+ // Native canonicalization avoids Git for Windows / Node path spelling differences.
+ const canonical=realpathSync.native(root);
  const allow=new Set(['path','pathext','systemroot','windir','comspec','home','userprofile','localappdata','appdata','temp','tmp','tmpdir','lang','lc_all','programfiles','programfiles(x86)','programdata','systemdrive']);
  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>allow.has(k.toLowerCase()))),GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0',GIT_ALLOW_PROTOCOL:''};
  const run=args=>{const r=runner('git',['-c','core.fsmonitor=false','-C',canonical,...args],{env,timeout:15000,maxBuffer:8*1024*1024,shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});if(r.status!==0||r.error)fail('CAPABILITY_UNAVAILABLE','Core Git checkout or branch evidence unavailable',422);return Buffer.from(r.stdout)};
  const str=args=>run(args).toString('utf8').trim();
- if(relative(canonical,realpathSync(str(['rev-parse','--show-toplevel'])))!=='')fail('SCOPE_DENIED','Core install root must be its own Git checkout',403);
+ if(relative(canonical,realpathSync.native(str(['rev-parse','--show-toplevel'])))!=='')fail('SCOPE_DENIED','Core install root must be its own Git checkout',403);
  const branchRef='refs/heads/'+branch;
  if(str(['rev-parse','--verify',branchRef+'^{commit}'])!==tip||str(['rev-parse','--verify',base+'^{commit}'])!==base||base===tip)fail('REVISION_CONFLICT','Branch tip or base differs',409);
  run(['merge-base','--is-ancestor',base,tip]);

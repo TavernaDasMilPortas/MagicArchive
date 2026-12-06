@@ -304,3 +304,7 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### G12 — revisão de propostas de melhoria do Core
 - Schema 26; Scriptorium reported source IDs, branch dedicada magicarchive-improvement/<slug> existente em checkout Git do próprio Core, base/tip e ancestralidade observados, diff hash/paths/riscos e checklist independente fixo. Revisão local-user CAS, revalida tip/diff, rejeita autorização de merge/policy/release; sem execução, checkout ou alteração de código. Distribuição ZIP sem checkout degrada; criação de branch/patch e revisão independente ainda pendentes. Fixture Git real de branch e invalidação; G12 IN_PROGRESS, CI pendente.
+
+
+### G12.1 — regressão Windows do checkpoint Companion
+- CI 47602985602 no SHA 4d2d5d9: Windows 151 pass/1 fail/1 skip (G12 root canonicalization), Ubuntu verde. Alinhada canonicalização nativa com managed-worktrees; teste Git real adicional rejeita subdiretório do Core. Nenhum gate relaxado. CI deste fix pendente; hipótese de correção ainda não confirmada no Windows.

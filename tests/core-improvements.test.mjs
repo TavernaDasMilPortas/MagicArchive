@@ -18,6 +18,8 @@ test('G12: Core improvement binds real feature branch and research, human review
   scriptorium.transition(user,{researchId:'research',expectedRevision:1,action:'reserve'});scriptorium.transition(user,{researchId:'research',expectedRevision:2,action:'report',sources:[{url:'https://example.invalid/reference',title:'Fixture',version:null,license:null,publishedAt:null,accessedAt:now(),compatibility:'Unknown',finding:'Hypothesis'}]});
   const core=openCoreImprovements(st.db,{installRoot:root,scriptorium,now}),input={proposalId:'change',researchId:'research',branch,baseCommit:base,tipCommit:tip,objective:'Review policy',riskReview:'Security review required'};
   assert.throws(()=>core.propose(agent,input),{code:'POLICY_DENIED'});assert.throws(()=>core.propose(user,{...input,branch:'main'}),{code:'INVALID_INPUT'});
+  const nested=openCoreImprovements(st.db,{installRoot:join(root,'packages'),scriptorium,now});
+  assert.throws(()=>nested.propose(user,{...input,proposalId:'nested'}),{code:'SCOPE_DENIED'});
   const proposal=core.propose(user,input);assert.equal(proposal.evidence.tipCommit,tip);assert.deepEqual(proposal.evidence.securityPaths,['packages/domain/policy.mjs']);assert.equal(proposal.evidence.testsVerified,false);assert.equal(core.propose(user,input).proposalHash,proposal.proposalHash);
   const review={proposalId:'change',expectedRevision:1,expectedHash:proposal.proposalHash,decision:'recommend_independent_review',reason:'Human reviewed the diff'};
   assert.throws(()=>core.review(user,{...review,decision:'merge'}),{code:'POLICY_DENIED'});assert.throws(()=>core.review(agent,review),{code:'POLICY_DENIED'});
