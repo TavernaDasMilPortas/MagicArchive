@@ -75,6 +75,7 @@ export function openEvaluations(db,data,{now=()=>new Date().toISOString()}={}){
  }
  function readReproduction(ctx,id){const p=user(ctx),r=db.prepare('SELECT * FROM evaluation_reproductions WHERE project_id=? AND reproduction_id=?').get(p,hashValue(id));if(!r)fail('NOT_FOUND','Reproduction not found',404);return reproductionView(r)}
 
+ function verifyTrial(ctx,id){const t=read(ctx,id);replayTrial(ctx,t);return t}
  function compare(ctx,input){user(ctx);assertShape(input,['baselineTrialId','candidateTrialId']);const b=read(ctx,input.baselineTrialId),c=read(ctx,input.candidateTrialId);replayTrial(ctx,b);replayTrial(ctx,c);return compareTrials(b,c)}
  function competenceEvidence(ctx,input){
   const p=user(ctx);assertShape(input,['entityId','version','snapshotHash']);const entityId=identifier(input.entityId),snapshotHash=hashValue(input.snapshotHash);
@@ -97,5 +98,5 @@ export function openEvaluations(db,data,{now=()=>new Date().toISOString()}={}){
   return {entityId,version:input.version,snapshotHash,packageHash:row.package_hash,strata,unavailable,truncated:rows.length>50,staticTrialCount:strata.length,distinctSuiteCount:new Set(strata.map(s=>s.suiteHash)).size,distinctEnvironmentCount:new Set(strata.map(s=>s.environmentHash)).size,behavioralSampleCount:0,grade:null,ranking:null,graduationAuthorized:false,competenceInherited:false,limitations:['Only exact archived version and replayed static checks; no ancestor metrics, host trials or independent behavioral competence.','Multiple suites may overlap; counts are not independent sample sizes. Graduation remains blocked.']};
  }
  function list(ctx){const p=user(ctx);return {suites:db.prepare('SELECT suite_id AS suiteId,version,suite_hash AS suiteHash FROM evaluation_suites WHERE project_id=? ORDER BY suite_id,version DESC LIMIT 200').all(p),trials:db.prepare('SELECT trial_id AS trialId,suite_id AS suiteId,suite_version AS suiteVersion,package_hash AS packageHash FROM evaluation_trials WHERE project_id=? ORDER BY rowid DESC LIMIT 200').all(p),limitations:['Listing limited to 200 each; no promotion permission']}}
- return {prepare,trial,read,compare,list,reproduce,readReproduction,competenceEvidence};
+ return {prepare,trial,read,compare,list,reproduce,readReproduction,competenceEvidence,verifyTrial};
 }

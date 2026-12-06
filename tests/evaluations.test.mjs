@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {openStore} from '../apps/local-service/store.mjs';
 import {openEvaluations} from '../apps/local-service/services/evaluations.mjs';
 import {openEntityHistory} from '../apps/local-service/services/entity-history.mjs';
+import {openAlchemist} from '../apps/local-service/services/alchemist.mjs';
 import {digest} from '../packages/domain/commands.mjs';
 import {hash} from '../packages/domain/index.mjs';
 function stage(data,p,version,text,baseHashes={}){
@@ -31,6 +32,20 @@ test('AC01/AC02/AC04/AC06: immutable suites, real staged bytes, negative/heldout
   const evidence=e.competenceEvidence(user,evidenceReq);assert.equal(evidence.staticTrialCount,1);assert.equal(evidence.strata[0].trialId,n.trialId);assert.equal(evidence.grade,null);assert.equal(evidence.graduationAuthorized,false);
   assert.throws(()=>e.competenceEvidence(agent,evidenceReq),{code:'POLICY_DENIED'});
   assert.throws(()=>e.competenceEvidence({...user,projectId:'q'},evidenceReq),{code:'NOT_FOUND'});
+  const alchemist=openAlchemist(store.db,{evaluations:e});
+  const spec={experimentId:'alchemy',objective:'Compare static variants',baselineTrialId:a.trialId,candidateTrialIds:[n.trialId,reg.trialId],maxComparisons:1};
+  assert.throws(()=>alchemist.prepare(agent,spec),{code:'POLICY_DENIED'});
+  assert.throws(()=>alchemist.prepare(user,{...spec,candidateTrialIds:[other.trialId]}),{code:'INCOMPARABLE'});
+  const exp=alchemist.prepare(user,spec);assert.equal(exp.remainingComparisons,1);assert.equal(exp.staticReviewSuggestion,null);
+  const action={experimentId:'alchemy',expectedRevision:1,action:'compare',candidateTrialId:n.trialId};
+  assert.throws(()=>alchemist.act(user,{...action,candidateTrialId:other.trialId}),{code:'INVALID_INPUT'});
+  const done=alchemist.act(user,action);assert.equal(done.state,'budget_exhausted');assert.equal(done.staticReviewSuggestion,null);assert.equal(done.attempts.length,1);assert.deepEqual(alchemist.act(user,action),done);
+  assert.throws(()=>alchemist.act(user,{...action,expectedRevision:2,candidateTrialId:reg.trialId}),{code:'INVALID_TRANSITION'});
+  assert.throws(()=>alchemist.read({...user,projectId:'q'},'alchemy'),{code:'NOT_FOUND'});
+  const full=alchemist.prepare(user,{...spec,experimentId:'full',maxComparisons:2});assert.equal(full.state,'prepared');
+  alchemist.act(user,{...action,experimentId:'full'});const fullDone=alchemist.act(user,{...action,experimentId:'full',expectedRevision:2,candidateTrialId:reg.trialId});
+  assert.equal(fullDone.state,'completed');assert.equal(fullDone.staticReviewSuggestion,n.trialId);assert.equal(fullDone.promotionAuthorized,false);assert.equal(fullDone.attempts[1].comparison.eligibleForHumanReview,false);
+  const cancelled=alchemist.prepare(user,{...spec,experimentId:'cancel'});assert.equal(alchemist.act(user,{experimentId:cancelled.experimentId,expectedRevision:1,action:'cancel'}).state,'cancelled');
   const comp=e.compare(user,{baselineTrialId:a.trialId,candidateTrialId:n.trialId});assert.equal(comp.eligibleForHumanReview,true);assert.equal(comp.promotion,'blocked_pending_independent_review');
   assert.equal(e.compare(user,{baselineTrialId:a.trialId,candidateTrialId:reg.trialId}).eligibleForHumanReview,false);
   assert.throws(()=>e.compare(user,{baselineTrialId:a.trialId,candidateTrialId:other.trialId}),/environment differs/);

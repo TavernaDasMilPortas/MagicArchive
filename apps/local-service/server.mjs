@@ -10,6 +10,7 @@ import {openMissions} from './services/missions.mjs';
 import {openObservatory} from './services/observatory.mjs';
 import {openAssistedQuota,recommendTask} from './services/assisted-quota.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
+import {openAlchemist} from './services/alchemist.mjs';
 import {openLearning} from './services/learning.mjs';
 import {openContractCandidates} from './services/contract-candidates.mjs';
 import {openEntityHistory} from './services/entity-history.mjs';
@@ -86,6 +87,7 @@ const metrics = openMetrics(store.db);
 const observatory=openObservatory(store.db,data);
 const assistedQuota=openAssistedQuota(store.db);
 const evaluations=openEvaluations(store.db,data);
+const alchemist=openAlchemist(store.db,{evaluations});
 const learning=openLearning(store.db);
 const contractCandidates=openContractCandidates(store.db);
 const toolForge=openToolForge(store.db);
@@ -743,6 +745,15 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/source')return json(res,200,entityHistory.source(ctx,eid,v,u.searchParams.get('path')));
       if(req.method==='POST'&&u.pathname==='/api/v1/entity-history/restore-preview')return json(res,200,entityHistory.restorePreview(ctx,await body(req)));
       return json(res,404,{error:'Entity history route not found; restore execution unavailable'});
+    }
+    if(u.pathname==='/api/v1/experiments'||u.pathname.startsWith('/api/v1/experiments/')){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Experiments require local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='GET'&&u.pathname==='/api/v1/experiments')return json(res,200,alchemist.list(ctx));
+      if(req.method==='POST'&&u.pathname==='/api/v1/experiments')return json(res,201,alchemist.prepare(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/experiments/action')return json(res,200,alchemist.act(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/experiments/read')return json(res,200,alchemist.read(ctx,u.searchParams.get('experimentId')));
+      return json(res,404,{error:'Experiment route not found'});
     }
     if(u.pathname==='/api/v1/evaluations'||u.pathname.startsWith('/api/v1/evaluations/')){
       if(demo||!conf||!actor.admin)return json(res,403,{error:'Evaluation suites require local user; heldout data not exposed to MCP'});

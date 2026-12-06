@@ -13,7 +13,8 @@ import {migrateV18} from './migration-v18.mjs';
 import {migrateV19} from './migration-v19.mjs';
 import {migrateV20} from './migration-v20.mjs';
 import {migrateV21} from './migration-v21.mjs';
-export const LATEST_SCHEMA_VERSION = 21;
+import {migrateV22} from './migration-v22.mjs';
+export const LATEST_SCHEMA_VERSION = 22;
 
 const MIGRATIONS = [
   {
@@ -151,7 +152,8 @@ const MIGRATIONS = [
   { version: 18, name: 'v18_contract_candidates', up: migrateV18 },
   { version: 19, name: 'v19_portal_capability_snapshots', up: migrateV19 },
   { version: 20, name: 'v20_engineering_tool_dispositions', up: migrateV20 },
-  { version: 21, name: 'v21_global_guild_candidates', up: migrateV21 }
+  { version: 21, name: 'v21_global_guild_candidates', up: migrateV21 },
+  { version: 22, name: 'v22_academy_experiments', up: migrateV22 }
 ];
 
 export function getSchemaVersion(db) {
