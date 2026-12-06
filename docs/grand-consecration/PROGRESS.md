@@ -2,7 +2,7 @@
 
 ## Estado atual
 
-Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 90/108 requisitos funcionais IN_PROGRESS, 18/108 TODO, 0 com aceite integral declarado. Último código verificado: `c0b28c8da0057dfd45af0a6e1483f67dc8ef353d`, [CI 47601604431](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47601604431) — 148 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 21 verificado apenas em fixtures; schema 22 aguarda CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
+Auditoria/planejamento concluídos. Implementação multi-wave parcial. F00 COMPLETE; 91/108 requisitos funcionais IN_PROGRESS, 17/108 TODO, 0 com aceite integral declarado. Último código verificado: `4ae89ae52218b05326a55660bdb68cf381fadbfc`, [CI 47601813988](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/47601813988) — 148 pass, 0 fail, 1 skip em cada SO (Windows e Ubuntu), dashboard/atlas/packager/smoke instalador sem host aprovados. Schema 21 verificado apenas em fixtures; schemas 22–23 aguardam CI; nenhuma migração sobre dados reais. C01–C30 not_executed. BL01–BL06 abertos. Branch Companion acumulou fatias dependentes sem merge main, tag, release ou instalação real. A main permanece `4446df18c833afd8dbe9251663dbe8982e3f8dca`.
 
 ## Próximo passo
 
@@ -20,7 +20,7 @@ Retomar `magicarchive-v0.9.0-companion`, conferir HEAD/CI. Não reiniciar planej
 | B01–B05/B07/B09–B12 | IN_PROGRESS | recibos, classificação e arquivo de versões | curadoria/evolução/genealogia/continuidade, gate de promoção |
 | AC01–AC04/AC06–AC12 | IN_PROGRESS | suites/trials/reprodução estáticos, observações, reserva local pesquisa | avaliação comportamental, tokens/quota real, formação e orçamento geral |
 | G01–G03/G05–G11 | IN_PROGRESS | identidades globais candidatas, aliases locais, Códice, pesquisa | biblioteca global, revisão, transferência, experimentos vinculados |
-| O01–O04/O08/O10–O12 | IN_PROGRESS | preview DAG, replanejamento e guarda de lease | replanejar, worktrees, integração, evidências de host |
+| O01–O05/O08/O10–O12 | IN_PROGRESS | preview DAG, replanejamento e guarda de lease | replanejar, worktrees, integração, evidências de host |
 | UI01–UI12/UI14 | IN_PROGRESS | painéis reais parciais, estrutura existente | navegação e browser E2E; demais UI |
 | RC01–RC06/V101–V105 | TODO | nenhuma prova C final | implementação restante e gates |
  
@@ -31,16 +31,16 @@ planRevision: 2
 specRevision: 1.0
 baseline: 4446df18c833afd8dbe9251663dbe8982e3f8dca
 branch: magicarchive-v0.9.0-companion
-lastVerifiedCommit: c0b28c8da0057dfd45af0a6e1483f67dc8ef353d
+lastVerifiedCommit: 4ae89ae52218b05326a55660bdb68cf381fadbfc
 activeSlice: multi-wave-foundation-context-academy-unity-learning-codex-research-orchestration
 status: IN_PROGRESS
-requirementsInProgress: 90
-requirementsTodo: 18
+requirementsInProgress: 91
+requirementsTodo: 17
 requirementsFullyAccepted: 0
 workingTreeOwnership: [] # GitHub commits only
 migrationsApplied: [7-test-fixtures-only,8-test-fixtures-only,9-test-fixtures-only,10-test-fixtures-only,11-test-fixtures-only,12-test-fixtures-only,13-test-fixtures-only,14-test-fixtures-only,15-test-fixtures-only,16-test-fixtures-only,17-test-fixtures-only,18-test-fixtures-only,19-test-fixtures-only,20-test-fixtures-only,21-test-fixtures-only]
-tests: [CI-47601604431-Ubuntu-148pass-1skip,CI-47601604431-Windows-148pass-1skip]
-evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309,CI-47598914573,CI-47599184393,CI-47599349608,CI-47599822405,CI-47600043690,CI-47600302888,CI-47600633434,CI-47600947923,CI-47601120109,CI-47601604431]
+tests: [CI-47601813988-Ubuntu-148pass-1skip,CI-47601813988-Windows-148pass-1skip]
+evidenceRefs: [CI-47592325883,CI-47593073547,CI-47593169227,CI-47593302906,CI-47593547352,CI-47593753958,CI-47594226036,CI-47594358584,CI-47594536231,CI-47594667348,CI-47594861738,CI-47594996794,CI-47595150382,CI-47596256692,CI-47596489922,CI-47596899686,CI-47597272797,CI-47598233915,CI-47598466166,CI-47598686309,CI-47598914573,CI-47599184393,CI-47599349608,CI-47599822405,CI-47600043690,CI-47600302888,CI-47600633434,CI-47600947923,CI-47601120109,CI-47601604431,CI-47601813988]
 blockedBy: [BL01,BL02,BL03,BL04,BL05,BL06]
 nextCommand: "Reconcile HEAD and CI; implement E11 candidate contract evaluation and P01/P02 capability-bound Portal, then AC07/AC08 and G/O independent slices; preserve security gates"
 ```
@@ -292,3 +292,6 @@ CI [47595150382](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 
 ### AC08 — Alquimia: experimento de comparação estática limitado
 - Schema 22, preparação com baseline e 1–5 variantes vinculadas a trial/hash/suite/ambiente, orçamento de tentativas explícito, revisão CAS, retry, resultados persistentes inclusive falhas de reprodução, stop/cancelamento; única sugestão para revisão só com cobertura integral, ganho único e sem regressões/falha crítica. Não consome host, não executa candidatas nem controla cota real; nenhuma promoção. AC08 IN_PROGRESS, CI pendente. O06/O07 continuam TODO (worktrees e alternativas de execução real).
+
+### O05 — worktrees Git próprias e conservadoras
+- Schema 23; local-user cria worktree detached de commit do plano corrente, opt-in explícito para snapshot apenas committed quando origem suja. Diretório próprio derivado por hash, Git root/common-dir/fingerprint, journal antes/depois de efeitos e retry sem repetir efeito ambíguo. Hooks desabilitados, sem shell/rede; rejeita filtros customizados, submodules/symlinks e configurações não suportadas; não é sandbox. Remove sem force apenas worktree própria, HEAD intacto, status incluindo ignored vazio; erro preserva recursos para revisão. Sem stash/reset/prune. Teste com Git real em fixture, escopo, mudanças humanas, restart e falha injetada. Recuperação assistida/locks OS/integração de alternativas pendentes; O05 IN_PROGRESS, CI pendente.
