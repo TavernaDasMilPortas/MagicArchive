@@ -59,5 +59,16 @@ test('T-M03/M06/M10/F12: HTTP and MCP share mission IDs, creator authorization a
   assert.equal((await call(path+'/results',token)).body.items.length,1);
   const classified=await call('/api/v1/learning/classify?missionId='+mid,token);assert.equal(classified.status,200,JSON.stringify(classified.body));assert.equal(classified.body.sources.length,1);assert.equal(classified.body.proposals[0].destination,'grimoire');assert.equal(classified.body.executionAuthorized,false);
   assert.equal((await call('/api/v1/learning/classify?missionId='+mid,tokenB,null,null,other)).body.sources.length,0);
+  const proposal=classified.body.proposals[0],capture={proposalId:proposal.proposalId,sourceId:proposal.sourceId,sourceHash:proposal.sourceHash},curation='/api/v1/learning/curation';
+  assert.equal((await call(curation,tokenB,capture,null,other)).status,404);
+  assert.equal((await call(curation,token,{...capture,sourceHash:'0'.repeat(64)})).status,422);
+  const saved=await call(curation,token,capture);assert.equal(saved.status,201,JSON.stringify(saved.body));assert.equal(saved.body.state,'awaiting_review');
+  assert.deepEqual((await call(curation,token,capture)).body,saved.body);
+  const review={proposalId:proposal.proposalId,expectedRevision:1,expectedRecordHash:saved.body.recordHash,decision:'accept_for_staging',reason:'Review exact observation for reusable guidance'};
+  assert.equal((await call(curation+'/review',token,review)).status,403);
+  const accepted=await call(curation+'/review',admin,review);assert.equal(accepted.status,200,JSON.stringify(accepted.body));assert.equal(accepted.body.state,'accepted_for_staging');assert.equal(accepted.body.promotionAuthorized,false);
+  assert.equal((await call(curation+'/review',admin,review)).status,409);
+  assert.equal((await call(curation,token)).body.items.length,1);
+  assert.equal((await call(curation,tokenB,null,null,other)).body.items.length,0);
  }finally{proc.kill();await once(proc,'close').catch(()=>{});rmSync(dir,{recursive:true,force:true})}
 });

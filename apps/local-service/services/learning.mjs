@@ -47,5 +47,19 @@ export function openLearning(db){
   const window=history.slice(0,1000).map(r=>projectObservation(r,p));
   return {...classifyExperiences(page.items,recurrence(ctx).items,window),nextCursor:page.nextCursor,coverage:'current_page_and_latest_1000_observations_plus_latest_1000_failed_receipts',conflictWindow:{observations:window.length,truncated:history.length>1000},limitations:[...page.limitations,'Historical or conflicting observations need review; classifications are proposals only.','Conflict detection covers current page and bounded project history; absence of a conflict does not prove consistency.']};
  }
- return {list,recurrence,classify};
+ // Reconstruct a proposal from its exact receipt and the current bounded
+ // conflict window. Clients cannot supply a fabricated observation or outcome.
+ function resolveProposal(ctx,{sourceId,proposalId,sourceHash}){
+  const p=project(ctx);identifier(sourceId);
+  if(!hashOK(proposalId)||!hashOK(sourceHash))fail('INVALID_INPUT','Exact source and proposal hashes required');
+  const r=db.prepare(select+` WHERE r.project_id=? AND ev.project=? AND r.result_id=?`).get(p,p,sourceId);
+  if(!r)fail('NOT_FOUND','Source receipt not found',404);
+  const observation=projectObservation(r,p);
+  if(observation.sourceHash!==sourceHash||observation.provenance!=='core_exact_file_receipt')fail('INTEGRITY_FAILED','Source receipt no longer verifies',422);
+  const current=classify(ctx,{missionId:observation.missionId,cursor:observation.cursor-1,limit:1});
+  const proposal=current.proposals.find(x=>x.proposalId===proposalId&&x.sourceId===sourceId&&x.sourceHash===sourceHash);
+  if(!proposal)fail('REVISION_CONFLICT','Learning proposal no longer supported by current observations',409);
+  return {proposal,observation};
+ }
+ return {list,recurrence,classify,resolveProposal};
 }

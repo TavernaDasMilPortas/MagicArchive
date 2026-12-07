@@ -46,6 +46,8 @@ case 'read_research':return api('/api/v1/research/'+encodeURIComponent(a.researc
 case 'get_creator_codex':return api('/api/v1/codex'+projectQuery);
 case 'list_learning':return api('/api/v1/learning'+projectQuery+(a.missionId?'&missionId='+encodeURIComponent(a.missionId):'')+(a.limit!==undefined?'&limit='+encodeURIComponent(a.limit):'')+(a.cursor!==undefined?'&cursor='+encodeURIComponent(a.cursor):''));
  case 'classify_learning':return api('/api/v1/learning/classify'+projectQuery+(a.missionId?'&missionId='+encodeURIComponent(a.missionId):'')+(a.limit!==undefined?'&limit='+encodeURIComponent(a.limit):'')+(a.cursor!==undefined?'&cursor='+encodeURIComponent(a.cursor):''));
+ case 'capture_learning_proposal':return api('/api/v1/learning/curation'+projectQuery,a);
+ case 'list_learning_curation':return api('/api/v1/learning/curation'+projectQuery+'&limit='+encodeURIComponent(a.limit??50)+'&offset='+encodeURIComponent(a.offset??0));
  case 'list_entity_history':return api('/api/v1/entity-history'+projectQuery);
  case 'read_entity_version':return api('/api/v1/entity-history/version'+projectQuery+'&entityId='+encodeURIComponent(a.entityId)+'&version='+encodeURIComponent(a.version));
 case 'inspect_unity_assets':return api('/api/v1/unity/inspect'+projectQuery,a);

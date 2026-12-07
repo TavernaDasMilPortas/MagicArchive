@@ -22,6 +22,7 @@ import {openAssistedQuota,recommendTask} from './services/assisted-quota.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
 import {openAlchemist} from './services/alchemist.mjs';
 import {openLearning} from './services/learning.mjs';
+import {openLearningCuration} from './services/learning-curation.mjs';
 import {openContractCandidates} from './services/contract-candidates.mjs';
 import {openEntityHistory} from './services/entity-history.mjs';
 import {openPromotionGate} from './services/promotion-gate.mjs';
@@ -241,6 +242,7 @@ if(!demo&&!bootMaintenance.frozen)foundationJobs.recoverInterrupted();
 if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row recovered on next boot */});},250).unref();
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
+const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory});
 const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
 const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations});
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
@@ -777,6 +779,16 @@ const server = createServer(async (req, res) => {
       if(u.pathname==='/api/v1/codex/remove'&&req.method==='POST')return json(res,200,codex.remove(ctx,await body(req)));
       if(req.method==='GET'&&u.pathname.startsWith('/api/v1/codex/history/'))return json(res,200,codex.history(ctx,u.pathname.slice('/api/v1/codex/history/'.length)));
       return json(res,404,{error:'Codex route not found'});
+    }
+    if(u.pathname==='/api/v1/learning/curation'||u.pathname.startsWith('/api/v1/learning/curation/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(req.method==='GET'&&u.pathname==='/api/v1/learning/curation')return json(res,200,learningCuration.list(ctx,{limit:Number(u.searchParams.get('limit')??50),offset:Number(u.searchParams.get('offset')??0)}));
+      if(req.method==='GET'&&u.pathname==='/api/v1/learning/curation/read')return json(res,200,learningCuration.read(ctx,u.searchParams.get('proposalId')));
+      if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation')return json(res,201,learningCuration.capture(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation/review')return json(res,200,learningCuration.review(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation/link')return json(res,200,learningCuration.linkCandidate(ctx,await body(req)));
+      return json(res,404,{error:'Curation route not found'});
     }
     if(req.method==='GET'&&['/api/v1/learning','/api/v1/learning/recurrence','/api/v1/learning/classify'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
