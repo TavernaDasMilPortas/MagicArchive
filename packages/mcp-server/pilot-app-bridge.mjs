@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {defs} from './definitions.mjs';
 import {resolveAppBinding,resolvePersistentAppBinding} from '../../scripts/pilot-app-mcp.mjs';
 import {readPilotJson} from '../../scripts/pilot-resume.mjs';
+import {portalTools,portalResource,portalRead,portalSnapshot,PORTAL_TOOL_NAMES} from './native-portal.mjs';
 const install=fileURLToPath(new URL('../..',import.meta.url));
 const version=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version;
 const instructions='Native MagicArchive pilot gateway. Obtain the temporary workspaceBinding from the local-user APP-MCP-PROMPT.txt for the current disposable project; include it in EVERY tool call. Never infer a binding, reuse one across projects, or share it. No project is accessible without a valid binding. This is capability-based authorization, not verified host workspace identity. All original tool restrictions apply. For new V4 Foundation, begin_foundation_guidance with requireGuildPlan:true; review root summaries, submit_foundation_guidance, prepare_foundation_guild_plan, submit_foundation_guild_plan with complete evidenced ownership, then propose_foundation with the current guidanceId and guidanceHash.';
@@ -24,9 +25,15 @@ export function bridgeTools(persistentReceipt=process.env.MAGICARCHIVE_PERSISTEN
  const pinned=publicPinnedProject(persistentReceipt,opts);
  const descriptionForBinding=persistentReceipt?(pinned?'Public locally authorized project ID: '+pinned+'. Include this exact value after confirming the open workspace. Not a credential or proof of host workspace identity.':'Public project ID unavailable: renew local authorization, do not guess.'):'Temporary capability from the local user for this exact disposable pilot.';
  const selector={type:'string',description:descriptionForBinding,...(pinned?{enum:[pinned],examples:[pinned]}:{})};
- return Object.entries(defs).map(([name,[schema,description]])=>({name,description,inputSchema:{...schema,properties:{...schema.properties,[key]:selector},required:[...schema.required,key]}}));
+ return [...Object.entries(defs).map(([name,[schema,description]])=>({name,description,inputSchema:{...schema,properties:{...schema.properties,[key]:selector},required:[...schema.required,key]}})),...(pinned?portalTools(pinned):[])];
 }
 export function bridgeCall(name,args,{dataParent=process.env.MAGICARCHIVE_PILOT_DATA_PARENT,installRoot=install,verify,runner=spawnSync,persistentReceipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT}={}){
+ if(PORTAL_TOOL_NAMES.includes(name)){
+  const opts={dataParent,installRoot,verify,runner,persistentReceipt};
+  const pinned=publicPinnedProject(persistentReceipt,opts);
+  if(!pinned)throw Error('PERSISTENT_APP_BINDING_INVALID');
+  return portalSnapshot(args,pinned,(tool,params)=>bridgeCall(tool,params,opts));
+ }
  if(!Object.hasOwn(defs,name))throw Error('UNKNOWN_TOOL');
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('INVALID_ARGUMENTS');
  const {workspaceBinding,expectedProjectId,...params}=args;
@@ -62,9 +69,11 @@ async function dispatch(m){
  let result;
  try{
   switch(m.method){
-   case 'initialize': result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:process.env.MAGICARCHIVE_PERSISTENT_RECEIPT?'magicarchive-persistent':'magicarchive-pilot',version},instructions:initializeInstructions()};break;
+   case 'initialize': result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{},...(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT?{resources:{}}:{})},serverInfo:{name:process.env.MAGICARCHIVE_PERSISTENT_RECEIPT?'magicarchive-persistent':'magicarchive-pilot',version},instructions:initializeInstructions()};break;
    case 'ping':result={};break;
    case 'tools/list':result={tools:bridgeTools()};break;
+   case 'resources/list':result={resources:publicPinnedProject(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT)?[portalResource()]:[]};break;
+   case 'resources/read':if(!publicPinnedProject(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT))throw Error('PERSISTENT_APP_BINDING_INVALID');result=portalRead(m.params?.uri);break;
    case 'tools/call':try{result=bridgeCall(m.params?.name,m.params?.arguments);}catch(e){result={isError:true,content:[{type:'text',text:e.message}]};}break;
    default:return {jsonrpc:'2.0',id:m.id,error:{code:-32601,message:'Method not found'}};
   }

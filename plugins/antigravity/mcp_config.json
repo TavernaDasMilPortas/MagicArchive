@@ -29,6 +29,12 @@
         },
         "get_foundation_status": {
           "eager": true
+        },
+        "open_arcane_library": {
+          "eager": true
+        },
+        "open_arcane_foundation": {
+          "eager": true
         }
       },
       "timeoutSeconds": 180
