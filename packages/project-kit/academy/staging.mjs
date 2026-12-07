@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdir
 import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash, id } from '../../domain/index.mjs';
-import { resolveSafeProjectPath } from '../safe-path.mjs';
+import { resolveSafeProjectPath,ensureSafeDirectory } from '../safe-path.mjs';
+import {promotionPaths} from './promotion-paths.mjs';
 import { renderTemplate } from './templates.mjs';
 
 function resolveTarget(projectRoot, relPath) {
@@ -193,6 +194,35 @@ export function prepareCandidate(dataDir, projectId, projectRoot, spec, catalog 
   return { manifest, diff };
 }
 
+// Exact local snapshot staging, not generated template and not an install.
+// Caller binds the expected bytes to the reviewed preview.
+export function stageObservedBaseline(dataDir,projectId,projectRoot,{candidateId,targetKind,role,version,files}){
+ const allowed=promotionPaths(targetKind,candidateId).sort();
+ if(JSON.stringify(files.map(f=>f.relativePath).sort())!==JSON.stringify(allowed)||!Number.isSafeInteger(version)||version<1)throw Error('Invalid observed baseline bundle');
+ const baseRel='staging/'+id(projectId,'projectId')+'/'+id(candidateId,'candidateId');
+ const dir=ensureSafeDirectory(dataDir,baseRel),target=resolveSafeProjectPath(dataDir,baseRel+'/v'+version).fullPath;
+ if(existsSync(target))throw Error('Observed baseline staging version already exists');
+ const entries=files.map(f=>{
+  const full=resolveTarget(projectRoot,f.relativePath),stat=lstatSync(full);
+  if(!stat.isFile()||stat.nlink!==1||stat.size>262144)throw Error('Unsafe baseline artifact');
+  const bytes=readFileSync(full),content=bytes.toString('utf8');
+  if(!Buffer.from(content).equals(bytes)||hash(bytes)!==f.sha256)throw Error('Observed baseline changed');
+  return {relativePath:f.relativePath,sha256:f.sha256,bytes:bytes.length,content};
+ });
+ if(entries.reduce((n,f)=>n+f.bytes,0)>262144)throw Error('Baseline budget exceeded');
+ const baseHashes=Object.fromEntries(entries.map(f=>[f.relativePath,f.sha256]));
+ const packageHash=computePackageHash({candidateId,version,role,targetKind,baseHashes,files:entries});
+ const manifest={schemaVersion:1,projectId,candidateId,version,role,targetKind,title:candidateId,scope:'project',packageHash,baseHashes,files:entries.map(({content,...meta})=>meta),similarSpecialists:[],createdAt:new Date().toISOString(),observedBaseline:true};
+ const tmp=join(dir,'.baseline-'+randomUUID());mkdirSync(tmp);
+ try{
+  for(const e of entries)writeAtomic(join(tmp,'files',e.relativePath),e.content);
+  writeAtomic(join(tmp,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
+  for(const e of entries)if(hash(readFileSync(resolveTarget(projectRoot,e.relativePath)))!==e.sha256)throw Error('Observed baseline changed before staging');
+  if(existsSync(target))throw Error('Observed baseline staging version already exists');
+  renameSync(tmp,target);
+ }catch(e){rmSync(tmp,{recursive:true,force:true});throw e}
+ return manifest;
+}
 function loadStaged(dataDir, projectId, candidateId, version) {
   id(projectId, 'projectId');
   id(candidateId, 'candidateId');

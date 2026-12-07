@@ -47,3 +47,5 @@ Após concluir as revisões V5, use `read_previous_foundation_review` (páginas 
 
 ## Fechamento da política de evolução
 Variantes cobrem skills, agentes documentais (JSON + Markdown) e workflows com todos os arquivos exatos da versão. Preparação parcial pode ser retomada somente com bytes da base ou candidata, sem alterações estranhas. Substituição de entidade existente exige gate mesmo sem registro histórico anterior. Regras/decretos R4 permanecem bloqueados para essa política. Nenhuma ação ativa automaticamente definições do host. A criação inicial sem substituição mantém aprovação humana legada, não equivale a competência comprovada.
+
+O painel Academia permite arquivar os bytes exatos da entidade existente como baseline, mediante preview e confirmação local, sem regenerar template ou alterar o jogo. O Portal mostra ícones de magos sobre postos persistidos e progresso apenas de registros do Core; múltiplos runs ativos aparecem como ambíguos. A posição é simbólica, não telemetria de localização. Animação/câmera completa permanece no dashboard local.

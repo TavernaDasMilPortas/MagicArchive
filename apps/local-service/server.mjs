@@ -890,6 +890,8 @@ const server = createServer(async (req, res) => {
       const eid=u.searchParams.get('entityId'),v=Number(u.searchParams.get('version'));
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history')return json(res,200,entityHistory.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/entity-history')return json(res,201,entityHistory.register(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-history/baseline-preview')return json(res,200,entityHistory.baselinePreview(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/entity-history/capture-baseline')return json(res,201,entityHistory.captureBaseline(ctx,await body(req)));
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/genealogy')return json(res,200,entityHistory.genealogy(ctx));
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/version')return json(res,200,entityHistory.read(ctx,eid,v));
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/source')return json(res,200,entityHistory.source(ctx,eid,v,u.searchParams.get('path')));

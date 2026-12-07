@@ -37,7 +37,7 @@ const fmt=n=>n==null?'n/d':String(n);
 let mapZoom=1,mapChoices=[];
 function setMapZoom(z){mapZoom=Math.max(1,Math.min(4,z));const c=el('map');c.style.width=(mapZoom*100)+'%';c.style.height='auto';set('zoom-level',Math.round(mapZoom*100)+'%');el('zoom-in').disabled=mapZoom>=4;el('zoom-out').disabled=mapZoom<=1;}
 el('zoom-in').addEventListener('click',()=>setMapZoom(mapZoom+.5));el('zoom-out').addEventListener('click',()=>setMapZoom(mapZoom-.5));el('zoom-reset').addEventListener('click',()=>setMapZoom(1));
-function describeMapObject(o){return (o.label??o.title??o.id??'Registro')+' · '+(o.agentId?'posto atribuído a '+o.agentId:o.kind?'objeto registrado':'sala registrada')+' · não comprova trabalho em andamento';}
+function describeMapObject(o){if(o.kind==='mage')return (o.label??o.agentId)+' · '+({working:'execução declarada',blocked:'bloqueio declarado',ambiguous:'múltiplos registros ativos',no_active_record:'sem registro ativo',unavailable:'atividade indisponível'}[o.state]??'desconhecido')+(o.progress!=null?' · progresso registrado '+o.progress+'%':'')+(o.coverage!=null?' · cobertura '+o.coverage+'%':'')+' · ícone do posto, não localização real';return (o.label??o.title??o.id??'Registro')+' · '+(o.agentId?'posto atribuído a '+o.agentId:o.kind?'objeto registrado':'sala registrada')+' · não comprova trabalho em andamento';}
 el('map-inspect').addEventListener('click',()=>{const o=mapChoices[Number(el('map-object').value)];if(o)set('room-status',describeMapObject(o));});
 function drawMap(w){
  const canvas=el('map');if(!w?.tiles?.length)return;
@@ -49,7 +49,8 @@ function drawMap(w){
  const colors={wall:'#394259',floor:'#755c48',corridor:'#3e4054',portal:'#b7a373',courtyard:'#536a44'};
  for(const t of w.tiles)sprite(t.floorSprite,x(t.x),y(t.y),colors[t.kind]??'#575267');
  for(const o of [...(w.objects??[])].sort((a,b)=>a.y-b.y||a.x-b.x))sprite(o.sprite,x(o.x),y(o.y),'#a18a66',true);
- canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),tx=Math.floor((e.clientX-r.left)*canvas.width/r.width/scale)+minX,ty=Math.floor((e.clientY-r.top)*canvas.height/r.height/scale)+minY;const hit=(w.objects??[]).find(o=>Math.abs(o.x-tx)<=1&&Math.abs(o.y-ty)<=1);const room=w.rooms.find(o=>tx>=o.x&&ty>=o.y&&tx<o.x+(o.width??0)&&ty<o.y+(o.height??0));set('room-status',hit?(hit.label??hit.id)+' · '+(hit.agentId?'posto atribuído a '+hit.agentId:'objeto registrado')+' · não comprova trabalho em andamento':room?(room.title??room.id)+' · sala registrada':'Selecione um posto ou sala no mapa.');};
+ for(const a of w.avatars??[]){sprite(a.sprite,x(a.x),y(a.y),'#8562b8',true);if(a.state==='working'||a.state==='blocked'){ctx.strokeStyle=a.state==='blocked'?'#f2b857':'#6be3b4';ctx.lineWidth=1;ctx.strokeRect(x(a.x),y(a.y),scale,scale);}}
+ canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),tx=Math.floor((e.clientX-r.left)*canvas.width/r.width/scale)+minX,ty=Math.floor((e.clientY-r.top)*canvas.height/r.height/scale)+minY;const hit=[...(w.avatars??[]),...(w.objects??[])].find(o=>Math.abs(o.x-tx)<=1&&Math.abs(o.y-ty)<=1);const room=w.rooms.find(o=>tx>=o.x&&ty>=o.y&&tx<o.x+(o.width??0)&&ty<o.y+(o.height??0));set('room-status',hit?describeMapObject(hit):room?(room.title??room.id)+' · sala registrada':'Selecione um posto ou sala no mapa.');};
 }
 function renderRoom(d){
  const panel=el('room-panel'),canvas=el('map'),items=el('room-items');activeMap=null;panel.hidden=false;canvas.hidden=true;el('map-controls').hidden=true;el('map-selection').hidden=true;mapChoices=[];items.replaceChildren();set('room-status','');
@@ -57,8 +58,8 @@ function renderRoom(d){
   set('room-title','Mapa da Biblioteca');const w=d.world;
   if(!w?.available){set('room-status','Geometria indisponível.');return;}if(!w.exists){set('room-status','Nenhum layout persistido. Abra o dashboard local para gerar a Biblioteca.');return;}
   if(!w.tiles.length){set('room-status','Layout sem células visíveis.');return;}
-  activeMap=w;mapZoom=1;drawMap(w);el('map-controls').hidden=canvas.hidden;mapChoices=[...w.rooms,...(w.objects??[])];const sel=el('map-object');sel.replaceChildren(...mapChoices.map((o,i)=>{const opt=document.createElement('option');opt.value=String(i);opt.textContent=(o.title??o.label??o.id??'Registro')+(o.agentId?' · '+o.agentId:'');return opt;}));el('map-selection').hidden=!mapChoices.length;
-  items.replaceChildren(...w.rooms.map(r=>item(r.title??r.id,'Sala registrada · revisão '+fmt(w.revision))));set('room-status','Geometria e mobiliário persistidos · '+(atlas.pages.length?'atlas local de pixel art':'fallback sem atlas')+' · não indica execução de magos.'+(w.truncated?' Mapa limitado.':''));return;
+  activeMap=w;mapZoom=1;drawMap(w);el('map-controls').hidden=canvas.hidden;mapChoices=[...w.rooms,...(w.avatars??[]),...(w.objects??[])];const sel=el('map-object');sel.replaceChildren(...mapChoices.map((o,i)=>{const opt=document.createElement('option');opt.value=String(i);opt.textContent=(o.title??o.label??o.id??'Registro')+(o.agentId?' · '+o.agentId:'');return opt;}));el('map-selection').hidden=!mapChoices.length;
+  items.replaceChildren(...w.rooms.map(r=>item(r.title??r.id,'Sala registrada · revisão '+fmt(w.revision))),...(w.avatars??[]).map(a=>item(a.label,describeMapObject(a))));set('room-status','Geometria e mobiliário persistidos · '+(atlas.pages.length?'atlas local de pixel art':'fallback sem atlas')+' · ícones de magos em postos registrados; atividade declarada, não execução comprovada.'+(w.truncated?' Mapa limitado.':''));return;
  }
  const views={open_arcane_foundation:['Fundação',null],open_arcane_missions:['Missões e Conselho',d.missions],open_arcane_academy:['Academia e genealogia',d.curation],open_arcane_forge:['Forja Arcana',d.tools]};const v=views[d.surface];if(!v){panel.hidden=true;return;}set('room-title',v[0]);
  if(!v[1]){set('room-status','Examine proposta e revisões acima.');return;}

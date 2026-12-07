@@ -1,8 +1,9 @@
-import {lstatSync} from 'node:fs';
+import {lstatSync,readdirSync,existsSync} from 'node:fs';
+import {promotionPaths} from '../../../packages/project-kit/academy/promotion-paths.mjs';
 import {digest,assertShape,assertRevision,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,shortText,hashValue} from '../../../packages/domain/missions.mjs';
 import {hash} from '../../../packages/domain/index.mjs';
-import {readEvaluationPackage} from '../../../packages/project-kit/academy/staging.mjs';
+import {readEvaluationPackage,stageObservedBaseline} from '../../../packages/project-kit/academy/staging.mjs';
 import {resolveSafeProjectPath} from '../../../packages/project-kit/safe-path.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {buildGenealogy} from '../../../packages/project-kit/academy/genealogy.mjs';
@@ -59,6 +60,27 @@ export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date()
    const result=view(row(p,id,v));db.exec('COMMIT');return result;
   }catch(e){db.exec('ROLLBACK');throw e}
  }
+ function baselinePreview(ctx,input){
+  const p=user(ctx);assertShape(input,['entityId','kind','role']);
+  const entityId=identifier(input.entityId),kind=input.kind,role=identifier(input.role);
+  if(db.prepare('SELECT 1 FROM academy_entity_versions WHERE project_id=? AND entity_id=? LIMIT 1').get(p,entityId))fail('REVISION_CONFLICT','Entity already has archived history; use its exact latest version',409);
+  if(!inspection||!rootFor)fail('CAPABILITY_UNAVAILABLE','Workspace inspection unavailable',503);
+  const paths=promotionPaths(kind,entityId),binding=inspection.bind(ctx);
+  const result=inspection.run(inspection.validate({paths}),{...ctx,binding});
+  if(result.totalBytes>262144)fail('CAPACITY_EXCEEDED','Baseline budget exceeded',422);
+  const dir=resolveSafeProjectPath(data,'staging/'+p+'/'+entityId).fullPath;
+  const versions=existsSync(dir)?readdirSync(dir).map(x=>/^v(\d+)$/.exec(x)?.[1]).filter(Boolean).map(Number):[];
+  const preview={entityId,kind,role,version:Math.max(0,...versions)+1,rootFingerprint:binding.rootFingerprint,files:result.files.map(f=>({relativePath:f.path,sha256:f.sha256,bytes:f.bytes}))};
+  return {...preview,previewHash:digest(preview),executionAuthorized:false,limitations:['Observed bytes only; not evidence of competence or host activation.','A later candidate must be staged after this baseline.']};
+ }
+ function captureBaseline(ctx,input){
+  const p=user(ctx);assertShape(input,['entityId','kind','role','expectedPreviewHash','reason','confirm']);
+  if(input.confirm!==true)fail('POLICY_DENIED','Explicit local archive confirmation required',403);
+  const reason=shortText(input.reason,1000),preview=baselinePreview(ctx,{entityId:input.entityId,kind:input.kind,role:input.role});
+  if(preview.previewHash!==hashValue(input.expectedPreviewHash))fail('REVISION_CONFLICT','Baseline preview changed',409);
+  const manifest=stageObservedBaseline(data,p,rootFor(p),{candidateId:preview.entityId,targetKind:preview.kind,role:preview.role,version:preview.version,files:preview.files});
+  return register(ctx,{entityId:preview.entityId,version:preview.version,expectedLatestVersion:0,expectedHash:manifest.packageHash,parents:[],reason});
+ }
  function read(ctx,id,v){return view(row(project(ctx),identifier(id),version(v)))}
  function list(ctx){const p=project(ctx);return {items:db.prepare('SELECT * FROM academy_entity_versions WHERE project_id=? ORDER BY entity_id,version DESC LIMIT 200').all(p).map(view),limitations:['Only explicitly registered staged versions; no claim of host activation or competence.','Parents are declared provenance, not verified semantic derivation.']}}
  function source(ctx,id,v,path){const b=decode(row(user(ctx),identifier(id),version(v)));const file=b.files.find(f=>f.path===path);if(!file)fail('NOT_FOUND','Archived source not found',404);return {entityId:id,version:v,packageHash:b.packageHash,...file,executionAuthorized:false}}
@@ -80,5 +102,5 @@ export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date()
   return {...preview,previewHash:digest(preview),state:'historical_restore_preview_only',executionAuthorized:false,limitations:['No files changed. A restore must create a new reviewed revision, recheck hashes and satisfy the independent gate.','Only exact artifact paths inspected; no workspace-wide consistency guarantee.']};
  }
  function genealogy(ctx){return buildGenealogy(list(ctx).items);}
- return {register,read,list,source,restorePreview,genealogy};
+ return {register,read,list,source,restorePreview,genealogy,baselinePreview,captureBaseline};
 }

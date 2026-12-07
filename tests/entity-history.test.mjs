@@ -72,3 +72,21 @@ test('B06: structural proposals bind exact ancestry, preserve archive and never 
   st.close();st=openStore(join(data,'db'));({history,evo}=open());assert.equal(history.read(user,'first',1).state,'retired_review_only');assert.equal(evo.read(user,'retire').proposalHash,retired.proposalHash);assert.throws(()=>evo.read({...user,projectId:'q'},'retire'),{code:'NOT_FOUND'});
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('V5 capture exact existing baseline without editing workspace or trusting stale preview',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-existing-base-')),root=join(dir,'project'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);
+ const store=openStore(join(data,'db')),user={projectId:'p',kind:'local_user',principalId:'local-user'},agent={...user,kind:'project_agent',principalId:'agent:p'};
+ try{
+  const history=openEntityHistory(store.db,data,{rootFor:()=>root,inspection:workspaceInspection(()=>root)}),path='.agents/skills/mage/SKILL.md';
+  mkdirSync(join(root,'.agents/skills/mage'),{recursive:true});writeFileSync(join(root,path),'original exact bytes');
+  const req={entityId:'mage',kind:'skill',role:'builder'};
+  assert.throws(()=>history.baselinePreview(agent,req),{code:'POLICY_DENIED'});
+  const a=history.baselinePreview(user,req);
+  writeFileSync(join(root,path),'new bytes');
+  assert.throws(()=>history.captureBaseline(user,{...req,expectedPreviewHash:a.previewHash,reason:'Old preview',confirm:true}),{code:'REVISION_CONFLICT'});
+  const b=history.baselinePreview(user,req),archive=history.captureBaseline(user,{...req,expectedPreviewHash:b.previewHash,reason:'Actual observed baseline',confirm:true});
+  assert.equal(archive.version,1);assert.equal(history.source(user,'mage',1,path).content,'new bytes');assert.equal(readFileSync(join(root,path),'utf8'),'new bytes');assert.equal(archive.executionAuthorized,false);
+  assert.throws(()=>history.baselinePreview(user,req),{code:'REVISION_CONFLICT'});
+  assert.throws(()=>history.baselinePreview(user,{...req,entityId:'risk',kind:'decree'}),{code:'POLICY_DENIED'});
+ }finally{store.close();rmSync(dir,{recursive:true,force:true})}
+});

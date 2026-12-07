@@ -45,6 +45,14 @@ export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation'
  const read=(name,params,project)=>{try{return {available:true,...project(parse(call(name,{...selector,...params})))}}catch{return {available:false,reason:'source_unavailable'}}};
  const list=(v,map)=>({items:(Array.isArray(v.items)?v.items:[]).slice(0,60).map(map),truncated:(v.items?.length??0)>60||Boolean(v.nextCursor??v.nextOffset)});
  if(surface==='open_arcane_library'){
+  data.activity=read('get_mission',{},v=>{
+   if(v.projectId&&v.projectId!==pinned)throw Error('PORTAL_PROJECT_MISMATCH');
+   const ids=new Set(agents.map(a=>a.id)),runs=(v.runs??[]).filter(x=>ids.has(x.agent)).slice(-200),pct=n=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=100?n:null;
+   return {cursor:number(v.cursor),lastEvent:text(v.lastEvent,60),truncated:(v.runs?.length??0)>200,agents:agents.slice(0,64).map(a=>{
+    const related=runs.filter(x=>x.agent===a.id),active=related.filter(x=>['working','blocked'].includes(x.state)),r=active.length===1?active[0]:null;
+    return {id:text(a.id),state:active.length>1?'ambiguous':r?text(r.state):'no_active_record',progress:r?pct(r.progress?.percent):null,coverage:r?pct(r.progress?.coverage):null,last:text(r?.last,60)};
+   }),authority:'core_declared_activity_not_host_invocation'};
+  });
   data.world=read('get_arcane_world_layout',{},v=>{
    if(v.projectId!==pinned)throw Error('PORTAL_PROJECT_MISMATCH');
    if(!v.exists||!v.layout)return {exists:false,rooms:[],tiles:[]};
@@ -52,7 +60,10 @@ export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation'
    const tiles=Object.values(l.tiles??{}).filter(t=>coord(t.x)&&coord(t.y)).slice(0,16000).map(t=>({x:t.x,y:t.y,kind:text(t.kind,30),floorSprite:text(t.floorSprite,80)}));
    const rooms=(l.rooms??[]).filter(r=>coord(r.x)&&coord(r.y)).slice(0,128).map(r=>({id:text(r.roomId),title:text(r.title),x:r.x,y:r.y,width:number(r.width),height:number(r.height)}));
    const objects=[...(l.decor??[]).map(o=>({...o,id:o.decorId,kind:'decor'})),...(l.stations??[]).map(o=>({...o,id:o.stationId,sprite:o.deskSprite,kind:'station'})),...(l.restSlots??[]).map(o=>({...o,id:o.slotId,kind:'rest'}))].filter(o=>coord(o.x)&&coord(o.y)).slice(0,1000).map(o=>({id:text(o.id),kind:o.kind,roomId:text(o.roomId),x:o.x,y:o.y,sprite:text(o.sprite,100),label:text(o.title??o.label??o.slotKind),agentId:text(o.agentId),role:text(o.role)}));
-   return {exists:true,revision:number(v.revision),tiles,rooms,objects,truncated:Object.keys(l.tiles??{}).length>16000||(l.rooms?.length??0)>128};
+   const family=a=>a.id?.includes('rainha')||a.id?.includes('archmage')?'archmage':({coordinator:'archmage',discipline:'mistress',builder:'artificer',specialist:'artificer',checker:'guardian',walkthrough:'chronicler',gdd:'cartographer',reporter:'reporter'}[a.role]??'apprentice');
+   const byId=new Map(agents.map(a=>[a.id,a])),seen=new Set();
+   const avatars=objects.filter(o=>o.kind==='station'&&byId.has(o.agentId)&&!seen.has(o.agentId)&&seen.add(o.agentId)).slice(0,64).map(o=>{const a=byId.get(o.agentId),activity=data.activity?.agents?.find(x=>x.id===o.agentId);return {id:'mage:'+o.agentId,kind:'mage',agentId:o.agentId,label:text(a.title??a.id),x:o.x,y:o.y,sprite:'mage.'+family(a)+'.v1.idle.01',state:activity?.state??'unavailable',progress:activity?.progress??null,coverage:activity?.coverage??null,positionAuthority:'station_icon_not_live_location'};});
+   return {exists:true,revision:number(v.revision),tiles,rooms,objects,avatars,truncated:Object.keys(l.tiles??{}).length>16000||(l.rooms?.length??0)>128};
   });
  }
  if(surface==='open_arcane_missions'){
