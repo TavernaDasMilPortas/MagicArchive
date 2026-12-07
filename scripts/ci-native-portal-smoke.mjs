@@ -22,6 +22,7 @@ export async function exerciseNativePortal(context,{projectId,port,mcp,screensho
  window.fixtureNotify=d=>send({method:'ui/notifications/tool-result',params:d});
  addEventListener('message',async e=>{if(e.source!==f.contentWindow||e.data?.jsonrpc!=='2.0')return;const m=e.data;
   if(m.method==='ui/initialize')send({id:m.id,result:{}});
+  if(m.method==='ui/open-link'){window.openedDashboard=m.params.url;send({id:m.id,result:{}});}
   if(m.method==='ui/notifications/initialized'){try{window.fixtureNotify(await window.fixtureCall('open_arcane_library',{expectedProjectId:'${projectId}'}));}catch{send({method:'ui/notifications/tool-cancelled'});}}
   if(m.method==='tools/call'){try{send({id:m.id,result:await window.fixtureCall(m.params.name,m.params.arguments)});}catch{send({id:m.id,error:{code:-32603,message:'Fixture call denied'}});}}
  });
@@ -33,6 +34,7 @@ export async function exerciseNativePortal(context,{projectId,port,mcp,screensho
   await page.goto(origin+'/host');
   const frame=page.frameLocator('#native');
   await frame.getByText('Conectado · somente leitura',{exact:true}).waitFor({timeout:30000});
+  await frame.getByRole('button',{name:'Abrir dashboard local'}).click();await frame.locator('#dashboard-status').filter({hasText:'Solicitação enviada'}).waitFor();assert.equal(await page.evaluate(()=>window.openedDashboard),'http://127.0.0.1:'+port+'/');
   await frame.getByRole('button',{name:'Fundação',exact:true}).click();
   await frame.getByRole('heading',{name:'Inspeção de artefatos propostos'}).waitFor();
   await frame.getByRole('button',{name:'Carregar lista de artefatos'}).click();

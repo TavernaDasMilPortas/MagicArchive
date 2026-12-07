@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { CandidateProjection, EntityEvidenceProjection } from '../types';
 import { dashboardApi } from '../api';
 import {LivingLibraryPanel} from './LivingLibraryPanel';
+import {PromotionPanel} from './PromotionPanel';
 
 interface AcademyPanelProps {
   project: string;
@@ -48,12 +49,12 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
   };
 
   if (!candidates.length) {
-    return <div>{!readOnly&&<LivingLibraryPanel key={project} project={project} token={token}/>}<div className="entry"><p className="meta">Nenhuma candidata na Academia.</p></div></div>;
+    return <div>{!readOnly&&<><LivingLibraryPanel key={'living-'+project} project={project} token={token}/><PromotionPanel key={'promotion-'+project} project={project} token={token}/></>}<div className="entry"><p className="meta">Nenhuma candidata na Academia.</p></div></div>;
   }
 
   return (
     <div>
-      {!readOnly&&<LivingLibraryPanel key={project} project={project} token={token}/>}
+      {!readOnly&&<><LivingLibraryPanel key={'living-'+project} project={project} token={token}/><PromotionPanel key={'promotion-'+project} project={project} token={token}/></>}
       {candidates.map(c => {
         const ev = entityEvidence.find(e => e.entityId === c.candidateId);
         return (
@@ -97,7 +98,14 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
                 type="button"
                 onClick={async () => {
                   try {
-                    await dashboardApi.academyInstall(project, c.candidateId, c.packageHash!, token);
+                    const gates=await dashboardApi.promotionGates(project,token);
+                    const matches=gates.items.filter(g=>g.eligibleForLocalInstall&&g.spec.candidate.entityId===c.candidateId&&g.candidatePackageHash===c.packageHash);
+                    let gate:{gateId:string;gateHash:string}|undefined;
+                    if(matches.length){
+                      const selected=matches[0];if(!window.confirm('Instalar a versão exata com recibo comportamental '+selected.gateId+'? O Core revalidará a prova; não confirma ativação no host.'))return;
+                      gate={gateId:selected.gateId,gateHash:selected.gateHash};
+                    }
+                    await dashboardApi.academyInstall(project, c.candidateId, c.packageHash!, token,gate);
                     await onRefresh();
                   } catch (e) {
                     onError(e instanceof Error ? e.message : String(e));

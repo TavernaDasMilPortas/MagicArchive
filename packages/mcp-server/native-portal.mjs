@@ -34,12 +34,13 @@ export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation'
  if(status.projectId&&status.projectId!==pinned)throw Error('PORTAL_PROJECT_MISMATCH');
  const s=status.session??{},p=s.proposal??{},q=s.qualityReport??{},review=q.semanticReview??{},gate=q.foundationSummary??{};
  const agents=Array.isArray(catalog.agents)?catalog.agents:[],proposed=Array.isArray(p.proposedSpecialists)?p.proposedSpecialists:[];
- const record=a=>({id:text(a.id),title:text(a.title??a.name??a.id),role:text(a.role??a.family),availability:text(a.hostAvailability)});
+ const record=a=>({id:text(a.id),title:text(a.title??a.name??a.id),role:text(a.role??a.family),availability:text(a.hostAvailability),objective:text(a.objective,500),paths:(a.paths??[]).slice(0,16).map(p=>text(p,180))});
  const data={surface,projectId:pinned,hostWorkspaceIdentity:'not_verified',scope:'read_only',stage:text(status.stage)??'unknown',proposalVersion:number(p.proposalVersion??p.version??s.proposalVersion),foundation:{eligibleForApproval:typeof gate.eligibleForApproval==='boolean'?gate.eligibleForApproval:null,readyToMaterialize:typeof gate.readyToMaterialize==='boolean'?gate.readyToMaterialize:null,blocking:number(q.deterministicValidation?.blockingCount),reviewed:number(review.reviewedCount),required:number(review.requiredCount),limited:Array.isArray(review.limited)?review.limited.length:null},investigation:{files:number(status.guidance?.investigation?.sampleCount),bytes:number(status.guidance?.investigation?.totalBytes)},catalogCount:agents.length,proposalCount:proposed.length,agents:agents.slice(0,64).map(record),proposed:proposed.slice(0,64).map(record),truncated:agents.length>64||proposed.length>64};
  if(Number.isInteger(binding.port)&&binding.port>=1024&&binding.port<=65535)data.localDashboard={url:'http://127.0.0.1:'+binding.port+'/',sourceCommit:/^[a-f0-9]{40}$/.test(binding.sourceCommit??'')?binding.sourceCommit:null,authentication:'start_local_launcher'};
  data.foundation.requiresV5Recomposition=s.requiresV5Recomposition===true;
  data.foundation.reviewAuthority='archmage_records_not_independent_certification';
  data.foundation.findings=(q.deterministicValidation?.findings??[]).slice(0,100).map(x=>({code:text(x.code,80),classification:text(x.classification,30),entityId:text(x.entityId,100),message:text(x.message,500)}));
+ data.foundation.proposalHash=text(p.proposalHash,64);data.foundation.humanDecision=text(s.humanDecision?.decision,40);data.foundation.semanticPending=(review.missing??[]).slice(0,80).map(x=>text(x));
  data.foundation.findingsTruncated=(q.deterministicValidation?.findings??[]).length>100;
  const read=(name,params,project)=>{try{return {available:true,...project(parse(call(name,{...selector,...params})))}}catch{return {available:false,reason:'source_unavailable'}}};
  const list=(v,map)=>({items:(Array.isArray(v.items)?v.items:[]).slice(0,60).map(map),truncated:(v.items?.length??0)>60||Boolean(v.nextCursor??v.nextOffset)});
@@ -54,11 +55,14 @@ export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation'
    return {exists:true,revision:number(v.revision),tiles,rooms,objects,truncated:Object.keys(l.tiles??{}).length>16000||(l.rooms?.length??0)>128};
   });
  }
- if(surface==='open_arcane_missions')data.missions=read('list_missions',{limit:30},v=>list(v,m=>({id:text(m.missionId),title:text(m.objective),state:text(m.state),planVersion:number(m.planVersion)})));
- if(surface==='open_arcane_academy'){
-  data.curation=read('list_learning_curation',{limit:30},v=>list(v,m=>({id:text(m.proposalId),title:text(m.proposal?.title??m.proposalId),state:text(m.state),revision:number(m.revision)})));
-  data.genealogy=read('get_entity_genealogy',{},v=>({nodes:(v.nodes??[]).slice(0,80).map(n=>({id:text(n.id),entityId:text(n.entityId),version:number(n.version),depth:number(n.depth),state:text(n.state)})),edgeCount:number(v.edges?.length),truncated:(v.nodes?.length??0)>80}));
+ if(surface==='open_arcane_missions'){
+  data.missions=read('list_missions',{limit:30},v=>list(v,m=>({id:text(m.missionId),title:text(m.objective),state:text(m.state),planVersion:number(m.planVersion),planHash:text(m.plan?.hash,64),tasks:(m.plan?.tasks??[]).slice(0,32).map(t=>({id:text(t.id),title:text(t.title??t.id),criteria:number(t.criteria?.length)})),tasksTruncated:(m.plan?.tasks?.length??0)>32})));
+  data.council=read('list_open_questions',{},v=>({items:(Array.isArray(v)?v:[]).slice(0,30).map(q=>({id:text(q.questionId??q.id),title:text(q.title??q.question??q.id,200),state:text(q.state)})),truncated:Array.isArray(v)&&v.length>30}));
  }
- if(surface==='open_arcane_forge')data.tools=read('list_engineering_tools',{},v=>list(v,m=>({id:text(m.toolId),version:number(m.version),state:text(m.state),executionAuthorized:false})));
+ if(surface==='open_arcane_academy'){
+  data.curation=read('list_learning_curation',{limit:30},v=>list(v,m=>({id:text(m.proposalId),title:text(m.proposal?.title??m.proposalId),state:text(m.state),revision:number(m.revision),destination:text(m.proposal?.destination),sourceMissionId:text(m.source?.missionId),candidate:m.candidate?{id:text(m.candidate.entityId??m.candidate.toolId),version:number(m.candidate.version)}:null})));
+  data.genealogy=read('get_entity_genealogy',{},v=>({nodes:(v.nodes??[]).slice(0,80).map(n=>({id:text(n.id),entityId:text(n.entityId),version:number(n.version),depth:number(n.depth),state:text(n.state)})),edges:(v.edges??[]).slice(0,160).map(e=>({parent:text(e.parent),child:text(e.child)})),edgeCount:number(v.edges?.length),truncated:(v.nodes?.length??0)>80||(v.edges?.length??0)>160}));
+ }
+ if(surface==='open_arcane_forge')data.tools=read('list_engineering_tools',{},v=>list(v,m=>({id:text(m.toolId),version:number(m.version),state:text(m.state),packageHash:text(m.packageHash,64),executionAuthorized:false})));
  return {content:[{type:'text',text:'Biblioteca Arcana: '+pinned+'; Fundação '+data.stage+'; '+agents.length+' definições no catálogo e '+proposed.length+' especialistas propostos. Somente leitura; identidade do workspace não verificada.'}],structuredContent:data};
 }

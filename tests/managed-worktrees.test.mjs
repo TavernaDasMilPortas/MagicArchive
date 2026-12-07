@@ -100,3 +100,27 @@ test('P05/O05: local trusted test intent fences removal, preserves reports and r
   assert.equal(calls,2);assert.equal(worktrees.hasUnsettled(),true);
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('V5 promotion variant verifies committed baseline and exact skill bytes in separate real worktrees',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-promotion-wt-')),root=join(dir,'repo'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);
+ const git=(...args)=>{const x=spawnSync('git',['-C',root,...args],{encoding:'utf8'});assert.equal(x.status,0,x.stderr);return x.stdout.trim()};
+ const st=openStore(join(data,'db'));
+ try{
+  git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture');git('config','core.autocrlf','false');
+  const path='.agents/skills/mage/SKILL.md';mkdirSync(join(root,'.agents/skills/mage'),{recursive:true});writeFileSync(join(root,path),'old\n');git('add','.');git('commit','-m','baseline');
+  const plan={version:1,hash:'a'.repeat(64),baseline:{status:'observed',commit:git('rev-parse','HEAD')},tasks:[]},ctx={kind:'local_user',principalId:'local-user',projectId:'p'};
+  const svc=openManagedWorktrees(st.db,data,{rootFor:()=>root,missions:{read:()=>({plan,state:'planned'})}});
+  const create=resourceId=>svc.create(ctx,{resourceId,missionId:'m',planVersion:1,planHash:plan.hash,allowDirtySource:false});
+  const b=create('base'),c=create('candidate');assert.equal(b.state,'created');assert.equal(c.state,'created');
+  const h=x=>createHash('sha256').update(x).digest('hex'),base=h('old\n'),next=h('new\n');
+  const args=(w,sha256)=>({resourceId:w.resourceId,expectedManifestHash:w.manifestHash,path,sha256,baselineSha256:base,initial:true});
+  assert.equal(svc.observePromotionVariant(ctx,args(b,base)).skillHash,base);
+  assert.throws(()=>svc.observePromotionVariant(ctx,args(c,next)),{code:'TREATMENT_MISMATCH'});
+  writeFileSync(join(data,c.targetRel,path),'new\n');
+  const seen=svc.observePromotionVariant(ctx,args(c,next));assert.equal(seen.skillHash,next);
+  assert.notEqual(seen.rootFingerprint,svc.observePromotionVariant(ctx,args(b,base)).rootFingerprint);
+  writeFileSync(join(data,c.targetRel,'extra.txt'),'unauthorized');
+  assert.throws(()=>svc.observePromotionVariant(ctx,args(c,next)),{code:'DIRTY_WORKTREE'});
+  assert.equal(readFileSync(join(root,path),'utf8'),'old\n');
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});
