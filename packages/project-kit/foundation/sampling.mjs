@@ -1,3 +1,5 @@
+import { classifyArtifactPath } from './model/artifact-classifier.mjs';
+
 // Round-robin selection prevents a single large module consuming all observations.
 export function fairOrder(files, groupFor, rankFor=()=>0) {
  const ranks=new Map();
@@ -10,14 +12,15 @@ export function fairOrder(files, groupFor, rankFor=()=>0) {
  return out;
 }
 export function classifyPath(path, externalRoots=[]) {
- const evidence=[];
- // Names alone are weak signals: Unity may compile scripts in a folder named Lixeira.
- if(/(?:^|\/)(?:legacy|deprecated|obsolete|archive|archived|discarded|trash|lixeira|obsoleto|descontinuado)(?:\/|$)/i.test(path))evidence.push({kind:'legacy_path_hint',path,requiresReview:true});
- if(/(?:^|\/)(?:tmp|temp|scratch)(?:\/|$)|(?:^|\/)(?:\.?(?:tmp|temp)[_-]|\.temp[_-]|fix_target\.)/i.test(path))evidence.push({kind:'temporary_path_hint',path,requiresReview:true});
- const external=externalRoots.find(root=>path.startsWith(root+'/'));
- if(external)evidence.push({kind:'nested_package_license',path:external});
- if(/(?:^|\/)(?:vendor|vendors|thirdparty|external|plugins)(?:\/|$)/i.test(path))evidence.push({kind:'path_hint',path});
- const classification=/\.(generated|g)\.[^.]+$/i.test(path)?'generated':/(?:^|\/)(?:samples?|examples?|demos?)(?:\/|$)/i.test(path)?'example':/\.(test|spec)\.|(?:^|\/)tests?\//i.test(path)?'test':/\.(md|rst|txt)$/i.test(path)?'documentation':external?'external_dependency':evidence.length?'unknown':'authored_candidate';
- return {classification,confidence:classification==='external_dependency'?'corroborated_metadata':'heuristic',evidence,authorshipVerified:false};
+ const c=classifyArtifactPath(path,{externalRoots});
+ return {
+   classification:c.legacyCompatClass??c.classification,
+   semanticClass:c.classification,
+   scopeKind:c.scopeKind,
+   confidence:c.confidence,
+   evidence:c.evidence,
+   requiresReview:c.requiresReview,
+   authorshipVerified:c.authorshipVerified
+ };
 }
 export const sampleRank = c => ({authored_candidate:0,unknown:1,test:2,documentation:3,external_dependency:4,example:5,generated:6}[c.classification]??1);

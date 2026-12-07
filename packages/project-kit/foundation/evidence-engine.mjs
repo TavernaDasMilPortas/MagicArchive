@@ -5,6 +5,8 @@ import { hash } from '../../domain/index.mjs';
 import { analyzeCSharpUnityFile } from './adapters/csharp-unity.mjs';
 import { analyzeJsTsFile } from './adapters/js-ts.mjs';
 import { analyzeGenericCodeFile, analyzeGenericDocFile } from './adapters/generic.mjs';
+import { resolveSymbolReference } from './model/symbol-resolver.mjs';
+import { computeSystemCoverageAxes } from './model/coverage-axes.mjs';
 
 const THIRD_PARTY_HINT_RE = /(?:^|\/)(?:ThirdParty|Vendor|Plugins|NavMeshPlus|TextMesh Pro|Samples|External)\//i;
 
@@ -68,11 +70,15 @@ export function analyzeProjectEvidence(root, ctx) {
       {
         totalCodeFiles: s.files.length,
         analyzedFiles: 0,
+        completeFilesRead: 0,
+        partialFilesRead: 0,
         skippedByBudget: 0,
-        testCount: 0
+        testCount: 0,
+        asmdef: s.asmdef ?? null
       }
     ])
   );
+  const sysAsmdefRefs = new Map(systems.map(s => [s.id, s.asmdefReferences ?? []]));
 
   // Order files: project code first (entrypoints & core scripts), third-party/vendor later
   const prioritizedCode = fairOrder(allCodeFiles,p=>fileToSystemId.get(p)??p,p=>(ctx.focusPaths??[]).some(f=>p===f||p.startsWith(f.replace(/\/$/,'')+'/'))?-1:sampleRank(ctx.classifications?.[p]??classifyPath(p)));
@@ -127,8 +133,11 @@ export function analyzeProjectEvidence(root, ctx) {
 
     fileAnalyses.set(relPath, { analysis, fingerprint: fileFingerprint, sysId });
     if (sysId && systemStats.has(sysId)) {
-      systemStats.get(sysId).analyzedFiles++;
-      systemStats.get(sysId).testCount += (analysis.tests ?? []).length;
+      const ss = systemStats.get(sysId);
+      ss.analyzedFiles++;
+      if (observation?.complete === true) ss.completeFilesRead++;
+      else ss.partialFilesRead++;
+      ss.testCount += (analysis.tests ?? []).length;
     }
 
     // Register symbols & evidence
@@ -138,6 +147,7 @@ export function analyzeProjectEvidence(root, ctx) {
         symbolId,
         ...sym,
         systemId: sysId,
+        asmdef: systemStats.get(sysId)?.asmdef ?? null,
         fingerprint: fileFingerprint
       };
       symbolTable.push(entry);
@@ -287,17 +297,20 @@ export function analyzeProjectEvidence(root, ctx) {
         continue;
       }
 
-      // Case B: C# / JS symbol lookup in symbol table
-      const matches = symbolByName.get(ref.target) ?? [];
-      const externalMatches = matches.filter(m => m.systemId && m.systemId !== fromSys);
-      // A local homonym can shadow an external symbol; never label this as resolved.
-      const localMatch = matches.some(m => m.systemId === fromSys);
-      if (externalMatches.length === 0) continue;
+      // Case B: Namespace / using / asmdef-aware symbol lookup
+      const resolvedSym = resolveSymbolReference({
+        targetName: ref.target,
+        fromSystemId: fromSys,
+        fromNamespace: info.analysis.namespaces?.[0] ?? null,
+        usings: info.analysis.usings ?? [],
+        asmdefRefs: sysAsmdefRefs.get(fromSys) ?? [],
+        symbolTable,
+        symbolByName
+      });
+      if (resolvedSym.status === 'unresolved' || resolvedSym.status === 'internal_shadowed') continue;
 
-      // Distinguish unique semantic resolution vs ambiguous homonymous matches across multiple systems
-      const distinctSystems = [...new Set(externalMatches.map(m => m.systemId))];
-      if (distinctSystems.length === 1 && !localMatch) {
-        const targetSym = externalMatches[0];
+      if (resolvedSym.status === 'resolved' && resolvedSym.target?.systemId && resolvedSym.target.systemId !== fromSys) {
+        const targetSym = resolvedSym.target;
         const evId = makeEvidenceId('edge', relPath, `${ref.symbolFrom ?? ''}->${targetSym.qualifiedName}:${ref.line}`);
         evidences.push({
           id: evId,
@@ -307,24 +320,26 @@ export function analyzeProjectEvidence(root, ctx) {
           range: ref.line ? { startLine: ref.line, endLine: ref.line } : null,
           inspectedRevision,
           fingerprint: info.fingerprint,
-          discoveryMethod: ref.method,
+          discoveryMethod: `${ref.method}:${resolvedSym.method}`,
           confidence: 'observed_structural',
-          summary: `${ref.symbolFrom ?? relPath} referencia ${targetSym.qualifiedName} (${targetSym.path}) via ${ref.kind}`,
-          details: { from: fromSys, to: targetSym.systemId, kind: ref.kind, targetPath: targetSym.path }
+          verificationLevel: 'observed_static',
+          summary: `${ref.symbolFrom ?? relPath} referencia ${targetSym.qualifiedName} (${targetSym.path}) via ${ref.kind} (${resolvedSym.method})`,
+          details: { from: fromSys, to: targetSym.systemId, kind: ref.kind, targetPath: targetSym.path, resolutionMethod: resolvedSym.method }
         });
         addEdge({
           from: fromSys,
           to: targetSym.systemId,
           kind: ref.kind,
           confidence: 'observed_structural',
-          discoveryMethod: ref.method,
+          verificationLevel: 'observed_static',
+          discoveryMethod: `${ref.method}:${resolvedSym.method}`,
           symbolFrom: ref.symbolFrom ?? relPath,
           symbolTo: targetSym.qualifiedName,
           evidence: `${relPath}:${ref.line ?? 1}`,
           evidenceIds: [evId]
         });
-      } else {
-        // Ambiguous homonymous symbol across multiple systems -> record as unconfirmed inference!
+      } else if (resolvedSym.status === 'ambiguous') {
+        const distinctSystems = [...new Set(resolvedSym.matches.map(m => m.systemId).filter(id => id && id !== fromSys))];
         for (const toSys of distinctSystems) {
           const evId = makeEvidenceId('ambiguous_edge', relPath, `${fromSys}->${toSys}:${ref.target}`);
           evidences.push({
@@ -337,6 +352,7 @@ export function analyzeProjectEvidence(root, ctx) {
             fingerprint: info.fingerprint,
             discoveryMethod: ref.method,
             confidence: 'heuristic_unconfirmed',
+            verificationLevel: 'heuristic_unconfirmed',
             summary: `Referência ambígua para "${ref.target}" (encontrado em múltiplos sistemas: ${distinctSystems.join(', ')})`,
             details: { from: fromSys, to: toSys, candidateSystems: distinctSystems }
           });
@@ -345,6 +361,7 @@ export function analyzeProjectEvidence(root, ctx) {
             to: toSys,
             kind: 'inferred_unconfirmed',
             confidence: 'heuristic_unconfirmed',
+            verificationLevel: 'heuristic_unconfirmed',
             discoveryMethod: ref.method,
             symbolFrom: ref.symbolFrom ?? relPath,
             symbolTo: ref.target,
@@ -382,22 +399,33 @@ export function analyzeProjectEvidence(root, ctx) {
     });
   }
 
-  // Compute explicit investigation states per system and globally
+  // Compute explicit per-system investigation states and separate coverage axes (P30)
   const systemInvestigationStates = {};
+  const systemCoverageAxes = {};
   for (const sys of systems) {
-    const st = systemStats.get(sys.id) ?? { totalCodeFiles: sys.files.length, analyzedFiles: 0, skippedByBudget: 0 };
+    const st = systemStats.get(sys.id) ?? { totalCodeFiles: sys.files.length, analyzedFiles: 0, completeFilesRead: 0, partialFilesRead: 0, skippedByBudget: 0 };
     const sysEdges = typedEdges.filter(e => e.from === sys.id || e.to === sys.id);
-    if (st.totalCodeFiles === 0) {
+    const unresolvedCount = sysEdges.filter(e => e.kind === 'inferred_unconfirmed').length;
+    if (st.totalCodeFiles === 0 || st.analyzedFiles === 0) {
       systemInvestigationStates[sys.id] = 'not_analyzed';
-    } else if (st.analyzedFiles === 0) {
-      systemInvestigationStates[sys.id] = 'not_analyzed';
-    } else if (st.analyzedFiles < st.totalCodeFiles || state.budgetExhausted || state.maxFilesReached || state.truncatedByFileSize || state.readErrors || state.unreadableDirectories) {
+    } else if (st.completeFilesRead < st.totalCodeFiles || st.partialFilesRead > 0 || st.skippedByBudget > 0) {
       systemInvestigationStates[sys.id] = 'partial';
     } else if (sysEdges.length === 0) {
       systemInvestigationStates[sys.id] = 'no_relations_in_scope';
     } else {
       systemInvestigationStates[sys.id] = 'complete';
     }
+    systemCoverageAxes[sys.id] = computeSystemCoverageAxes({
+      totalEligibleFiles: st.totalCodeFiles,
+      completeFilesRead: st.completeFilesRead,
+      partialFilesRead: st.partialFilesRead,
+      analyzedFiles: st.analyzedFiles,
+      edgesCount: sysEdges.length,
+      unresolvedCount,
+      reviewStatus: 'pending',
+      behavioralChecksPassed: 0,
+      operationalHostVerified: false
+    });
   }
 
   const globalInvestigationState =
@@ -414,6 +442,7 @@ export function analyzeProjectEvidence(root, ctx) {
     inspectedRevision,
     investigationState: globalInvestigationState,
     systemInvestigationStates,
+    systemCoverageAxes,
     symbols: symbolTable,
     evidences,
     typedEdges,

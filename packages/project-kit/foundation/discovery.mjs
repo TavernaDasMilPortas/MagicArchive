@@ -257,19 +257,35 @@ function inspectGit(root) {
 function detectSystemFromPath(relPath) {
   const norm = relPath.replaceAll('\\', '/');
   const parts = norm.split('/');
+  // Separate nested Editor/ folders inside runtime systems (P39)
+  const editorIdx = parts.findIndex((seg, idx) => idx >= 2 && seg === 'Editor');
+  if (editorIdx >= 2) {
+    const editorRoot = parts.slice(0, editorIdx + 1).join('/');
+    const runtimeRoot = parts.slice(0, editorIdx).join('/');
+    const runtimeBase = parts[editorIdx - 1].toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    return {
+      baseId: `${runtimeBase}-editor`,
+      name: `${parts[editorIdx - 1]} Editor`,
+      rootPath: editorRoot,
+      scopeKind: 'editor_tooling',
+      runtimeTargetRoot: runtimeRoot
+    };
+  }
   if (parts[0] === 'Assets' && parts.length >= 3) {
     if (['Scripts', 'Game', 'Piaaria', 'Core', 'Modules', 'Systems', 'Source'].includes(parts[1]) && parts.length >= 4) {
       return {
         baseId: parts[2].toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
         name: parts[2],
-        rootPath: `Assets/${parts[1]}/${parts[2]}`
+        rootPath: `Assets/${parts[1]}/${parts[2]}`,
+        scopeKind: 'runtime'
       };
     }
     if (!['Resources', 'StreamingAssets', 'Editor', 'Plugins', 'Prefabs', 'Scenes', 'Materials'].includes(parts[1])) {
       return {
         baseId: parts[1].toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
         name: parts[1],
-        rootPath: `Assets/${parts[1]}`
+        rootPath: `Assets/${parts[1]}`,
+        scopeKind: 'runtime'
       };
     }
   }
@@ -277,11 +293,17 @@ function detectSystemFromPath(relPath) {
     return {
       baseId: parts[1].toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
       name: parts[1],
-      rootPath: `${parts[0]}/${parts[1]}`
+      rootPath: `${parts[0]}/${parts[1]}`,
+      scopeKind: 'runtime'
     };
   }
-  const rootPath=parts.length>=3?parts.slice(0,2).join('/'):parts.length===2?parts[0]:'.';
-  return {baseId:rootPath==='.'?'project-root':rootPath.toLowerCase().replace(/[^a-z0-9_-]/g,'-'),name:rootPath==='.'?'Project root':parts.length>=3?parts[1]:parts[0],rootPath};
+  const rootPath = parts.length >= 3 ? parts.slice(0, 2).join('/') : parts.length === 2 ? parts[0] : '.';
+  return {
+    baseId: rootPath === '.' ? 'project-root' : rootPath.toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
+    name: rootPath === '.' ? 'Project root' : (parts.length >= 3 ? parts[1] : parts[0]),
+    rootPath,
+    scopeKind: rootPath === '.' ? 'workspace_hygiene' : 'runtime'
+  };
 }
 
 function loadDiscoveryCache(cacheFile) {
@@ -452,9 +474,10 @@ export function discoverProject(root, opts = {}) {
       if(lead.codeFiles<2||lead.codeFiles>=parent.codeFiles)continue;
       const list=hintsByRoot.get(lead.parentRoot)??[];list.push(lead);hintsByRoot.set(lead.parentRoot,list);
     }
-    const leadsFor=path=>{const all=hintsByRoot.get(path)??[];return {items:all.sort((a,b)=>b.codeFiles-a.codeFiles||a.path.localeCompare(b.path)).slice(0,40),total:all.length,truncated:all.length>40,authority:'inventory_metadata_only',instruction:'Inspect evidence and responsibilities before declaring named rootScopes; leads may overlap and are not ownership.'};};
+    const leadsFor=path=>{const allLeads=hintsByRoot.get(path)??[];const sorted=allLeads.sort((a,b)=>b.codeFiles-a.codeFiles||a.path.localeCompare(b.path)).slice(0,40);return {available:sorted.length>0,items:sorted,total:allLeads.length,truncated:allLeads.length>40,reason:sorted.length>0?null:'no_nested_subdomain_leads_detected',authority:'inventory_metadata_only',instruction:'Inspect evidence and responsibilities before declaring named rootScopes; leads may overlap and are not ownership.'};};
+    const topSubdomainLeads=(()=>{const nested=[...subdomains.values()].filter(l=>l.codeFiles>=1&&!l.parentRoot.startsWith('.'));const fallback=nested.length?nested:all.filter(g=>g.rootPath!=='.'&&g.codeFiles>=1).map(g=>({parentRoot:g.rootPath.split('/').slice(0,-1).join('/')||'.',path:g.rootPath,codeFiles:g.codeFiles,samplePaths:g.samplePaths.slice(0,4)}));const sorted=fallback.sort((a,b)=>b.codeFiles-a.codeFiles||a.path.localeCompare(b.path));return {available:sorted.length>0,items:sorted.slice(0,60),total:sorted.length,truncated:sorted.length>60,reason:sorted.length>0?null:'no_subdomain_leads_in_inventory',authority:'inventory_metadata_only'};})();
     const page=Math.max(1,Math.min(10000,Math.floor(Number(opts.page)||1))),pageSize=Math.max(1,Math.min(100,Math.floor(Number(opts.pageSize)||50)));
-    return {schemaVersion:1,phase:'inventory_only',classificationRequiresReview:true,inventoryHash:createHash('sha256').update(JSON.stringify({paths:[...candidates].sort(),inventoryEntries,exclusions:state.exclusions,unreadableDirectories:state.unreadableDirectories})).digest('hex'),rootScopes,groups:all.slice((page-1)*pageSize,page*pageSize).map(g=>({...g,subdomainLeads:leadsFor(g.rootPath),childDirectories:Object.entries(g.childDirectories).sort((a,b)=>b[1]-a[1]).slice(0,40).map(([path,files])=>({path,files}))})),pagination:{page,pageSize,total:all.length},completeness:{inventoryEntries,inventoryLimit:maxInventoryEntries,eligibleFiles:candidates.length,exclusions:{count:state.excludedCount,byReason:state.exclusions},unreadableDirectories:state.unreadableDirectories,truncated:inventoryEntries>=maxInventoryEntries||state.unreadableDirectories>0},metrics:{contextBytesRead:0,filesRead:0,durationMs:Date.now()-startedAt}};
+    return {schemaVersion:1,phase:'inventory_only',classificationRequiresReview:true,inventoryHash:createHash('sha256').update(JSON.stringify({paths:[...candidates].sort(),inventoryEntries,exclusions:state.exclusions,unreadableDirectories:state.unreadableDirectories})).digest('hex'),rootScopes,subdomainLeads:topSubdomainLeads,groups:all.slice((page-1)*pageSize,page*pageSize).map(g=>({...g,subdomainLeads:leadsFor(g.rootPath),childDirectories:Object.entries(g.childDirectories).sort((a,b)=>b[1]-a[1]).slice(0,40).map(([path,files])=>({path,files}))})),pagination:{page,pageSize,total:all.length},completeness:{inventoryEntries,inventoryLimit:maxInventoryEntries,eligibleFiles:candidates.length,exclusions:{count:state.excludedCount,byReason:state.exclusions},unreadableDirectories:state.unreadableDirectories,truncated:inventoryEntries>=maxInventoryEntries||state.unreadableDirectories>0},metrics:{contextBytesRead:0,filesRead:0,durationMs:Date.now()-startedAt}};
   }
   const ordered=fairOrder(candidates,p=>detect(p)?.rootPath??p.split('/')[0],p=>focusRank(p)||sampleRank(classify(p)));
   if(opts.captureLedger){
@@ -573,16 +596,19 @@ export function discoverProject(root, opts = {}) {
 
   // Group systems strictly by rootPath first so homonymous directories across roots never collide
   const systemsByRoot = new Map();
-  const ensureSystem = (rootPath, baseId, name) => {
+  const ensureSystem = (rootPath, baseId, name, extra = {}) => {
     if (!systemsByRoot.has(rootPath)) {
       systemsByRoot.set(rootPath, {
         id: baseId,
         baseId,
         name,
         rootPath,
+        scopeKind: extra.scopeKind ?? 'runtime',
+        runtimeTargetRoot: extra.runtimeTargetRoot ?? null,
         files: [],
         entryPoints: [],
         asmdef: null,
+        asmdefReferences: [],
         dependencies: [],
         testFiles: []
       });
@@ -593,7 +619,7 @@ export function discoverProject(root, opts = {}) {
   for (const codeRel of allCodeFiles) {
     const det = detect(codeRel);
     if (!det) continue;
-    const sys = ensureSystem(det.rootPath, det.baseId, det.name);
+    const sys = ensureSystem(det.rootPath, det.baseId, det.name, det);
     sys.files.push(codeRel);
     if (/(?:^|\/)(?:index|main|app|server|bootstrap|controller|manager)\./i.test(codeRel)) {
       sys.entryPoints.push(codeRel);
@@ -621,12 +647,13 @@ export function discoverProject(root, opts = {}) {
         name: def.name ?? asmRel,
         rootPath: fallbackRoot
       };
-      const sys = ensureSystem(det.rootPath, det.baseId, det.name);
+      const sys = ensureSystem(det.rootPath, det.baseId, det.name, det);
       sys.asmdef = def.name;
       if (def.name) asmdefNameToSystemRoot.set(def.name, sys.rootPath);
       if (Array.isArray(def.references)) {
         for (const r of def.references) {
           if (typeof r === 'string' && !r.startsWith('Unity') && !r.startsWith('GUID:')) {
+            sys.asmdefReferences.push(r);
             rawEdges.push({ fromRoot: sys.rootPath, toRef: r, kind: 'asmdef_reference', evidence: asmRel });
           }
         }
@@ -708,6 +735,29 @@ export function discoverProject(root, opts = {}) {
     }
     if (!edges.some(e => e.from === te.from && e.to === te.to && e.kind === te.kind && e.symbolTo === te.symbolTo)) {
       edges.push(te);
+    }
+  }
+
+  // Link nested Editor tooling subsystems explicitly to their runtime domain (P39)
+  for (const sys of sysList) {
+    if (sys.scopeKind === 'editor_tooling' && sys.runtimeTargetRoot && systemsByRoot.has(sys.runtimeTargetRoot)) {
+      const runtimeSys = systemsByRoot.get(sys.runtimeTargetRoot);
+      if (runtimeSys && runtimeSys.id !== sys.id) {
+        if (!edges.some(e => e.from === sys.id && e.to === runtimeSys.id && e.kind === 'editor_tooling_for')) {
+          edges.push({
+            from: sys.id,
+            to: runtimeSys.id,
+            kind: 'editor_tooling_for',
+            confidence: 'observed_structural',
+            verificationLevel: 'observed_static',
+            discoveryMethod: 'nested_editor_directory',
+            symbolFrom: sys.rootPath,
+            symbolTo: runtimeSys.rootPath,
+            evidence: sys.sampleFiles?.[0] ?? sys.rootPath,
+            evidenceIds: []
+          });
+        }
+      }
     }
   }
 
@@ -810,6 +860,12 @@ export function discoverProject(root, opts = {}) {
       sampleFiles: prioritizedSamples,
       dependencies: [...new Set(s.dependencies)],
       investigationState: evidenceIndex.systemInvestigationStates?.[s.id] ?? 'not_analyzed',
+      coverageAxes: evidenceIndex.systemCoverageAxes?.[s.id] ?? {
+        readingState: 'unread',
+        semanticUnderstanding: 'none',
+        behavioralValidation: 'not_executed',
+        operationalValidation: 'not_tested'
+      },
       keySymbols: sysSymbols.slice(0, 20).map(sym => ({
         symbolId: sym.symbolId,
         name: sym.name,
@@ -909,6 +965,41 @@ export function discoverProject(root, opts = {}) {
   }
 
   const directorySummary = [...dirSummaryMap.values()].sort((a, b) => b.files - a.files).slice(0, 25);
+  const workspaceHygieneFiles = Object.entries(classifications)
+    .filter(([, c]) => c.scopeKind === 'workspace_hygiene')
+    .map(([path]) => path)
+    .sort();
+  const focusedInvestigationTasks = systems
+    .filter(s => ['not_analyzed', 'partial'].includes(s.investigationState) && s.classification !== 'external_dependency')
+    .map(s => ({
+      taskId: `investigate:${s.id}`,
+      systemId: s.id,
+      rootPath: s.rootPath,
+      investigationState: s.investigationState,
+      readingState: s.coverageAxes?.readingState ?? 'unread',
+      priority: s.investigationState === 'not_analyzed' ? 'high' : 'medium',
+      suggestedFocusPaths: [s.rootPath],
+      reason: `System "${s.name}" is ${s.investigationState}; run focused investigation before finalizing guild ownership.`
+    }));
+  const fullSubdomainLeads = (() => {
+    const items = systems
+      .filter(s => s.rootPath !== '.' && s.fileCount >= 1)
+      .map(s => ({
+        parentRoot: s.rootPath.split('/').slice(0, -1).join('/') || '.',
+        path: s.rootPath,
+        codeFiles: s.fileCount,
+        scopeKind: s.scopeKind,
+        samplePaths: s.sampleFiles.slice(0, 4)
+      }));
+    return {
+      available: items.length > 0,
+      items: items.slice(0, 60),
+      total: items.length,
+      truncated: items.length > 60,
+      reason: items.length > 0 ? null : 'no_subdomain_leads_detected',
+      authority: 'inventory_metadata_only'
+    };
+  })();
 
   return {
     schemaVersion: 3,
@@ -916,6 +1007,9 @@ export function discoverProject(root, opts = {}) {
     projectRoot: root,
     isEmptyProject: state.filesScanned === 0,
     completeness,
+    subdomainLeads: fullSubdomainLeads,
+    workspaceHygieneFiles,
+    focusedInvestigationTasks,
     stack: {
       languages: [...languages],
       engines,

@@ -179,6 +179,28 @@ function analyzeTypeBody(typeMeta, bodyText, bodyStartLine, relPath) {
         pendingAttrs.push(trimmed);
       }
 
+      // Event declaration: public event Action<int> OnHit;
+      const eventMatch = trimmed.match(
+        /^(?:\[[^\]]+\]\s*)*(?:(public|private|protected|internal)\s+)?(?:(static|virtual|override|abstract|new)\s+)*event\s+([A-Za-z_][A-Za-z0-9_.<>\[\]\s,]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;$/
+      );
+      if (eventMatch) {
+        const eventType = eventMatch[3].replace(/\s+/g, '');
+        const eventName = eventMatch[4];
+        allFields.push({
+          name: eventName,
+          type: eventType,
+          baseType: extractBaseTypeName(eventType),
+          visibility: eventMatch[1] ?? 'private',
+          isSerialized: false,
+          hasSerializeField: false,
+          hasFormerlySerializedAs: false,
+          isCollection: false,
+          isPrimitive: false,
+          isEventOrDelegate: true,
+          line: lineNo
+        });
+        pendingAttrs = [];
+      } else {
       // Field declaration (exclude methods/properties/events)
       const fieldMatch = trimmed.match(
         /^(?:\[[^\]]+\]\s*)*(?:(public|private|protected|internal)\s+)?(?:(static|readonly|const|new)\s+)*([A-Za-z_][A-Za-z0-9_.<>\[\]\s,]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;$/
@@ -196,6 +218,7 @@ function analyzeTypeBody(typeMeta, bodyText, bodyStartLine, relPath) {
         const isSerialized = !isStaticOrConst && !hasNonSerialized && (hasSerializeField || vis === 'public');
         const baseType = extractBaseTypeName(fieldType);
         const isColl = isCollectionType(fieldType);
+        const isDelegateType = /^(?:Action|Func|EventHandler|UnityEvent)(?:<.*>)?$|Handler$|Delegate$/.test(baseType ?? '');
 
         const fieldRec = {
           name: fieldName,
@@ -207,6 +230,7 @@ function analyzeTypeBody(typeMeta, bodyText, bodyStartLine, relPath) {
           hasFormerlySerializedAs: Boolean(hasFormerly),
           isCollection: isColl,
           isPrimitive: isSimplePrimitive(baseType),
+          isEventOrDelegate: isDelegateType,
           line: lineNo
         };
         allFields.push(fieldRec);
@@ -215,6 +239,7 @@ function analyzeTypeBody(typeMeta, bodyText, bodyStartLine, relPath) {
         if (baseType && !BUILTIN_CS_TYPES.has(baseType)) {
           references.push({
             target: baseType,
+            qualifiedTarget: fieldType.includes('.') ? fieldType.replace(/<.*>/, '') : null,
             kind: isSerialized ? 'serialized_dependency' : 'composition',
             symbolFrom: typeMeta.qualifiedName,
             field: fieldName,
@@ -282,6 +307,7 @@ function analyzeTypeBody(typeMeta, bodyText, bodyStartLine, relPath) {
           pendingAttrs = [];
         }
       }
+      }
     }
 
     for (const ch of rawLine) {
@@ -310,15 +336,40 @@ function analyzeTypeBody(typeMeta, bodyText, bodyStartLine, relPath) {
       }
     }
 
-    // Event subscriptions (+= / -=)
-    const hasSub = /\+=/.test(m.body);
-    const hasUnsub = /-=/ .test(m.body);
-    if (hasSub) {
+    // Event subscriptions: ONLY declared events/delegates or UnityEvent.AddListener; NEVER arithmetic +=
+    const eventFieldNames = new Set(allFields.filter(f => f.isEventOrDelegate).map(f => f.name));
+    const primitiveFieldNames = new Set(allFields.filter(f => f.isPrimitive).map(f => f.name));
+    for (const sub of m.body.matchAll(/\b([A-Za-z_][A-Za-z0-9_.]*)\s*\+=\s*([^;]+);/g)) {
+      const targetExpr = sub[1].trim();
+      const targetLeaf = targetExpr.split('.').pop();
+      const rhs = sub[2].trim();
+      if (primitiveFieldNames.has(targetLeaf)) continue;
+      const rhsLooksNumeric = /^[-+\d.(]|Time\.deltaTime|\bMathf\.|\*\s|\s\/\s/.test(rhs);
+      if (rhsLooksNumeric) continue;
+      const rhsLooksDelegate = /^(?:[A-Za-z_][A-Za-z0-9_.]*|\([^)]*\)\s*=>|[A-Za-z_]\w*\s*=>|delegate\b|new\s+(?:Action|EventHandler))/.test(rhs);
+      const targetLooksEvent = eventFieldNames.has(targetLeaf) || (targetExpr.includes('.') && /^(?:On[A-Z]|.*[Ee]vent$|.*Changed$)/.test(targetLeaf));
+      if (!targetLooksEvent || !rhsLooksDelegate) continue;
+      const unsubRe = new RegExp(`\\b${escapeRegExp(targetExpr)}\\s*-=\\s*`);
       runtimeInits.push({
         kind: 'event_subscription',
+        eventName: targetExpr,
+        handler: rhs.slice(0, 80),
         method: m.name,
-        hasMatchingUnsubscribe: hasUnsub,
-        line: m.startLine
+        hasMatchingUnsubscribe: unsubRe.test(m.body),
+        line: m.startLine + lineNumberAt(m.body, sub.index) - 1
+      });
+    }
+    for (const uev of m.body.matchAll(/\b([A-Za-z_][A-Za-z0-9_.]*)\s*(?:\?\.)?\s*AddListener\s*\(\s*([^)]+)\s*\)/g)) {
+      const targetExpr = uev[1].trim();
+      const handler = uev[2].trim();
+      const removeRe = new RegExp(`\\b${escapeRegExp(targetExpr)}\\s*(?:\\?\\.)?\\s*RemoveListener\\s*\\(`);
+      runtimeInits.push({
+        kind: 'event_subscription',
+        eventName: targetExpr,
+        handler: handler.slice(0, 80),
+        method: m.name,
+        hasMatchingUnsubscribe: removeRe.test(m.body),
+        line: m.startLine + lineNumberAt(m.body, uev.index) - 1
       });
     }
 
@@ -426,10 +477,13 @@ function analyzeTypeBody(typeMeta, bodyText, bodyStartLine, relPath) {
 
 export function analyzeCSharpUnityFile(relPath, rawContent, systemId = null) {
   const cleaned = stripCommentsPreserveLines(rawContent);
+  const isEditorConditional = /#\s*if\s+UNITY_EDITOR\b/.test(rawContent) || /(?:^|\/)Editor(?:\/|$)/i.test(relPath);
   const usings = [];
   for (const m of cleaned.matchAll(/^\s*using\s+([A-Za-z0-9_.]+)\s*;/gm)) {
     usings.push(m[1]);
   }
+  const hasUnityEditorUsing = usings.includes('UnityEditor');
+  const scopeKind = (isEditorConditional || hasUnityEditorUsing) ? 'editor_tooling' : 'runtime';
 
   const namespaces = [];
   for (const m of cleaned.matchAll(/^\s*namespace\s+([A-Za-z0-9_.]+)\s*(?:\{|;)/gm)) {
@@ -524,6 +578,8 @@ export function analyzeCSharpUnityFile(relPath, rawContent, systemId = null) {
   return {
     language: 'csharp',
     discoveryMethod: 'csharp_structural_parser',
+    scopeKind,
+    isEditorOnly: scopeKind === 'editor_tooling',
     usings,
     namespaces,
     symbols,

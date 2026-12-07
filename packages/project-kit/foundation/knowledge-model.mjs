@@ -6,6 +6,22 @@ import { normalizeSafeRelPath } from '../safe-path.mjs';
 import { listCheckers, suggestCheckersWithReasons } from '../checkers/registry.mjs';
 import {existingOwnerCovers} from './guild-plan.mjs';
 import {validateVerificationReferences} from './verification-references.mjs';
+import { buildSemanticGraph, createSemanticEdge, createSemanticNode, createEvidenceRecord } from './model/semantic-graph.mjs';
+import { resolveSymbolReference, identifyEntryPointsAndConsumers } from './model/symbol-resolver.mjs';
+import { classifyArtifactPath } from './model/artifact-classifier.mjs';
+import { computeSystemCoverageAxes, buildFourAxisSummary } from './model/coverage-axes.mjs';
+
+export {
+  buildSemanticGraph,
+  createSemanticEdge,
+  createSemanticNode,
+  createEvidenceRecord,
+  resolveSymbolReference,
+  identifyEntryPointsAndConsumers,
+  classifyArtifactPath,
+  computeSystemCoverageAxes,
+  buildFourAxisSummary
+};
 
 export const RELATION_KINDS = new Set([
   'static_code_dependency',
@@ -15,6 +31,10 @@ export const RELATION_KINDS = new Set([
   'serialized_dependency',
   'runtime_integration',
   'documented_dependency',
+  'subscribes_event',
+  'emits_event',
+  'editor_tooling_for',
+  'collaborates_with',
   'inferred_unconfirmed'
 ]);
 
