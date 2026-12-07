@@ -4,6 +4,7 @@ import { hash } from '../../domain/index.mjs';
 import { findSimilarSpecialists } from '../academy/staging.mjs';
 import { normalizeSafeRelPath } from '../safe-path.mjs';
 import { listCheckers, suggestCheckersWithReasons } from '../checkers/registry.mjs';
+import {existingOwnerCovers} from './guild-plan.mjs';
 import {validateVerificationReferences} from './verification-references.mjs';
 
 export const RELATION_KINDS = new Set([
@@ -641,6 +642,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     const groupName=group?.name??sys.name;
     const slug = slugifyId(sys.id ?? sys.name);
     const candidateId = group?.id??`artifice-${slug}`;
+    if(group?.reuseExisting===true){const owner=reusedDefinitions.find(a=>a.id===group.id);if(!owner||!opts.guildPlan.reuseProofs?.[group.id]||members.some(sys=>!existingOwnerCovers(owner,sys)))throw Error('Existing guild owner changed: '+group.id);continue;}
     if(group&&[...reusedDefinitions,...universalCore,...proposedSpecialists].some(s=>s.id===candidateId))throw Error('Guild plan conflicts with an existing definition; preserve it and use a distinct reviewed group ID');
     const coverage=group?null:existingSystemCoverage(reusedDefinitions,sys,candidateId);
     if(coverage){
@@ -935,13 +937,14 @@ export function projectSystemDossiers(model) {
 
 
 // Derived omission view: a guardian or a name collision is not a builder owner.
+export function hasReusedOwner(model,sys){return (model.guildPlan?.groups??[]).some(g=>g.reuseExisting===true&&g.systemIds.includes(sys.id)&&model.guildPlan.reuseProofs?.[g.id]&&existingOwnerCovers((model.reusedDefinitions??[]).find(a=>a.id===g.id),sys));}
 export function deriveOmittedSystems(model){
  const covers=(s,sys)=>['builder','specialist','constructor'].includes(s.role)&&s.entityKind!=='skill_only'&&(s.systems??[]).includes(sys.id)&&(s.paths??[]).some(p=>{
    let safe;try{safe=normalizeSafeRelPath(p)}catch{return false;}
    return sys.rootPath===safe||sys.rootPath.startsWith(safe+'/');
  });
  const historical=new Map((model.omittedSystems??[]).map(s=>[s.id,s]));
- return (model.systems??[]).filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&(s.fileCount>=2||Boolean(s.asmdef))).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))).map(sys=>{
+ return (model.systems??[]).filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&(s.fileCount>=2||Boolean(s.asmdef))).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
    const prior=historical.get(sys.id);
    return prior??{id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:'No explicitly scoped proposed builder; review existing definitions or assign responsibility',requiresReview:true};
  });

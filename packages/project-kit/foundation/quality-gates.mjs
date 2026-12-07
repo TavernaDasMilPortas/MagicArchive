@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { listCheckers } from '../checkers/registry.mjs';
 import { stale } from '../knowledge.mjs';
 import { semanticReviewCoverage,staleSemanticReviews } from './semantic-review.mjs';
+import {staleReusedOwners} from './guild-plan.mjs';
 import {staleRevisionSystems} from './revision-evidence.mjs';
 
 const GENERIC_BOILERPLATE_PATTERNS = [
@@ -410,6 +411,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     addFinding(findings,byEntity,'discovery','inventory',{code:'INVENTORY_UNIVERSE_UNKNOWN',classification:'blocking',message:'Limite de inventário atingido; raízes adicionais podem estar ausentes.'});
   const model=proposal.knowledgeModel;
   if(model){
+    for(const owner of staleReusedOwners(root,model))addFinding(findings,byEntity,owner,'specialist',{code:'V4_REUSED_OWNER_CHANGED',classification:'blocking',message:'Definição reutilizada ou skill mudou desde o planejamento: '+owner});
     if(model.guildPlan)for(const omitted of proposal.omittedSystems??[])addFinding(findings,byEntity,omitted.id,'system',{code:'V4_SYSTEM_WITHOUT_OWNER',classification:'blocking',message:'Sistema relevante sem responsável Artífice com escopo explícito: '+omitted.name});
     for(const c of model.boundaryContracts??[]){
       if(boundaryStale(root,c,model.systems))addFinding(findings,byEntity,c.id,'boundary_contract',{code:'BOUNDARY_EVIDENCE_STALE',classification:'blocking',message:'Contrato de fronteira sem evidência atual ou endpoints válidos: '+c.name});

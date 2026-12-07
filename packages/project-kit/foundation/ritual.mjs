@@ -19,7 +19,7 @@ import { resolveSafeProjectPath, writeAtomicSafe } from '../safe-path.mjs';
 import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
 import {assertGuildPlanFresh} from './guild-plan.mjs';
-import { applyModelRevision, projectProposalFromModel } from './knowledge-model.mjs';
+import { applyModelRevision, projectProposalFromModel, hasReusedOwner } from './knowledge-model.mjs';
 import { evaluateFoundationQuality } from './quality-gates.mjs';
 import { validateSemanticReviews, retainSemanticReviews } from './semantic-review.mjs';
 import {
@@ -244,7 +244,7 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
 
   if (!proposal.colmeiaPreserved) {
     const rawAgents = [
-      ...proposal.reusedDefinitions.filter(d => !d.origin.startsWith('.agents/')),
+      ...proposal.reusedDefinitions.filter(d => !d.origin.startsWith('.agents/')&&!proposal.knowledgeModel?.guildPlan?.reuseProofs?.[d.id]),
       ...proposal.universalCore,
       ...selectedSpecialists
     ];
@@ -269,7 +269,7 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
     });
   } else {
     const extAgentsRaw = [
-      ...proposal.reusedDefinitions.filter(d => d.origin === 'docs/magicarchive/guild-extensions.json'),
+      ...proposal.reusedDefinitions.filter(d => d.origin === 'docs/magicarchive/guild-extensions.json'&&!proposal.knowledgeModel?.guildPlan?.reuseProofs?.[d.id]),
       ...selectedSpecialists.filter(s => s.role !== 'coordinator')
     ];
     if (extAgentsRaw.length > 0) {
@@ -875,7 +875,7 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     for(const system of m.systems??[]){
       if(['external_dependency','example','generated'].includes(system.classification)||!(system.fileCount>=2||system.asmdef))continue;
       const owners=(m.specialists??[]).filter(s=>selected.has(s.id)&&['builder','specialist','constructor'].includes(s.role)&&(s.systems??[]).includes(system.id)&&(s.paths??[]).some(p=>system.rootPath===p||system.rootPath.startsWith(p+'/')));
-      if(!owners.length||!dossiers.has(system.id))throw Error('V4 approval would omit a significant system owner or dossier: '+system.id);
+      if((!owners.length&&!hasReusedOwner(m,system))||!dossiers.has(system.id))throw Error('V4 approval would omit a significant system owner or dossier: '+system.id);
     }
   }
   const targetRoot = opts.projectRoot ?? session.projectRoot;

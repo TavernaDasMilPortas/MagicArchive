@@ -1,6 +1,7 @@
 import {hash} from '../../domain/index.mjs';
 import {bindRevisionFiles} from './revision-evidence.mjs';
 import {normalizeSafeRelPath} from '../safe-path.mjs';
+import {loadCatalog} from '../importer.mjs';
 export const significantGuildSystems=systems=>systems.filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&(s.fileCount>=2||Boolean(s.asmdef)));
 export function guildDiscoveryDigest(report){
  return hash(JSON.stringify({systems:report.systems.map(s=>({id:s.id,rootPath:s.rootPath,classification:s.classification,files:s.files,asmdef:s.asmdef,investigationState:s.investigationState})),observations:(report.inventory?.files??[]).map(f=>({path:f.path,bytes:f.bytes,sha256:f.sha256,complete:f.complete})).sort((a,b)=>a.path.localeCompare(b.path)),edges:report.dependencyGraph?.edges??[],stack:report.stack,coverage:report.completeness?.coverage}));
@@ -29,27 +30,45 @@ export function guildPlanningSummary(report){
  const observations=new Set((report.inventory?.files??[]).map(f=>f.path));
  return {discoveryDigest:guildDiscoveryDigest(report),systems:significantGuildSystems(report.systems).map(s=>({id:s.id,name:s.name,rootPath:s.rootPath,classification:s.classification,fileCount:s.fileCount,investigationState:s.investigationState,observedPaths:(s.files??[]).filter(p=>observations.has(p)),sampleFiles:s.sampleFiles,keySymbols:(s.keySymbols??[]).slice(0,12)})),relations:report.dependencyGraph?.edges??[],boundaryInvestigation:boundaryInvestigationLeads(report),coverage:report.completeness?.coverage,limits:{maxGroups:64,maxEvidencePaths:256},authority:'archmage_declared_not_verified'};
 }
+// Reuse is opt-in and limited to already declared ownership; never infer
+// permission from a similar title, a guardian, or a standalone skill.
+export function existingOwnerCovers(owner,system){
+ if(!owner||owner.scope!=='project'||!['builder','specialist','constructor'].includes(owner.role)||owner.entityKind==='skill_only'||(owner.state&&owner.state!=='active'))return false;
+ return (owner.paths??[]).some(p=>{try{p=normalizeSafeRelPath(p);return p===system.rootPath||((owner.systems??[]).includes(system.id)&&system.rootPath.startsWith(p+'/'));}catch{return false;}});
+}
+export function existingGuildCandidates(root,summary){
+ const candidates=[];
+ for(const a of loadCatalog(root).agents??[]){
+   const systemIds=summary.systems.filter(sys=>existingOwnerCovers(a,sys)).map(sys=>sys.id);
+   if(!systemIds.length||!a.origin||!a.skillPath)continue;
+   try{const sourceHashes=bindRevisionFiles(root,[...new Set([a.origin,a.skillPath])].sort());candidates.push({id:a.id,title:a.title,systemIds,paths:a.paths,sourceHashes});}catch{/* No readable, bounded definition + skill: not a reusable owner. */}
+ }
+ return candidates;
+}
 export function validateGuildPlan(root,summary,groups){
  if(!Array.isArray(groups)||groups.length>64)throw Error('Guild plan requires at most 64 groups');
  const systems=new Map(summary.systems.map(s=>[s.id,s])),assigned=new Set(),groupIds=new Set(),refs=new Set();
+ const candidates=new Map(existingGuildCandidates(root,summary).map(c=>[c.id,c]));
+ const reuseProofs={};
  const result=groups.map(g=>{
-   if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['id','name','systemIds','justification','evidenceRefs'].includes(k)))throw Error('Invalid guild group');
-   if(typeof g.id!=='string'||!/^artifice-[a-z0-9][a-z0-9-]{0,47}$/.test(g.id)||groupIds.has(g.id)||/narrat/.test(g.id))throw Error('Invalid or duplicate guild group ID');
+   if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['id','name','systemIds','justification','evidenceRefs','reuseExisting'].includes(k)))throw Error('Invalid guild group');
+   if(typeof g.id!=='string'||!(g.reuseExisting===true?/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/:/^artifice-[a-z0-9][a-z0-9-]{0,47}$/).test(g.id)||groupIds.has(g.id)||/narrat/i.test(g.id)||(g.reuseExisting!==undefined&&typeof g.reuseExisting!=='boolean'))throw Error('Invalid or duplicate guild group ID');
    groupIds.add(g.id);
    if(typeof g.name!=='string'||!g.name.trim()||g.name.length>100||typeof g.justification!=='string'||!g.justification.trim()||g.justification.length>2000)throw Error('Guild group requires name and evidence-backed justification');
    if(!Array.isArray(g.systemIds)||!g.systemIds.length||!Array.isArray(g.evidenceRefs)||!g.evidenceRefs.length)throw Error('Guild group requires systems and observed evidence paths');
    const members=g.systemIds.map(id=>{const s=systems.get(id);if(!s||assigned.has(id))throw Error('Unknown or duplicate guild system: '+id);assigned.add(id);return s;});
+   if(g.reuseExisting===true){const candidate=candidates.get(g.id);if(!candidate||members.some(s=>!candidate.systemIds.includes(s.id)))throw Error('Existing owner has no verified declared scope or readable skill: '+g.id);reuseProofs[g.id]=candidate.sourceHashes;}
    const allowed=new Set(members.flatMap(s=>s.observedPaths));
    const evidenceRefs=[...new Set(g.evidenceRefs.map(p=>normalizeSafeRelPath(p)))];
    if(evidenceRefs.some(p=>!allowed.has(p)))throw Error('Guild evidence must be an observed source path in the group');
    for(const s of members)if(!evidenceRefs.some(p=>s.observedPaths.includes(p)))throw Error('Guild system lacks observed evidence: '+s.id);
    evidenceRefs.forEach(p=>refs.add(p));
-   return {id:g.id,name:g.name.trim(),systemIds:[...g.systemIds],justification:g.justification.trim(),evidenceRefs};
+   return {id:g.id,name:g.name.trim(),systemIds:[...g.systemIds],justification:g.justification.trim(),evidenceRefs,...(g.reuseExisting===true?{reuseExisting:true}:{})};
  });
  const missing=[...systems.keys()].filter(id=>!assigned.has(id));
  if(missing.length)throw Error('Guild plan has unassigned significant systems: '+missing.join(', '));
  const evidenceHashes=refs.size?bindRevisionFiles(root,[...refs].sort()):{};
- return {schemaVersion:1,groups:result,evidenceHashes,discoveryDigest:summary.discoveryDigest,authority:'archmage_declared_not_verified'};
+ return {schemaVersion:1,groups:result,evidenceHashes,...(Object.keys(reuseProofs).length?{reuseProofs}:{}),discoveryDigest:summary.discoveryDigest,authority:'archmage_declared_not_verified'};
 }
 export function assertGuildPlanFresh(root,report,plan){
  const summary=guildPlanningSummary(report);
@@ -57,4 +76,9 @@ export function assertGuildPlanFresh(root,report,plan){
  const validated=validateGuildPlan(root,summary,plan.groups);
  if(hash(JSON.stringify(validated))!==hash(JSON.stringify(plan)))throw Error('Guild evidence changed; prepare and review a fresh plan');
  return validated;
+}
+
+export function staleReusedOwners(root,model){
+ const groups=(model.guildPlan?.groups??[]).filter(g=>g.reuseExisting===true);if(!groups.length)return [];
+ try{const candidates=new Map(existingGuildCandidates(root,{systems:model.systems}).map(c=>[c.id,c]));return groups.filter(g=>{const c=candidates.get(g.id);return !c||g.systemIds.some(id=>!c.systemIds.includes(id))||JSON.stringify(c.sourceHashes)!==JSON.stringify(model.guildPlan?.reuseProofs?.[g.id]);}).map(g=>g.id);}catch{return groups.map(g=>g.id);}
 }

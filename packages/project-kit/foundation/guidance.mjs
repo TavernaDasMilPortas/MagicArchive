@@ -4,7 +4,7 @@ import {hash,id} from '../../domain/index.mjs';
 import {discoverProject} from './discovery.mjs';
 import {bindRevisionFiles} from './revision-evidence.mjs';
 import {getFoundationStatus} from './ritual.mjs';
-import {guildPlanningSummary,validateGuildPlan} from './guild-plan.mjs';
+import {guildPlanningSummary,validateGuildPlan,existingGuildCandidates} from './guild-plan.mjs';
 import {realpathSync} from 'node:fs';
 const fail=(code,message)=>{const e=Error(message);e.code=code;throw e;};
 const inventory=(root,opts={})=>discoverProject(root,{inventoryOnly:true,pageSize:100,...opts});
@@ -91,7 +91,7 @@ export function openFoundationGuidance(db){
    const old=currentPlan(projectId,root,input,['planned','guild_planning','guild_planned']);
    const report=discoverProject(root,investigationOpts(old));
    const {guidanceHash:_,guildPlan:_oldPlan,...rest}=old;
-   return write(projectId,{...rest,requireGuildPlan:true,state:'guild_planning',guildPlanning:guildPlanningSummary(report),updatedAt:new Date().toISOString()},old);
+   return write(projectId,{...rest,requireGuildPlan:true,state:'guild_planning',guildPlanning:{...guildPlanningSummary(report),existingCandidates:existingGuildCandidates(root,guildPlanningSummary(report))},updatedAt:new Date().toISOString()},old);
  }
  function submitGuild(projectId,root,input){
    exactKeys(input,['guidanceId','expectedGuidanceHash','discoveryDigest','groups']);
