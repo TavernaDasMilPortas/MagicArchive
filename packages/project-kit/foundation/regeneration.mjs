@@ -214,6 +214,7 @@ function persistPlan(db,projectId,absRoot,priorSession,nextSession,inspected) {
     projectId,
     proposalVersion: nextSession.proposal.proposalVersion,
     proposalHash: nextSession.proposal.proposalHash,
+    previewHash:preview.previewHash,
     qualityReport: nextSession.qualityReport,
     proposedSpecialists: nextSession.proposal.proposedSpecialists,
     proposedSkills: nextSession.proposal.proposedSkills,
@@ -338,6 +339,10 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
   // Keep an unapproved document conflict blocked, rather than publishing an inconsistent catalog/map.
   const unresolvedDocs = plan.conflicts.filter(c => c.entityKind === 'document_or_config' && !c.relativePath.startsWith('docs/magicarchive/dossiers/') && resolutions[c.relativePath] !== 'upgrade');
   if (unresolvedDocs.length) throw Error('Review document conflicts individually: ' + unresolvedDocs.map(c=>c.relativePath).join(', '));
+  const fullPreview=buildFoundationPreview(absRoot,session);
+  if(plan.previewHash&&fullPreview.previewHash!==plan.previewHash)throw Error('Regeneration preview changed; inspect again');
+  if(session.proposal.qualityProfile==='v5_operational_entities_v1'&&!plan.previewHash)throw Error('V5 regeneration requires a fresh hash-bound preview');
+  const selectedPreview=buildFoundationPreview(absRoot,session,{approvedSpecialists:opts.approvedSpecialists,approvedDossiers,approvedDecrees:opts.approvedDecrees});
   const continuity=archiveLearning(db,projectId,absRoot,statusBefore.session,plan,replacements.map(e=>e.relativePath));
   db.prepare('INSERT INTO foundation_sessions(project_id,stage,body,updated_at) VALUES(?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET stage=excluded.stage,body=excluded.body,updated_at=excluded.updated_at').run(projectId,session.stage,JSON.stringify(session),session.updatedAt);
   try {
@@ -347,6 +352,7 @@ export function applyFoundationRegeneration(db, dataDir, projectId, root, opts =
     approvedDecreeIds: opts.approvedDecrees,
     expectedProposalHash: session.proposal.proposalHash,
     expectedVersion: session.proposal.proposalVersion,
+    expectedPreviewHash:selectedPreview.previewHash,
     actor: opts.actor ?? 'local-user',
     note: opts.note ?? 'Regeneração controlada da Fundação para v0.8.0'
   });

@@ -64,6 +64,8 @@ interface GuidanceView {
 interface RevisionJobView {jobId:string;state:string;dryRun?:boolean;progress?:{phase?:string};error?:{code?:string;message?:string};receipt?:unknown;}
 interface FoundationSessionView {
   sessionId?: string;
+  requiresV5Recomposition?:boolean;
+  previousProposalArchiveId?:string;
   stage?: string;
   updatedAt?: string;
   rollbackConflicts?: Array<{ relativePath?: string; reason?: string; kind?: string }>;
@@ -349,7 +351,8 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
     return (reviewFilter==='all'||reviewFilter===state)&&[e.entityId,e.entityKind,...e.paths].join(' ').toLowerCase().includes(reviewQuery.toLowerCase());
   });
   const previewItems=(previewData?.files??[]).filter(f=>(previewFilter==='all'||f.action===previewFilter)&&f.relativePath.toLowerCase().includes(previewQuery.toLowerCase()));
-  const nextStep=!statusData?'Consultando o Core…':jobActive?'Acompanhe o recibo da revisão atual. Não envie outra operação.':guidance?.state==='awaiting_scope_plan'?'Copie as instruções e peça ao Arquimago para delimitar o projeto.':guidance?.state==='planned'&&guidance.requireGuildPlan?'Peça ao Arquimago para preparar o plano de responsabilidade da guilda.':guidance?.state==='guild_planning'?'Peça ao Arquimago para agrupar todos os sistemas relevantes com evidências.':guidance?.state==='guild_planned'?'Confira os responsáveis e componha a proposta guiada.':guidance?.state==='planned'?'Confira os escopos e componha a proposta guiada.':!session?'Comece pelo inventário. Nenhum arquivo será materializado.':currentStage==='approval'?'Confira o preview aprovado antes de materializar.':currentStage==='completed'?'Fundação concluída segundo os registros do Core.':session.materialization?'Confira a descoberta real das definições no host.':!review?.complete?'Revise as entidades pendentes com o Arquimago.':!session.qualityReport?.foundationSummary?.eligibleForApproval?'Resolva os bloqueios estruturais antes de aprovar.':'Confira o diff e aprove somente se estiver de acordo.';
+  const canRecomposeMigrated=Boolean(session?.requiresV5Recomposition&&currentStage==='composition'&&!session.materialization&&!['reject','defer'].includes(session.humanDecision?.decision??''));
+  const nextStep=!statusData?'Consultando o Core…':jobActive?'Acompanhe o recibo da revisão atual. Não envie outra operação.':guidance?.state==='awaiting_scope_plan'?'Copie as instruções e peça ao Arquimago para delimitar o projeto.':guidance?.state==='planned'&&guidance.requireGuildPlan?'Peça ao Arquimago para preparar o plano de responsabilidade da guilda.':guidance?.state==='guild_planning'?'Peça ao Arquimago para agrupar todos os sistemas relevantes com evidências.':guidance?.state==='guild_planned'?'Confira os responsáveis e componha a proposta guiada.':guidance?.state==='planned'?'Confira os escopos e componha a proposta guiada.':!session?'Comece pelo inventário. Nenhum arquivo será materializado.':session.requiresV5Recomposition?(canRecomposeMigrated?'Recomponha a Fundação V5. A proposta anterior será arquivada e não herdará aprovação.':session.materialization?'Use a regeneração com continuidade de aprendizado.':'Reabra a decisão local anterior antes de recompor.') :currentStage==='approval'?'Confira o preview aprovado antes de materializar.':currentStage==='completed'?'Fundação concluída segundo os registros do Core.':session.materialization?'Confira a descoberta real das definições no host.':!review?.complete?'Revise as entidades pendentes com o Arquimago.':!session.qualityReport?.foundationSummary?.eligibleForApproval?'Resolva os bloqueios estruturais antes de aprovar.':'Confira o diff e aprove somente se estiver de acordo.';
   const sections=[{id:'scope',name:'Delimitação',visible:guidance?.exists},{id:'guild',name:'Guilda e revisão',visible:Boolean(proposal)},{id:'architecture',name:'Arquitetura',visible:true},{id:'library',name:'Biblioteca proposta',visible:!replayMode&&!demo&&Boolean(proposal||regenPlan)&&currentLayout.projectId===project},{id:'diff',name:'Arquivos e diff',visible:Boolean(previewData)},{id:'host',name:'Ativação',visible:Boolean(session?.materialization)},{id:'continuity',name:'Continuidade',visible:Boolean(regenPlan||recon)}];
   const goSection=(id:string)=>document.getElementById('foundation-'+id)?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 
@@ -394,6 +397,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           {[['Sistemas',nodes.length],['Especialistas propostos',proposal?.proposedSpecialists?.length??0],['Skills propostas',proposal?.proposedSkills?.length??0],['Dossiês',proposal?.systemDossiers?.length??0],['Guardiões selecionados',proposal?.selectedGuardians?.length??0],['Contratos', (proposal?.proposedContracts?.length??0)+(proposal?.proposedBoundaryContracts?.length??0)],['Revisão semântica',review?String(review.reviewedCount??0)+'/'+String(review.requiredCount??0):'—'],['Materializados',matDefs.length]].map(([label,value])=><div key={label}><b>{value}</b><span>{label}</span></div>)}
         </div>
         {review && <p role="status" className="meta">Revisões sem lacunas declaradas: <strong>{completeReviewCount??'n/d'}</strong> · com lacunas: <strong>{limitedReviewCount??'n/d'}</strong> · pendentes: <strong>{review.missing?.length??'n/d'}</strong>. Revisão registrada não certifica qualidade intelectual nem execução em runtime.</p>}
+        {session?.previousProposalArchiveId&&<p className="meta">Proposta anterior preservada no acervo: {session.previousProposalArchiveId}. Nenhuma aprovação herdada.</p>}
         <p className="meta">Proposta ≠ instalação ≠ descoberta pelo host ≠ execução. Papéis gerais: {proposal?.universalCore?.length??0}.</p>
         {(session?.rollbackConflicts?.length ?? 0) > 0 && (
           <p className="meta" style={{ color: '#ff8a8a', marginTop: 8 }}>
@@ -406,14 +410,14 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           <button
             type="button"
             className="btn-gold"
-            disabled={readOnly || Boolean(busy) || jobActive || Boolean(session && (currentStage!=='composition'||session.materialization||proposal?.revisions?.length)) || guidance?.state==='composed'}
+            disabled={readOnly || Boolean(busy) || jobActive || Boolean(session && !canRecomposeMigrated && (currentStage!=='composition'||session.materialization||proposal?.revisions?.length)) || (guidance?.state==='composed'&&!canRecomposeMigrated)}
             onClick={() =>
               runAction('propose', async () => {
                 await dashboardApi.foundationBeginGuidance(project, token, guidance?.exists?{refresh:true,expectedGuidanceHash:guidance.guidanceHash,requireGuildPlan:true,requireQualityRubric:true}:{requireGuildPlan:true,requireQualityRubric:true});
               })
             }
           >
-            {busy === 'propose' ? 'Inventariando…' : guidancePending ? 'Atualizar inventário' : session ? 'Planejar delimitação' : 'Iniciar Fundação'}
+            {busy === 'propose' ? 'Inventariando…' : guidancePending ? 'Atualizar inventário' : canRecomposeMigrated ? 'Recompor Fundação V5' : session ? 'Planejar delimitação' : 'Iniciar Fundação'}
           </button>
 
           {(guidance?.state==='guild_planned'||(guidance?.state==='planned'&&!guidance.requireGuildPlan))&&<button type="button" className="btn-gold" disabled={readOnly||Boolean(busy)||jobActive} onClick={()=>runAction('compose',async()=>{await dashboardApi.foundationComposeGuided(project,token,{guidanceId:guidance.guidanceId,guidanceHash:guidance.guidanceHash});})}>Compor proposta guiada</button>}

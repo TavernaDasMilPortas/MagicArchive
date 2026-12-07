@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {hash,id} from '../../domain/index.mjs';
 import {discoverProject} from './discovery.mjs';
 import {bindRevisionFiles} from './revision-evidence.mjs';
-import {getFoundationStatus} from './ritual.mjs';
+import {getFoundationStatus,canRecomposeMigratedFoundation} from './ritual.mjs';
 import {guildPlanningSummary,validateGuildPlan,existingGuildCandidates} from './guild-plan.mjs';
 import {realpathSync} from 'node:fs';
 const fail=(code,message)=>{const e=Error(message);e.code=code;throw e;};
@@ -41,9 +41,12 @@ export function openFoundationGuidance(db){
    if(old&&!input.refresh)return view(projectId,old);
    if(old&&input.expectedGuidanceHash!==old.guidanceHash)fail('GUIDANCE_CAS_CONFLICT','Refresh requires current guidance hash');
    const prior=session(projectId);
-   if(prior&&(prior.stage!=='composition'||prior.materialization||prior.proposal?.revisions?.length))fail('GUIDANCE_CONTINUITY_REQUIRED','Existing reviewed or materialized Foundation must use continuity-aware regeneration');
+   const migrated=canRecomposeMigratedFoundation(prior);
+   if(prior?.requiresV5Recomposition&&!migrated)fail('GUIDANCE_CONTINUITY_REQUIRED','Reopen a deferred decision locally or use continuity-aware regeneration for a materialized Foundation');
+   if(migrated&&input.requireQualityRubric!==true)fail('V5_RECOMPOSITION_REQUIRED','Migrated proposal requires a fresh V5 quality profile');
+   if(prior&&!migrated&&(prior.stage!=='composition'||prior.materialization||prior.proposal?.revisions?.length))fail('GUIDANCE_CONTINUITY_REQUIRED','Existing reviewed or materialized Foundation must use continuity-aware regeneration');
    const report=inventory(root);
-   const next={schemaVersion:1,guidanceId:'guide-'+randomUUID(),projectId,state:'awaiting_scope_plan',requireGuildPlan:input.requireGuildPlan===true||input.requireQualityRubric===true||old?.requireGuildPlan===true,requireQualityRubric:input.requireQualityRubric===true||old?.requireQualityRubric===true,root:realpathSync(root),inventory:report,baselineProposalHash:prior?.proposal?.proposalHash??null,createdAt:new Date().toISOString(),plan:null};
+   const next={schemaVersion:1,guidanceId:'guide-'+randomUUID(),projectId,state:'awaiting_scope_plan',requireGuildPlan:input.requireGuildPlan===true||input.requireQualityRubric===true||old?.requireGuildPlan===true,requireQualityRubric:input.requireQualityRubric===true||old?.requireQualityRubric===true,root:realpathSync(root),inventory:report,baselineProposalHash:prior?.proposal?.proposalHash??null,...(migrated?{migrationRecomposition:true,baselineSessionHash:proof(prior)}:{}),createdAt:new Date().toISOString(),plan:null};
    return write(projectId,next,old);
  }
  function submit(projectId,root,input){
@@ -120,13 +123,15 @@ export function openFoundationGuidance(db){
    if(old.requireGuildPlan&&old.state!=='guild_planned')fail('GUILD_PLAN_REQUIRED','Prepare and submit the guild plan before composition');
    const previous=session(projectId);
    if(previous?.guidance?.guidanceId===old.guidanceId&&previous.guidance.guidanceHash===old.guidanceHash)return {resumed:true,session:previous};
-   if((previous?.proposal?.proposalHash??null)!==old.baselineProposalHash||previous&&(previous.stage!=='composition'||previous.materialization||previous.proposal?.revisions?.length))fail('GUIDANCE_BASELINE_CHANGED','Foundation changed; preserve existing review and replan');
+   const migrated=old.migrationRecomposition===true;
+   if(migrated&&(!old.requireQualityRubric||!canRecomposeMigratedFoundation(previous)||proof(previous)!==old.baselineSessionHash))fail('GUIDANCE_BASELINE_CHANGED','Migrated Foundation or its decision changed; refresh before composing');
+   if((previous?.proposal?.proposalHash??null)!==old.baselineProposalHash||previous&&!migrated&&(previous.stage!=='composition'||previous.materialization||previous.proposal?.revisions?.length))fail('GUIDANCE_BASELINE_CHANGED','Foundation changed; preserve existing review and replan');
    if(realpathSync(root)!==old.root||inventory(root).inventoryHash!==old.inventory.inventoryHash)fail('GUIDANCE_INVENTORY_CHANGED','Inventory changed; refresh guidance');
    const refs=Object.keys(old.plan.evidenceHashes);
    if(refs.length&&proof(bindRevisionFiles(root,refs))!==proof(old.plan.evidenceHashes))fail('GUIDANCE_EVIDENCE_CHANGED','Scope evidence changed; refresh and resubmit');
    // Keep the initial proposal baseline for comparison; never silently discard accepted revisions.
-   if(previous)archive.run(projectId,old.guidanceId,'baseline:'+old.baselineProposalHash,JSON.stringify({kind:'unmaterialized_baseline',session:previous}));
-   return {opts:{...(old.guildPlan?{guildPlan:old.guildPlan}:{}),...investigationOpts(old),forceRediscover:Boolean(previous),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority,...(old.requireQualityRubric?{qualityProfile:'v5_operational_entities_v1'}:{})}}};
+   if(previous&&!migrated)archive.run(projectId,old.guidanceId,'baseline:'+old.baselineProposalHash,JSON.stringify({kind:'unmaterialized_baseline',session:previous}));
+   return {opts:{...(old.guildPlan?{guildPlan:old.guildPlan}:{}),...investigationOpts(old),forceRediscover:Boolean(previous),...(migrated?{migrationRecomposition:{baselineSessionHash:old.baselineSessionHash}}:{}),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority,...(old.requireQualityRubric?{qualityProfile:'v5_operational_entities_v1'}:{})}}};
  }
  return {get:projectId=>view(projectId,load(projectId)),begin,submit,advanceInvestigation,prepareGuild,submitGuild,resolvePlan};
 }

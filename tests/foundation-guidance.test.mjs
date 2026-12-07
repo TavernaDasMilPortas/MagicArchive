@@ -6,7 +6,8 @@ import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
 import {applyMigrations} from '../apps/local-service/migrations.mjs';
 import {openFoundationGuidance} from '../packages/project-kit/foundation/guidance.mjs';
-import {startOrResumeFoundation} from '../packages/project-kit/foundation/ritual.mjs';
+import {listLearningArchives,readLearningArchive} from '../packages/project-kit/foundation/learning-continuity.mjs';
+import {startOrResumeFoundation,getFoundationStatus} from '../packages/project-kit/foundation/ritual.mjs';
 test('Guidance persists inventory and scope plan, detects stale source and is bound to composition',()=>{
  const root=mkdtempSync(join(tmpdir(),'ma-guide-')),data=mkdtempSync(join(tmpdir(),'ma-guide-data-')),dbPath=join(data,'events.sqlite');
  let db=new DatabaseSync(dbPath);
@@ -24,5 +25,33 @@ test('Guidance persists inventory and scope plan, detects stale source and is bo
   const options=g.resolvePlan('p',root,ref).opts;const {session}=startOrResumeFoundation(db,data,'p',root,options);
   assert.equal(session.guidance.guidanceHash,next.guidanceHash);assert.equal(g.get('p').state,'composed');assert.equal(g.resolvePlan('p',root,ref).resumed,true);
   assert.equal(session.proposal.proposedSpecialists.some(s=>s.title.includes('Core')),true);
+ }finally{db.close();rmSync(root,{recursive:true,force:true});rmSync(data,{recursive:true,force:true});}
+});
+
+test('Migrated reviewed V4 proposal can enter new V5 guidance only through explicit refresh; old proposal is archived and no approval inherited',()=>{
+ const root=mkdtempSync(join(tmpdir(),'ma-guide-migrated-')),data=mkdtempSync(join(tmpdir(),'ma-guide-migrated-data-')),db=new DatabaseSync(':memory:');
+ try{
+  applyMigrations(db);mkdirSync(join(root,'src'));writeFileSync(join(root,'src','a.ts'),'export class A {}');writeFileSync(join(root,'src','b.ts'),'export class B {}');
+  const prior=startOrResumeFoundation(db,data,'p',root).session;
+  const legacy={...prior,requiresV5Recomposition:true,proposal:{...prior.proposal,revisions:[{summary:'V4 reviewed'}]}};
+  db.prepare('UPDATE foundation_sessions SET body=? WHERE project_id=?').run(JSON.stringify(legacy),'p');
+  const g=openFoundationGuidance(db);
+  assert.throws(()=>g.begin('p',root,{}),/V5_RECOMPOSITION_REQUIRED/);
+  const first=g.begin('p',root,{requireQualityRubric:true});
+  assert.equal(first.migrationRecomposition,true);
+  const plan=g.submit('p',root,{guidanceId:first.guidanceId,expectedGuidanceHash:first.guidanceHash,inventoryHash:first.inventory.inventoryHash,rootScopes:[{path:'src',classification:'authored_candidate',reason:'Fixture sources',evidenceRefs:['src/a.ts'],systemName:'Core'}],focusPaths:['src'],summary:'Scope source module'});
+  const prepared=g.prepareGuild('p',root,{guidanceId:plan.guidanceId,expectedGuidanceHash:plan.guidanceHash});
+  const ready=g.submitGuild('p',root,{guidanceId:prepared.guidanceId,expectedGuidanceHash:prepared.guidanceHash,discoveryDigest:prepared.guildPlanning.discoveryDigest,groups:prepared.guildPlanning.systems.map((s,i)=>({id:'artifice-test-'+i,name:'Owner '+s.name,systemIds:[s.id],justification:'Owner of '+s.rootPath,evidenceRefs:[s.observedPaths[0]]}))});
+  const options=g.resolvePlan('p',root,{guidanceId:ready.guidanceId,guidanceHash:ready.guidanceHash}).opts;
+  const fresh=startOrResumeFoundation(db,data,'p',root,options).session;
+  assert.equal(fresh.proposal.qualityProfile,'v5_operational_entities_v1');
+  assert.equal(fresh.proposal.proposalVersion,prior.proposal.proposalVersion+1);
+  assert.equal(fresh.approval,null);assert.equal(fresh.requiresV5Recomposition,undefined);
+  assert(fresh.previousProposalArchiveId);
+  const archived=listLearningArchives(db,'p');assert(archived.some(a=>a.archiveId===fresh.previousProposalArchiveId));
+  const content=readLearningArchive(db,'p',fresh.previousProposalArchiveId,'@previous-proposal').content;
+  assert(content.includes(prior.proposal.proposalHash));
+  assert.equal(getFoundationStatus(db,'p').session.proposal.proposalHash,fresh.proposal.proposalHash);
+  assert.equal(g.get('p').state,'composed');
  }finally{db.close();rmSync(root,{recursive:true,force:true});rmSync(data,{recursive:true,force:true});}
 });

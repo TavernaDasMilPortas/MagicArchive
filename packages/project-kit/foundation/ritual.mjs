@@ -21,6 +21,7 @@ import { composeGuildProposal } from './guild-composer.mjs';
 import {assertGuildPlanFresh} from './guild-plan.mjs';
 import { applyModelRevision, projectProposalFromModel, hasReusedOwner } from './knowledge-model.mjs';
 import { evaluateFoundationQuality } from './quality-gates.mjs';
+import {archiveLearning,learningInventory} from './learning-continuity.mjs';
 import { validateSemanticReviews, retainSemanticReviews } from './semantic-review.mjs';
 import {
   createFoundationJournal,
@@ -592,6 +593,9 @@ export function getFoundationStatus(db, projectId, opts = {}) {
   };
 }
 
+export function canRecomposeMigratedFoundation(session){
+ return Boolean(session?.requiresV5Recomposition===true&&session.stage==='composition'&&!session.materialization&&!session.approval&&!session.rollbackConflicts?.length&&!['reject','defer'].includes(session.humanDecision?.decision));
+}
 export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {}) {
   id(projectId, 'projectId');
   const absRoot = realpathSync(resolve(root));
@@ -605,7 +609,10 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     return { resumed: true, recovery, session: existing };
   }
 
-  if(existing?.requiresV5Recomposition&&opts.guidance?.qualityProfile!=='v5_operational_entities_v1')throw Error('V5_RECOMPOSITION_REQUIRED: refresh guided Foundation with requireQualityRubric:true');
+  const migrated=existing?.requiresV5Recomposition===true;
+  const v5=opts.guidance?.qualityProfile==='v5_operational_entities_v1'||(opts.isRegeneration&&(migrated||existing?.proposal?.qualityProfile==='v5_operational_entities_v1'));
+  if(migrated&&!opts.isRegeneration&&(!v5||!canRecomposeMigratedFoundation(existing)||opts.migrationRecomposition?.baselineSessionHash!==hash(JSON.stringify(existing))))throw Error('V5_RECOMPOSITION_REQUIRED: locally authorize a fresh guided Foundation with requireQualityRubric:true');
+  if(existing?.proposal?.qualityProfile==='v5_operational_entities_v1'&&!v5)throw Error('V5_GUIDANCE_REQUIRED: rediscovery cannot remove the V5 quality profile');
   if(existing&&opts.forceRediscover&&['reject','defer'].includes(existing.humanDecision?.decision))throw Error('FOUNDATION_HUMAN_DECISION_PENDING: reopen locally before rediscovery');
   const discovery = discoverProject(absRoot, opts);
   if(opts.guildPlan)assertGuildPlanFresh(absRoot,discovery,opts.guildPlan);
@@ -614,8 +621,8 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
   const nextVersion = existing?.proposal?.proposalVersion ? existing.proposal.proposalVersion + 1 : 1;
   const proposal = {
     ...rawProposal,
-    ...(opts.guidance?{semanticReviewPolicy:'guided_entities_v1'}:{}),
-    ...(opts.guidance?.qualityProfile==='v5_operational_entities_v1'?{qualityProfile:opts.guidance.qualityProfile}:{}),
+    ...((opts.guidance||v5||opts.isRegeneration&&existing?.proposal?.semanticReviewPolicy==='guided_entities_v1')?{semanticReviewPolicy:'guided_entities_v1'}:{}),
+    ...(v5?{qualityProfile:'v5_operational_entities_v1'}:{}),
     proposalVersion: nextVersion,
     revisions: []
   };
@@ -636,7 +643,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     discovery,
     proposal,
     qualityReport,
-    ...(opts.guidance?{guidance:opts.guidance}:{}),
+    ...(opts.guidance?{guidance:opts.guidance}:opts.isRegeneration&&existing?.guidance?{guidance:{...existing.guidance,historicalAfterRegeneration:true}}:{}),
     approval: null,
     decisionHistory: existing?.decisionHistory??[],
     materialization: existing?.materialization ?? null,
@@ -652,6 +659,16 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     updatedAt: new Date().toISOString()
   };
 
+  if(migrated&&!opts.isRegeneration){
+    db.exec('SAVEPOINT migrated_foundation_archive');
+    try{
+      if(hash(JSON.stringify(loadSession(db,projectId)))!==opts.migrationRecomposition.baselineSessionHash)throw Error('GUIDANCE_BASELINE_CHANGED');
+      const continuity=archiveLearning(db,projectId,absRoot,existing,{planId:'migration-'+randomUUID(),learningInventory:learningInventory(db,projectId,absRoot),learningReviews:[],entityPlan:[]},[]);
+      const saved=saveSession(db,{...session,previousProposalArchiveId:continuity.archiveId});
+      db.exec('RELEASE migrated_foundation_archive');
+      return {resumed:false,recovery,session:saved};
+    }catch(error){db.exec('ROLLBACK TO migrated_foundation_archive; RELEASE migrated_foundation_archive');throw error;}
+  }
   const saved = saveSession(db, session);
   return { resumed: false, recovery, session: saved };
 }
