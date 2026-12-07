@@ -73,5 +73,5 @@ export function openFoundationJobs(db,{dbFile,rootFor,isPaused=()=>false,workerT
     return get(row.project_id,row.job_id);
    }finally{busy=false;}
  }
- return {submit,get,cancel,workOnce,recoverInterrupted,latest:projectId=>view(latest.get(projectId)),hasActive:projectId=>Boolean(projectId===undefined?any.get():one.get(projectId))};
+ return {submit,get,cancel,workOnce,recoverInterrupted,isWorkerBusy:()=>busy,latest:projectId=>view(latest.get(projectId)),hasActive:projectId=>Boolean(projectId===undefined?any.get():one.get(projectId))};
 }

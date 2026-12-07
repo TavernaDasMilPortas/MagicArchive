@@ -212,6 +212,19 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const [reviewFilter,setReviewFilter]=useState('all');
   const [reviewQuery,setReviewQuery]=useState('');
   const [previewQuery,setPreviewQuery]=useState('');
+  const [artifactPage,setArtifactPage]=useState<{path:string;proposalHash:string;previewHash:string;content:string;nextOffset:number|null;offset:number;totalCharacters:number}|null>(null);
+  const [artifactBusy,setArtifactBusy]=useState(false);
+  const [artifactError,setArtifactError]=useState('');
+  const artifactAbort=useRef<AbortController|null>(null);
+  useEffect(()=>{artifactAbort.current?.abort();setArtifactPage(null);setArtifactBusy(false);setArtifactError('');return ()=>artifactAbort.current?.abort();},[project,previewData?.proposalHash,previewData?.previewHash]);
+  async function readArtifact(path:string,offset=0){
+    if(!previewData?.proposalHash||!previewData.previewHash)return;
+    artifactAbort.current?.abort();const controller=new AbortController();artifactAbort.current=controller;
+    setArtifactBusy(true);setArtifactError('');
+    try{const page=await dashboardApi.foundationPreviewArtifact(project,token,path,previewData.proposalHash,previewData.previewHash,offset,controller.signal);if(!controller.signal.aborted)setArtifactPage({...page,path});}
+    catch(e){if(!controller.signal.aborted){setArtifactPage(null);setArtifactError(e instanceof Error?e.message:'Não foi possível ler o artefato.');}}
+    finally{if(!controller.signal.aborted)setArtifactBusy(false);}
+  }
   const [previewFilter,setPreviewFilter]=useState('all');
   const [mapFilter,setMapFilter]=useState('all');
   const [mapPage,setMapPage]=useState(0);
@@ -514,11 +527,14 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           </p>
           <div className="foundation-filters"><label>Filtrar arquivos<input type="search" value={previewQuery} onChange={e=>setPreviewQuery(e.target.value)} placeholder="Caminho do arquivo"/></label><label>Ação<select value={previewFilter} onChange={e=>setPreviewFilter(e.target.value)}><option value="all">Todas</option>{[...new Set(previewData.files.map(f=>f.action))].map(a=><option key={a}>{a}</option>)}</select></label></div>
           <p className="meta">{previewItems.length} de {previewData.files.length} arquivos · {previewData.files.filter(f=>f.customizedExternally).length} conflitos</p>
+          {artifactError&&<p role="alert">{artifactError}</p>}
           {!previewItems.length&&<p>Nenhum arquivo corresponde aos filtros.</p>}
           {previewItems.map(f => (
             <details key={f.relativePath} className="meta" style={{ color: f.customizedExternally ? '#ff9c9c' : undefined }}>
               <summary><code>[{f.action}]</code> {f.relativePath} — {f.diffSummary}</summary>
               <div className="foundation-diff-grid"><div><p>Atual</p><pre>{f.beforeText ?? '(novo arquivo)'}</pre></div><div><p>Proposto</p><pre>{f.afterText ?? '(sem conteúdo de prévia)'}</pre></div></div>
+              <button type="button" className="btn-arcane" disabled={artifactBusy||!previewData.previewHash||!previewData.proposalHash} onClick={()=>readArtifact(f.relativePath)}>Ler conteúdo proposto integral</button>
+              {artifactPage?.path===f.relativePath&&artifactPage.previewHash===previewData.previewHash&&<div><p className="meta">Caracteres {artifactPage.offset+1}–{artifactPage.offset+artifactPage.content.length} de {artifactPage.totalCharacters} · trecho da proposta verificada</p><pre style={{whiteSpace:'pre-wrap',maxHeight:360,overflow:'auto'}}>{artifactPage.content}</pre><button type="button" className="btn-arcane" disabled={artifactBusy||artifactPage.offset===0} onClick={()=>readArtifact(f.relativePath,0)}>Início</button>{artifactPage.nextOffset!==null&&<button type="button" className="btn-arcane" disabled={artifactBusy} onClick={()=>readArtifact(f.relativePath,artifactPage.nextOffset!)}>Próxima página</button>}</div>}
             </details>
           ))}
         </div>

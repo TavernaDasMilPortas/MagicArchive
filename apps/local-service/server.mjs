@@ -235,7 +235,7 @@ function redactValue(v) {
   return v;
 }
 
-let activeRequests=0,closingForUpdate=false;
+let activeRequests=0,closingForUpdate=false,shutdownStarted=false;
 const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 const rootFor=pid=>configs().find(c=>c.projectId===pid)?.root;
 const foundationJobs=openFoundationJobs(store.db,{dbFile:join(data,demo?'demo.sqlite':'events.sqlite'),rootFor,isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
@@ -265,6 +265,7 @@ const sharedAuthority=openSharedAuthority(store.db,{epochFor:()=>readDeviceEpoch
 let sharedListener=null,sharedConfig=null,sharedState='disabled';
 const server = createServer(async (req, res) => {
  activeRequests++;
+ if(shutdownStarted){try{return json(res,503,{error:'Core encerrando; nenhuma nova operação aceita'});}finally{activeRequests--;}}
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
@@ -1450,20 +1451,30 @@ if(!demo)setInterval(()=>{
  if(activeRequests!==0)return;
  closingForUpdate=true;
  setUpdateStatus(data,job,'stopping');
- for(const stream of streams)stream.res.end();
- sharedListener?.close();
- server.close(()=>{cleanupLock();process.exit(0);});
- server.closeIdleConnections?.();
+ beginShutdown('update');
 },500).unref();
 
-process.on('SIGINT', () => {
-  cleanupLock();
-  process.exit(0);
-});
-process.on('SIGTERM', () => {
-  cleanupLock();
-  process.exit(0);
-});
+// Drain currently running workers and HTTP requests before releasing ownership.
+function beginShutdown(reason){
+ if(shutdownStarted)return;
+ shutdownStarted=true;closingForUpdate=true;
+ for(const stream of streams)stream.res.end();
+ let localClosed=false,sharedClosed=!sharedListener;
+ server.close(()=>{localClosed=true;});server.closeIdleConnections?.();
+ if(sharedListener){sharedListener.close(()=>{sharedClosed=true;});sharedListener.closeIdleConnections?.();}
+ const started=Date.now();
+ const poll=setInterval(()=>{
+   if(!localClosed||!sharedClosed||activeRequests!==0||operationWorkerBusy||foundationJobs.isWorkerBusy()){
+     if(Date.now()-started>30000&&reason!=='update'){clearInterval(poll);console.error('Core drain exceeded 30s; interrupted jobs will require durable reconciliation on next start.');process.exit(1);}
+     return;
+   }
+   clearInterval(poll);
+   try{store.close();}catch(e){console.error('SQLite close failed: '+e.message);process.exit(1);return;}
+   cleanupLock();process.exit(0);
+ },100);
+}
+process.on('SIGINT',()=>beginShutdown('signal'));
+process.on('SIGTERM',()=>beginShutdown('signal'));
 
 server.listen(port, '127.0.0.1', () => {
   if (!demo && !process.env.MAGICARCHIVE_UPDATE_BOOT) {

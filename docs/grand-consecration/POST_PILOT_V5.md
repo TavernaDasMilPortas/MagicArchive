@@ -44,3 +44,6 @@ New guided V5 foundations may request `requireQualityRubric:true` (default in th
 
 ## Lifecycle classification and acceptance browser fixture
 Legacy/temporary names surface explicit review hints in inventory and dossier hypotheses; do not assume Unity excludes scripts based on a directory name. This is not automatic proof of discard. Browser integration now checks that review coverage does not bypass operational blockers and provides two distinct fixture cases before expecting approval. CI pending.
+
+## Artifact viewer and cooperative shutdown
+Dashboard reads exact hash-bound planned artifacts one page at a time, aborts stale project/proposal requests and shows errors. Core normal shutdown stops new requests/work dispatch, closes local and shared listeners and waits for running worker/request drainage before closing SQLite and releasing lock. Signal drain exceeding 30s exits nonzero, durable interrupted jobs require reconciliation. Update waits for drain. OS-level forced termination and Windows console close still require crash recovery; no automatic idle shutdown or unsupported process kill.

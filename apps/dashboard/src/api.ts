@@ -218,6 +218,8 @@ export const dashboardApi = {
     apiFetch<Record<string, unknown>>(`/api/foundation/revision-jobs/cancel?project=${encodeURIComponent(project)}`, token, {jobId}),
   foundationStatus: (project: string, token: string, signal?: AbortSignal) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/status?project=${encodeURIComponent(project)}`, token, undefined, signal),
+  foundationPreviewArtifact: (project: string, token: string, path: string, proposalHash: string, previewHash: string, offset: number, signal?: AbortSignal) =>
+    apiFetch<{content:string;nextOffset:number|null;offset:number;totalCharacters:number;artifactHash:string;proposalHash:string;previewHash:string}>(`/api/foundation/preview/artifact?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}&expectedProposalHash=${encodeURIComponent(proposalHash)}&expectedPreviewHash=${encodeURIComponent(previewHash)}&offset=${offset}`,token,undefined,signal),
   foundationPreview: (project: string, token: string, signal?: AbortSignal) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/preview?project=${encodeURIComponent(project)}`, token, undefined, signal),
   foundationDiscover: (project: string, token: string, force = false) =>
