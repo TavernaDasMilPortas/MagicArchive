@@ -23,3 +23,6 @@ Acesso direto à Fundação no cabeçalho, distinção de revisões sem lacunas/
 
 ## Refinamento de investigação sem perder o ledger
 Inventário agora mostra pistas de subdiretórios com código até cinco níveis, limitadas e rotuladas como metadados. Escopos nomeados podem ser refinados antes da composição com `preserveInvestigation:true`; o Core verifica todos os prefixos e preserva contagem e orçamento, invalida o planejamento de guilda e exige novo CAS. Validação de guilda sem persistência via `validateOnly:true`. Não constitui inferência semântica automática, classificação completa de legado ou autorização de propriedade sobre pastas. Testes sintéticos cobrem redivisão, evidência modificada e dry-run.
+
+## Persistent MCP usability
+Authorized project selector is now advertised as a one-value JSON Schema enum/examples only when the exact receipt and local grant validate. Generated local bootstrap and mission skills also carry the public project ID, never credentials. Every call still requires explicit matching expectedProjectId and fresh authorization; no claim of verified host identity. Revocation removes schema hint on next listing. Real App consumption of this hint remains unverified.

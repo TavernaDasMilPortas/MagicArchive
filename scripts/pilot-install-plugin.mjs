@@ -45,6 +45,12 @@ export function installWorkspacePlugin(receiptPath,{confirm=false,replaceExistin
  const {variables,...entry}=server;
  cfg.body=Buffer.from(JSON.stringify({mcpServers:{persistent:{...entry,command:process.execPath,args:[join(realpathSync.native(installRoot),'packages/mcp-server/pilot-app-bridge.mjs')],cwd:pilot.root,env:{MAGICARCHIVE_PERSISTENT_RECEIPT:join(pilot.data,'pilot-receipt.json')}}}},null,2)+'\n');
  cfg.hash=digest(cfg.body);
+ // Some hosts omit initialize instructions. Bind the public selector in both
+ // shipped skills as an explicit prompt hint, never a credential or new grant.
+ for(const row of rows.filter(r=>/^skills\/magicarchive-(bootstrap|mission)\/SKILL\.md$/.test(r.rel))){
+  row.body=Buffer.concat([row.body,Buffer.from('\n## Projeto vinculado localmente\nEste plugin foi configurado para o identificador público `'+pilot.projectId+'`. Confirme que o workspace aberto corresponde ao projeto autorizado antes de usar `magicarchive_persistent`. Inclua `expectedProjectId: "'+pilot.projectId+'"` em todas as chamadas. Isso não é uma credencial e não comprova a identidade do workspace pelo host. Não use tokens temporários como fallback.\n')]);
+  row.hash=digest(row.body);
+ }
  const expected=treeHash(rows);
  const dest=resolveSafeProjectPath(pilot.root,relDest).fullPath;
  const existing=existsSync(dest)?treeHash(tree(dest)):null;

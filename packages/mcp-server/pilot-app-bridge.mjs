@@ -8,13 +8,23 @@ import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {defs} from './definitions.mjs';
 import {resolveAppBinding,resolvePersistentAppBinding} from '../../scripts/pilot-app-mcp.mjs';
+import {readPilotJson} from '../../scripts/pilot-resume.mjs';
 const install=fileURLToPath(new URL('../..',import.meta.url));
 const version=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version;
 const instructions='Native MagicArchive pilot gateway. Obtain the temporary workspaceBinding from the local-user APP-MCP-PROMPT.txt for the current disposable project; include it in EVERY tool call. Never infer a binding, reuse one across projects, or share it. No project is accessible without a valid binding. This is capability-based authorization, not verified host workspace identity. All original tool restrictions apply. For new V4 Foundation, begin_foundation_guidance with requireGuildPlan:true; review root summaries, submit_foundation_guidance, prepare_foundation_guild_plan, submit_foundation_guild_plan with complete evidenced ownership, then propose_foundation with the current guidanceId and guidanceHash.';
-export function bridgeTools(persistentReceipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT){
+function publicPinnedProject(receipt,{installRoot=install,dataParent=process.env.MAGICARCHIVE_PILOT_DATA_PARENT,verify}={}){
+ if(!receipt)return null;
+ try{
+  const r=readPilotJson(receipt),id=r.projectId;
+  return resolvePersistentAppBinding(receipt,id,{installRoot,dataParent,verify}).projectId;
+ }catch{return null;}
+}
+export function bridgeTools(persistentReceipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT,opts={}){
  const key=persistentReceipt?'expectedProjectId':'workspaceBinding';
- const descriptionForBinding=persistentReceipt?'Public project ID shown during local authorization. This persistent server is pinned to one project; not a secret or proof of the current host workspace.':'Temporary capability from the local user for this exact disposable pilot.';
- return Object.entries(defs).map(([name,[schema,description]])=>({name,description,inputSchema:{...schema,properties:{...schema.properties,[key]:{type:'string',description:descriptionForBinding}},required:[...schema.required,key]}}));
+ const pinned=publicPinnedProject(persistentReceipt,opts);
+ const descriptionForBinding=persistentReceipt?(pinned?'Public locally authorized project ID: '+pinned+'. Include this exact value after confirming the open workspace. Not a credential or proof of host workspace identity.':'Public project ID unavailable: renew local authorization, do not guess.'):'Temporary capability from the local user for this exact disposable pilot.';
+ const selector={type:'string',description:descriptionForBinding,...(pinned?{enum:[pinned],examples:[pinned]}:{})};
+ return Object.entries(defs).map(([name,[schema,description]])=>({name,description,inputSchema:{...schema,properties:{...schema.properties,[key]:selector},required:[...schema.required,key]}}));
 }
 export function bridgeCall(name,args,{dataParent=process.env.MAGICARCHIVE_PILOT_DATA_PARENT,installRoot=install,verify,runner=spawnSync,persistentReceipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT}={}){
  if(!Object.hasOwn(defs,name))throw Error('UNKNOWN_TOOL');
@@ -43,9 +53,8 @@ function initializeInstructions(){
  const receipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT;
  if(!receipt)return instructions;
  // No secret or filesystem path is placed in the model context.
- let projectId;
- try{const value=JSON.parse(readFileSync(receipt,'utf8'));projectId=value.projectId;resolvePersistentAppBinding(receipt,projectId,{installRoot:install,dataParent:process.env.MAGICARCHIVE_PILOT_DATA_PARENT});}
- catch{return 'Persistent MagicArchive plugin is not authorized or the package changed. Ask the local user to renew authorization in the installer. Do not guess another project or use any token.';}
+ const projectId=publicPinnedProject(receipt);
+ if(!projectId)return 'Persistent MagicArchive plugin is not authorized or the package changed. Ask the local user to renew authorization in the installer. Do not guess another project or use any token.';
  return 'MagicArchive persistent MCP, explicitly pinned to '+projectId+'. Include expectedProjectId: "'+projectId+'" on every call (public identifier, not a credential). This server cannot attest the current host workspace. Confirm the actual open project with the user before work; never use for another project. No tokens in chat. V4 Foundation: begin_foundation_guidance requireGuildPlan:true; persist scope, advance_foundation_investigation as needed, prepare and submit_foundation_guild_plan, compose, then revise. Approval and materialization stay local.';
 }
 async function dispatch(m){

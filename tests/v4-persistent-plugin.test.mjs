@@ -17,13 +17,14 @@ test('persistent plugin requires local grant, pins one pilot, never requires tok
  setPersistentAppGrant(receipt,{...opts,confirm:true});
  assert.equal(resolvePersistentAppBinding(receipt,p.projectId,opts).projectId,p.projectId);
  assert.throws(()=>resolvePersistentAppBinding(receipt,'project-wrong',opts),/MISMATCH/);
- const schema=bridgeTools(receipt).find(t=>t.name==='get_companion_capabilities').inputSchema;
- assert(schema.required.includes('expectedProjectId'));assert(!schema.properties.workspaceBinding);
+ const schema=bridgeTools(receipt,opts).find(t=>t.name==='get_companion_capabilities').inputSchema;
+ assert(schema.required.includes('expectedProjectId'));assert(!schema.properties.workspaceBinding);assert.deepEqual(schema.properties.expectedProjectId.enum,[p.projectId]);
  let spawned=false;
  const runner=(exe,args,options)=>{spawned=true;assert.equal(options.env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE,'1');const msg=JSON.parse(options.input);assert.deepEqual(msg.params.arguments,{});return {status:0,stdout:JSON.stringify({result:{content:[{type:'text',text:'{}'}]}})};};
  const result=bridgeCall('get_companion_capabilities',{expectedProjectId:p.projectId},{...opts,persistentReceipt:receipt,runner});
  assert(spawned);assert.equal(JSON.parse(result.content[0].text).transport,'native_mcp_persistent_project_bridge');
  setPersistentAppGrant(receipt,{...opts,confirm:true,enabled:false});
+ assert.equal(bridgeTools(receipt,opts).find(t=>t.name==='get_catalog').inputSchema.properties.expectedProjectId.enum,undefined);
  assert.throws(()=>bridgeCall('get_companion_capabilities',{expectedProjectId:p.projectId},{...opts,persistentReceipt:receipt,runner}),/INVALID/);
  }finally{rmSync(tmp,{recursive:true,force:true});}
 });
