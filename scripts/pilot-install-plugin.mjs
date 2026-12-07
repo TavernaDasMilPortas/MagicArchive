@@ -43,7 +43,7 @@ export function installWorkspacePlugin(receiptPath,{confirm=false,replaceExistin
  // This is a per-workspace generated config, not the reusable distribution.
  // No credentials in config, no user variables to enter, no global mutation.
  const {variables,...entry}=server;
- cfg.body=Buffer.from(JSON.stringify({mcpServers:{persistent:{...entry,command:process.execPath,args:[join(resolve(installRoot),'packages/mcp-server/pilot-app-bridge.mjs')],cwd:pilot.root,env:{MAGICARCHIVE_PERSISTENT_RECEIPT:resolve(receiptPath)}}}},null,2)+'\n');
+ cfg.body=Buffer.from(JSON.stringify({mcpServers:{persistent:{...entry,command:process.execPath,args:[join(realpathSync.native(installRoot),'packages/mcp-server/pilot-app-bridge.mjs')],cwd:pilot.root,env:{MAGICARCHIVE_PERSISTENT_RECEIPT:join(pilot.data,'pilot-receipt.json')}}}},null,2)+'\n');
  cfg.hash=digest(cfg.body);
  const expected=treeHash(rows);
  const dest=resolveSafeProjectPath(pilot.root,relDest).fullPath;

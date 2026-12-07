@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync,cpSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync,cpSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -15,7 +15,7 @@ test('workspace plugin pins exact authorized receipt, validates before publishin
   mkdirSync(join(installRoot,'plugins'));cpSync(fileURLToPath(new URL('../plugins/antigravity',import.meta.url)),join(installRoot,'plugins/antigravity'),{recursive:true});
   const p=preparePilot({projectRoot:root,dataParent,installRoot,confirmDisposable:true,verify});
   const receipt=join(p.data,'pilot-receipt.json'),dest=join(root,'.agents/plugins/magicarchive');
-  const opts={installRoot,dataParent,verify,confirm:true,validate:stage=>{const e=JSON.parse(readFileSync(join(stage,'mcp_config.json'),'utf8')).mcpServers.persistent;assert.equal(e.env.MAGICARCHIVE_PERSISTENT_RECEIPT,receipt);assert(!e.variables);assert.equal(e.cwd,root);assert(!JSON.stringify(e).includes(JSON.parse(readFileSync(p.config,'utf8')).token));}};
+  const opts={installRoot,dataParent,verify,confirm:true,validate:stage=>{const e=JSON.parse(readFileSync(join(stage,'mcp_config.json'),'utf8')).mcpServers.persistent;assert.equal(e.env.MAGICARCHIVE_PERSISTENT_RECEIPT,receipt);assert(!e.variables);assert.equal(e.cwd,realpathSync.native(root));assert(!JSON.stringify(e).includes(JSON.parse(readFileSync(p.config,'utf8')).token));}};
   assert.throws(()=>installWorkspacePlugin(receipt,opts),/ENOENT|required path/i);
   setPersistentAppGrant(receipt,{installRoot,dataParent,verify,confirm:true});
   assert.throws(()=>installWorkspacePlugin(receipt,{...opts,validate:()=>{throw Error('strict failed')}}),/strict failed/);assert(!existsSync(dest));
