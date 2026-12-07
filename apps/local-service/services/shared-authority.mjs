@@ -7,7 +7,11 @@ import {assertShape,fail} from '../../../packages/domain/commands.mjs';
 import {SHARED_METHODS,validateSharedDescriptor} from '../../../packages/adapter-antigravity/shared-client.mjs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const publicDevice=r=>({deviceId:r.device_id,projectUuid:r.project_uuid,label:r.label,permission:r.permission,revision:r.revision,createdAt:r.created_at,revokedAt:r.revoked_at});
-export function openSharedAuthority(db,{identityFor,missions,learning,foundationFor,isPaused=()=>false}){
+export function openSharedAuthority(db,{identityFor,missions,learning,foundationFor,isPaused=()=>false,epochFor=()=>null}){
+ const currentEpoch=()=>epochFor();
+ const credentialHash=(secret,epoch)=>epoch?epoch+':'+hash('magicarchive-device-v1:'+epoch+':'+secret):hash(secret);
+ const epochMatches=(r,epoch)=>epoch?r.secret_hash.startsWith(epoch+':'):/^[a-f0-9]{64}$/.test(r.secret_hash);
+ const visible=r=>({...publicDevice(r),revokedAt:r.revoked_at??(epochMatches(r,currentEpoch())?null:'invalidated_by_restore')});
  const byId=db.prepare('SELECT * FROM shared_devices WHERE device_id=?');
  const list=db.prepare('SELECT * FROM shared_devices WHERE project_id=? ORDER BY created_at');
  function bound(p){const i=identityFor(p);if(i?.state!=='bound')fail('PROJECT_IDENTITY_UNBOUND','Bind portable identity first',409);return i.identity.projectUuid;}
@@ -15,20 +19,21 @@ export function openSharedAuthority(db,{identityFor,missions,learning,foundation
   if(confirm!==true||typeof label!=='string'||!label.trim()||label.length>120||!['read','coordinate'].includes(permission))fail('INVALID_INPUT','Explicit device authorization required');
   const projectUuid=bound(p),deviceId=randomUUID(),secret=randomBytes(32).toString('hex'),fingerprint=new X509Certificate(certificate).fingerprint256.replaceAll(':','').toLowerCase();
   const descriptor=validateSharedDescriptor({schemaVersion:1,projectUuid,deviceId,secret,permission,endpoint,certificate,fingerprint});
-  db.prepare('INSERT INTO shared_devices(device_id,project_id,project_uuid,label,permission,secret_hash,created_at) VALUES(?,?,?,?,?,?,?)').run(deviceId,p,projectUuid,label.trim(),permission,hash(secret),new Date().toISOString());
+  db.prepare('INSERT INTO shared_devices(device_id,project_id,project_uuid,label,permission,secret_hash,created_at) VALUES(?,?,?,?,?,?,?)').run(deviceId,p,projectUuid,label.trim(),permission,credentialHash(secret,currentEpoch()),new Date().toISOString());
   return descriptor;
  }
  function revoke(p,{deviceId,expectedRevision,confirm}){
   if(confirm!==true||!Number.isSafeInteger(expectedRevision))fail('INVALID_INPUT','Explicit revocation required');
   const result=db.prepare('UPDATE shared_devices SET revoked_at=?,revision=revision+1 WHERE project_id=? AND device_id=? AND revision=? AND revoked_at IS NULL').run(new Date().toISOString(),p,deviceId,expectedRevision);
   if(result.changes!==1)fail('REVISION_CONFLICT','Device changed or missing',409);
-  return publicDevice(byId.get(deviceId));
+  return visible(byId.get(deviceId));
  }
  function dispatch(auth,body){
   const match=/^Device ([a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(auth??'');
   if(!match)fail('UNAUTHORIZED','Invalid device',401);
   const r=byId.get(match[1]);
-  if(!r||r.revoked_at||!timingSafeEqual(Buffer.from(r.secret_hash,'hex'),Buffer.from(hash(match[2]),'hex')))fail('UNAUTHORIZED','Invalid device',401);
+  const epoch=currentEpoch();
+  if(!r||r.revoked_at||!epochMatches(r,epoch)||!timingSafeEqual(Buffer.from(r.secret_hash),Buffer.from(credentialHash(match[2],epoch))))fail('UNAUTHORIZED','Invalid device',401);
   assertShape(body,['projectUuid','method','params']);
   if(body.projectUuid!==r.project_uuid||bound(r.project_id)!==r.project_uuid)fail('SCOPE_DENIED','Project identity mismatch',403);
   if(isPaused())fail('RECOVERY_REQUIRED','Authority maintenance',503,true);
@@ -59,7 +64,7 @@ export function openSharedAuthority(db,{identityFor,missions,learning,foundation
    default:fail('POLICY_DENIED','Unsupported mutation',403);
   }
  }
- return {issue,revoke,dispatch,list:p=>list.all(p).map(publicDevice)};
+ return {issue,revoke,dispatch,list:p=>list.all(p).map(visible)};
 }
 function boundedRead(data,path,max){
  const {fullPath}=resolveSafeProjectPath(data,path,{allowMissingLeaf:false}),st=lstatSync(fullPath);

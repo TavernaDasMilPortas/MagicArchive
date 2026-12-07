@@ -76,3 +76,7 @@ Manifesto MCP do plugin usa variáveis oficiais para caminhos locais. Grant expl
 - M8/M9: roteiro V4_PILOT_CHECKLIST.md com rubrica, instalação, negativos, pareamento e coleta. Não houve piloto real, release, tag ou merge.
 
 **Estado:** implementação V4 avançada, ainda não declarar V4_BUILD_READY ou V4_PILOT_ACCEPTED. Bloqueios: execução cruzada com autoridade e verificação da cópia correta; offline/recuperação e revogação após restauração; descoberta e invocação nativas reais, reuso explícito pré-composição de entidades existentes, revisão qualitativa Celestial Cross e benchmark. Não iniciar V5.
+
+### Preparação da candidata de teste
+
+Reuso explícito por `reuseExisting:true` e `existingCandidates` exige escopo declarado, definição e skill legíveis; preserva o ID e a skill sem ampliação automática de autoridade. Revalida a entrada existente e a skill antes da aprovação. Restauração histórica do events.sqlite passa a rotacionar um fence fora do banco, recusando credenciais de dispositivos anteriores à restauração, mesmo se o swap falhar. Repareamento é necessário. O fence não é um mecanismo de replicação ou autorização de execução remota. A execução do piloto físico permanece pendente. CI final exigido antes de recomendar este SHA.

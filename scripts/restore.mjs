@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createBackup, sha256File } from './backup.mjs';
 import { LATEST_SCHEMA_VERSION } from '../apps/local-service/migrations.mjs';
 import { assertServiceStopped,acquireServiceLock } from './service-lock.mjs';
+import {rotateDeviceEpoch} from '../packages/adapter-antigravity/shared-epoch.mjs';
 import {reconcileRestoreUnderLock} from './restore-recovery.mjs';
 
 const ALLOWED_BACKUP_FILES = new Set([
@@ -86,6 +87,9 @@ export function restoreBackup({
     demoLock=acquireServiceLock(absData,{demo:true,port:null});
 
     mkdirSync(absData, { recursive: true });
+    // A historical database must never resurrect an old device credential.
+    // Fence all grants before the swap, and preserve the fence even if restore fails.
+    if(manifest.files.some(e=>e.name==='events.sqlite'))rotateDeviceEpoch(absData);
     let preRestoreBackup = null;
     if (existsSync(join(absData, 'events.sqlite'))) {
       preRestoreBackup = createBackup({ dataDir: absData }).target;

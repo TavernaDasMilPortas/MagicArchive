@@ -11,6 +11,7 @@ import {openMissions} from '../apps/local-service/services/missions.mjs';
 import {openLearning} from '../apps/local-service/services/learning.mjs';
 import {openPortableProjectIdentities,PROJECT_IDENTITY_PATH} from '../packages/project-kit/project-identity.mjs';
 import {openSharedAuthority,createSharedListener} from '../apps/local-service/services/shared-authority.mjs';
+import {readDeviceEpoch,rotateDeviceEpoch} from '../packages/adapter-antigravity/shared-epoch.mjs';
 import {requestShared,importSharedPeer,readSharedPeer} from '../packages/adapter-antigravity/shared-client.mjs';
 test('V4 shared device coordination uses one authority, scoped credentials, revisions and revocation',{timeout:60000},async t=>{
  const dir=mkdtempSync(join(tmpdir(),'ma-shared-')),root=join(dir,'root'),clone=join(dir,'clone'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);mkdirSync(join(clone,'docs/magicarchive'),{recursive:true});
@@ -19,7 +20,7 @@ test('V4 shared device coordination uses one authority, scoped credentials, revi
   applyMigrations(db);const identities=openPortableProjectIdentities(db);
   const i=identities.initialize('a',root,{confirm:true});copyFileSync(join(root,PROJECT_IDENTITY_PATH),join(clone,PROJECT_IDENTITY_PATH));
   const missions=openMissions(db,{baselineFor:()=>({status:'missing',reason:'fixture-no-git'})});
-  const service=openSharedAuthority(db,{identityFor:p=>p==='a'?identities.inspect(p,root):null,missions,learning:openLearning(db),foundationFor:()=>({stage:'none'})});
+  const service=openSharedAuthority(db,{epochFor:()=>readDeviceEpoch(data),identityFor:p=>p==='a'?identities.inspect(p,root):null,missions,learning:openLearning(db),foundationFor:()=>({stage:'none'})});
   const cert=join(dir,'cert.pem'),key=join(dir,'key.pem');
   const openssl=spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-days','2'],{stdio:'ignore',timeout:30000});
   if(openssl.status!==0){assert.equal(service.list('a').length,0);t.skip('OpenSSL fixture certificate unavailable on runner');return;}
@@ -52,5 +53,7 @@ test('V4 shared device coordination uses one authority, scoped credentials, revi
   assert.equal(service.revoke('a',{deviceId:b.deviceId,expectedRevision:0,confirm:true}).revision,1);
   await assert.rejects(req(b,'list_missions'),/UNAUTHORIZED/);
   assert.equal((await req(a,'list_missions')).items.length,1);
+  rotateDeviceEpoch(data);await assert.rejects(req(a,'list_missions'),/UNAUTHORIZED/);assert.equal(service.list('a').find(x=>x.deviceId===a.deviceId).revokedAt,'invalidated_by_restore');
+  const renewed=make('New device','coordinate');assert.equal((await req(renewed,'list_missions')).items.length,1);
  }finally{if(listener)await new Promise(r=>listener.close(r));db.close();rmSync(dir,{recursive:true,force:true});}
 });

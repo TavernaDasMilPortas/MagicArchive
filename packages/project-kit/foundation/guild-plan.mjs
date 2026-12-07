@@ -41,7 +41,11 @@ export function existingGuildCandidates(root,summary){
  for(const a of loadCatalog(root).agents??[]){
    const systemIds=summary.systems.filter(sys=>existingOwnerCovers(a,sys)).map(sys=>sys.id);
    if(!systemIds.length||!a.origin||!a.skillPath)continue;
-   try{const sourceHashes=bindRevisionFiles(root,[...new Set([a.origin,a.skillPath])].sort());candidates.push({id:a.id,title:a.title,systemIds,paths:a.paths,sourceHashes});}catch{/* No readable, bounded definition + skill: not a reusable owner. */}
+   try{if(a.origin===a.skillPath)continue;const sourceHashes=bindRevisionFiles(root,[a.origin,a.skillPath].sort());
+   // Bind the normalized existing entry, not unrelated additions to its catalog.
+   // The catalog file itself was also safely read above.
+   sourceHashes[a.origin]=hash(JSON.stringify(a));
+   candidates.push({id:a.id,title:a.title,systemIds,paths:a.paths,sourceHashes});}catch{/* No readable, bounded definition + skill: not a reusable owner. */}
  }
  return candidates;
 }
@@ -49,7 +53,7 @@ export function validateGuildPlan(root,summary,groups){
  if(!Array.isArray(groups)||groups.length>64)throw Error('Guild plan requires at most 64 groups');
  const systems=new Map(summary.systems.map(s=>[s.id,s])),assigned=new Set(),groupIds=new Set(),refs=new Set();
  const candidates=new Map(existingGuildCandidates(root,summary).map(c=>[c.id,c]));
- const reuseProofs={};
+ const reuseProofs=Object.create(null);
  const result=groups.map(g=>{
    if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['id','name','systemIds','justification','evidenceRefs','reuseExisting'].includes(k)))throw Error('Invalid guild group');
    if(typeof g.id!=='string'||!(g.reuseExisting===true?/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/:/^artifice-[a-z0-9][a-z0-9-]{0,47}$/).test(g.id)||groupIds.has(g.id)||/narrat/i.test(g.id)||(g.reuseExisting!==undefined&&typeof g.reuseExisting!=='boolean'))throw Error('Invalid or duplicate guild group ID');

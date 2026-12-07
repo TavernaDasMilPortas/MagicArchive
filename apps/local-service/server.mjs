@@ -1,5 +1,6 @@
 import {companionProof} from '../../scripts/pilot-workspace-autostart.mjs';
 import {openFoundationJobs} from './services/foundation-jobs.mjs';
+import {readDeviceEpoch} from '../../packages/adapter-antigravity/shared-epoch.mjs';
 import {openSharedAuthority,readSharedListenerConfig,createSharedListener} from './services/shared-authority.mjs';
 import {sharedPeerExists,readSharedPeer,importSharedPeer,requestShared} from '../../packages/adapter-antigravity/shared-client.mjs';
 import {openPortableProjectIdentities} from '../../packages/project-kit/project-identity.mjs';
@@ -257,7 +258,7 @@ function activeMissions(){
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
-const sharedAuthority=openSharedAuthority(store.db,{identityFor:p=>rootFor(p)&&!sharedPeerExists(data,p)?portableIdentities.inspect(p,rootFor(p)):null,missions,learning,foundationFor:p=>{const st=getFoundationStatus(store.db,p);return {stage:st.stage,sessionId:st.session?.sessionId??null,proposalHash:st.session?.proposal?.proposalHash??null,mode:'authority_summary'};},isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
+const sharedAuthority=openSharedAuthority(store.db,{epochFor:()=>readDeviceEpoch(data),identityFor:p=>rootFor(p)&&!sharedPeerExists(data,p)?portableIdentities.inspect(p,rootFor(p)):null,missions,learning,foundationFor:p=>{const st=getFoundationStatus(store.db,p);return {stage:st.stage,sessionId:st.session?.sessionId??null,proposalHash:st.session?.proposal?.proposalHash??null,mode:'authority_summary'};},isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
 let sharedListener=null,sharedConfig=null,sharedState='disabled';
 const server = createServer(async (req, res) => {
  activeRequests++;
