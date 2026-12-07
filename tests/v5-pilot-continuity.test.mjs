@@ -37,3 +37,11 @@ test('legacy Foundation is retained but cannot inherit approval eligibility',()=
  const next=openStore(join(dest,'events.sqlite'));try{const n=JSON.parse(next.db.prepare('SELECT body FROM foundation_sessions').get().body);assert(n.requiresV5Recomposition);assert.equal(n.proposal.proposalHash,'old');assert.equal(n.qualityReport.foundationSummary.eligibleForApproval,false);}finally{next.close();}
  }finally{rmSync(base,{recursive:true,force:true});}
 });
+
+test('continuity rejects learning records belonging to a different project even without a projects registration row',()=>{
+ const base=mkdtempSync(join(tmpdir(),'ma-continuity-foreign-')),data=join(base,'old'),dest=join(base,'new');mkdirSync(data);mkdirSync(dest);
+ try{const st=openStore(join(data,'events.sqlite'));st.db.prepare('INSERT INTO learning_curation_revisions VALUES(?,?,?,?,?)').run('q','proposal',1,'hash','private');st.close();
+ assert.throws(()=>withPilotContinuity({data,projectId:'p',package:{sourceCommit:'a'.repeat(40)}},dest,'p',()=>assert.fail()),/CONTINUITY_OTHER_PROJECT/);
+ assert(!existsSync(join(dest,'events.sqlite')));assert(!existsSync(join(data,'service.lock')));
+ }finally{rmSync(base,{recursive:true,force:true})}
+});

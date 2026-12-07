@@ -3,8 +3,20 @@ const text=v=>typeof v==='string'&&v.trim().length>0;
 const strings=v=>Array.isArray(v)?v.filter(text):[];
 const unique=v=>new Set(strings(v).map(x=>x.trim().toLowerCase())).size;
 const protectedPath=p=>{const s=String(p).replaceAll('\\','/').replace(/\/$/,'').toLowerCase();return ['.agents','.agents/plugins','.agents/plugins/magicarchive'].includes(s)||s.startsWith('.agents/plugins/magicarchive/')||s.startsWith('.agents/.magicarchive-plugin-');};
+// A limited security review is never a sufficient structural approval.
+ // This is a review coverage gate, not a vulnerability detector or runtime test.
+export function securityBoundaryReviewFindings(proposal){
+ const records=new Map((proposal.semanticReviewRecords??[]).map(r=>[r.entityId,r]));
+ const out=[];
+ for(const c of proposal.knowledgeModel?.boundaryContracts??proposal.proposedBoundaryContracts??[]){
+  if(c.claimRole!=='security_risk')continue;
+  const r=records.get('boundary:'+c.id),paths=[...new Set([c.producer?.path,c.consumer?.path].filter(text))];
+  if(r?.status!=='reviewed'||!paths.length||paths.some(p=>!(/^[a-f0-9]{64}$/.test(r.evidenceHashes?.[p]??''))))out.push({entityId:c.id,entityKind:'boundary_contract',code:'V5_SECURITY_REVIEW_INCOMPLETE',blocking:true,message:'Risco de segurança exige revisão semântica sem lacuna de compreensão, com evidência atual dos dois endpoints. Runtime e aprovação humana continuam separados.'});
+ }
+ return out;
+}
 export function operationalEntityRubric(proposal){
- const findings=[],builders=(proposal.proposedSpecialists??[]).filter(s=>['builder','specialist','constructor'].includes(s.role)&&s.entityKind!=='skill_only');
+ const findings=securityBoundaryReviewFindings(proposal),builders=(proposal.proposedSpecialists??[]).filter(s=>['builder','specialist','constructor'].includes(s.role)&&s.entityKind!=='skill_only');
  const skills=new Map((proposal.proposedSkills??[]).map(s=>[s.id,s])),systems=new Map((proposal.knowledgeModel?.systems??[]).map(s=>[s.id,s]));
  const issue=(s,code,message,blocking=true,entityKind='specialist')=>findings.push({entityId:s.id,entityKind,code,message,blocking});
  for(const s of builders){
@@ -22,6 +34,7 @@ export function operationalEntityRubric(proposal){
   if(!strings(sk.whenToUse).length||!strings(sk.whenNotToUse).length)issue(sk,'V5_ROUTING_CRITERIA','Skill precisa de gatilhos positivos e negativos.',true,'skill');
   const cases=(sk.concreteScenarios??[]).filter(c=>text(c.situation)&&text(c.validAction)&&text(c.invalidAction));
   if(unique(cases.map(c=>c.situation))<2)issue(sk,'V5_DISTINCT_OPERATIONAL_SCENARIOS','Apresente dois cenários distintos com situação, ação válida e ação inválida, vinculados a evidência real. Não duplique exemplos.',true,'skill');
+  if(cases.length>=2&&(unique(cases.map(c=>c.validAction))<2||unique(cases.map(c=>c.invalidAction))<2))issue(sk,'V5_REPEATED_SCENARIO_ACTIONS','Ações repetidas entre cenários exigem revisão de especificidade; não confundir texto distinto com competência.',false,'skill');
   if(unique(sk.procedure)<2||!strings(sk.acceptanceCriteria).length||!strings(sk.requiredVerifications).length)issue(sk,'V5_ACTION_AND_VERIFICATION','Skill precisa de procedimento, critérios de aceite e verificações aplicáveis.',true,'skill');
  }
  const targets=new Set((proposal.semanticReviewRecords??[]).map(r=>r.entityId));

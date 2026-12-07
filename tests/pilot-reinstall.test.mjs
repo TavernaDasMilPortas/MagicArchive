@@ -5,6 +5,7 @@ import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {openStore} from '../apps/local-service/store.mjs';
 import {isProcessAlive} from '../scripts/service-lock.mjs';
 import {preparePilot} from '../scripts/pilot.mjs';
 import {validatePilotReceipt} from '../scripts/pilot-resume.mjs';
@@ -41,4 +42,27 @@ test('Safe verified replacement creates new isolated pilot, preserves other serv
   assert.equal(validatePilotReceipt(join(old.data,'pilot-receipt.json'),{dataParent:parent,installRoot:oldCore}).config,old.config);
   assert(existsSync(next.config));
  }finally{rmSync(base,{recursive:true,force:true});}
+});
+
+test('Verified replacement transfers local archive then restores the previous workspace binding without touching old data',()=>{
+ const base=mkdtempSync(join(tmpdir(),'ma-reinstall-acervo-')),root=join(base,'project'),parent=join(base,'pilots'),oldCore=join(base,'old'),newCore=join(base,'new');
+ try{
+  mkdirSync(root);mkdirSync(parent);distribution(oldCore,'a'.repeat(40));distribution(newCore,'b'.repeat(40));
+  const opts={projectRoot:root,dataParent:parent,confirmDisposable:true};
+  const old=preparePilot({...opts,installRoot:oldCore});
+  const st=openStore(join(old.data,'events.sqlite'));
+  st.db.prepare('INSERT INTO learning_curation_revisions VALUES(?,?,?,?,?)').run(old.projectId,'proposal',1,'hash','historic');st.close();
+  mkdirSync(join(old.data,'artifacts'));writeFileSync(join(old.data,'artifacts','proof.txt'),'original');
+  writeFileSync(join(old.data,'token'),'old-secret');
+  const fresh=preparePilot({...opts,installRoot:newCore,replaceVerifiedPilot:true,transferAcervo:true});
+  assert(fresh.continuity);assert.notEqual(fresh.data,old.data);
+  assert(!existsSync(join(fresh.data,'token')));
+  const report=JSON.parse(readFileSync(join(fresh.data,'continuity-report.json'),'utf8'));
+  assert(report.learningProvidersVerified.some(x=>x.id==='learning_curation_revisions'&&x.rows===1));
+  assert.equal(readFileSync(join(fresh.data,'artifacts','proof.txt'),'utf8'),'original');
+  assert.equal(validatePilotReceipt(join(fresh.data,'pilot-receipt.json'),{dataParent:parent,installRoot:newCore}).projectId,old.projectId);
+  restorePilotWorkspace(join(fresh.data,'pilot-receipt.json'),{dataParent:parent,installRoot:newCore,confirm:true});
+  assert.equal(validatePilotReceipt(join(old.data,'pilot-receipt.json'),{dataParent:parent,installRoot:oldCore}).projectId,old.projectId);
+  assert.equal(readFileSync(join(old.data,'token'),'utf8'),'old-secret');
+ }finally{rmSync(base,{recursive:true,force:true})}
 });

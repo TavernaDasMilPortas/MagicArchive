@@ -24,3 +24,8 @@ Inicie nova Fundação guiada com requireGuildPlan:true e requireQualityRubric:t
 
 ## Após o aceite
 Materialização humana separada, descoberta real de entidades e verificadores. Execute V5_TWO_TOOL_MISSIONS.md somente após o aceite para experimento, com duas necessidades reais e critérios pré-registrados. Use as evidências para V6. Não inferir economia, competência, promoção ou execução a partir de um vínculo, tela ou teste sintético.
+
+## Incremento de fechamento após CI verde 47756592426
+- Continuidade: verificação de escopo de todas as tabelas com project_id/origin_project_id, bloqueios para missões em curso, worktrees ainda vinculadas e execuções Forge incertas; hashes por provedor conhecido comparados antes/depois da migração e nova leitura da fonte. E2E de reinstalação com acervo e restauração de binding (fixtures). Não migra uma worktree viva nem concede autorização remota.
+- Fundação: riscos de segurança exigem registro reviewed com hashes dos dois endpoints, não mera revisão limited. Repetição de ações entre cenários produz aviso de especificidade. Isso não substitui avaliação independente, não certifica segurança nem exige runtime para leitura estática.
+- Portal: zoom e seleção por teclado para o mapa persistido; fallback sem autorização humana nativa permanece deliberado.

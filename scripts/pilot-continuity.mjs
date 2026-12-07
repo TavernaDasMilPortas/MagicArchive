@@ -8,6 +8,7 @@ import {applyMigrations,getSchemaVersion} from '../apps/local-service/migrations
 import {resolveSafeProjectPath} from '../packages/project-kit/safe-path.mjs';
 import {rotateDeviceEpoch} from '../packages/adapter-antigravity/shared-epoch.mjs';
 import {queueStats} from '../packages/adapter-antigravity/queue.mjs';
+import {databaseLearningInventory} from '../packages/project-kit/foundation/learning-providers.mjs';
 const roots=['staging','academy-journal','foundation-journal','artifacts','evaluation-suites','telemetry-consent'];
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const deny=/(?:^|\/)(?:\.env[^/]*|[^/]*(?:credential|secret|token|password)[^/]*|mcp[_-]?config[^/]*)(?:\/|$)|\.(?:pem|key|pfx|p12)$/i;
@@ -15,7 +16,17 @@ function safeFile(p){const s=lstatSync(p);if(!s.isFile()||s.isSymbolicLink()||s.
 function queueEmpty(source){const q=queueStats(resolveSafeProjectPath(source,'queue').fullPath);if(q.pending||q.retrying||q.failed)throw Error('CONTINUITY_QUEUE_NOT_EMPTY: reconcile hook queue before updating');}
 function inspectDb(db,projectId){
  const table=n=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(n);
- if(table('projects')&&db.prepare("SELECT 1 FROM projects WHERE project_id<>? LIMIT 1").get(projectId))throw Error('CONTINUITY_OTHER_PROJECT');
+ const quote=s=>'"'+s.replaceAll('"','""')+'"';
+ for(const {name} of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()){
+  const cols=db.prepare('PRAGMA table_info('+quote(name)+')').all().map(c=>c.name);
+  for(const col of ['project_id','origin_project_id',...(name==='events'?['project']:[])])if(cols.includes(col)&&db.prepare('SELECT 1 FROM '+quote(name)+' WHERE '+quote(col)+' IS NOT NULL AND '+quote(col)+'<>? LIMIT 1').get(projectId))throw Error('CONTINUITY_OTHER_PROJECT: '+name);
+ }
+ if(table('missions')&&db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get())throw Error('CONTINUITY_ACTIVE_MISSION');
+ // Managed worktree paths are anchored to the old data root and Git metadata.
+ // Never copy a live worktree to a different root and claim it is owned there.
+ if(table('managed_worktree_revisions')&&db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND COALESCE(json_extract(a.body,'$.state'),'unknown')<>'removed' LIMIT 1").get())throw Error('CONTINUITY_MANAGED_WORKTREE: finish and remove the owned worktree through its original Core first');
+ if(table('forge_sandbox_trials')&&db.prepare("SELECT 1 FROM forge_sandbox_trials WHERE json_extract(body,'$.status') IN ('running','recovery_required') LIMIT 1").get())throw Error('CONTINUITY_ACTIVE_FORGE_TRIAL');
+ if(table('forge_mission_uses')&&db.prepare("SELECT 1 FROM forge_mission_uses a WHERE a.revision=(SELECT MAX(b.revision) FROM forge_mission_uses b WHERE b.project_id=a.project_id AND b.use_id=a.use_id) AND json_extract(a.body,'$.state') IN ('running','recovery_required') LIMIT 1").get())throw Error('CONTINUITY_ACTIVE_FORGE_USE');
  if(table('operations')&&db.prepare("SELECT 1 FROM operations WHERE state IN ('pending','running','unknown_effect','recovery_required') LIMIT 1").get())throw Error('CONTINUITY_UNSETTLED_OPERATION');
  if(table('foundation_revision_jobs')&&db.prepare("SELECT 1 FROM foundation_revision_jobs WHERE state IN ('queued','running') LIMIT 1").get())throw Error('CONTINUITY_ACTIVE_FOUNDATION_JOB');
  if(table('foundation_sessions')&&db.prepare("SELECT 1 FROM foundation_sessions WHERE stage IN ('approval','materialization','rollback_incomplete') LIMIT 1").get())throw Error('CONTINUITY_UNSETTLED_APPROVAL');
@@ -45,7 +56,8 @@ export function withPilotContinuity(previous,destination,projectId,activate){
   safeFile(dbPath);
   for(const name of ['knowledge.sqlite','demo.sqlite','demo-knowledge.sqlite']){const p=resolveSafeProjectPath(source,name).fullPath;if(existsSync(p))safeFile(p);}
   const original=new DatabaseSync(dbPath,{readOnly:true});
-  try{healthy(original);inspectDb(original,projectId);}finally{original.close();}
+  let sourceLearning;
+  try{healthy(original);inspectDb(original,projectId);sourceLearning=databaseLearningInventory(original,projectId);}finally{original.close();}
   const backup=createBackup({dataDir:source,targetDir:join(destination,'continuity-backup')});
   const databases=[];let requiresV5Recomposition=false;
   for(const e of backup.manifest.files.filter(f=>f.name.endsWith('.sqlite'))){
@@ -56,7 +68,11 @@ export function withPilotContinuity(previous,destination,projectId,activate){
    const db=new DatabaseSync(dest);
    try{
     const before=getSchemaVersion(db);
-    if(e.name==='events.sqlite'){applyMigrations(db);inspectDb(db,projectId);requiresV5Recomposition=markLegacyFoundation(db,projectId);}
+    if(e.name==='events.sqlite'){
+     applyMigrations(db);inspectDb(db,projectId);requiresV5Recomposition=markLegacyFoundation(db,projectId);
+     const next=databaseLearningInventory(db,projectId),byId=new Map(next.providers.map(p=>[p.id,p]));
+     for(const old of sourceLearning.providers.filter(p=>p.state==='preserve_in_place')){const n=byId.get(old.id);if(!n||n.rows!==old.rows||n.sha256!==old.sha256)throw Error('CONTINUITY_LEARNING_CHANGED: '+old.id);}
+    }
     healthy(db);databases.push({name:e.name,before,after:getSchemaVersion(db),backupHash:e.sha256});
    }finally{db.close();}
   }
@@ -75,9 +91,10 @@ export function withPilotContinuity(previous,destination,projectId,activate){
   if(JSON.stringify(entries)!==JSON.stringify(check))throw Error('CONTINUITY_SOURCE_CHANGED');
   for(const e of entries)if(sha256File(resolveSafeProjectPath(destination,e.path,{allowMissingLeaf:false}).fullPath)!==e.sha256)throw Error('CONTINUITY_ARTIFACT_HASH');
   queueEmpty(source);
+  const verifySource=new DatabaseSync(dbPath,{readOnly:true});try{inspectDb(verifySource,projectId);const latest=databaseLearningInventory(verifySource,projectId);if(JSON.stringify(latest)!==JSON.stringify(sourceLearning))throw Error('CONTINUITY_SOURCE_LEARNING_CHANGED');}finally{verifySource.close();}
   rotateDeviceEpoch(destination);
   const excluded=readdirSync(source).filter(n=>!roots.includes(n)&&!['events.sqlite','knowledge.sqlite'].includes(n)).sort();
-  const report={schemaVersion:1,projectId,sourceCommit:previous.package.sourceCommit,databases,entries,excluded,scope:'known-local-acervo-only',complete:false,credentialsTransferred:false,sourceRetained:true,requiresV5Recomposition,limitations:['Close host before transfer; external writers are not OS-fenced.','Unknown roots and historical path references remain in source; review before use.','New plugin and device authorization required.','Old Foundation proposal requires explicit fresh review under current rubric.']};
+  const report={schemaVersion:1,projectId,sourceCommit:previous.package.sourceCommit,databases,entries,excluded,scope:'known-local-acervo-only',complete:false,credentialsTransferred:false,sourceRetained:true,requiresV5Recomposition,learningProvidersVerified:sourceLearning.providers.filter(p=>p.state==='preserve_in_place').map(({id,rows,sha256})=>({id,rows,sha256})),limitations:['Close host before transfer; external writers are not OS-fenced.','Unknown roots and historical path references remain in source; review before use.','New plugin and device authorization required.','Old Foundation proposal requires explicit fresh review under current rubric.']};
   writeFileSync(join(destination,'continuity-report.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx',mode:0o600});
   return activate(report);
  }finally{demo?.release();lock.release();}
