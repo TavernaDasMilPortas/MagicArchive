@@ -50,3 +50,6 @@ Dashboard reads exact hash-bound planned artifacts one page at a time, aborts st
 
 ## Native rooms and existing geometry
 Native library shows bounded persisted world geometry (simplified pixel-grid renderer, no invented room positions). Mission/Academy/Forge read-only surfaces expose bounded scoped records and explicit source failures; genealogy remains declared ancestry. No new privileges, no simulated live activity. Full sprite renderer and native human authorization remain external-dashboard fallback; host homologation required. Tests verify scoped redaction and source errors.
+
+## Local creator decision history
+Local administrator-only Foundation decisions support request changes, defer, reject and reopen, with reason, exact proposal/preview hashes and monotonic decision revision. Clear unmaterialized approval, preserve proposal bytes/history, block approval of deferred/rejected/requested proposal. Deferred/rejected state requires explicit local reopening before revision or forced rediscovery. A changed requested proposal can be reviewed anew. V5 operational profile requires exact hashes for approval. Dashboard controls expose history. No agent MCP action grants decision authority.

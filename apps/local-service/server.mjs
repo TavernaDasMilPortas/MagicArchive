@@ -65,6 +65,7 @@ import {
   readFoundationPreviewArtifact,
   reviseFoundationProposal,
   approveFoundationProposal,
+  decideFoundationProposal,
   materializeFoundation,
   confirmFoundationActivation,
   recoverPendingFoundationJournals
@@ -1007,7 +1008,7 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'){const a=await body(req);return json(res,u.pathname.endsWith('/cancel')?200:202,u.pathname.endsWith('/cancel')?foundationJobs.cancel(project,a.jobId):foundationJobs.submit(project,a));}
       return json(res,404,{error:'Revision job action unavailable'});
     }
-    if(req.method==='POST'&&['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/investigate','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit','/api/foundation/propose','/api/foundation/revise','/api/foundation/approve','/api/foundation/materialize','/api/foundation/activate','/api/foundation/regenerate/plan','/api/foundation/regenerate/apply','/api/foundation/regenerate/review-learning'].includes(u.pathname)&&foundationJobs.hasActive(project))return json(res,409,{error:'A Foundation revision job is queued or running; inspect its receipt before changing the proposal',code:'FOUNDATION_JOB_ACTIVE'});
+    if(req.method==='POST'&&['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/investigate','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit','/api/foundation/propose','/api/foundation/revise','/api/foundation/approve','/api/foundation/decision','/api/foundation/materialize','/api/foundation/activate','/api/foundation/regenerate/plan','/api/foundation/regenerate/apply','/api/foundation/regenerate/review-learning'].includes(u.pathname)&&foundationJobs.hasActive(project))return json(res,409,{error:'A Foundation revision job is queued or running; inspect its receipt before changing the proposal',code:'FOUNDATION_JOB_ACTIVE'});
     if(['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/investigate','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       if(req.method==='GET'&&u.pathname==='/api/foundation/guidance')return json(res,200,foundationGuidance.get(project));
@@ -1124,6 +1125,11 @@ const server = createServer(async (req, res) => {
         ? reviseRegenerationPlan(store.db,data,project,conf.root,a)
         : reviseFoundationProposal(store.db, project, conf.root, a);
       return json(res, 200, session);
+    }
+    if(req.method==='POST'&&u.pathname==='/api/foundation/decision'){
+      if(demo||!actor.admin||!conf)return json(res,403,{error:'Foundation decision requires local user'});
+      const a=assertShape(await body(req),['decision','reason','expectedProposalHash','expectedPreviewHash','expectedDecisionRevision']);
+      return json(res,200,decideFoundationProposal(store.db,project,conf.root,a));
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/approve') {
       if (demo || !actor.admin) return json(res, 403, { error: 'Foundation approval requires local user token' });

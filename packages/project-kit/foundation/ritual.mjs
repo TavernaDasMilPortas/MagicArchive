@@ -605,6 +605,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     return { resumed: true, recovery, session: existing };
   }
 
+  if(existing&&opts.forceRediscover&&['reject','defer'].includes(existing.humanDecision?.decision))throw Error('FOUNDATION_HUMAN_DECISION_PENDING: reopen locally before rediscovery');
   const discovery = discoverProject(absRoot, opts);
   if(opts.guildPlan)assertGuildPlanFresh(absRoot,discovery,opts.guildPlan);
   const existingCatalog = loadCatalog(absRoot);
@@ -636,6 +637,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     qualityReport,
     ...(opts.guidance?{guidance:opts.guidance}:{}),
     approval: null,
+    decisionHistory: existing?.decisionHistory??[],
     materialization: existing?.materialization ?? null,
     activation: existing?.activation ?? null,
     rollbackConflicts: [],
@@ -664,6 +666,7 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
     throw new Error(`Cannot revise proposal from stage ${session.stage}`);
   }
 
+  if(['reject','defer'].includes(session.humanDecision?.decision))throw Error('FOUNDATION_HUMAN_DECISION_PENDING: reopen locally before revising');
   const currentVersion = Number(session.proposal.proposalVersion ?? 1);
   const currentHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
   if (input.baseProposalHash && input.baseProposalHash !== currentHash) {
@@ -818,6 +821,7 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
   if (input.dryRun) return {dryRun:true, revisionReceipt, proposal:nextProposal, qualityReport, preview};
   const revisedSession = {
     ...session,
+    humanDecision: session.humanDecision?.decision==='request_changes'?null:session.humanDecision,
     revisionReceipt,
     projectRoot: absRoot,
     stage: 'composition',
@@ -836,6 +840,23 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
   return revisedSession;
 }
 
+// Local-human decision is deliberately distinct from the proposal hash and
+// does not mutate the proposed files. CAS binds both artifact view and decision revision.
+export function decideFoundationProposal(db,projectId,root,input={}){
+ const session=loadSession(db,projectId);
+ if(!session||!['composition','approval','rolled_back'].includes(session.stage))throw Error('FOUNDATION_DECISION_STAGE_INVALID');
+ const {decision,reason,expectedProposalHash,expectedPreviewHash,expectedDecisionRevision}=input;
+ if(!['request_changes','defer','reject','reopen'].includes(decision)||typeof reason!=='string'||!reason.trim()||reason.length>2000)throw Error('FOUNDATION_DECISION_INVALID');
+ const preview=buildFoundationPreview(root,session);
+ const rev=session.decisionHistory?.at(-1)?.revision??session.humanDecision?.revision??0;
+ if(expectedProposalHash!==preview.proposalHash||expectedPreviewHash!==preview.previewHash||expectedDecisionRevision!==rev){const e=Error('Foundation decision changed; refresh proposal and preview');e.code='PROPOSAL_CAS_CONFLICT';throw e;}
+ if(decision==='reopen'&&!['request_changes','defer','reject'].includes(session.humanDecision?.decision))throw Error('FOUNDATION_REOPEN_REQUIRES_PRIOR_DECISION');
+ const record={revision:rev+1,decision,reason:reason.trim(),proposalHash:preview.proposalHash,previewHash:preview.previewHash,actor:'local-user',at:new Date().toISOString()};
+ const next={...session,stage:'composition',approval:null,humanDecision:record,decisionHistory:[...(session.decisionHistory??[]),record],updatedAt:record.at};
+ const changed=db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=? AND body=?').run(next.stage,JSON.stringify(next),next.updatedAt,projectId,JSON.stringify(session));
+ if(changed.changes!==1){const e=Error('Foundation decision changed concurrently');e.code='PROPOSAL_CAS_CONFLICT';throw e;}
+ return next;
+}
 export function approveFoundationProposal(db, projectId, opts = {}) {
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found; run discovery/composition first');
@@ -856,6 +877,8 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     throw err;
   }
 
+  if(session.humanDecision?.proposalHash===currentHash&&['request_changes','defer','reject'].includes(session.humanDecision.decision))throw Error('FOUNDATION_HUMAN_DECISION_PENDING: revise requested changes or reopen locally');
+  if(session.proposal.qualityProfile==='v5_operational_entities_v1'&&(!opts.expectedProposalHash||!opts.expectedPreviewHash||opts.expectedVersion===undefined))throw Error('FOUNDATION_APPROVAL_HASHES_REQUIRED');
   const gate=evaluateFoundationQuality(opts.projectRoot ?? session.projectRoot,session);
   if(!gate.foundationSummary.eligibleForApproval){const e=new Error('Foundation approval blocked: deterministic validation or semantic review incomplete');e.code='QUALITY_GATE_BLOCKED';e.qualityReport=gate;throw e;}
   const allSpecIds = session.proposal.proposedSpecialists.map(s => s.id);

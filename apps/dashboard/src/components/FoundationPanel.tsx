@@ -79,6 +79,8 @@ interface FoundationSessionView {
     existingAgents?: { colmeiaPresent?: boolean; catalogAgents?: unknown[]; installedSkills?: string[]; installedRules?: string[] };
     risksAndGaps?: Array<{ severity: string; id?: string; summary?: string }>;
   };
+  humanDecision?:{revision:number;decision:string;reason:string;proposalHash:string;at:string}|null;
+  decisionHistory?:Array<{revision:number;decision:string;reason:string;at:string}>;
   proposal?: {
     proposalVersion?: number;
     proposalHash?: string;
@@ -206,6 +208,8 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const [confirmEvidence, setConfirmEvidence] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [decisionReason,setDecisionReason]=useState('');
+  useEffect(()=>setDecisionReason(''),[project]);
 
   const [guidance,setGuidance]=useState<GuidanceView|null>(null);
   const [revisionJob,setRevisionJob]=useState<RevisionJobView|null>(null);
@@ -417,7 +421,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <button
               type="button"
               className="btn-gold"
-              disabled={readOnly || Boolean(busy) || jobActive || guidancePending || !session?.qualityReport?.foundationSummary?.eligibleForApproval || Boolean(previewData?.hasConflicts) || !previewData?.previewHash || previewData.proposalHash !== proposal?.proposalHash}
+              disabled={readOnly || Boolean(busy) || jobActive || guidancePending || ['request_changes','defer','reject'].includes(session.humanDecision?.decision??'') || !session?.qualityReport?.foundationSummary?.eligibleForApproval || Boolean(previewData?.hasConflicts) || !previewData?.previewHash || previewData.proposalHash !== proposal?.proposalHash}
               onClick={() =>
                 runAction('approve', async () => {
                   await dashboardApi.foundationApprove(project, token, {
@@ -433,6 +437,13 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             </button>
           )}
 
+          {session&&['composition','approval','rolled_back'].includes(currentStage)&&<div className="entry">
+            <p><strong>Decisão do criador</strong> · {session.humanDecision?.decision??'aguardando decisão'}</p>
+            {session.humanDecision&&<p className="meta">{session.humanDecision.reason}</p>}
+            <label>Motivo da decisão<input value={decisionReason} maxLength={2000} onChange={e=>setDecisionReason(e.target.value)} placeholder="Registre por que deve revisar, adiar ou rejeitar"/></label>
+            <div className="foundation-filters">{([['request_changes','Solicitar revisão'],['defer','Adiar'],['reject','Rejeitar'],['reopen','Reabrir decisão']] as const).filter(([id])=>id!=='reopen'||['request_changes','defer','reject'].includes(session.humanDecision?.decision??'')).map(([id,label])=><button key={id} type="button" className="btn-arcane" disabled={readOnly||Boolean(busy)||jobActive||!decisionReason.trim()||!previewData?.previewHash||!previewData?.proposalHash} onClick={()=>runAction('decision',async()=>{await dashboardApi.foundationDecision(project,token,{decision:id,reason:decisionReason,expectedProposalHash:previewData?.proposalHash,expectedPreviewHash:previewData?.previewHash,expectedDecisionRevision:session.decisionHistory?.at(-1)?.revision??session.humanDecision?.revision??0});setDecisionReason('');})}>{label}</button>)}</div>
+            {session.decisionHistory?.length? <details><summary>Histórico de decisões</summary>{session.decisionHistory.map(d=><p key={d.revision}>{d.decision} · {d.reason} · {d.at}</p>)}</details>:null}
+          </div>}
           {session && currentStage === 'approval' && (
             <button
               type="button"
