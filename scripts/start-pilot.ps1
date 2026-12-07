@@ -32,6 +32,25 @@ if (!$ConfirmDisposable){
  Add-Type -AssemblyName System.Windows.Forms
  if([System.Windows.Forms.MessageBox]::Show('This will register and change MCP configuration in the selected project COPY. Do not select your official project. Continue?','MagicArchive isolated pilot','YesNo') -ne 'Yes'){return}
 }
+# Reopening the same verified distribution resumes the selected workspace.
+# Never silently create another pilot or switch to a receipt from another root.
+$workspaceConfig=Join-Path $ProjectRoot '.agents/mcp_config.json'
+$existingReceipt=$null
+if(Test-Path -LiteralPath $workspaceConfig){
+ $current=Get-Content -Raw -LiteralPath $workspaceConfig|ConvertFrom-Json
+ $entry=$current.mcpServers.magicarchive
+ if($entry -and $entry.args.Count -eq 1 -and $entry.args[0] -eq (Join-Path $repo 'packages/mcp-server/index.mjs') -and $entry.env.MAGICARCHIVE_CONFIG){
+  $candidate=Join-Path (Split-Path (Split-Path $entry.env.MAGICARCHIVE_CONFIG -Parent) -Parent) 'pilot-receipt.json'
+  $verified=& $node (Join-Path $PSScriptRoot 'pilot-resume.mjs') $candidate 2>&1
+  if($LASTEXITCODE -ne 0){throw 'Existing current-package receipt failed verification; original pilot preserved'}
+  $pilot=($verified -join "`n")|ConvertFrom-Json
+  if($pilot.root -ne (Resolve-Path -LiteralPath $ProjectRoot).Path){throw 'Existing receipt belongs to another workspace'}
+  $Port=$pilot.port
+  $existingReceipt=$candidate
+  Write-Host 'Verified existing pilot selected; resuming without replacement.'
+ }
+}
+if(!$existingReceipt){
 if(!$PrepareOnly){$Port=Select-PilotPort $Port (!$ExplicitPort)}
 $parent=Join-Path $env:LOCALAPPDATA 'MagicArchive-Pilots'
 New-Item -ItemType Directory -Force $parent | Out-Null
@@ -50,13 +69,24 @@ $raw=& $node (Join-Path $PSScriptRoot 'pilot.mjs') $ProjectRoot $parent $Port --
 if($LASTEXITCODE -ne 0){throw ('Pilot preparation failed: '+($raw -join ' '))}
 $pilot=($raw -join "`n")|ConvertFrom-Json
 }
+}
 Write-Host "Pilot data: $($pilot.data)"
 Write-Host "Pilot port: $Port"
 Write-Host "Project configuration: $($pilot.config)"
 Write-Host "Package commit: $($pilot.package.sourceCommit)"
 if($pilot.previousPilot.orphanRecovery.archived){Write-Host "Dead owner lock archived; previous pilot database preserved."}
 if($PrepareOnly){return}
-# Receipt and project configuration now bind the selected port. A race fails closed.
+# Receipt and project configuration now bind the selected port. Reuse requires
+# a fresh proof from the exact authorized Core, not PID or port alone.
+$serviceStateRaw=& $node (Join-Path $PSScriptRoot 'pilot-service-state.mjs') (Join-Path $pilot.data 'pilot-receipt.json') --recover-dead-owner 2>&1
+if($LASTEXITCODE -ne 0){throw ('Pilot service verification failed: '+($serviceStateRaw -join ' '))}
+$serviceState=($serviceStateRaw -join "`n")|ConvertFrom-Json
+$ready=$false
+if($serviceState.mode -eq 'verified_reuse'){
+ $tok=(Get-Content -Raw -LiteralPath (Join-Path $pilot.data 'token')).Trim()
+ $ready=$true
+ Write-Host 'Existing authorized Core verified and reused.'
+}else{
 $null=Select-PilotPort $Port $false
 $env:MAGICARCHIVE_DATA=$pilot.data
 $env:MAGICARCHIVE_PORT=[string]$Port
@@ -78,6 +108,7 @@ for($i=0;$i -lt 60;$i++){
  }catch{}
  Start-Sleep -Milliseconds 250
 }
+}
 if(!$ready){throw 'Pilot did not confirm readiness. Data and process preserved; inspect the dedicated service console.'}
 & $node (Join-Path $PSScriptRoot 'pilot-diagnose.mjs') $pilot.config
 if($LASTEXITCODE -ne 0){throw 'MCP self-test failed. Service and data preserved; inspect diagnostic codes.'}
@@ -91,7 +122,7 @@ if($EnableWorkspaceAutostart){
 }
 if(!$AuthorizePersistentPlugin -and !$NoBrowser -and !$ConfirmDisposable){
  Add-Type -AssemblyName System.Windows.Forms
- $AuthorizePersistentPlugin=([System.Windows.Forms.MessageBox]::Show('Authorize this exact pilot persistently for the MagicArchive native plugin? The plugin remains pinned to this project, no token in chat. You must configure the plugin paths once.','MagicArchive - Persistent plugin','YesNo') -eq 'Yes')
+ $AuthorizePersistentPlugin=([System.Windows.Forms.MessageBox]::Show('Authorize this exact pilot persistently for the MagicArchive native plugin? The plugin remains pinned to this project, no token in chat. The workspace installer can configure the plugin automatically when the CLI is available.','MagicArchive - Persistent plugin','YesNo') -eq 'Yes')
 }
 if($AuthorizePersistentPlugin){
  & $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') authorize-persistent (Join-Path $pilot.data 'pilot-receipt.json') --confirm-app

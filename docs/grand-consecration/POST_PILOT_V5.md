@@ -35,3 +35,6 @@ Read-only MCP Apps resource and two entrypoints for a locally authorized persist
 
 ## Full artifact inspection
 New `read_foundation_preview_artifact` MCP/HTTP read-only endpoint reconstructs exact planned content, compares proposal/preview hashes and pages only a named planned artifact. Offsets use UTF-16 code units; hash verifies reconstructed text. No arbitrary file read, approval or materialization. Tests cover page reconstruction, stale preview and traversal rejection. Dashboard pagination integration remains pending.
+
+## Reopening and reusing a verified pilot
+Launcher now resumes an existing same-package workspace entry instead of replacing its data, verifies a live Core with fresh cryptographic proof, and archives only locks with a provably dead owner before normal start. No foreign process kill or port stealing. Different-package upgrades continue to preserve the previous pilot database and require explicit replacement. Active/ambiguous locks fail closed. This does not migrate prior database contents, provide an idle shutdown policy, or attest host identity.
