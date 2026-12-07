@@ -7,6 +7,7 @@ import { stale } from '../knowledge.mjs';
 import { semanticReviewCoverage,staleSemanticReviews } from './semantic-review.mjs';
 import {staleReusedOwners} from './guild-plan.mjs';
 import {staleRevisionSystems} from './revision-evidence.mjs';
+import {operationalEntityRubric} from './operational-rubric.mjs';
 
 const GENERIC_BOILERPLATE_PATTERNS = [
   /Contrato completo com evidências independentes\./i,
@@ -424,6 +425,8 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     for(const contract of model.contracts??[])if(contract.systemId&&!systems.has(contract.systemId))addFinding(findings,byEntity,contract.id,'contract',{code:'UNKNOWN_SYSTEM_REF',classification:'blocking',message:'Contrato referencia sistema inexistente: '+contract.systemId});
   }
 
+  const rubric=operationalEntityRubric(proposal);
+  if(proposal.qualityProfile==='v5_operational_entities_v1')for(const issue of rubric.findings)addFinding(findings,byEntity,issue.entityId,issue.entityKind,{code:issue.code,classification:issue.blocking?'blocking':'warning',message:issue.message});
   const blockingCount = findings.filter(f => f.classification === 'blocking').length;
   const warningCount = findings.filter(f => f.classification === 'warning').length;
   const acceptableGapCount = findings.filter(f => f.classification === 'acceptable_gap').length;
@@ -449,6 +452,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
       lastAuthor: revisions.at(-1)?.author ?? null
     },
     byEntity,
+    operationalRubric:{...rubric,enforced:proposal.qualityProfile==='v5_operational_entities_v1'},
     foundationSummary: {
       eligibleForApproval: blockingCount === 0 && coverage.complete,
       readyToMaterialize: blockingCount === 0 && coverage.complete && Boolean(session.approval),

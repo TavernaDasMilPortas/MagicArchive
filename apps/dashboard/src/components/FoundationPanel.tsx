@@ -392,7 +392,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             disabled={readOnly || Boolean(busy) || jobActive || Boolean(session && (currentStage!=='composition'||session.materialization||proposal?.revisions?.length)) || guidance?.state==='composed'}
             onClick={() =>
               runAction('propose', async () => {
-                await dashboardApi.foundationBeginGuidance(project, token, guidance?.exists?{refresh:true,expectedGuidanceHash:guidance.guidanceHash,requireGuildPlan:true}:{requireGuildPlan:true});
+                await dashboardApi.foundationBeginGuidance(project, token, guidance?.exists?{refresh:true,expectedGuidanceHash:guidance.guidanceHash,requireGuildPlan:true,requireQualityRubric:true}:{requireGuildPlan:true,requireQualityRubric:true});
               })
             }
           >

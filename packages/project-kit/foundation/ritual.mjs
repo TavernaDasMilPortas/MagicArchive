@@ -613,6 +613,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
   const proposal = {
     ...rawProposal,
     ...(opts.guidance?{semanticReviewPolicy:'guided_entities_v1'}:{}),
+    ...(opts.guidance?.qualityProfile==='v5_operational_entities_v1'?{qualityProfile:opts.guidance.qualityProfile}:{}),
     proposalVersion: nextVersion,
     revisions: []
   };

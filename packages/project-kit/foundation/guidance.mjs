@@ -34,15 +34,16 @@ export function openFoundationGuidance(db){
    return view(projectId,{...next,guidanceHash:digest});
  }
  function begin(projectId,root,input={}){
-   exactKeys(input,['refresh','expectedGuidanceHash','requireGuildPlan']);
+   exactKeys(input,['refresh','expectedGuidanceHash','requireGuildPlan','requireQualityRubric']);
    if(input.requireGuildPlan!==undefined&&typeof input.requireGuildPlan!=='boolean')throw Error('requireGuildPlan must be boolean');
+   if(input.requireQualityRubric!==undefined&&typeof input.requireQualityRubric!=='boolean')throw Error('requireQualityRubric must be boolean');
    const old=load(projectId);
    if(old&&!input.refresh)return view(projectId,old);
    if(old&&input.expectedGuidanceHash!==old.guidanceHash)fail('GUIDANCE_CAS_CONFLICT','Refresh requires current guidance hash');
    const prior=session(projectId);
    if(prior&&(prior.stage!=='composition'||prior.materialization||prior.proposal?.revisions?.length))fail('GUIDANCE_CONTINUITY_REQUIRED','Existing reviewed or materialized Foundation must use continuity-aware regeneration');
    const report=inventory(root);
-   const next={schemaVersion:1,guidanceId:'guide-'+randomUUID(),projectId,state:'awaiting_scope_plan',requireGuildPlan:input.requireGuildPlan===true||old?.requireGuildPlan===true,root:realpathSync(root),inventory:report,baselineProposalHash:prior?.proposal?.proposalHash??null,createdAt:new Date().toISOString(),plan:null};
+   const next={schemaVersion:1,guidanceId:'guide-'+randomUUID(),projectId,state:'awaiting_scope_plan',requireGuildPlan:input.requireGuildPlan===true||input.requireQualityRubric===true||old?.requireGuildPlan===true,requireQualityRubric:input.requireQualityRubric===true||old?.requireQualityRubric===true,root:realpathSync(root),inventory:report,baselineProposalHash:prior?.proposal?.proposalHash??null,createdAt:new Date().toISOString(),plan:null};
    return write(projectId,next,old);
  }
  function submit(projectId,root,input){
@@ -125,7 +126,7 @@ export function openFoundationGuidance(db){
    if(refs.length&&proof(bindRevisionFiles(root,refs))!==proof(old.plan.evidenceHashes))fail('GUIDANCE_EVIDENCE_CHANGED','Scope evidence changed; refresh and resubmit');
    // Keep the initial proposal baseline for comparison; never silently discard accepted revisions.
    if(previous)archive.run(projectId,old.guidanceId,'baseline:'+old.baselineProposalHash,JSON.stringify({kind:'unmaterialized_baseline',session:previous}));
-   return {opts:{...(old.guildPlan?{guildPlan:old.guildPlan}:{}),...investigationOpts(old),forceRediscover:Boolean(previous),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority}}};
+   return {opts:{...(old.guildPlan?{guildPlan:old.guildPlan}:{}),...investigationOpts(old),forceRediscover:Boolean(previous),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority,...(old.requireQualityRubric?{qualityProfile:'v5_operational_entities_v1'}:{})}}};
  }
  return {get:projectId=>view(projectId,load(projectId)),begin,submit,advanceInvestigation,prepareGuild,submitGuild,resolvePlan};
 }
