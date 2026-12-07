@@ -8,3 +8,6 @@ Genealogia consultável, competência por versão, interface Academia, oportunid
 
 ## Fatia 2 — genealogia, Academia e Forja
 Grafo determinístico de versões arquivadas com validação de hashes de pais, detecção de ciclo e ausência de herança automática de competências. UI Academia apresenta fila de curadoria e ancestralidade, inclusive quando não há candidatas legadas. Revisão local por CAS. Vínculo de proposta Forge a pacote exato de ferramenta em staging preserva origem e exige medições futuras; não declara ganho, aprovação nem execução. Testes de grafos, curadoria e limites; CI pendente. O protocolo experimental completo e o ciclo de uso/aprendizado nas duas missões continuam dependentes do piloto V4 e da conclusão posterior da V5.
+
+## Marco P0 aprovado — Portal Arcano Nativo
+Prioridade de entrega V5: [especificação, critérios de aceite e evidências V4](V5_NATIVE_PORTAL_P0.md). Preservar V4 em teste; implementar e homologar após avaliação das evidências, sem prometer superfícies não suportadas. Este marco inclui UX nativa, instalação e ciclo de vida do Core, sem reduzir Academia/Forja/aprendizado.
