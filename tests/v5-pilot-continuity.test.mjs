@@ -29,3 +29,11 @@ test('unsettled Foundation approval prevents transfer and never invokes activati
  assert(!existsSync(join(dest,'events.sqlite')));assert(!existsSync(join(data,'service.lock')));
  }finally{rmSync(base,{recursive:true,force:true});}
 });
+
+test('legacy Foundation is retained but cannot inherit approval eligibility',()=>{
+ const base=mkdtempSync(join(tmpdir(),'ma-continuity-legacy-')),data=join(base,'old'),dest=join(base,'new');mkdirSync(data);mkdirSync(dest);
+ try{const st=openStore(join(data,'events.sqlite'));const body={stage:'composition',proposal:{proposalHash:'old'},qualityReport:{foundationSummary:{eligibleForApproval:true}}};st.db.prepare('INSERT INTO foundation_sessions VALUES(?,?,?,?)').run('p','composition',JSON.stringify(body),'now');st.close();
+ const report=withPilotContinuity({data,projectId:'p',package:{sourceCommit:'a'.repeat(40)}},dest,'p',r=>r);assert(report.requiresV5Recomposition);
+ const next=openStore(join(dest,'events.sqlite'));try{const n=JSON.parse(next.db.prepare('SELECT body FROM foundation_sessions').get().body);assert(n.requiresV5Recomposition);assert.equal(n.proposal.proposalHash,'old');assert.equal(n.qualityReport.foundationSummary.eligibleForApproval,false);}finally{next.close();}
+ }finally{rmSync(base,{recursive:true,force:true});}
+});

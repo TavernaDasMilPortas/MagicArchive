@@ -21,6 +21,14 @@ function inspectDb(db,projectId){
  if(table('foundation_sessions')&&db.prepare("SELECT 1 FROM foundation_sessions WHERE stage IN ('approval','materialization','rollback_incomplete') LIMIT 1").get())throw Error('CONTINUITY_UNSETTLED_APPROVAL');
  if(table('shared_devices')&&db.prepare('SELECT 1 FROM shared_devices WHERE revoked_at IS NULL LIMIT 1').get())throw Error('CONTINUITY_SHARED_DEVICES');
 }
+function markLegacyFoundation(db,projectId){
+ const row=db.prepare('SELECT body FROM foundation_sessions WHERE project_id=?').get(projectId);if(!row)return false;
+ const session=JSON.parse(row.body);if(!session.proposal||session.proposal.qualityProfile==='v5_operational_entities_v1')return false;
+ session.requiresV5Recomposition=true;
+ if(session.qualityReport?.foundationSummary)session.qualityReport.foundationSummary={...session.qualityReport.foundationSummary,eligibleForApproval:false,readyToMaterialize:false,state:'legacy_proposal_requires_v5_recomposition'};
+ db.prepare('UPDATE foundation_sessions SET body=? WHERE project_id=? AND body=?').run(JSON.stringify(session),projectId,row.body);
+ return true;
+}
 function healthy(db){if(!db.prepare('PRAGMA quick_check').all().every(x=>x.quick_check==='ok')||db.prepare('PRAGMA foreign_key_check').all().length)throw Error('CONTINUITY_DATABASE_INTEGRITY');}
 // Explicit offline transfer. Source locks remain held through workspace CAS.
 // Old storage remains intact; new credentials are not copied.
@@ -39,7 +47,7 @@ export function withPilotContinuity(previous,destination,projectId,activate){
   const original=new DatabaseSync(dbPath,{readOnly:true});
   try{healthy(original);inspectDb(original,projectId);}finally{original.close();}
   const backup=createBackup({dataDir:source,targetDir:join(destination,'continuity-backup')});
-  const databases=[];
+  const databases=[];let requiresV5Recomposition=false;
   for(const e of backup.manifest.files.filter(f=>f.name.endsWith('.sqlite'))){
    const src=join(backup.target,e.name),dest=join(destination,e.name);
    if(sha256File(src)!==e.sha256)throw Error('CONTINUITY_BACKUP_HASH');
@@ -48,7 +56,7 @@ export function withPilotContinuity(previous,destination,projectId,activate){
    const db=new DatabaseSync(dest);
    try{
     const before=getSchemaVersion(db);
-    if(e.name==='events.sqlite'){applyMigrations(db);inspectDb(db,projectId);}
+    if(e.name==='events.sqlite'){applyMigrations(db);inspectDb(db,projectId);requiresV5Recomposition=markLegacyFoundation(db,projectId);}
     healthy(db);databases.push({name:e.name,before,after:getSchemaVersion(db),backupHash:e.sha256});
    }finally{db.close();}
   }
@@ -69,7 +77,7 @@ export function withPilotContinuity(previous,destination,projectId,activate){
   queueEmpty(source);
   rotateDeviceEpoch(destination);
   const excluded=readdirSync(source).filter(n=>!roots.includes(n)&&!['events.sqlite','knowledge.sqlite'].includes(n)).sort();
-  const report={schemaVersion:1,projectId,sourceCommit:previous.package.sourceCommit,databases,entries,excluded,scope:'known-local-acervo-only',complete:false,credentialsTransferred:false,sourceRetained:true,limitations:['Close host before transfer; external writers are not OS-fenced.','Unknown roots and historical path references remain in source; review before use.','New plugin and device authorization required.','Old Foundation proposal requires explicit fresh review under current rubric.']};
+  const report={schemaVersion:1,projectId,sourceCommit:previous.package.sourceCommit,databases,entries,excluded,scope:'known-local-acervo-only',complete:false,credentialsTransferred:false,sourceRetained:true,requiresV5Recomposition,limitations:['Close host before transfer; external writers are not OS-fenced.','Unknown roots and historical path references remain in source; review before use.','New plugin and device authorization required.','Old Foundation proposal requires explicit fresh review under current rubric.']};
   writeFileSync(join(destination,'continuity-report.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx',mode:0o600});
   return activate(report);
  }finally{demo?.release();lock.release();}

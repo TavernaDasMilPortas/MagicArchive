@@ -605,6 +605,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     return { resumed: true, recovery, session: existing };
   }
 
+  if(existing?.requiresV5Recomposition&&opts.guidance?.qualityProfile!=='v5_operational_entities_v1')throw Error('V5_RECOMPOSITION_REQUIRED: refresh guided Foundation with requireQualityRubric:true');
   if(existing&&opts.forceRediscover&&['reject','defer'].includes(existing.humanDecision?.decision))throw Error('FOUNDATION_HUMAN_DECISION_PENDING: reopen locally before rediscovery');
   const discovery = discoverProject(absRoot, opts);
   if(opts.guildPlan)assertGuildPlanFresh(absRoot,discovery,opts.guildPlan);
@@ -662,6 +663,7 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
   assertRevisionSchema(input);
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found; run discovery/composition first');
+  if(session.requiresV5Recomposition)throw Error('V5_RECOMPOSITION_REQUIRED: refresh guided Foundation with requireQualityRubric:true');
   if (!['composition', 'approval', 'rolled_back'].includes(session.stage)) {
     throw new Error(`Cannot revise proposal from stage ${session.stage}`);
   }
@@ -948,6 +950,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
 
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found');
+  if(session.requiresV5Recomposition)throw Error('V5_RECOMPOSITION_REQUIRED: refresh guided Foundation with requireQualityRubric:true');
   if (session.stage === 'rollback_incomplete') {
     const err = new Error('Foundation has incomplete rollback conflicts that require manual inspection before retrying');
     err.code = 'ROLLBACK_INCOMPLETE';

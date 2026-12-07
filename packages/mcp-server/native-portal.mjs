@@ -25,7 +25,7 @@ export function portalRead(uri){
 const text=(v,max=180)=>typeof v==='string'?v.slice(0,max):null;
 const number=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 function parse(result){if(result?.isError)throw Error('PORTAL_SOURCE_UNAVAILABLE');return JSON.parse(result.content[0].text);}
-export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation'){
+export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation',binding={}){
  if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>k!=='expectedProjectId')||(Object.hasOwn(args,'expectedProjectId')&&args.expectedProjectId!==pinned))throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
  // Empty args are allowed only for this locally granted, pinned, read-only
  // summary. No implicit selector is introduced to other MCP tools.
@@ -36,6 +36,11 @@ export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation'
  const agents=Array.isArray(catalog.agents)?catalog.agents:[],proposed=Array.isArray(p.proposedSpecialists)?p.proposedSpecialists:[];
  const record=a=>({id:text(a.id),title:text(a.title??a.name??a.id),role:text(a.role??a.family),availability:text(a.hostAvailability)});
  const data={surface,projectId:pinned,hostWorkspaceIdentity:'not_verified',scope:'read_only',stage:text(status.stage)??'unknown',proposalVersion:number(p.proposalVersion??p.version??s.proposalVersion),foundation:{eligibleForApproval:typeof gate.eligibleForApproval==='boolean'?gate.eligibleForApproval:null,readyToMaterialize:typeof gate.readyToMaterialize==='boolean'?gate.readyToMaterialize:null,blocking:number(q.deterministicValidation?.blockingCount),reviewed:number(review.reviewedCount),required:number(review.requiredCount),limited:Array.isArray(review.limited)?review.limited.length:null},investigation:{files:number(status.guidance?.investigation?.sampleCount),bytes:number(status.guidance?.investigation?.totalBytes)},catalogCount:agents.length,proposalCount:proposed.length,agents:agents.slice(0,64).map(record),proposed:proposed.slice(0,64).map(record),truncated:agents.length>64||proposed.length>64};
+ if(Number.isInteger(binding.port)&&binding.port>=1024&&binding.port<=65535)data.localDashboard={url:'http://127.0.0.1:'+binding.port+'/',sourceCommit:/^[a-f0-9]{40}$/.test(binding.sourceCommit??'')?binding.sourceCommit:null,authentication:'start_local_launcher'};
+ data.foundation.requiresV5Recomposition=s.requiresV5Recomposition===true;
+ data.foundation.reviewAuthority='archmage_records_not_independent_certification';
+ data.foundation.findings=(q.deterministicValidation?.findings??[]).slice(0,100).map(x=>({code:text(x.code,80),classification:text(x.classification,30),entityId:text(x.entityId,100),message:text(x.message,500)}));
+ data.foundation.findingsTruncated=(q.deterministicValidation?.findings??[]).length>100;
  const read=(name,params,project)=>{try{return {available:true,...project(parse(call(name,{...selector,...params})))}}catch{return {available:false,reason:'source_unavailable'}}};
  const list=(v,map)=>({items:(Array.isArray(v.items)?v.items:[]).slice(0,60).map(map),truncated:(v.items?.length??0)>60||Boolean(v.nextCursor??v.nextOffset)});
  if(surface==='open_arcane_library'){

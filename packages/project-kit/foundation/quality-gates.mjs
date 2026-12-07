@@ -89,6 +89,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
 
   const findings = [];
   const byEntity = {};
+  if(session.requiresV5Recomposition)addFinding(findings,byEntity,'foundation','foundation',{code:'V5_RECOMPOSITION_REQUIRED',classification:'blocking',message:'Proposta de distribuição anterior preservada. Inicie nova Fundação guiada com requireQualityRubric:true antes de aprovar ou materializar.'});
   const registeredCheckers = new Set(listCheckers().map(c => c.checkerId));
   const symbolSet = new Set(
     (discovery?.evidenceIndex?.symbols ?? []).flatMap(s => [s.name, s.qualifiedName].filter(Boolean))

@@ -12,7 +12,7 @@ import {readPilotJson} from '../../scripts/pilot-resume.mjs';
 import {portalTools,portalResource,portalRead,portalSnapshot,PORTAL_TOOL_NAMES} from './native-portal.mjs';
 const install=fileURLToPath(new URL('../..',import.meta.url));
 const version=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version;
-const instructions='Native MagicArchive pilot gateway. Obtain the temporary workspaceBinding from the local-user APP-MCP-PROMPT.txt for the current disposable project; include it in EVERY tool call. Never infer a binding, reuse one across projects, or share it. No project is accessible without a valid binding. This is capability-based authorization, not verified host workspace identity. All original tool restrictions apply. For new V4 Foundation, begin_foundation_guidance with requireGuildPlan:true; review root summaries, submit_foundation_guidance, prepare_foundation_guild_plan, submit_foundation_guild_plan with complete evidenced ownership, then propose_foundation with the current guidanceId and guidanceHash.';
+const instructions='Native MagicArchive pilot gateway. Obtain the temporary workspaceBinding from the local-user APP-MCP-PROMPT.txt for the current disposable project; include it in EVERY tool call. Never infer a binding, reuse one across projects, or share it. No project is accessible without a valid binding. This is capability-based authorization, not verified host workspace identity. All original tool restrictions apply. For new V5 Foundation, begin_foundation_guidance with requireGuildPlan:true and requireQualityRubric:true; review root summaries, submit_foundation_guidance, prepare_foundation_guild_plan, submit_foundation_guild_plan with complete evidenced ownership, then propose_foundation with the current guidanceId and guidanceHash.';
 function publicPinnedProject(receipt,{installRoot=install,dataParent=process.env.MAGICARCHIVE_PILOT_DATA_PARENT,verify}={}){
  if(!receipt)return null;
  try{
@@ -32,7 +32,8 @@ export function bridgeCall(name,args,{dataParent=process.env.MAGICARCHIVE_PILOT_
   const opts={dataParent,installRoot,verify,runner,persistentReceipt};
   const pinned=publicPinnedProject(persistentReceipt,opts);
   if(!pinned)throw Error('PERSISTENT_APP_BINDING_INVALID');
-  return portalSnapshot(args,pinned,(tool,params)=>bridgeCall(tool,params,opts),name);
+  const verified=resolvePersistentAppBinding(persistentReceipt,pinned,{installRoot,dataParent,verify});
+  return portalSnapshot(args,pinned,(tool,params)=>bridgeCall(tool,params,opts),name,{port:verified.port,sourceCommit:verified.package.sourceCommit});
  }
  if(!Object.hasOwn(defs,name))throw Error('UNKNOWN_TOOL');
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('INVALID_ARGUMENTS');

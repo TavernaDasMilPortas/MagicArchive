@@ -147,9 +147,9 @@ function buildContextualSkillContract(spec, sys, modelContext) {
   }
   if (firstSymbol && firstOutTarget) {
     concreteScenarios.push({
-      situation: `Alteração em ${firstSymbol} (${firstFile}) com dependência sobre ${firstOutTarget}`,
-      validAction: `Atualizar ${firstSymbol} mantendo o contrato com ${firstOutTarget} e verificar consumidores (${incomingRels.map(r => r.from).join(', ') || 'nenhum externo'}).`,
-      invalidAction: `Modificar ${firstSymbol} alterando comportamento esperado por ${firstOutTarget} sem revisar dossiê nem rodar verificador.`
+      situation: `Alteração em ${firstSymbol} (${firstFile}) num domínio com relação observada sobre ${firstOutTarget}`,
+      validAction: `Confirmar se a declaração e usos de ${firstSymbol} participam da relação com ${firstOutTarget}; identificar contrato legítimo antes de editar e verificar consumidores observados (${incomingRels.map(r => r.from).join(', ') || 'não identificados'}).`,
+      invalidAction: `Assumir que uma relação do domínio prova dependência deste símbolo ou preservar comportamento sem investigar intenção, risco e cobertura.`
     });
   } else if (firstSymbol && relevantSymbols.length) {
     const observed=relevantSymbols[0];
@@ -165,7 +165,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
   // Prefer different observed source locations for additional cases. These are
   // investigation/verification procedures, not claims of runtime behavior.
   if(spec.role==='builder'&&concreteScenarios.length<2){
-    const other=relevantSymbols.find(k=>k.path!==firstFile&&!concreteScenarios.some(c=>c.situation.includes(k.path)));
+    const other=relevantSymbols.find(k=>k.path!==firstFile&&!concreteScenarios.some(c=>c.situation.includes(k.path)))??relevantSymbols.find(k=>(k.qualifiedName??k.name)!==firstSymbol&&!concreteScenarios.some(c=>c.situation.includes(k.qualifiedName??k.name)));
     if(other){
       const symbol=other.qualifiedName??other.name;
       concreteScenarios.push({situation:'Alteração de '+symbol+' em '+other.path,validAction:'Ler a declaração e usos de '+symbol+'; identificar entradas, saídas e consumidores observáveis. Criar casos reproduzíveis para entrada válida, inválida e regressão do consumidor; executar o teste adequado quando autorizado e registrar lacunas.',invalidAction:'Alterar '+symbol+' por semelhança de nome sem verificar chamadores, ou declarar comportamento aprovado apenas por sinais estáticos.'});

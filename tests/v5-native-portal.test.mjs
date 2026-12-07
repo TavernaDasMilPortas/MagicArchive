@@ -12,3 +12,11 @@ test('native portal registers real MCP App surfaces and only returns bounded, pi
  assert.throws(()=>portalSnapshot({expectedProjectId:'project-wrong'},id,call),/INVALID/);
  assert.throws(()=>portalSnapshot({approve:true},id,call),/INVALID/);
 });
+
+test('portal reports only locally verified loopback fallback and exposes paginated inspection UI',()=>{
+ const id='project-0123456789abcdef',call=(name)=>({content:[{type:'text',text:JSON.stringify(name==='get_catalog'?{agents:[]}:{projectId:id,stage:'composition',session:{requiresV5Recomposition:true,proposal:{proposalVersion:2}}})}]});
+ const s=portalSnapshot({},id,call,'open_arcane_foundation',{port:47841,sourceCommit:'a'.repeat(40),token:'private-canary'}).structuredContent;
+ assert.equal(s.localDashboard.url,'http://127.0.0.1:47841/');assert.equal(s.foundation.requiresV5Recomposition,true);assert(!JSON.stringify(s).includes('private-canary'));
+ assert.equal(portalSnapshot({},id,call,'open_arcane_foundation',{port:'https://evil.example'}).structuredContent.localDashboard,undefined);
+ const html=portalRead(PORTAL_URI).contents[0].text;assert(html.includes('read_foundation_preview_artifact'));assert(html.includes('expectedPreviewHash'));assert(!html.includes('innerHTML'));
+});
