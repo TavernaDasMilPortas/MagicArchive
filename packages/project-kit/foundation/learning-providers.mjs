@@ -17,6 +17,8 @@ const providers=[
  simple('academy_promotion_gate_revisions','gate_id,revision'),simple('guild_summary_adoptions','global_id,version,revision'),
  {id:'guild_summary_approvals',requires:['guild_summary_approvals'],sql:'SELECT * FROM guild_summary_approvals WHERE origin_project_id=? ORDER BY global_id,version,revision'},
  simple('foundation_learning_archives','archive_id'),
+ simple('learning_curation_revisions','proposal_id,revision'),
+ simple('foundation_guidance_history','guidance_id,body_hash'),
  {id:'criterion_receipts',requires:['evidence','mission_criterion_results'],sql:'SELECT e.* FROM evidence e WHERE e.evidence_id IN (SELECT evidence_id FROM mission_criterion_results WHERE project_id=?) ORDER BY e.evidence_id'},
  {id:'learning_events',requires:['events'],sql:`SELECT cursor,event_id,body FROM events WHERE project=? AND (json_extract(body,'$.eventType') LIKE 'candidate.%' OR json_extract(body,'$.eventType') LIKE 'decree.%' OR json_extract(body,'$.eventType') LIKE 'dossier.%' OR json_extract(body,'$.eventType') LIKE 'incident.%' OR json_extract(body,'$.eventType') LIKE 'entity.%' OR json_extract(body,'$.eventType') IN ('checker.completed','mission.criterion_evaluated')) ORDER BY cursor`}
 ];

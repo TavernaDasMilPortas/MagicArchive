@@ -48,3 +48,20 @@ test('E12/B12: schema 27-31 stores participate in project-local regeneration inv
   assert(!JSON.stringify(after).includes('CANARY_EXPECTED'));
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('V5 curation and guidance history participate in project-local continuity',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-v5-curation-inventory-'));const st=openStore(join(dir,'db'));
+ try{
+  const before=learningInventory(st.db,'p',dir);
+  const insert=st.db.prepare('INSERT INTO learning_curation_revisions VALUES(?,?,?,?,?)');
+  insert.run('q','other',1,'hash','PRIVATE_OTHER');
+  assert.equal(learningInventory(st.db,'p',dir).digest,before.digest);
+  insert.run('p','own',1,'hash','PRIVATE_OWN');
+  const after=learningInventory(st.db,'p',dir);
+  assert.notEqual(after.digest,before.digest);
+  assert.equal(after.database.providers.find(x=>x.id==='learning_curation_revisions').rows,1);
+  assert(!JSON.stringify(after).includes('PRIVATE_OWN'));
+  st.db.prepare('INSERT INTO foundation_guidance_history VALUES(?,?,?,?)').run('p','g','h','PRIVATE_GUIDANCE');
+  assert.notEqual(learningInventory(st.db,'p',dir).digest,after.digest);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});

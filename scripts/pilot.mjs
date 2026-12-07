@@ -6,11 +6,12 @@ import {ensureSafeDirectory,resolveSafeProjectPath,writeAtomicSafe} from '../pac
 import {verifyPortable} from './release/verify-portable.mjs';
 import {validatePilotReceipt} from './pilot-resume.mjs';
 import {inspectOrphanLock,archiveOrphanLock} from './service-lock.mjs';
+import {withPilotContinuity} from './pilot-continuity.mjs';
 const core=fileURLToPath(new URL('..',import.meta.url));
 const within=(a,b)=>{const r=relative(a,b);return r===''||!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+sep)};
 function realDir(p){const s=lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink())throw Error('Explicit nonsymlink directory required');return realpathSync.native(p)}
-export function preparePilot({projectRoot,dataParent,port=47841,confirmDisposable=false,replaceVerifiedPilot=false,installRoot=core,verify=verifyPortable}={}){
- if(confirmDisposable!==true)throw Error('Confirm that the workspace is disposable; never use the official project');
+export function preparePilot({projectRoot,dataParent,port=47841,confirmDisposable=false,replaceVerifiedPilot=false,transferAcervo=false,installRoot=core,verify=verifyPortable}={}){
+ if(confirmDisposable!==true)throw Error('Confirm an isolated, persistent test workspace; never use the official production project');
  if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Invalid pilot port');
  const packageProof=verify(installRoot);
  const root=realDir(projectRoot),parent=realDir(dataParent),install=realDir(installRoot);
@@ -50,6 +51,8 @@ export function preparePilot({projectRoot,dataParent,port=47841,confirmDisposabl
  if(prior!==null)writeFileSync(join(data,'workspace-mcp-before.json'),prior,{flag:'wx',mode:0o600});
  const receipt=join(data,'pilot-receipt.json');
  writeFileSync(receipt,JSON.stringify(result,null,2),{flag:'wx',mode:0o600});
+ const activate=report=>{
+ if(report)result.continuity={scope:report.scope,complete:report.complete,report:'continuity-report.json',credentialsTransferred:false};
  // Preserve prior config and all unrelated MCP entries; no global host change.
  ensureSafeDirectory(root,'.agents');
  const latest=existsSync(mcpPath)?readFileSync(resolveSafeProjectPath(root,'.agents/mcp_config.json',{allowMissingLeaf:false}).fullPath,'utf8'):null;
@@ -59,8 +62,11 @@ export function preparePilot({projectRoot,dataParent,port=47841,confirmDisposabl
  result.workspaceMcp='materialized_not_discovered';
  writeFileSync(receipt,JSON.stringify(result,null,2),{mode:0o600});
  return result;
+ };
+ if(transferAcervo){if(!previousPilot)throw Error('CONTINUITY_PREVIOUS_PILOT_REQUIRED');return withPilotContinuity(previousPilot,data,id,activate);}
+ return activate(null);
 }
 if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))){
  const [projectRoot,dataParent,port,flag,...options]=process.argv.slice(2);
- try{console.log(JSON.stringify(preparePilot({projectRoot,dataParent,port:Number(port),confirmDisposable:flag==='--confirm-disposable',replaceVerifiedPilot:options.includes('--replace-verified-pilot')}),null,2))}catch(e){console.error('Pilot stopped: '+e.message);process.exitCode=1}
+ try{console.log(JSON.stringify(preparePilot({projectRoot,dataParent,port:Number(port),confirmDisposable:flag==='--confirm-disposable',replaceVerifiedPilot:options.includes('--replace-verified-pilot'),transferAcervo:options.includes('--transfer-acervo')}),null,2))}catch(e){console.error('Pilot stopped: '+e.message);process.exitCode=1}
 }

@@ -1,4 +1,4 @@
-param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp,[switch]$ReplaceVerifiedPilot,[switch]$UpgradeAppMcp,[switch]$EnableWorkspaceAutostart,[switch]$AuthorizePersistentPlugin)
+param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp,[switch]$ReplaceVerifiedPilot,[switch]$TransferAcervo,[switch]$UpgradeAppMcp,[switch]$EnableWorkspaceAutostart,[switch]$AuthorizePersistentPlugin)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source
@@ -24,13 +24,13 @@ if ($ResumeReceipt) {
 if (!$ProjectRoot) {
  Add-Type -AssemblyName System.Windows.Forms
  $dialog=New-Object System.Windows.Forms.FolderBrowserDialog
- $dialog.Description='Select a disposable COPY of a project (never the official Fragmentos project)'
+ $dialog.Description='Select an isolated persistent TEST workspace (never the official production project)'
  if ($dialog.ShowDialog() -ne 'OK'){return}
  $ProjectRoot=$dialog.SelectedPath
 }
 if (!$ConfirmDisposable){
  Add-Type -AssemblyName System.Windows.Forms
- if([System.Windows.Forms.MessageBox]::Show('This will register and change MCP configuration in the selected project COPY. Do not select your official project. Continue?','MagicArchive isolated pilot','YesNo') -ne 'Yes'){return}
+ if([System.Windows.Forms.MessageBox]::Show('This will register and change MCP configuration in the selected isolated TEST workspace. Its archive may be retained across versions. Do not select your production project. Continue?','MagicArchive isolated pilot','YesNo') -ne 'Yes'){return}
 }
 # Reopening the same verified distribution resumes the selected workspace.
 # Never silently create another pilot or switch to a receipt from another root.
@@ -61,10 +61,12 @@ if((Test-Path -LiteralPath $workspaceConfig) -and !$ReplaceVerifiedPilot -and !$
   Add-Type -AssemblyName System.Windows.Forms
   $ReplaceVerifiedPilot=([System.Windows.Forms.MessageBox]::Show('Replace the verified previous pilot MCP entry? The old pilot database is preserved, a private config backup is created, and a NEW isolated pilot is prepared. Close the old service first. A lock whose owner is proven dead will be archived automatically; active or ambiguous owners still block replacement.','MagicArchive - Safe reinstall','YesNo') -eq 'Yes')
   if(!$ReplaceVerifiedPilot){return}
+  $TransferAcervo=([System.Windows.Forms.MessageBox]::Show('Transfer the verified local archive into the new pilot? Close Antigravity and the old Core first. The original remains intact. Unsettled jobs, approvals or paired devices block transfer. Unknown data roots are reported, not silently migrated. Choose No to start an empty isolated pilot.','MagicArchive - Archive continuity','YesNo') -eq 'Yes')
  }
 }
 $replaceArgs=@()
 if($ReplaceVerifiedPilot){$replaceArgs+= '--replace-verified-pilot'}
+if($TransferAcervo){$replaceArgs+= '--transfer-acervo'}
 $raw=& $node (Join-Path $PSScriptRoot 'pilot.mjs') $ProjectRoot $parent $Port --confirm-disposable @replaceArgs 2>&1
 if($LASTEXITCODE -ne 0){throw ('Pilot preparation failed: '+($raw -join ' '))}
 $pilot=($raw -join "`n")|ConvertFrom-Json
@@ -75,6 +77,7 @@ Write-Host "Pilot port: $Port"
 Write-Host "Project configuration: $($pilot.config)"
 Write-Host "Package commit: $($pilot.package.sourceCommit)"
 if($pilot.previousPilot.orphanRecovery.archived){Write-Host "Dead owner lock archived; previous pilot database preserved."}
+if($pilot.continuity){Write-Host "Local archive transfer report: $(Join-Path $pilot.data 'continuity-report.json') - inspect exclusions before use."}
 if($PrepareOnly){return}
 # Receipt and project configuration now bind the selected port. Reuse requires
 # a fresh proof from the exact authorized Core, not PID or port alone.

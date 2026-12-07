@@ -1,0 +1,76 @@
+import {DatabaseSync} from 'node:sqlite';
+import {existsSync,lstatSync,readdirSync,readFileSync,writeFileSync,mkdirSync,copyFileSync,constants} from 'node:fs';
+import {join,dirname} from 'node:path';
+import {createHash} from 'node:crypto';
+import {createBackup,sha256File} from './backup.mjs';
+import {acquireServiceLock,assertServiceStopped} from './service-lock.mjs';
+import {applyMigrations,getSchemaVersion} from '../apps/local-service/migrations.mjs';
+import {resolveSafeProjectPath} from '../packages/project-kit/safe-path.mjs';
+import {rotateDeviceEpoch} from '../packages/adapter-antigravity/shared-epoch.mjs';
+import {queueStats} from '../packages/adapter-antigravity/queue.mjs';
+const roots=['staging','academy-journal','foundation-journal','artifacts','evaluation-suites','telemetry-consent'];
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const deny=/(?:^|\/)(?:\.env[^/]*|[^/]*(?:credential|secret|token|password)[^/]*|mcp[_-]?config[^/]*)(?:\/|$)|\.(?:pem|key|pfx|p12)$/i;
+function safeFile(p){const s=lstatSync(p);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1)throw Error('CONTINUITY_UNSAFE_FILE');return s;}
+function queueEmpty(source){const q=queueStats(resolveSafeProjectPath(source,'queue').fullPath);if(q.pending||q.retrying||q.failed)throw Error('CONTINUITY_QUEUE_NOT_EMPTY: reconcile hook queue before updating');}
+function inspectDb(db,projectId){
+ const table=n=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(n);
+ if(table('projects')&&db.prepare("SELECT 1 FROM projects WHERE project_id<>? LIMIT 1").get(projectId))throw Error('CONTINUITY_OTHER_PROJECT');
+ if(table('operations')&&db.prepare("SELECT 1 FROM operations WHERE state IN ('pending','running','unknown_effect','recovery_required') LIMIT 1").get())throw Error('CONTINUITY_UNSETTLED_OPERATION');
+ if(table('foundation_revision_jobs')&&db.prepare("SELECT 1 FROM foundation_revision_jobs WHERE state IN ('queued','running') LIMIT 1").get())throw Error('CONTINUITY_ACTIVE_FOUNDATION_JOB');
+ if(table('foundation_sessions')&&db.prepare("SELECT 1 FROM foundation_sessions WHERE stage IN ('approval','materialization','rollback_incomplete') LIMIT 1").get())throw Error('CONTINUITY_UNSETTLED_APPROVAL');
+ if(table('shared_devices')&&db.prepare('SELECT 1 FROM shared_devices WHERE revoked_at IS NULL LIMIT 1').get())throw Error('CONTINUITY_SHARED_DEVICES');
+}
+function healthy(db){if(!db.prepare('PRAGMA quick_check').all().every(x=>x.quick_check==='ok')||db.prepare('PRAGMA foreign_key_check').all().length)throw Error('CONTINUITY_DATABASE_INTEGRITY');}
+// Explicit offline transfer. Source locks remain held through workspace CAS.
+// Old storage remains intact; new credentials are not copied.
+export function withPilotContinuity(previous,destination,projectId,activate){
+ if(previous.projectId!==projectId)throw Error('CONTINUITY_PROJECT_MISMATCH');
+ const source=previous.data;
+ assertServiceStopped(source,'pilot continuity');
+ const lock=acquireServiceLock(source,{port:null});let demo;
+ try{
+  demo=acquireServiceLock(source,{demo:true,port:null});
+  for(const name of ['restore-recovery.json','updates/update.lock','shared-peers','shared-authority.json'])if(existsSync(resolveSafeProjectPath(source,name).fullPath))throw Error('CONTINUITY_RECONCILE_FIRST: '+name);
+  queueEmpty(source);
+  const dbPath=resolveSafeProjectPath(source,'events.sqlite',{allowMissingLeaf:false}).fullPath;
+  safeFile(dbPath);
+  for(const name of ['knowledge.sqlite','demo.sqlite','demo-knowledge.sqlite']){const p=resolveSafeProjectPath(source,name).fullPath;if(existsSync(p))safeFile(p);}
+  const original=new DatabaseSync(dbPath,{readOnly:true});
+  try{healthy(original);inspectDb(original,projectId);}finally{original.close();}
+  const backup=createBackup({dataDir:source,targetDir:join(destination,'continuity-backup')});
+  const databases=[];
+  for(const e of backup.manifest.files.filter(f=>f.name.endsWith('.sqlite'))){
+   const src=join(backup.target,e.name),dest=join(destination,e.name);
+   if(sha256File(src)!==e.sha256)throw Error('CONTINUITY_BACKUP_HASH');
+   if(e.name.startsWith('demo'))continue;
+   copyFileSync(src,dest,constants.COPYFILE_EXCL);
+   const db=new DatabaseSync(dest);
+   try{
+    const before=getSchemaVersion(db);
+    if(e.name==='events.sqlite'){applyMigrations(db);inspectDb(db,projectId);}
+    healthy(db);databases.push({name:e.name,before,after:getSchemaVersion(db),backupHash:e.sha256});
+   }finally{db.close();}
+  }
+  const entries=[];let total=0;
+  function walk(rel,copy,out){
+   const path=resolveSafeProjectPath(source,rel).fullPath;if(!existsSync(path))return;
+   const st=lstatSync(path);if(st.isSymbolicLink()||deny.test(rel))throw Error('CONTINUITY_UNSAFE_ARTIFACT: '+rel);
+   if(st.isDirectory()){for(const n of readdirSync(path).sort())walk(rel+'/'+n,copy,out);return;}
+   safeFile(path);if(st.size>32*1024*1024||out.length>=20000)throw Error('CONTINUITY_ARTIFACT_LIMIT');
+   const bytes=readFileSync(path);if(copy&&(total+=bytes.length)>256*1024*1024)throw Error('CONTINUITY_BYTE_LIMIT');
+   const sha=hash(bytes);out.push({path:rel,sha256:sha,bytes:bytes.length});
+   if(copy){const dest=resolveSafeProjectPath(destination,rel).fullPath;mkdirSync(dirname(dest),{recursive:true,mode:0o700});writeFileSync(dest,bytes,{flag:'wx',mode:0o600});}
+  }
+  for(const root of roots)walk(root,true,entries);
+  const check=[];for(const root of roots)walk(root,false,check);
+  if(JSON.stringify(entries)!==JSON.stringify(check))throw Error('CONTINUITY_SOURCE_CHANGED');
+  for(const e of entries)if(sha256File(resolveSafeProjectPath(destination,e.path,{allowMissingLeaf:false}).fullPath)!==e.sha256)throw Error('CONTINUITY_ARTIFACT_HASH');
+  queueEmpty(source);
+  rotateDeviceEpoch(destination);
+  const excluded=readdirSync(source).filter(n=>!roots.includes(n)&&!['events.sqlite','knowledge.sqlite'].includes(n)).sort();
+  const report={schemaVersion:1,projectId,sourceCommit:previous.package.sourceCommit,databases,entries,excluded,scope:'known-local-acervo-only',complete:false,credentialsTransferred:false,sourceRetained:true,limitations:['Close host before transfer; external writers are not OS-fenced.','Unknown roots and historical path references remain in source; review before use.','New plugin and device authorization required.','Old Foundation proposal requires explicit fresh review under current rubric.']};
+  writeFileSync(join(destination,'continuity-report.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx',mode:0o600});
+  return activate(report);
+ }finally{demo?.release();lock.release();}
+}
