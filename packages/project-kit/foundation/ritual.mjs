@@ -34,6 +34,17 @@ import {
   rollbackFoundationJournal
 } from './journal.mjs';
 
+import {
+  getFoundationSummary,
+  getFoundationSection,
+  getFoundationEntityDetail,
+  getFoundationDiff,
+  readCachedFoundationPreview,
+  writeCachedFoundationPreview
+} from './compact-views.mjs';
+
+export { getFoundationSummary, getFoundationSection, getFoundationEntityDetail, getFoundationDiff };
+
 const ALLOWED_WRITE_PREFIXES = ['docs/magicarchive/', '.agents/'];
 
 function ensureSafeFoundationRelPath(projectRoot, relPath) {
@@ -401,8 +412,18 @@ function previewContent(text) {
   return text.length > 16000 ? text.slice(0,16000) + '\n[prévia truncada]' : text;
 }
 
-export function buildFoundationPreview(root, session, selection = {}, artifactReader = null) {
+export function buildFoundationPreview(root, session, selection = {}, artifactReader = null, opts = {}) {
   const absRoot = realpathSync(resolve(root));
+  const useCache = Boolean(opts?.db) && !opts?.forceRecompute && Object.keys(selection ?? {}).length === 0;
+  if (useCache) {
+    const cached = readCachedFoundationPreview(opts.db, absRoot, session);
+    if (cached) {
+      if (artifactReader?.path && Object.hasOwn(cached.artifacts, artifactReader.path)) {
+        artifactReader.capture(cached.artifacts[artifactReader.path]);
+      }
+      return { ...cached.manifest, cached: true, regenerated: false };
+    }
+  }
   const { plannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
   const managedHashes = session.materialization?.managedFileHashes ?? {};
   const priorAcademyOwned = new Set(Object.keys(managedHashes));
@@ -410,6 +431,7 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
   const baseHashes = {};
   const files = [];
   const conflicts = [];
+  const artifactsByPath = useCache ? {} : null;
 
   for (const w of plannedWrites) {
     const { fullPath, normalizedRel } = resolveSafeProjectPath(absRoot, w.relativePath, {
@@ -433,6 +455,7 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     else if (baseHash !== nextHash) action = 'update';
 
     if(artifactReader?.path===normalizedRel)artifactReader.capture(w.content);
+    if (artifactsByPath) artifactsByPath[normalizedRel] = w.content;
     const entry = {
       relativePath: normalizedRel,
       kind: 'document_or_config',
@@ -456,6 +479,7 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     const baseHash = currentText===null ? null : hash(currentText);
     const nextText = renderPreviewTemplate(skillTemplateSpec(spec, session.proposal));
     if(artifactReader?.path===rel)artifactReader.capture(nextText);
+    if (artifactsByPath) artifactsByPath[rel] = nextText;
     const nextHash = hash(nextText);
     const knownManaged = managedHashes[rel] ?? null;
     const customized = existed && ((knownManaged && baseHash !== knownManaged) || (!knownManaged && !priorAcademyOwned.has(rel)));
@@ -482,6 +506,7 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     const baseHash = currentText===null ? null : hash(currentText);
     const nextText = renderPreviewTemplate(ruleTemplateSpec(dec));
     if(artifactReader?.path===rel)artifactReader.capture(nextText);
+    if (artifactsByPath) artifactsByPath[rel] = nextText;
     const nextHash = hash(nextText);
     baseHashes[rel] = baseHash;
     files.push({
@@ -502,7 +527,7 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
   const proposalHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
   const previewHash = hash(JSON.stringify({ proposalVersion, proposalHash, files: files.map(f => [f.relativePath, f.baseHash, f.nextHash, f.action]) }));
 
-  return {
+  const preview = {
     schemaVersion: 1,
     projectId: session.projectId,
     proposalVersion,
@@ -513,6 +538,11 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     conflicts,
     hasConflicts: conflicts.length > 0
   };
+  if (useCache && artifactsByPath) {
+    writeCachedFoundationPreview(opts.db, preview, artifactsByPath);
+    return { ...preview, cached: false, regenerated: true };
+  }
+  return preview;
 }
 
 function findOrphanAcademyOpsForFoundation(dataDir, projectId, record) {
@@ -576,6 +606,9 @@ export function recoverPendingFoundationJournals(db, dataDir, projectId, root) {
 export function getFoundationStatus(db, projectId, opts = {}) {
   if (opts.dataDir && opts.root) {
     recoverPendingFoundationJournals(db, opts.dataDir, projectId, opts.root);
+  }
+  if (opts.view === 'compact') {
+    return getFoundationSummary(db, projectId, opts);
   }
   const session = loadSession(db, projectId);
   if (!session) {
@@ -1416,18 +1449,18 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
 
 
 // Read only exact proposed artifacts, never arbitrary workspace paths.
-export function readFoundationPreviewArtifact(root,session,{path,expectedProposalHash,expectedPreviewHash,offset=0,limit=12000}={}){
+export function readFoundationPreviewArtifact(root,session,{path,expectedProposalHash,expectedPreviewHash,offset=0,limit=12000,db=null}={}){
  if(!/^[a-f0-9]{64}$/.test(expectedProposalHash??'')||!/^[a-f0-9]{64}$/.test(expectedPreviewHash??''))throw Error('PREVIEW_ARTIFACT_HASHES_REQUIRED');
  if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<2||limit>16000)throw Error('PREVIEW_ARTIFACT_PAGE_INVALID');
  const rel=normalizeSafeRelPath(path);
  if(rel!==path)throw Error('PREVIEW_ARTIFACT_PATH_INVALID');
  let content=null;
- const preview=buildFoundationPreview(root,session,{}, {path:rel,capture:value=>{content=value;}});
+ const preview=buildFoundationPreview(root,session,{}, {path:rel,capture:value=>{content=value;}}, db ? {db} : {});
  if(preview.proposalHash!==expectedProposalHash||preview.previewHash!==expectedPreviewHash)throw Error('PREVIEW_CHANGED: reload hashes before reading another page');
  const entry=preview.files.find(f=>f.relativePath===rel);
  if(!entry||content===null||hash(content)!==entry.nextHash)throw Error('PREVIEW_ARTIFACT_NOT_FOUND');
  if(offset>content.length||(offset>0&&/[\uDC00-\uDFFF]/.test(content[offset]??'')))throw Error('PREVIEW_ARTIFACT_OFFSET_INVALID');
  let end=Math.min(content.length,offset+limit);
  if(end<content.length&&/[\uDC00-\uDFFF]/.test(content[end]))end--;
- return {path:rel,proposalHash:preview.proposalHash,previewHash:preview.previewHash,artifactHash:entry.nextHash,offset,nextOffset:end<content.length?end:null,totalCharacters:content.length,offsetUnit:'utf16_code_units',content:content.slice(offset,end),readOnly:true};
+ return {path:rel,proposalHash:preview.proposalHash,previewHash:preview.previewHash,artifactHash:entry.nextHash,offset,nextOffset:end<content.length?end:null,totalCharacters:content.length,offsetUnit:'utf16_code_units',content:content.slice(offset,end),readOnly:true,fromImmutableCache:preview.cached===true};
 }

@@ -409,5 +409,6 @@ CI 47756592426 (89c15bf) verde e ZIP disponível. CI 47830375144 (ab1dcdd) verde
 ## V5.5 — A Fundação de Precisão (M0 iniciado em 07/12/2026)
 - Branch `magicarchive-post-pilot-v5.5` criada a partir de `origin/magicarchive-post-pilot-v5` (`9b11b48c8ba352700ba6f0df1ea4b055239e542a`) e publicada.
 - M0 concluído: baseline verificado, diagnóstico M7.0 registrado em `POST_PILOT_V5_5.md`, matriz `P01–P53` iniciada em `V5_5_REQUIREMENT_AUDIT.md`, benchmarks definidos em `V5_5_BENCHMARKS.md`, runbook M9 estruturado em `V5_5_PILOT_RUNBOOK.md` e fixtures sintéticas (>12 MiB, Unity regressão, não-Unity) validadas em `tests/v55-m0-fixtures.test.mjs`.
+- M1 concluído (`tested_automated`): migração aditiva v36 (`foundation_jobs`, `foundation_artifact_cache`, `foundation_compute_cache`, `foundation_telemetry`), projeção SQLite JSON1 compacta `getFoundationSummary` (≤32 KiB) e paginação na origem com cursor vinculado à versão, cache imutável de preview (0 regenerações), fila de jobs duráveis com worker dedicado (`foundation-job-worker.mjs`), fast-fail, reuso de dry-run apenas sob assinatura exata, `/api/health/fast` e eliminação do gargalo `spawnSync` no `pilot-app-bridge.mjs`. 14/14 testes aprovados (M1 + regressões V5 de jobs/service/portal/plugin).
 - D01–D17, 108 requisitos normativos (`A01–UI14`), `C01–C30` e `BL01–BL06` integralmente preservados.
 

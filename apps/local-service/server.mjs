@@ -61,6 +61,10 @@ import {buildContextPack,verifyContextPack} from '../../packages/project-kit/con
 import { discoverProject, getDiscoveryStage } from '../../packages/project-kit/foundation/discovery.mjs';
 import {
   getFoundationStatus,
+  getFoundationSummary,
+  getFoundationSection,
+  getFoundationEntityDetail,
+  getFoundationDiff,
   startOrResumeFoundation,
   buildFoundationPreview,
   readFoundationPreviewArtifact,
@@ -73,6 +77,7 @@ import {
   confirmFoundationActivation,
   recoverPendingFoundationJournals
 } from '../../packages/project-kit/foundation/ritual.mjs';
+import { readFoundationTelemetrySummary } from '../../packages/project-kit/foundation/cache-telemetry.mjs';
 import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
 import { semanticReviewCoverage } from '../../packages/project-kit/foundation/semantic-review.mjs';
 import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan, readRegenerationLearning, reviewRegenerationLearning } from '../../packages/project-kit/foundation/regeneration.mjs';
@@ -303,6 +308,14 @@ const server = createServer(async (req, res) => {
       const c=configs().find(x=>x.projectId===projectId&&x.pilot===true&&x.port===port&&typeof x.sourceCommit==='string'&&/^[a-f0-9]{64}$/.test(x.token??''));
       if(!c)return json(res,404,{error:'Proof unavailable'});
       return json(res,200,{proof:companionProof(c.token,{nonce,projectId,sourceCommit:c.sourceCommit,port,bootId:lockHandle.owner.bootId})});
+    }
+    if(req.method==='GET'&&u.pathname==='/api/health/fast'){
+      const actorFast=auth(req);
+      const workerBusy=foundationJobs.isWorkerBusy()||operationWorkerBusy;
+      if(!actorFast){
+        return json(res,200,{ok:true,status:workerBusy?'busy':'ready',coreBusy:workerBusy,identityVerified:false,state:'identity_unverified'});
+      }
+      return json(res,200,{ok:true,status:workerBusy?'busy':'ready',coreBusy:workerBusy,operationWorkerBusy,foundationWorkerBusy:foundationJobs.isWorkerBusy(),identityVerified:true,bootId:lockHandle.owner.bootId,version:currentVersion,schemaVersion:store.schemaVersion(),activeRequests});
     }
     const actor = auth(req);
     if (!actor) return json(res, 401, { error: 'Unauthorized' });
@@ -1045,8 +1058,52 @@ const server = createServer(async (req, res) => {
       if(g.exists&&g.state!=='composed')return json(res,409,{error:'Complete the pending guided scope before approving or materializing',code:'GUIDANCE_IN_PROGRESS'});
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/status') {
+      const viewMode = u.searchParams.get('view') === 'compact' ? 'compact' : 'full';
+      if (viewMode === 'compact') {
+        const summary = getFoundationStatus(store.db, project, { ...(conf ? { dataDir: data, root: conf.root } : {}), view: 'compact' });
+        return json(res, 200, { ...summary, latestJob: demo ? null : (foundationJobs.latestJob(project) ?? foundationJobs.latest(project)) });
+      }
       const st = getFoundationStatus(store.db, project, conf ? { dataDir: data, root: conf.root } : {});
       return json(res, 200, {...st,guidance:demo?null:foundationGuidance.get(project),revisionJob:demo?null:foundationJobs.latest(project)});
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/section') {
+      return json(res, 200, getFoundationSection(store.db, project, {
+        section: u.searchParams.get('section'),
+        cursor: u.searchParams.get('cursor'),
+        limit: u.searchParams.get('limit') ?? 20,
+        maxBytes: u.searchParams.get('maxBytes') ?? 24000,
+        expectedVersionHash: u.searchParams.get('versionHash')
+      }));
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/entity') {
+      return json(res, 200, getFoundationEntityDetail(store.db, project, {
+        entityId: u.searchParams.get('entityId'),
+        entityKind: u.searchParams.get('entityKind'),
+        maxBytes: Number(u.searchParams.get('maxBytes') ?? 24000)
+      }));
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/diff') {
+      return json(res, 200, getFoundationDiff(store.db, project, {
+        cursor: Number(u.searchParams.get('cursor') ?? 0),
+        limit: Number(u.searchParams.get('limit') ?? 20)
+      }));
+    }
+    if (req.method === 'GET' && u.pathname === '/api/foundation/telemetry') {
+      return json(res, 200, readFoundationTelemetrySummary(store.db, project, { limit: Number(u.searchParams.get('limit') ?? 50) }));
+    }
+    if (u.pathname === '/api/foundation/jobs' || u.pathname === '/api/foundation/jobs/cancel') {
+      if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
+      if (req.method === 'GET' && u.pathname === '/api/foundation/jobs') {
+        const jobId = u.searchParams.get('jobId');
+        if (jobId) return json(res, 200, foundationJobs.getJob(project, jobId, u.searchParams.get('includeResult') === 'true'));
+        return json(res, 200, foundationJobs.listJobs(project, { cursor: Number(u.searchParams.get('cursor') ?? 0), limit: Number(u.searchParams.get('limit') ?? 20), jobKind: u.searchParams.get('jobKind') }));
+      }
+      if (req.method === 'POST') {
+        const a = await body(req);
+        if (u.pathname.endsWith('/cancel')) return json(res, 200, foundationJobs.cancelJob(project, a.jobId));
+        return json(res, 202, foundationJobs.submitJob(project, a));
+      }
+      return json(res, 404, { error: 'Foundation job action unavailable' });
     }
     if(u.pathname==='/api/foundation/revision-jobs'||u.pathname==='/api/foundation/revision-jobs/cancel'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
@@ -1057,7 +1114,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/investigate','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit','/api/foundation/propose','/api/foundation/revise','/api/foundation/approve','/api/foundation/decision','/api/foundation/materialize','/api/foundation/activate','/api/foundation/regenerate/plan','/api/foundation/regenerate/apply','/api/foundation/regenerate/review-learning','/api/foundation/previous-review'].includes(u.pathname)&&foundationJobs.hasActive(project))return json(res,409,{error:'A Foundation revision job is queued or running; inspect its receipt before changing the proposal',code:'FOUNDATION_JOB_ACTIVE'});
     if(['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/investigate','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
-      if(req.method==='GET'&&u.pathname==='/api/foundation/guidance')return json(res,200,foundationGuidance.get(project));
+      if(req.method==='GET'&&u.pathname==='/api/foundation/guidance')return json(res,200,foundationGuidance.get(project,{compact:u.searchParams.get('compact')==='true',cursor:u.searchParams.get('cursor'),limit:u.searchParams.get('limit'),maxBytes:u.searchParams.get('maxBytes')}));
       if(req.method==='POST'){const a=await body(req);const action=u.pathname.endsWith('/investigate')?'advanceInvestigation':u.pathname.endsWith('/prepare')?'prepareGuild':u.pathname.endsWith('/submit')?'submitGuild':u.pathname.endsWith('/plan')?'submit':'begin';if(action==='begin'&&getFoundationStatus(store.db,project).session?.requiresV5Recomposition&&a.refresh===true&&!actor.admin)return json(res,403,{error:'Starting a new guided Foundation from a migrated reviewed proposal requires local user authorization'});if(action==='begin'&&getFoundationStatus(store.db,project).session?.requiresV5Recomposition&&!foundationGuidance.get(project).exists&&!actor.admin)return json(res,403,{error:'Migrated proposal requires local user authorization'});return json(res,200,foundationGuidance[action](project,conf.root,a));}
       return json(res,404,{error:'Guidance action unavailable'});
     }
@@ -1065,14 +1122,14 @@ const server = createServer(async (req, res) => {
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const st=getFoundationStatus(store.db,project);
       if(!st.session)return json(res,404,{error:'Foundation session not found'});
-      return json(res,200,readFoundationPreviewArtifact(conf.root,st.session,{path:u.searchParams.get('path'),expectedProposalHash:u.searchParams.get('expectedProposalHash'),expectedPreviewHash:u.searchParams.get('expectedPreviewHash'),offset:Number(u.searchParams.get('offset')??0),limit:Number(u.searchParams.get('limit')??12000)}));
+      return json(res,200,readFoundationPreviewArtifact(conf.root,st.session,{path:u.searchParams.get('path'),expectedProposalHash:u.searchParams.get('expectedProposalHash'),expectedPreviewHash:u.searchParams.get('expectedPreviewHash'),offset:Number(u.searchParams.get('offset')??0),limit:Number(u.searchParams.get('limit')??12000),db:store.db}));
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/preview') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot preview project foundation' });
       if (!conf) throw Error('Project not registered');
       const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
-      return json(res, 200, buildFoundationPreview(conf.root, st.session));
+      return json(res, 200, buildFoundationPreview(conf.root, st.session, {}, null, { db: store.db }));
     }
     if(u.pathname==='/api/v1/unity/capabilities'||u.pathname==='/api/v1/unity/plan'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
@@ -1263,7 +1320,7 @@ const server = createServer(async (req, res) => {
       return json(res,200,readLearningArchive(store.db,project,u.searchParams.get('archiveId'),u.searchParams.get('path'),Number(u.searchParams.get('offset')??0)));
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/regenerate/plan') {
-      return json(res,200,{plan:getRegenerationPlan(store.db,project)});
+      return json(res,200,{plan:getRegenerationPlan(store.db,project,{compact:u.searchParams.get('compact')==='true',cursor:u.searchParams.get('cursor'),limit:u.searchParams.get('limit')})});
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/regenerate/plan') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot plan foundation regeneration' });

@@ -17,11 +17,41 @@ export function openFoundationGuidance(db){
  const archive=db.prepare('INSERT OR IGNORE INTO foundation_guidance_history(project_id,guidance_id,body_hash,body) VALUES(?,?,?,?)');
  const load=projectId=>{id(projectId,'projectId');const r=row.get(projectId);return r?{...JSON.parse(r.body),guidanceHash:r.body_hash}:null;};
  const session=projectId=>getFoundationStatus(db,projectId).session;
- function view(projectId,g){
+ function view(projectId,g,opts={}){
    if(!g)return {exists:false,state:'not_started'};
    const composed=session(projectId)?.guidance;
    const {investigationLedger,...visible}=g;
-   return {exists:true,...visible,...(investigationLedger?{investigation:{rounds:investigationLedger.rounds,sampleCount:investigationLedger.samples.length,totalBytes:investigationLedger.totalBytes,remainingSources:investigationLedger.remainingSources,limits:{maxRounds:8,maxBytes:16777216}}}:{}),state:composed?.guidanceId===g.guidanceId&&composed?.guidanceHash===g.guidanceHash?'composed':g.state};
+   const state=composed?.guidanceId===g.guidanceId&&composed?.guidanceHash===g.guidanceHash?'composed':g.state;
+   const out={exists:true,...visible,...(investigationLedger?{investigation:{rounds:investigationLedger.rounds,sampleCount:investigationLedger.samples.length,totalBytes:investigationLedger.totalBytes,remainingSources:investigationLedger.remainingSources,limits:{maxRounds:8,maxBytes:16777216}}}:{}),state};
+   if(opts?.compact===true||opts?.limit!=null||opts?.cursor!=null){
+     const offset=Math.max(0,Math.trunc(Number(opts.cursor??0)||0));
+     const limit=Math.min(100,Math.max(1,Math.trunc(Number(opts.limit??20)||20)));
+     const maxBytes=Math.min(32768,Math.max(1024,Math.trunc(Number(opts.maxBytes??24000)||24000)));
+     const inv=out.inventory??{};
+     const allRoots=Array.isArray(inv.rootSummaries)?inv.rootSummaries:(Array.isArray(inv.rootScopes)?inv.rootScopes:[]);
+     const pageItems=[];
+     let usedBytes=512;
+     for(let i=offset;i<allRoots.length&&pageItems.length<limit;i++){
+       const b=Buffer.byteLength(JSON.stringify(allRoots[i]),'utf8');
+       if(pageItems.length>0&&usedBytes+b>maxBytes)break;
+       pageItems.push(allRoots[i]);usedBytes+=b;
+     }
+     const nextOffset=offset+pageItems.length;
+     const hasMore=nextOffset<allRoots.length;
+     return {
+       exists:true,view:'compact_paginated',guidanceId:out.guidanceId,guidanceHash:out.guidanceHash,projectId:out.projectId,
+       state:out.state,requireGuildPlan:out.requireGuildPlan,requireQualityRubric:out.requireQualityRubric,
+       inventoryHash:inv.inventoryHash??null,
+       subdomainLeadsCount:Array.isArray(inv.subdomainLeads)?inv.subdomainLeads.length:0,
+       subdomainLeads:Array.isArray(inv.subdomainLeads)?inv.subdomainLeads.slice(offset,offset+limit):[],
+       investigation:out.investigation??null,
+       plan:out.plan?{summary:String(out.plan.summary??'').slice(0,400),rootScopesCount:out.plan.rootScopes?.length??0,focusPaths:out.plan.focusPaths??[],maxFiles:out.plan.maxFiles,maxTotalReadBytes:out.plan.maxTotalReadBytes}:null,
+       guildPlanning:out.guildPlanning?{discoveryDigest:out.guildPlanning.discoveryDigest,systemCount:out.guildPlanning.systems?.length??0}:null,
+       pagination:{offset,limit,totalCount:allRoots.length,returnedCount:pageItems.length,hasMore,nextCursor:hasMore?nextOffset:null,versionHash:out.guidanceHash},
+       items:pageItems
+     };
+   }
+   return out;
  }
  function write(projectId,next,previous){
    const raw=JSON.stringify(next),digest=proof(next);
@@ -133,5 +163,5 @@ export function openFoundationGuidance(db){
    if(previous&&!migrated)archive.run(projectId,old.guidanceId,'baseline:'+old.baselineProposalHash,JSON.stringify({kind:'unmaterialized_baseline',session:previous}));
    return {opts:{...(old.guildPlan?{guildPlan:old.guildPlan}:{}),...investigationOpts(old),forceRediscover:Boolean(previous),...(migrated?{migrationRecomposition:{baselineSessionHash:old.baselineSessionHash}}:{}),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority,...(old.requireQualityRubric?{qualityProfile:'v5_operational_entities_v1'}:{})}}};
  }
- return {get:projectId=>view(projectId,load(projectId)),begin,submit,advanceInvestigation,prepareGuild,submitGuild,resolvePlan};
+ return {get:(projectId,opts)=>view(projectId,load(projectId),opts),begin,submit,advanceInvestigation,prepareGuild,submitGuild,resolvePlan};
 }

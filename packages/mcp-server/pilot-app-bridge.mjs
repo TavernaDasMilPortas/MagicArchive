@@ -1,87 +1,338 @@
 // Native stdio MCP server, safe to discover from the global App configuration.
-// The global entry does not identify a project. Every call must carry an explicit,
-// short-lived capability issued by the local user for a verified isolated pilot.
-import {createInterface} from 'node:readline';
-import {spawnSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
-import {join,resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {defs} from './definitions.mjs';
-import {resolveAppBinding,resolvePersistentAppBinding} from '../../scripts/pilot-app-mcp.mjs';
-import {readPilotJson} from '../../scripts/pilot-resume.mjs';
-import {portalTools,portalResource,portalRead,portalSnapshot,PORTAL_TOOL_NAMES} from './native-portal.mjs';
-const install=fileURLToPath(new URL('../..',import.meta.url));
-const version=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8')).version;
-const instructions='Native MagicArchive pilot gateway. Obtain the temporary workspaceBinding from the local-user APP-MCP-PROMPT.txt for the current disposable project; include it in EVERY tool call. Never infer a binding, reuse one across projects, or share it. No project is accessible without a valid binding. This is capability-based authorization, not verified host workspace identity. All original tool restrictions apply. For new V5 Foundation, begin_foundation_guidance with requireGuildPlan:true and requireQualityRubric:true; review root summaries, submit_foundation_guidance, prepare_foundation_guild_plan, submit_foundation_guild_plan with complete evidenced ownership, then propose_foundation with the current guidanceId and guidanceHash.';
-function publicPinnedProject(receipt,{installRoot=install,dataParent=process.env.MAGICARCHIVE_PILOT_DATA_PARENT,verify}={}){
- if(!receipt)return null;
- try{
-  const r=readPilotJson(receipt),id=r.projectId;
-  return resolvePersistentAppBinding(receipt,id,{installRoot,dataParent,verify}).projectId;
- }catch{return null;}
-}
-export function bridgeTools(persistentReceipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT,opts={}){
- const key=persistentReceipt?'expectedProjectId':'workspaceBinding';
- const pinned=publicPinnedProject(persistentReceipt,opts);
- const descriptionForBinding=persistentReceipt?(pinned?'Public locally authorized project ID: '+pinned+'. Include this exact value after confirming the open workspace. Not a credential or proof of host workspace identity.':'Public project ID unavailable: renew local authorization, do not guess.'):'Temporary capability from the local user for this exact disposable pilot.';
- const selector={type:'string',description:descriptionForBinding,...(pinned?{enum:[pinned],examples:[pinned]}:{})};
- return [...Object.entries(defs).map(([name,[schema,description]])=>({name,description,inputSchema:{...schema,properties:{...schema.properties,[key]:selector},required:[...schema.required,key]}})),...(pinned?portalTools(pinned):[])];
-}
-export function bridgeCall(name,args,{dataParent=process.env.MAGICARCHIVE_PILOT_DATA_PARENT,installRoot=install,verify,runner=spawnSync,persistentReceipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT}={}){
- if(PORTAL_TOOL_NAMES.includes(name)){
-  const opts={dataParent,installRoot,verify,runner,persistentReceipt};
-  const pinned=publicPinnedProject(persistentReceipt,opts);
-  if(!pinned)throw Error('PERSISTENT_APP_BINDING_INVALID');
-  const verified=resolvePersistentAppBinding(persistentReceipt,pinned,{installRoot,dataParent,verify});
-  return portalSnapshot(args,pinned,(tool,params)=>bridgeCall(tool,params,opts),name,{port:verified.port,sourceCommit:verified.package.sourceCommit});
- }
- if(!Object.hasOwn(defs,name))throw Error('UNKNOWN_TOOL');
- if(!args||typeof args!=='object'||Array.isArray(args))throw Error('INVALID_ARGUMENTS');
- const {workspaceBinding,expectedProjectId,...params}=args;
- let pilot;
- try{
-   if(persistentReceipt){if(workspaceBinding!==undefined)throw Error('Unexpected temporary binding');pilot=resolvePersistentAppBinding(persistentReceipt,expectedProjectId,{installRoot,dataParent,verify});}
-   else{if(expectedProjectId!==undefined)throw Error('Unexpected persistent selector');pilot=resolveAppBinding(workspaceBinding,{installRoot,dataParent,verify});}
- }catch{throw Error(persistentReceipt?'PERSISTENT_APP_BINDING_INVALID: verify local authorization and the pinned project ID':'WORKSPACE_BINDING_INVALID_OR_EXPIRED: use the current pilot prompt from the installer');}
- const env={...process.env,MAGICARCHIVE_CONFIG:pilot.config};delete env.MAGICARCHIVE_DIAGNOSTIC_UNTIL;
- if(persistentReceipt)env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE='1';
- const input=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:params}})+'\n';
- if(Buffer.byteLength(input)>1024*1024)throw Error('REQUEST_TOO_LARGE');
- const proc=runner(process.execPath,[join(installRoot,'packages/mcp-server/index.mjs')],{cwd:pilot.root,env,input,encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024,windowsHide:true,shell:false});
- if(proc.status!==0)throw Error('PILOT_MCP_UNAVAILABLE');
- let msg;try{msg=JSON.parse(proc.stdout.trim());}catch{throw Error('PILOT_MCP_INVALID_RESPONSE');}
- if(msg.error||msg.result?.isError)throw Error(msg.result?.content?.[0]?.text??'PILOT_TOOL_FAILED');
- if(name==='get_companion_capabilities'){
-  const value=JSON.parse(msg.result.content[0].text);
-  msg.result.content[0].text=JSON.stringify({...value,transport:persistentReceipt?'native_mcp_persistent_project_bridge':'native_mcp_capability_bridge',boundProjectId:pilot.projectId,hostWorkspaceIdentity:'not_verified'});
- }
- return msg.result;
-}
-function initializeInstructions(){
- const receipt=process.env.MAGICARCHIVE_PERSISTENT_RECEIPT;
- if(!receipt)return instructions;
- // No secret or filesystem path is placed in the model context.
- const projectId=publicPinnedProject(receipt);
- if(!projectId)return 'Persistent MagicArchive plugin is not authorized or the package changed. Ask the local user to renew authorization in the installer. Do not guess another project or use any token.';
- return 'MagicArchive persistent MCP, explicitly pinned to '+projectId+'. Include expectedProjectId: "'+projectId+'" on every call (public identifier, not a credential). This server cannot attest the current host workspace. Confirm the actual open project with the user before work; never use for another project. No tokens in chat. V4 Foundation: begin_foundation_guidance requireGuildPlan:true; persist scope, advance_foundation_investigation as needed, prepare and submit_foundation_guild_plan, compose, then revise. Approval and materialization stay local.';
-}
-async function dispatch(m){
- if(m.id===undefined)return;
- let result;
- try{
-  switch(m.method){
-   case 'initialize': result={protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(m.params?.protocolVersion)?m.params.protocolVersion:'2025-06-18',capabilities:{tools:{},...(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT?{resources:{}}:{})},serverInfo:{name:process.env.MAGICARCHIVE_PERSISTENT_RECEIPT?'magicarchive-persistent':'magicarchive-pilot',version},instructions:initializeInstructions()};break;
-   case 'ping':result={};break;
-   case 'tools/list':result={tools:bridgeTools()};break;
-   case 'resources/list':result={resources:publicPinnedProject(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT)?[portalResource()]:[]};break;
-   case 'resources/read':if(!publicPinnedProject(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT))throw Error('PERSISTENT_APP_BINDING_INVALID');result=portalRead(m.params?.uri);break;
-   case 'tools/call':try{result=bridgeCall(m.params?.name,m.params?.arguments);}catch(e){result={isError:true,content:[{type:'text',text:e.message}]};}break;
-   default:return {jsonrpc:'2.0',id:m.id,error:{code:-32601,message:'Method not found'}};
+// The global entry does not identify a project. Every call must carry an explicit
+// capability/binding for a verified isolated pilot.
+// V5.5: Live runtime uses async non-blocking Core HTTP calls via createCoreToolCaller
+// (zero spawnSync per call); sync bridgeCall with injected runner stays intact for tests.
+import { createInterface } from 'node:readline';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defs } from './definitions.mjs';
+import { createCoreToolCaller } from './core-client.mjs';
+import { resolveAppBinding, resolvePersistentAppBinding } from '../../scripts/pilot-app-mcp.mjs';
+import { readPilotJson } from '../../scripts/pilot-resume.mjs';
+import {
+  portalTools,
+  appOnlyPortalTools,
+  portalResource,
+  portalRead,
+  portalSnapshot,
+  portalSnapshotAsync,
+  PORTAL_TOOL_NAMES,
+  APP_ONLY_PORTAL_TOOL_NAMES
+} from './native-portal.mjs';
+
+const install = fileURLToPath(new URL('../..', import.meta.url));
+const rootPkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+const version = rootPkg.version;
+const instructions = 'Native MagicArchive pilot gateway. Obtain the temporary workspaceBinding from the local-user APP-MCP-PROMPT.txt for the current disposable project; include it in EVERY tool call. Never infer a binding, reuse one across projects, or share it. No project is accessible without a valid binding. This is capability-based authorization, not verified host workspace identity. All original tool restrictions apply. For new V5.5 Foundation, use compact get_foundation_status (<=32 KiB) + get_foundation_section pagination and queue_foundation_job for heavy operations.';
+
+function publicPinnedProject(receipt, { installRoot = install, dataParent = process.env.MAGICARCHIVE_PILOT_DATA_PARENT, verify } = {}) {
+  if (!receipt) return null;
+  try {
+    const r = readPilotJson(receipt), id = r.projectId;
+    return resolvePersistentAppBinding(receipt, id, { installRoot, dataParent, verify }).projectId;
+  } catch {
+    return null;
   }
-  return {jsonrpc:'2.0',id:m.id,result};
- }catch{return {jsonrpc:'2.0',id:m.id,error:{code:-32603,message:'Bridge request failed'}};}
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- const rl=createInterface({input:process.stdin,crlfDelay:Infinity});
- for await(const line of rl){try{const response=await dispatch(JSON.parse(line));if(response)process.stdout.write(JSON.stringify(response)+'\n');}catch{process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}})+'\n');}}
+
+export function bridgeTools(persistentReceipt = process.env.MAGICARCHIVE_PERSISTENT_RECEIPT, opts = {}) {
+  const key = persistentReceipt ? 'expectedProjectId' : 'workspaceBinding';
+  const pinned = publicPinnedProject(persistentReceipt, opts);
+  const descriptionForBinding = persistentReceipt
+    ? (pinned ? 'Public locally authorized project ID: ' + pinned + '. Include this exact value after confirming the open workspace. Not a credential or proof of host workspace identity.' : 'Public project ID unavailable: renew local authorization, do not guess.')
+    : 'Temporary capability from the local user for this exact disposable pilot.';
+  const selector = { type: 'string', description: descriptionForBinding, ...(pinned ? { enum: [pinned], examples: [pinned] } : {}) };
+  return [
+    ...Object.entries(defs).map(([name, [schema, description]]) => ({
+      name,
+      description,
+      inputSchema: { ...schema, properties: { ...schema.properties, [key]: selector }, required: [...schema.required, key] }
+    })),
+    ...(pinned ? [...portalTools(pinned), ...appOnlyPortalTools(pinned)] : [])
+  ];
+}
+
+function resolvePilotAuth(args, { dataParent, installRoot, verify, persistentReceipt }) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('INVALID_ARGUMENTS');
+  const { workspaceBinding, expectedProjectId, ...params } = args;
+  let pilot;
+  try {
+    if (persistentReceipt) {
+      if (workspaceBinding !== undefined) throw Error('Unexpected temporary binding');
+      pilot = resolvePersistentAppBinding(persistentReceipt, expectedProjectId, { installRoot, dataParent, verify });
+    } else {
+      if (expectedProjectId !== undefined) throw Error('Unexpected persistent selector');
+      pilot = resolveAppBinding(workspaceBinding, { installRoot, dataParent, verify });
+    }
+  } catch {
+    throw Error(persistentReceipt
+      ? 'PERSISTENT_APP_BINDING_INVALID: verify local authorization and the pinned project ID'
+      : 'WORKSPACE_BINDING_INVALID_OR_EXPIRED: use the current pilot prompt from the installer');
+  }
+  return { pilot, params };
+}
+
+/**
+ * Synchronous bridgeCall preserved for unit tests injecting a custom `runner`.
+ */
+export function bridgeCall(name, args, {
+  dataParent = process.env.MAGICARCHIVE_PILOT_DATA_PARENT,
+  installRoot = install,
+  verify,
+  runner = spawnSync,
+  persistentReceipt = process.env.MAGICARCHIVE_PERSISTENT_RECEIPT
+} = {}) {
+  if (PORTAL_TOOL_NAMES.includes(name)) {
+    const opts = { dataParent, installRoot, verify, runner, persistentReceipt };
+    const pinned = publicPinnedProject(persistentReceipt, opts);
+    if (!pinned) throw Error('PERSISTENT_APP_BINDING_INVALID');
+    const verified = resolvePersistentAppBinding(persistentReceipt, pinned, { installRoot, dataParent, verify });
+    return portalSnapshot(args, pinned, (tool, params) => bridgeCall(tool, params, opts), name, { port: verified.port, sourceCommit: verified.package.sourceCommit });
+  }
+  if (!Object.hasOwn(defs, name)) throw Error('UNKNOWN_TOOL');
+  const { pilot, params } = resolvePilotAuth(args, { dataParent, installRoot, verify, persistentReceipt });
+  const env = { ...process.env, MAGICARCHIVE_CONFIG: pilot.config };
+  delete env.MAGICARCHIVE_DIAGNOSTIC_UNTIL;
+  if (persistentReceipt) env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE = '1';
+  const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: params } }) + '\n';
+  if (Buffer.byteLength(input) > 1024 * 1024) throw Error('REQUEST_TOO_LARGE');
+  const proc = runner(process.execPath, [join(installRoot, 'packages/mcp-server/index.mjs')], {
+    cwd: pilot.root,
+    env,
+    input,
+    encoding: 'utf8',
+    timeout: 120000,
+    maxBuffer: 16 * 1024 * 1024,
+    windowsHide: true,
+    shell: false
+  });
+  if (proc.status !== 0) throw Error('PILOT_MCP_UNAVAILABLE');
+  let msg;
+  try {
+    msg = JSON.parse(proc.stdout.trim());
+  } catch {
+    throw Error('PILOT_MCP_INVALID_RESPONSE');
+  }
+  if (msg.error || msg.result?.isError) throw Error(msg.result?.content?.[0]?.text ?? 'PILOT_TOOL_FAILED');
+  if (name === 'get_companion_capabilities') {
+    const value = JSON.parse(msg.result.content[0].text);
+    msg.result.content[0].text = JSON.stringify({
+      ...value,
+      transport: persistentReceipt ? 'native_mcp_persistent_project_bridge' : 'native_mcp_capability_bridge',
+      boundProjectId: pilot.projectId,
+      hostWorkspaceIdentity: 'not_verified'
+    });
+  }
+  return msg.result;
+}
+
+const callerCache = new Map();
+function getCachedCaller(pilot) {
+  const key = `${pilot.projectId}:${pilot.config}`;
+  const cached = callerCache.get(key);
+  if (cached && cached.port === pilot.port) return cached.caller;
+  const configObj = readPilotJson(pilot.config);
+  const caller = createCoreToolCaller(configObj, { configPath: pilot.config, rootPkg, skipCwdDiagnosticCheck: true });
+  callerCache.set(key, { port: pilot.port, caller });
+  return caller;
+}
+
+async function handleAppOnlyPortalTool(name, args, pinned, opts) {
+  const verified = resolvePersistentAppBinding(opts.persistentReceipt, pinned, opts);
+  const callTool = (tool, params) => bridgeCallAsync(tool, { ...params, expectedProjectId: pinned }, opts);
+  switch (name) {
+    case 'portal_get_summary': {
+      const [statusRes, catalogRes] = await Promise.all([
+        callTool('get_foundation_status', {}),
+        callTool('get_catalog', {})
+      ]);
+      const summary = JSON.parse(statusRes.content[0].text);
+      const catalog = JSON.parse(catalogRes.content[0].text);
+      const payload = {
+        ...summary,
+        catalogCount: Array.isArray(catalog.agents) ? catalog.agents.length : 0,
+        localDashboard: Number.isInteger(verified.port) ? { url: `http://127.0.0.1:${verified.port}/`, authentication: 'start_local_launcher' } : null
+      };
+      return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload };
+    }
+    case 'portal_get_room_data': {
+      const { room, section, cursor, limit, missionId } = args ?? {};
+      if (room === 'foundation' && section) {
+        const res = await callTool('get_foundation_section', { section, ...(cursor !== undefined ? { cursor } : {}), ...(limit !== undefined ? { limit } : {}) });
+        const parsed = JSON.parse(res.content[0].text);
+        return { content: [{ type: 'text', text: JSON.stringify(parsed) }], structuredContent: parsed };
+      }
+      const surfaceMap = {
+        library: 'open_arcane_library',
+        foundation: 'open_arcane_foundation',
+        missions: 'open_arcane_missions',
+        academy: 'open_arcane_academy',
+        forge: 'open_arcane_forge'
+      };
+      return portalSnapshotAsync({ expectedProjectId: pinned, ...(missionId && room === 'missions' ? { missionId } : {}) }, pinned, (t, p) => bridgeCallAsync(t, p, opts), surfaceMap[room] ?? 'open_arcane_library', { port: verified.port, sourceCommit: verified.package.sourceCommit });
+    }
+    case 'portal_get_entity_detail': {
+      const res = await callTool('get_foundation_entity_detail', { entityId: args.entityId, ...(args.entityKind ? { entityKind: args.entityKind } : {}) });
+      const parsed = JSON.parse(res.content[0].text);
+      return { content: [{ type: 'text', text: JSON.stringify(parsed) }], structuredContent: parsed };
+    }
+    case 'portal_get_preview_artifact': {
+      const res = await callTool('read_foundation_preview_artifact', {
+        path: args.path,
+        expectedProposalHash: args.expectedProposalHash,
+        expectedPreviewHash: args.expectedPreviewHash,
+        ...(args.offset !== undefined ? { offset: args.offset } : {}),
+        ...(args.limit !== undefined ? { limit: args.limit } : {})
+      });
+      const parsed = JSON.parse(res.content[0].text);
+      return { content: [{ type: 'text', text: JSON.stringify(parsed) }], structuredContent: parsed };
+    }
+    case 'portal_get_job_status': {
+      const res = await callTool('get_foundation_job', { jobId: args.jobId, includeResult: args.includeResult === true });
+      const parsed = JSON.parse(res.content[0].text);
+      return { content: [{ type: 'text', text: JSON.stringify(parsed) }], structuredContent: parsed };
+    }
+    case 'portal_request_local_consent': {
+      const payload = {
+        accepted: false,
+        consentRequired: true,
+        action: args.action,
+        projectId: pinned,
+        proposalHash: args.proposalHash ?? null,
+        localLauncherUrl: Number.isInteger(verified.port) ? `http://127.0.0.1:${verified.port}/` : null,
+        instruction: 'Privileged human decisions require the local trusted consent broker or local authenticated launcher. Never approve inside chat or iframe.'
+      };
+      return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload };
+    }
+    default:
+      throw Error('UNKNOWN_TOOL');
+  }
+}
+
+/**
+ * Non-blocking async bridge call used by the live stdio MCP server.
+ * Eliminates spawnSync per call; never freezes ping or concurrent tool calls.
+ */
+export async function bridgeCallAsync(name, args, {
+  dataParent = process.env.MAGICARCHIVE_PILOT_DATA_PARENT,
+  installRoot = install,
+  verify,
+  runner = null,
+  persistentReceipt = process.env.MAGICARCHIVE_PERSISTENT_RECEIPT
+} = {}) {
+  if (runner) return bridgeCall(name, args, { dataParent, installRoot, verify, runner, persistentReceipt });
+  const opts = { dataParent, installRoot, verify, persistentReceipt };
+  if (PORTAL_TOOL_NAMES.includes(name)) {
+    const pinned = publicPinnedProject(persistentReceipt, opts);
+    if (!pinned) throw Error('PERSISTENT_APP_BINDING_INVALID');
+    const verified = resolvePersistentAppBinding(persistentReceipt, pinned, { installRoot, dataParent, verify });
+    return portalSnapshotAsync(args, pinned, (tool, params) => bridgeCallAsync(tool, params, opts), name, { port: verified.port, sourceCommit: verified.package.sourceCommit });
+  }
+  if (APP_ONLY_PORTAL_TOOL_NAMES.includes(name)) {
+    const pinned = publicPinnedProject(persistentReceipt, opts);
+    if (!pinned) throw Error('PERSISTENT_APP_BINDING_INVALID');
+    if (args?.expectedProjectId && args.expectedProjectId !== pinned) throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
+    return handleAppOnlyPortalTool(name, args, pinned, opts);
+  }
+  if (!Object.hasOwn(defs, name)) throw Error('UNKNOWN_TOOL');
+  const { pilot, params } = resolvePilotAuth(args, { dataParent, installRoot, verify, persistentReceipt });
+  const prevRequire = process.env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE;
+  if (persistentReceipt) process.env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE = '1';
+  try {
+    const caller = getCachedCaller(pilot);
+    const value = await caller.call(name, params);
+    if (name === 'get_companion_capabilities') {
+      return {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            ...value,
+            transport: persistentReceipt ? 'native_mcp_persistent_project_bridge' : 'native_mcp_capability_bridge',
+            boundProjectId: pilot.projectId,
+            hostWorkspaceIdentity: 'not_verified'
+          })
+        }]
+      };
+    }
+    return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+  } finally {
+    if (prevRequire === undefined) delete process.env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE;
+    else process.env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE = prevRequire;
+  }
+}
+
+function initializeInstructions() {
+  const receipt = process.env.MAGICARCHIVE_PERSISTENT_RECEIPT;
+  if (!receipt) return instructions;
+  const projectId = publicPinnedProject(receipt);
+  if (!projectId) return 'Persistent MagicArchive plugin is not authorized or the package changed. Ask the local user to renew authorization in the installer. Do not guess another project or use any token.';
+  return 'MagicArchive persistent MCP, explicitly pinned to ' + projectId + '. Include expectedProjectId: "' + projectId + '" on every call (public identifier, not a credential). This server cannot attest the current host workspace. Confirm the actual open project with the user before work; never use for another project. No tokens in chat. V5.5 Foundation: compact get_foundation_status (<=32 KiB), paginate sections, use queue_foundation_job for heavy operations. Approval and materialization stay local.';
+}
+
+async function dispatch(m) {
+  if (m.id === undefined) return;
+  let result;
+  try {
+    switch (m.method) {
+      case 'initialize':
+        result = {
+          protocolVersion: ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-06-18',
+          capabilities: { tools: {}, ...(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT ? { resources: {} } : {}) },
+          serverInfo: { name: process.env.MAGICARCHIVE_PERSISTENT_RECEIPT ? 'magicarchive-persistent' : 'magicarchive-pilot', version },
+          instructions: initializeInstructions()
+        };
+        break;
+      case 'ping':
+        result = {};
+        break;
+      case 'tools/list':
+        result = { tools: bridgeTools() };
+        break;
+      case 'resources/list':
+        result = { resources: publicPinnedProject(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT) ? [portalResource()] : [] };
+        break;
+      case 'resources/read':
+        if (!publicPinnedProject(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT)) throw Error('PERSISTENT_APP_BINDING_INVALID');
+        result = portalRead(m.params?.uri);
+        break;
+      case 'tools/call':
+        try {
+          result = await bridgeCallAsync(m.params?.name, m.params?.arguments);
+        } catch (e) {
+          result = { isError: true, content: [{ type: 'text', text: e.message }] };
+        }
+        break;
+      default:
+        return { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } };
+    }
+    return { jsonrpc: '2.0', id: m.id, result };
+  } catch {
+    return { jsonrpc: '2.0', id: m.id, error: { code: -32603, message: 'Bridge request failed' } };
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  rl.on('line', line => {
+    if (!line.trim()) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) + '\n');
+      return;
+    }
+    dispatch(parsed)
+      .then(response => {
+        if (response) process.stdout.write(JSON.stringify(response) + '\n');
+      })
+      .catch(() => {
+        if (parsed?.id !== undefined) {
+          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: 'Bridge request failed' } }) + '\n');
+        }
+      });
+  });
 }

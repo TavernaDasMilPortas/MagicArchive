@@ -238,10 +238,34 @@ function persistPlan(db,projectId,absRoot,priorSession,nextSession,inspected) {
   return plan;
 }
 
-export function getRegenerationPlan(db,projectId) {
+export function getRegenerationPlan(db,projectId,opts={}) {
   ensurePlans(db);
   const row=db.prepare('SELECT body FROM foundation_regeneration_plans WHERE project_id=?').get(projectId);
-  return row ? JSON.parse(row.body).plan : null;
+  const plan=row ? JSON.parse(row.body).plan : null;
+  if(!plan)return null;
+  if(opts?.compact===true||opts?.limit!=null||opts?.cursor!=null){
+    const offset=Math.max(0,Math.trunc(Number(opts.cursor??0)||0));
+    const limit=Math.min(100,Math.max(1,Math.trunc(Number(opts.limit??20)||20)));
+    const all=Array.isArray(plan.entityPlan)?plan.entityPlan:[];
+    const items=all.slice(offset,offset+limit).map(e=>({relativePath:e.relativePath,action:e.action,kind:e.kind,baseHash:e.baseHash,nextHash:e.nextHash,customizedExternally:Boolean(e.customizedExternally)}));
+    const nextOffset=offset+items.length;
+    const hasMore=nextOffset<all.length;
+    return {
+      view:'compact_paginated',
+      planId:plan.planId,
+      priorProposalHash:plan.priorProposalHash,
+      candidateProposalHash:plan.candidateProposalHash,
+      hasConflicts:plan.hasConflicts,
+      conflictsCount:Array.isArray(plan.conflicts)?plan.conflicts.length:0,
+      learningReviewRequired:plan.learningReviewRequired,
+      totalCount:all.length,
+      returnedCount:items.length,
+      hasMore,
+      nextCursor:hasMore?nextOffset:null,
+      entityPlan:items
+    };
+  }
+  return plan;
 }
 export function readRegenerationLearning(db,projectId,root,path,offset=0){
  const plan=getRegenerationPlan(db,projectId);if(!plan)throw Error('Regeneration preview required');

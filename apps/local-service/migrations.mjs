@@ -27,7 +27,8 @@ import {migrateV32} from './migration-v32.mjs';
 import {migrateV33} from './migration-v33.mjs';
 import {migrateV34} from './migration-v34.mjs';
 import {migrateV35} from './migration-v35.mjs';
-export const LATEST_SCHEMA_VERSION = 35;
+import {migrateV36} from './migration-v36.mjs';
+export const LATEST_SCHEMA_VERSION = 36;
 
 const MIGRATIONS = [
   {
@@ -179,7 +180,8 @@ const MIGRATIONS = [
   { version: 32, name: 'v32_guided_foundation_and_revision_jobs', up: migrateV32 },
   { version: 33, name: 'v33_portable_project_identity', up: migrateV33 },
   { version: 34, name: 'v34_shared_devices', up: migrateV34 },
-  { version: 35, name: 'v35_learning_curation', up: migrateV35 }
+  { version: 35, name: 'v35_learning_curation', up: migrateV35 },
+  { version: 36, name: 'v36_foundation_jobs_cache_telemetry', up: migrateV36 }
 ];
 
 export function getSchemaVersion(db) {

@@ -11,10 +11,10 @@
 | P01 | P0 | M6 | PowerShell 5.1 stderr não causa falha por warning; erros reais preservados | M6 (`scripts/*.ps1`, `scripts/pilot*.mjs`) | Pendente M6 | pending_user |
 | P02 | P0 | M6 | Locks antigos, fingerprint/PID/porta e diagnóstico seguro | M6 (`scripts/service-lock.mjs`, `scripts/pilot-service-state.mjs`) | Pendente M6 | pending_user |
 | P03 | P0 | M6 | Lock com identidade verificada e recuperação segura | M6 (`scripts/service-lock.mjs`, `scripts/pilot-diagnose.mjs`) | Pendente M6 | pending_user |
-| P04 | P0 | M1 | Autoteste e respostas grandes sem sobrecarga | M1 (`packages/project-kit/foundation/ritual.mjs`, `packages/mcp-server/`) | Pendente M1 | pending_user |
-| P05 | P0 | M1 | MCP compacto (≤32 KiB resumo) e paginado na origem | M1 (`apps/local-service/server.mjs`, `packages/mcp-server/`) | Pendente M1 | pending_user |
+| P04 | P0 | M1 | Autoteste e respostas grandes sem sobrecarga | `compact-views.mjs`, `ritual.mjs`, `core-client.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
+| P05 | P0 | M1 | MCP compacto (≤32 KiB resumo) e paginado na origem | `compact-views.mjs`, `server.mjs`, `definitions.mjs`, `core-client.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P06 | P0 | M6 | Retomada do instalador após falha ou interrupção | M6 (`installer/windows/MagicArchiveSetup.cs`, `scripts/pilot-resume.mjs`) | Pendente M6 | pending_user |
-| P07 | P0 | M0 | Fixture realista >12 MiB sem dependência de Celestial Cross | M0 (`tests/helpers/v55-fixtures.mjs`) | `tests/v55-m0-fixtures.test.mjs` | pending_user |
+| P07 | P0 | M0 | Fixture realista >12 MiB sem dependência de Celestial Cross | `tests/helpers/v55-fixtures.mjs` | `tests/v55-m0-fixtures.test.mjs` | tested_automated |
 | P08 | P0 | M6 | Preflight EBUSY antes de gravação/atualização | M6 (`installer/`, `scripts/`) | Pendente M6 | pending_user |
 | P09 | P0 | M6 | Identificação de processo responsável quando observável | M6 (`scripts/service-lock.mjs`, `installer/`) | Pendente M6 | pending_user |
 | P10 | P1 | M6 | Retry limitado (bounded) em falhas transitórias de arquivo | M6 (`scripts/`, `installer/`) | Pendente M6 | pending_user |
@@ -22,7 +22,7 @@
 | P12 | P0 | M6 | Teste Windows real/simulado de instalação, lock e fallback | M6 (`tests/v55-m6-installer-commands.test.mjs`, CI Windows) | Pendente M6 | pending_user |
 | P13a | P0 | M6 | Launcher independente e lifecycle seguro do Core | M6 (`scripts/`, `installer/`) | Pendente M6 | pending_user |
 | P13b | P1 | M3 | Sessão de guidance obsoleta explícita com caminho de retomada | M3 (`packages/project-kit/foundation/guidance.mjs`) | Pendente M3 | pending_user |
-| P14 | P1 | M1 | Paginação em `guidance` e `regeneration` | M1 (`ritual.mjs`, `guidance.mjs`, `regeneration.mjs`) | Pendente M1 | pending_user |
+| P14 | P1 | M1 | Paginação em `guidance` e `regeneration` | `guidance.mjs`, `regeneration.mjs`, `core-client.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P15 | P0 | M6 | Fluxo oficial do plugin distinguível do diagnóstico/fallback | M6 (`plugins/antigravity/`, `project-activation.mjs`) | Pendente M6 | pending_user |
 | P16 | P0 | M6/M7 | Autorização visual local confiável sem expor token | M6/M7 (`local-consent-broker.mjs`, `MagicArchiveSetup.exe`) | Pendente M6 | pending_user |
 | P17 | P1 | M6 | Instrução de retomada compacta e clara por estado | M6 (`project-activation.mjs`, `SKILL.md`) | Pendente M6 | pending_user |
@@ -31,9 +31,9 @@
 | P20 | P1 | M2 | `subdomainLeads` reais ou estado explícito de indisponibilidade | M2 (`discovery.mjs`, `guidance.mjs`) | Pendente M2 | pending_user |
 | P21 | P1 | M2/M3 | Investigação focalizada para sistemas `not_analyzed` relevantes | M2/M3 (`reconnaissance.mjs`, `evidence-engine.mjs`) | Pendente M2/M3 | pending_user |
 | P22 | P0 | M5 | Invalidação seletiva e cálculo de dependências transitivas | M5 (`semantic-review.mjs`, `revision-evidence.mjs`) | Pendente M5 | pending_user |
-| P23 | P0 | M1 | Jobs duráveis para operações pesadas de Fundação | M1 (`foundation-jobs.mjs`, `foundation-job-worker.mjs`) | Pendente M1 | pending_user |
-| P24 | P0 | M1 | Core responsivo durante jobs (health/status rápido) | M1 (`server.mjs`, `foundation-jobs.mjs`) | Pendente M1 | pending_user |
-| P25 | P0 | M1 | Fast-fail no enfileiramento e revalidação no worker | M1 (`foundation-jobs.mjs`) | Pendente M1 | pending_user |
+| P23 | P0 | M1 | Jobs duráveis para operações pesadas de Fundação | `foundation-jobs.mjs`, `foundation-job-worker.mjs`, `migration-v36.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
+| P24 | P0 | M1 | Core responsivo durante jobs (health/status rápido) | `server.mjs` (`/api/health/fast`), `foundation-jobs.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
+| P25 | P0 | M1 | Fast-fail no enfileiramento e revalidação no worker | `foundation-jobs.mjs`, `foundation-job-worker.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P26 | P0 | M5 | Reconciliação em lote atômica/idempotente/CAS | M5 (`previous-proposal-review.mjs`) | Pendente M5 | pending_user |
 | P27 | P1 | M4 | Skills sem títulos duplicados nem passos repetidos | M4 (`guild-composer.mjs`) | Pendente M4 | pending_user |
 | P28 | P0 | M2 | Parser de eventos C# não confunde `+=` aritmético com evento | M2 (`adapters/csharp-unity.mjs`) | Pendente M2 | pending_user |
@@ -50,9 +50,9 @@
 | P39 | P1 | M2/M3 | Editor aninhado separado do runtime com colaboração explícita | M2/M3 (`adapters/csharp-unity.mjs`, `ownership-scope.mjs`) | Pendente M2/M3 | pending_user |
 | P40 | P1 | M4 | Skills existentes realmente vinculadas por ID/hash/versão | M4 (`guild-composer.mjs`, `knowledge-model.mjs`) | Pendente M4 | pending_user |
 | P41 | P1 | M3/M4 | Conselho e magos universais operacionais com gatilhos reais | M3/M4 (`guild-plan.mjs`, `guild-composer.mjs`) | Pendente M3/M4 | pending_user |
-| P42 | P0 | M1 | Preview imutável cacheado por hash, zero regeneração na leitura | M1 (`ritual.mjs`, `migration-v36.mjs`) | Pendente M1 | pending_user |
+| P42 | P0 | M1 | Preview imutável cacheado por hash, zero regeneração na leitura | `compact-views.mjs`, `ritual.mjs`, `migration-v36.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P43 | P0 | M7 | UX nativa baseada no mapa da Biblioteca e tema opcional | M7 (`apps/dashboard/`, `native-portal.mjs`) | Pendente M7 | pending_user |
-| P44 | P0 | M1/M7 | Diagnosticar travamentos nativos, eliminar `spawnSync` bloqueante, Core responsivo | M1/M7 (`pilot-app-bridge.mjs`, `POST_PILOT_V5_5.md`) | Pendente M1/M7 | pending_user |
+| P44 | P0 | M1/M7 | Diagnosticar travamentos nativos, eliminar `spawnSync` bloqueante, Core responsivo | `pilot-app-bridge.mjs`, `core-client.mjs`, `POST_PILOT_V5_5.md` (UI pendente M7) | `tests/v55-m1-compact-mcp-jobs.test.mjs` | implemented |
 | P45 | P0 | M7 | Controles visíveis funcionais, navegação interna, feedback e erros recuperáveis | M7 (`apps/dashboard/src/`) | Pendente M7 | pending_user |
 | P46 | P0 | M1/M7/M8 | Atualização diferencial, canvas eficiente, listas paginadas e benchmark | M1/M7/M8 (`apps/dashboard/src/`, `benchmark-v55.mjs`) | Pendente M7/M8 | pending_user |
 | P47 | P0 | M6/M7 | Fluxo cotidiano native-first sem navegador/PowerShell; consentimento local seguro | M6/M7 (`local-consent-broker.mjs`, `native-portal.mjs`) | Pendente M6/M7 | pending_user |
