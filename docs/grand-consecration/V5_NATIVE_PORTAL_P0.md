@@ -1,5 +1,5 @@
 # P0 — Portal Arcano Nativo (V5)
-Status: PLANNED — aprovado pelo criador durante o quarto piloto. Não representa implementação nem homologação.
+Status: implementação de superfícies de leitura MCP Apps e fallback autenticado concluída em fatias; homologação real P0 ainda pendente. Não confundir leitura nativa com autoridade humana nativa. Ver V5_CLOSURE_PILOT.md e V5_REQUIREMENT_AUDIT.md.
 ## Objetivo
 MagicArchive integrado visualmente ao Antigravity App por superfícies oficiais MCP Apps (ou APIs de extensão oficialmente suportadas e comprovadas na versão instalada), mantendo o dashboard externo como alternativa. Não modificar arquivos internos do host, nem confundir plugin MCP de ferramentas com interface nativa.
 ## P0.1 — Compatibilidade e instalação
@@ -23,3 +23,6 @@ Expor curadoria, versões, relações, avaliações e ferramentas com os gates j
 - agy não estava no PATH inicialmente. Validação estrita rejeitou workflows; cópia temporária sem a pasta passou. Instalação global falhou por acesso negado; cópia local em .agents/plugins/magicarchive foi validada e habilitada no CLI.
 - App exibiu duas skills do plugin. Plugin não apareceu na lista global; ferramentas persistentes não estavam pré-listadas. Chamadas vazias falharam por binding; chamadas com expectedProjectId correto retornaram capacidades, catálogo base de sete magos e Fundação não iniciada, transporte native_mcp_persistent_project_bridge, schema 34. Host workspace identity not_verified; hooks e UI nativa ainda não demonstrados.
 - A integração visual foi explicitamente requerida pelo criador. Não interromper piloto V4 nem trocar pacote durante investigação; aprofundar Fundação e coletar resultados antes de ajustar a estratégia de aprendizado V5.
+
+## Candidata de fechamento
+Instalação/retomada/stop cooperativo, reconhecimento de lock órfão, autorização vinculada ao recibo, cinco superfícies de leitura, mapa pixel art persistido, zoom e teclado, artefatos paginados por hashes, inspeção de plano/critério/consulta da missão e detalhes de Academia/Forja/genealogia. O último resultado do plano é exibido como histórico quando o baseline não confere; consultas obsoletas/expiradas não podem ser confundidas com decisão atual. Ações humanas abrem o dashboard local por `ui/open-link` quando disponível, ou pelo launcher; não enviam token. A animação/câmera completa do dashboard não está replicada na superfície nativa, e a opção de encerramento automático por inatividade não é habilitada sem evidência de clientes/atividade do host. Aprovação depende do App real e das limitações oficiais encontradas.

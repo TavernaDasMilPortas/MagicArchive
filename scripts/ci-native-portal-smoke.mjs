@@ -58,6 +58,7 @@ export async function exerciseNativePortal(context,{projectId,port,mcp,screensho
   for(const label of ['Missões','Academia','Forja']){
    await frame.getByRole('button',{name:label,exact:true}).click();
    await frame.getByRole('heading',{name:label==='Missões'?'Missões e Conselho':label==='Academia'?'Academia e genealogia':'Forja Arcana',exact:true}).waitFor();
+   if(label==='Missões'){const card=frame.locator('#room-items > .mage').filter({hasText:'Browser fixture mission'});await card.getByRole('button',{name:'Inspecionar missão'}).click();await frame.getByText('Missão selecionada',{exact:true}).waitFor();await frame.getByText('Exact baseline bytes',{exact:true}).waitFor();}
   }
   await page.setViewportSize({width:390,height:844});
   if(screenshotDir){mkdirSync(screenshotDir,{recursive:true});await page.screenshot({path:join(screenshotDir,'native-portal-390.png')});}

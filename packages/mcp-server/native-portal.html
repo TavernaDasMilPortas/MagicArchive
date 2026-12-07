@@ -68,9 +68,9 @@ function renderRoom(d){
  if(d.selectedMission){const m=d.selectedMission;
   if(!m.available)items.append(item('Missão selecionada','Consulta indisponível ou fora do escopo'));
   else{items.append(item('Missão selecionada',m.title+' · '+m.state+' · plano '+fmt(m.planVersion)+' · '+(m.planHash??'sem hash')));const results=m.results?.items??[];
-   for(const t of m.tasks??[]){const node=item(t.title??t.id,'Critérios do plano vigente');for(const c of t.criteria??[]){const matching=results.filter(r=>r.taskId===t.id&&r.criterionId===c.id&&r.planVersion===m.planVersion);const accepted=matching.some(r=>r.accepted===true);node.append(item(c.description??c.id,accepted?'Aceite registrado no plano vigente':matching.length?'Sem aceite confirmado':'Sem resultado nesta consulta'));}items.append(node);}
+   for(const t of m.tasks??[]){const node=item(t.title??t.id,'Critérios do plano vigente');for(const c of t.criteria??[]){const matching=results.filter(r=>r.taskId===t.id&&r.criterionId===c.id&&r.planVersion===m.planVersion);const latest=matching[0];node.append(item(c.description??c.id,latest?.accepted===true?(m.baselineChanged===false?'Último resultado: aceite registrado no plano vigente':'Último aceite histórico; baseline alterado ou não verificado'):latest?'Último resultado: sem aceite confirmado':'Sem resultado nesta consulta'));}items.append(node);}
    items.append(item('Resultados',m.results?.available?(results.length+' registros consultados'+(m.results.truncated?' · lista limitada':'')):'Indisponíveis'));
-   items.append(item('Consultas da missão',m.questions?.available?(m.questions.items.length+' registros consultados'):'Indisponíveis'));for(const q of m.questions?.items??[])items.append(item(q.title??q.id,[q.state,...q.options.map(o=>o.label)].join(' · ')));
+   items.append(item('Consultas da missão',m.questions?.available?(m.questions.items.length+' registros consultados'):'Indisponíveis'));for(const q of m.questions?.items??[])items.append(item(q.title??q.id,[q.state,q.stale?'plano obsoleto':null,q.expired?'expirada':null,...q.options.map(o=>o.label)].filter(Boolean).join(' · ')));
   }
  }
  if(d.council){items.append(item('Conselho',d.council.available?'Consultas pendentes nesta página; decisões no dashboard':'Consulta indisponível'));for(const q of d.council.items??[])items.append(item(q.title??q.id,q.state));}
