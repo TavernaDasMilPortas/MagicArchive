@@ -379,6 +379,20 @@ function ruleTemplateSpec(dec) {
           rollbackPlan: dec.rollbackPlan
         };
 }
+// Only deterministic template output is cached; catalog merges, dossier
+// fingerprints, destination paths and every current-file hash stay live.
+const previewTemplateCache=new Map();
+let previewTemplateBytes=0;
+function renderPreviewTemplate(spec){
+ const k=hash(JSON.stringify(spec));
+ if(previewTemplateCache.has(k)){const v=previewTemplateCache.get(k);previewTemplateCache.delete(k);previewTemplateCache.set(k,v);return v;}
+ const value=renderTemplate(spec).files[0].content,bytes=Buffer.byteLength(value);
+ if(bytes<=4*1024*1024){
+  while(previewTemplateCache.size>=256||previewTemplateBytes+bytes>4*1024*1024){const first=previewTemplateCache.keys().next().value;previewTemplateBytes-=Buffer.byteLength(previewTemplateCache.get(first));previewTemplateCache.delete(first);}
+  previewTemplateCache.set(k,value);previewTemplateBytes+=bytes;
+ }
+ return value;
+}
 function previewContent(text) {
   if (text == null) return null;
   // Local authenticated preview; bounded per artifact, never an arbitrary source file.
@@ -435,8 +449,9 @@ export function buildFoundationPreview(root, session, selection = {}) {
     const rel = ensureSafeFoundationRelPath(absRoot, `.agents/skills/${spec.id}/SKILL.md`);
     const { fullPath } = resolveSafeProjectPath(absRoot, rel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
     const existed = existsSync(fullPath);
-    const baseHash = existed ? hash(readFileSync(fullPath, 'utf8')) : null;
-    const nextText = renderTemplate(skillTemplateSpec(spec, session.proposal)).files[0].content;
+    const currentText = existed ? readFileSync(fullPath,'utf8') : null;
+    const baseHash = currentText===null ? null : hash(currentText);
+    const nextText = renderPreviewTemplate(skillTemplateSpec(spec, session.proposal));
     const nextHash = hash(nextText);
     const knownManaged = managedHashes[rel] ?? null;
     const customized = existed && ((knownManaged && baseHash !== knownManaged) || (!knownManaged && !priorAcademyOwned.has(rel)));
@@ -450,7 +465,7 @@ export function buildFoundationPreview(root, session, selection = {}) {
       managedHash: knownManaged,
       nextHash,
       customizedExternally: false,
-      beforeText: previewContent(existed ? readFileSync(fullPath,'utf8') : null), afterText: previewContent(nextText),
+      beforeText: previewContent(currentText), afterText: previewContent(nextText),
       diffSummary: existed ? 'Skill existente: regeneração pode atualizar após revisão' : 'Nova skill via Academia'
     });
   }
@@ -459,8 +474,9 @@ export function buildFoundationPreview(root, session, selection = {}) {
     const rel = ensureSafeFoundationRelPath(absRoot, `.agents/rules/${dec.id}.md`);
     const { fullPath } = resolveSafeProjectPath(absRoot, rel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
     const existed = existsSync(fullPath);
-    const baseHash = existed ? hash(readFileSync(fullPath, 'utf8')) : null;
-    const nextText = renderTemplate(ruleTemplateSpec(dec)).files[0].content;
+    const currentText = existed ? readFileSync(fullPath,'utf8') : null;
+    const baseHash = currentText===null ? null : hash(currentText);
+    const nextText = renderPreviewTemplate(ruleTemplateSpec(dec));
     const nextHash = hash(nextText);
     baseHashes[rel] = baseHash;
     files.push({
@@ -472,7 +488,7 @@ export function buildFoundationPreview(root, session, selection = {}) {
       managedHash: managedHashes[rel] ?? null,
       nextHash,
       customizedExternally: false,
-      beforeText: previewContent(existed ? readFileSync(fullPath,'utf8') : null), afterText: previewContent(nextText),
+      beforeText: previewContent(currentText), afterText: previewContent(nextText),
       diffSummary: existed ? 'Regra existente: regeneração pode atualizar após revisão' : 'Nova regra via Academia'
     });
   }

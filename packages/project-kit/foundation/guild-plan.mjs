@@ -5,9 +5,29 @@ export const significantGuildSystems=systems=>systems.filter(s=>!['external_depe
 export function guildDiscoveryDigest(report){
  return hash(JSON.stringify({systems:report.systems.map(s=>({id:s.id,rootPath:s.rootPath,classification:s.classification,files:s.files,asmdef:s.asmdef,investigationState:s.investigationState})),observations:(report.inventory?.files??[]).map(f=>({path:f.path,bytes:f.bytes,sha256:f.sha256,complete:f.complete})).sort((a,b)=>a.path.localeCompare(b.path)),edges:report.dependencyGraph?.edges??[],stack:report.stack,coverage:report.completeness?.coverage}));
 }
+// A relation is an investigation lead, not proof of an invariant or runtime protocol.
+export function boundaryInvestigationLeads(report){
+ const observed=new Set((report.inventory?.files??[]).map(f=>f.path));
+ const systems=new Map(significantGuildSystems(report.systems??[]).map(s=>[s.id,s]));
+ const evidence=new Map((report.evidenceIndex?.evidences??[]).map(e=>[e.id,e]));
+ const symbols=report.evidenceIndex?.symbols??[],byPair=new Map();
+ for(const edge of report.dependencyGraph?.edges??[]){
+   if(edge.from===edge.to||!systems.has(edge.from)||!systems.has(edge.to)||edge.kind==='inferred_unconfirmed'||!['observed_structural','confirmed_semantic'].includes(edge.confidence))continue;
+   const refs=(edge.evidenceIds??[]).map(id=>evidence.get(id)).filter(e=>e&&observed.has(e.path)&&e.type==='dependency_reference');
+   const source=refs.find(e=>e.details?.from===edge.from&&e.details?.to===edge.to);
+   if(!source)continue;
+   const target=source.details?.targetPath??symbols.find(s=>s.systemId===edge.to&&s.qualifiedName===edge.symbolTo)?.path??(observed.has(edge.symbolTo)?edge.symbolTo:null);
+   if(!target||!observed.has(target)||!(systems.get(edge.to).files??[]).includes(target))continue;
+   const k=edge.from+'>'+edge.to;
+   if(byPair.has(k))continue;
+   byPair.set(k,{fromSystemId:edge.from,toSystemId:edge.to,sourcePath:source.path,targetPath:target,sourceSymbol:edge.symbolFrom??null,targetSymbol:edge.symbolTo??null,relationKind:edge.kind,evidenceRefs:[source.path,target],evidenceIds:[source.id],state:'investigate_only',runtimeVerified:false});
+ }
+ const all=[...byPair.values()].sort((a,b)=>(a.fromSystemId+'>'+a.toSystemId).localeCompare(b.fromSystemId+'>'+b.toSystemId));
+ return {items:all.slice(0,100),total:all.length,truncated:all.length>100,limitations:['Only observed cross-system references with sampled endpoints.','Inspect invariants and endpoints before proposing boundaryContractRefinements. Not a contract or runtime verification.']};
+}
 export function guildPlanningSummary(report){
  const observations=new Set((report.inventory?.files??[]).map(f=>f.path));
- return {discoveryDigest:guildDiscoveryDigest(report),systems:significantGuildSystems(report.systems).map(s=>({id:s.id,name:s.name,rootPath:s.rootPath,classification:s.classification,fileCount:s.fileCount,investigationState:s.investigationState,observedPaths:(s.files??[]).filter(p=>observations.has(p)),sampleFiles:s.sampleFiles,keySymbols:(s.keySymbols??[]).slice(0,12)})),relations:report.dependencyGraph?.edges??[],coverage:report.completeness?.coverage,limits:{maxGroups:64,maxEvidencePaths:256},authority:'archmage_declared_not_verified'};
+ return {discoveryDigest:guildDiscoveryDigest(report),systems:significantGuildSystems(report.systems).map(s=>({id:s.id,name:s.name,rootPath:s.rootPath,classification:s.classification,fileCount:s.fileCount,investigationState:s.investigationState,observedPaths:(s.files??[]).filter(p=>observations.has(p)),sampleFiles:s.sampleFiles,keySymbols:(s.keySymbols??[]).slice(0,12)})),relations:report.dependencyGraph?.edges??[],boundaryInvestigation:boundaryInvestigationLeads(report),coverage:report.completeness?.coverage,limits:{maxGroups:64,maxEvidencePaths:256},authority:'archmage_declared_not_verified'};
 }
 export function validateGuildPlan(root,summary,groups){
  if(!Array.isArray(groups)||groups.length>64)throw Error('Guild plan requires at most 64 groups');
