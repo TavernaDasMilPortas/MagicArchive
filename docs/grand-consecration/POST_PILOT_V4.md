@@ -67,3 +67,12 @@ Skills multissistema listam dossiês de todos os membros. Mudança de escopo rep
 ### M1 — plugin nativo persistente, sem token no chat
 
 Manifesto MCP do plugin usa variáveis oficiais para caminhos locais. Grant explícito vinculado ao projeto/recibo/versão/fingerprint; bridge exige seletor público `expectedProjectId`, recusa projeto divergente ou revogado, exige desafio do Core antes de enviar credencial; autostart depende de grant próprio. Configuração inicial via UI/CLI ainda necessária; não supõe identidade do workspace do App. Sem prova física de plugin, DPAPI ou troca automática de projeto. CI pendente.
+
+### Fechamento desta rodada — implementação e limites
+
+- CI 47718452263, 47718789009, 47718845180, 47719084918 e 47719413074 concluídos com sucesso para autostart, investigação cumulativa, reprojeção e plugin persistente.
+- M2: commits ead206f e 21fdded implementam autoridade HTTPS separada, identidade portátil, autorização/revogação por dispositivo, segredo armazenado por hash, TLS pinning, pareamento local com DPAPI no Windows e painel de diagnóstico. Coordenação remota usa CAS/idempotência do mesmo banco e mantém actorRef por dispositivo. CI 47719934708 passou. Ainda não habilita execução/aceite remoto, offline, transferência automática de autoridade ou projeção operacional completa no dashboard B. Não sincronizar SQLite. Cópia de segurança histórica pode restaurar grants revogados: revogar e reprovisionar antes de reabrir listener.
+- M5/M6/M7: e678db4 apresenta indícios de fronteiras com fontes observadas, estado explícito de hipótese, painel de cobertura cumulativa e cache limitado apenas de renderização determinística. Hashes-base, merge de catálogo e fingerprints continuam vivos. Sem benchmark controlado concluído.
+- M8/M9: roteiro V4_PILOT_CHECKLIST.md com rubrica, instalação, negativos, pareamento e coleta. Não houve piloto real, release, tag ou merge.
+
+**Estado:** implementação V4 avançada, ainda não declarar V4_BUILD_READY ou V4_PILOT_ACCEPTED. Bloqueios: execução cruzada com autoridade e verificação da cópia correta; offline/recuperação e revogação após restauração; descoberta e invocação nativas reais, reuso explícito pré-composição de entidades existentes, revisão qualitativa Celestial Cross e benchmark. Não iniciar V5.

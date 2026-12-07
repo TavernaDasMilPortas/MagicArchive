@@ -326,6 +326,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/events') {
       const e = await body(req);
       if (!actor.admin && e.projectId !== actor.project) return json(res, 403, { error: 'Project mismatch' });
+      if(!demo&&sharedPeerExists(data,e.projectId))return json(res,409,{error:'Shared authority required; no local event ingestion'});
       if (!demo) {
         try { assertAgentIngress(e); }
         catch { return json(res, 403, { error: 'Event not permitted at agent ingress' }); }
@@ -336,6 +337,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/validate') {
       if (demo || !actor.admin) return json(res, 403, { error: 'Manual validation requires local user token' });
       const e = await body(req);
+      if(sharedPeerExists(data,e.projectId))return json(res,409,{error:'Validation must run at the authority'});
       if (!Array.isArray(e.evidenceRefs) || !e.evidenceRefs.length) throw Error('Evidence required');
       return json(res, 200, publish({ ...e, eventType: 'checkpoint.reported', source: 'user' }));
     }
@@ -343,7 +345,7 @@ const server = createServer(async (req, res) => {
     const project = id(u.searchParams.get('project') ?? (demo ? 'demo' : 'default'));
     if (!actor.admin && project !== actor.project) return json(res,403,u.pathname.startsWith('/api/v1/')?{error:{code:'SCOPE_DENIED',message:'Project mismatch',retryable:false},requestId:randomUUID()}:{error:'Project mismatch'});
     const conf = configs().find(c => c.projectId === project);
-    if(!demo&&conf&&sharedPeerExists(data,project)&&(/^\/api\/v1\/(?:missions|questions|learning|orchestration)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
+    if(!demo&&conf&&sharedPeerExists(data,project)&&((req.method!=='GET'&&!['/api/v1/shared-authority','/api/v1/project-identity','/api/knowledge/search','/api/knowledge/context'].includes(u.pathname))||/^\/api\/v1\/(?:missions|questions|learning|orchestration)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
 
     if(u.pathname==='/api/v1/questions'||u.pathname.startsWith('/api/v1/questions/')){
       if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
@@ -1418,7 +1420,7 @@ const server = createServer(async (req, res) => {
 setInterval(() => {
   for (const s of streams) s.res.write(': heartbeat\n\n');
 }, 15000).unref();
-if (!demo) setInterval(() => {if(!closingForUpdate&&!maintenanceState(data).frozen)drain(join(data, 'queue'), event => { if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); if(event.eventType==='host.invocation_observation')return observatory.ingest(event); assertHookIngress(event); return publish(event); });}, 750).unref();
+if (!demo) setInterval(() => {if(!closingForUpdate&&!maintenanceState(data).frozen)drain(join(data, 'queue'), event => { if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); if(sharedPeerExists(data,event.projectId))throw Error('Shared peer hook ingestion paused; no local operational history'); if(event.eventType==='host.invocation_observation')return observatory.ingest(event); assertHookIngress(event); return publish(event); });}, 750).unref();
 if(!demo)setInterval(()=>{
  const job=updateStatus(data);if(closingForUpdate||job?.phase!=='ready')return;
  if(!isProcessAlive(job.workerPid)){setUpdateStatus(data,job,'recovery_required',{message:'Atualizador encerrou antes da troca. A instalação continua intacta; revise o lock.'});return;}

@@ -2,7 +2,7 @@
 
 Base: `magicarchive-post-pilot-v3` (`9c2645d`). Este registro conserva o estado normativo anterior como referência, sem transformá-lo em aceite. A V4 está em execução; provas reais C01–C30 não foram realizadas nesta rodada.
 
-A correção V4 de referências tipadas em skills tem testes locais positivos e negativos. Ela não verifica integralmente nenhum requisito normativo. Os demais IDs mantêm o estado de implementação informado em `TRACEABILITY.md`; suas provas T-ID-P/N e C continuam pendentes de revalidação no SHA V4.
+A V4 acrescentou referências tipadas em skills, seleção de porta, autorização local persistente do plugin, identidade portátil, autoridade compartilhada de coordenação, investigação cumulativa, plano de guilda, invalidação seletiva e indicadores de Fundação. Consulte POST_PILOT_V4.md para os commits e estados de CI. Os incrementos não equivalem a aceite normativo integral. Ela não verifica integralmente nenhum requisito normativo. Os demais IDs mantêm o estado de implementação informado em `TRACEABILITY.md`; suas provas T-ID-P/N e C continuam pendentes de revalidação no SHA V4.
 
 | ID | Estado anterior | Objetivo individual | Dependências | Prova exigida | Lacuna V4 / próximo ciclo |
 |---|---|---|---|---|---|
