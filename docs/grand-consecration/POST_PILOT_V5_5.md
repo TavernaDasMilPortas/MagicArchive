@@ -41,7 +41,21 @@ Inspeção direta do código V5 (`packages/mcp-server/pilot-app-bridge.mjs`, `pa
 
 ## 3. Inventário de Controles da Biblioteca Arcana (M7.3)
 
-*(Atualizado durante M7 com todos os controles, handlers, RPCs, testes e evidências.)*
+| Controle | Tipo / Ação | Handler / Transporte | Evidência Automatizada |
+|---|---|---|---|
+| `#rooms button[data-surface]` (5 salas) | Navegação Mapa / Fundação / Missões & Conselho / Academia & Genealogia / Forja | `openSurface()` via `McpAppTransport` (`tools/call`, ≤4 em voo) + feedback se sem projeto | `v55-m7-native-portal-harness.test.mjs`, `v5-native-portal-rooms.test.mjs` |
+| `#refresh` | Recarrega superfície atual | `openSurface(activeSurface, selectedMissionId)` | `v55-m7-native-portal-harness.test.mjs` |
+| `#toggle-theme` | Alternância reversível Tema Arcano / Host (`data-theme`) | Atualiza `data-theme` (`arcane` ↔ `host`) | `v55-m7-native-portal-harness.test.mjs` |
+| `#toggle-drawer` | Recolhe / expande painel contextual lateral | Alterna `drawer.hidden` e rótulo | `v55-m7-native-portal-harness.test.mjs` |
+| `#request-consent` | Solicita autorização local sem autoaprovação | `portal_request_local_consent` / orientação `--consent` | `v55-m7-native-portal-harness.test.mjs` |
+| `#open-dashboard` | Abre URL loopback `127.0.0.1` local sem token | `transport.openLink(url)` (`ui/open-link`) | `v5-native-portal.test.mjs` |
+| `#zoom-in`, `#zoom-out`, `#zoom-reset` | Zoom da câmera e reajuste do viewport | `zoomAtScreenPoint()` / `createInitialCamera()` | `v55-m7-native-portal-harness.test.mjs` |
+| `#pan-left`, `#pan-right`, `#pan-up`, `#pan-down` | Movimentação da câmera no mapa procedural | `panCameraByScreenDelta()` + `clampCameraToLayout()` | `v55-m7-native-portal-harness.test.mjs` |
+| `#map` (Canvas), `#map-object`, `#map-inspect` | Seleção e inspeção de sala/mago/posto | `hitTestWorld()` + `describeWorldObject()` | `v55-m7-native-portal-harness.test.mjs` |
+| `#section-select`, `#load-section`, `#section-prev`, `#section-next` | Paginação na origem por seção | `portal_get_room_data` (`cursor`, `limit`) | `v55-m7-native-portal-harness.test.mjs` |
+| `#load-preview`, `#artifact-select`, `#read-artifact`, `#artifact-start`, `#artifact-next` | Lista e paginação de artefatos por hash de preview | `get_foundation_preview` + `read_foundation_preview_artifact` | `v55-m7-native-portal-harness.test.mjs`, `v5-native-portal.test.mjs` |
+
+> **Nota (P49):** Zero controles inertes verificados em simulação multi-ciclo e smoke DOM. Homologação interativa no host desktop Antigravity real permanece `pending_user` para M9.
 
 ---
 

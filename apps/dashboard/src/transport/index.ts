@@ -1,0 +1,276 @@
+export type PortalSessionState =
+  | 'booting'
+  | 'connecting'
+  | 'awaiting_consent'
+  | 'ready'
+  | 'busy'
+  | 'degraded'
+  | 'error';
+
+export interface HostThemeVariables {
+  bg?: string;
+  panel?: string;
+  ink?: string;
+  muted?: string;
+  gold?: string;
+  fontFamily?: string;
+}
+
+export interface PortalTransport {
+  readonly mode: 'mcp_app' | 'local_http';
+  readonly state: PortalSessionState;
+  getInFlightCount(): number;
+  initialize(): Promise<{ hostInfo?: unknown; variables?: HostThemeVariables }>;
+  callTool<T = unknown>(name: string, args?: Record<string, unknown>): Promise<T>;
+  openLink(url: string): Promise<void>;
+  onNotification(handler: (method: string, params: unknown) => void): () => void;
+  onStateChange(handler: (state: PortalSessionState, detail?: string) => void): () => void;
+  dispose(): void;
+}
+
+const MAX_IN_FLIGHT = 4;
+
+/**
+ * SEP-1865 MCP App postMessage JSON-RPC transport with strict <=4 concurrent call throttling,
+ * request timeout, stale-epoch safety and host theme variable propagation.
+ */
+export class McpAppTransport implements PortalTransport {
+  readonly mode = 'mcp_app' as const;
+  private _state: PortalSessionState = 'booting';
+  private nextId = 0;
+  private inFlight = 0;
+  private readonly maxConcurrent: number;
+  private readonly timeoutMs: number;
+  private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly waitQueue: Array<() => void> = [];
+  private readonly notifHandlers = new Set<(method: string, params: unknown) => void>();
+  private readonly stateHandlers = new Set<(state: PortalSessionState, detail?: string) => void>();
+  private readonly targetWindow: Window;
+  private readonly messageListener: (e: MessageEvent) => void;
+
+  constructor(options: { targetWindow?: Window; maxConcurrent?: number; timeoutMs?: number } = {}) {
+    this.targetWindow = options.targetWindow ?? window;
+    this.maxConcurrent = Math.min(MAX_IN_FLIGHT, Math.max(1, options.maxConcurrent ?? MAX_IN_FLIGHT));
+    this.timeoutMs = options.timeoutMs ?? 20000;
+    this.messageListener = (e: MessageEvent) => this.handleMessage(e);
+    this.targetWindow.addEventListener('message', this.messageListener);
+  }
+
+  get state(): PortalSessionState {
+    return this._state;
+  }
+
+  getInFlightCount(): number {
+    return this.inFlight;
+  }
+
+  private setState(next: PortalSessionState, detail?: string) {
+    this._state = next;
+    for (const h of this.stateHandlers) h(next, detail);
+  }
+
+  onStateChange(handler: (state: PortalSessionState, detail?: string) => void): () => void {
+    this.stateHandlers.add(handler);
+    return () => this.stateHandlers.delete(handler);
+  }
+
+  onNotification(handler: (method: string, params: unknown) => void): () => void {
+    this.notifHandlers.add(handler);
+    return () => this.notifHandlers.delete(handler);
+  }
+
+  private sendRaw(payload: Record<string, unknown>) {
+    const parentWin = this.targetWindow.parent;
+    if (parentWin && parentWin !== this.targetWindow) {
+      parentWin.postMessage({ jsonrpc: '2.0', ...payload }, '*');
+    } else {
+      this.targetWindow.postMessage({ jsonrpc: '2.0', ...payload }, '*');
+    }
+  }
+
+  private handleMessage(e: MessageEvent) {
+    const parentWin = this.targetWindow.parent;
+    if (parentWin && parentWin !== this.targetWindow && e.source !== parentWin) return;
+    const msg = e.data;
+    if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') return;
+    if (msg.id !== undefined && this.pending.has(msg.id) && !msg.method) {
+      const entry = this.pending.get(msg.id)!;
+      this.pending.delete(msg.id);
+      clearTimeout(entry.timer);
+      if (msg.error) {
+        entry.reject(new Error(msg.error?.message || 'Host recusou a solicitação MCP'));
+      } else {
+        entry.resolve(msg.result);
+      }
+      return;
+    }
+    if (typeof msg.method === 'string') {
+      if (msg.method === 'ping' && msg.id !== undefined) {
+        this.sendRaw({ id: msg.id, result: {} });
+        return;
+      }
+      for (const h of this.notifHandlers) h(msg.method, msg.params);
+    }
+  }
+
+  private sendRequest<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const id = ++this.nextId;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Tempo esgotado aguardando ${method}`));
+      }, this.timeoutMs);
+      this.pending.set(id, {
+        resolve: v => resolve(v as T),
+        reject,
+        timer
+      });
+      this.sendRaw({ id, method, params });
+    });
+  }
+
+  private acquireSlot(): Promise<void> {
+    if (this.inFlight < this.maxConcurrent) {
+      this.inFlight += 1;
+      return Promise.resolve();
+    }
+    return new Promise<void>(resolve => {
+      this.waitQueue.push(() => {
+        this.inFlight += 1;
+        resolve();
+      });
+    });
+  }
+
+  private releaseSlot() {
+    this.inFlight = Math.max(0, this.inFlight - 1);
+    const next = this.waitQueue.shift();
+    if (next) next();
+  }
+
+  async initialize(): Promise<{ hostInfo?: unknown; variables?: HostThemeVariables }> {
+    this.setState('connecting', 'Conectando ao host MCP Apps...');
+    try {
+      const result = await this.sendRequest<{ hostInfo?: unknown; styles?: { variables?: HostThemeVariables } }>('ui/initialize', {
+        protocolVersion: '2026-01-26',
+        appInfo: { name: 'MagicArchive', version: '0.9.0-rc.1' },
+        appCapabilities: {}
+      });
+      this.sendRaw({ method: 'ui/notifications/initialized' });
+      this.setState('ready', 'Conectado via MCP Apps');
+      return { hostInfo: result?.hostInfo, variables: result?.styles?.variables };
+    } catch (err) {
+      this.setState('degraded', err instanceof Error ? err.message : 'Host MCP Apps indisponível');
+      throw err;
+    }
+  }
+
+  async callTool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+    await this.acquireSlot();
+    const prevState = this._state;
+    if (prevState === 'ready') this.setState('busy', name);
+    try {
+      const res = await this.sendRequest<T>('tools/call', { name, arguments: args });
+      if (this._state === 'busy') this.setState('ready');
+      return res;
+    } catch (err) {
+      if (this._state === 'busy') this.setState('degraded', err instanceof Error ? err.message : 'Falha na chamada');
+      throw err;
+    } finally {
+      this.releaseSlot();
+    }
+  }
+
+  async openLink(url: string): Promise<void> {
+    if (!/^http:\/\/127\.0\.0\.1:[0-9]{4,5}(\/|$)/.test(url)) {
+      throw new Error('Somente fallback loopback 127.0.0.1 é permitido');
+    }
+    await this.sendRequest('ui/open-link', { url });
+  }
+
+  dispose() {
+    this.targetWindow.removeEventListener('message', this.messageListener);
+    for (const [, p] of this.pending) {
+      clearTimeout(p.timer);
+      p.reject(new Error('Transport encerrado'));
+    }
+    this.pending.clear();
+    this.waitQueue.length = 0;
+  }
+}
+
+/**
+ * Local loopback HTTP fallback transport for browser admin/recovery mode without duplicating UI.
+ */
+export class LocalHttpTransport implements PortalTransport {
+  readonly mode = 'local_http' as const;
+  private _state: PortalSessionState = 'ready';
+  private inFlight = 0;
+  private readonly baseUrl: string;
+  private readonly token: string;
+  private readonly projectId: string;
+  private readonly stateHandlers = new Set<(state: PortalSessionState, detail?: string) => void>();
+
+  constructor(opts: { baseUrl: string; token: string; projectId: string }) {
+    this.baseUrl = opts.baseUrl.replace(/\/$/, '');
+    this.token = opts.token;
+    this.projectId = opts.projectId;
+  }
+
+  get state(): PortalSessionState {
+    return this._state;
+  }
+
+  getInFlightCount(): number {
+    return this.inFlight;
+  }
+
+  onStateChange(handler: (state: PortalSessionState, detail?: string) => void): () => void {
+    this.stateHandlers.add(handler);
+    return () => this.stateHandlers.delete(handler);
+  }
+
+  onNotification(): () => void {
+    return () => {};
+  }
+
+  async initialize() {
+    this._state = 'ready';
+    return { hostInfo: { mode: 'local_http' } };
+  }
+
+  async callTool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+    this.inFlight += 1;
+    try {
+      const q = `?project=${encodeURIComponent(this.projectId)}`;
+      const headers = { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' };
+      const mapGet: Record<string, string> = {
+        get_foundation_status: `/api/foundation/status${q}&view=compact`,
+        portal_get_summary: `/api/foundation/status${q}&view=compact`,
+        get_foundation_preview: `/api/foundation/preview${q}`,
+        get_catalog: `/api/catalog${q}`,
+        get_project_activation: `/api/activation/status${q}`
+      };
+      if (mapGet[name]) {
+        const res = await fetch(`${this.baseUrl}${mapGet[name]}`, { headers });
+        return { content: [{ type: 'text', text: await res.text() }] } as T;
+      }
+      if (name === 'get_foundation_section' || name === 'portal_get_room_data') {
+        const section = String(args.section || 'specialists');
+        const cursor = encodeURIComponent(String(args.cursor ?? 0));
+        const limit = encodeURIComponent(String(args.limit ?? 20));
+        const res = await fetch(`${this.baseUrl}/api/foundation/section${q}&section=${encodeURIComponent(section)}&cursor=${cursor}&limit=${limit}`, { headers });
+        return { content: [{ type: 'text', text: await res.text() }] } as T;
+      }
+      throw new Error(`Ação ${name} indisponível no transporte local HTTP`);
+    } finally {
+      this.inFlight = Math.max(0, this.inFlight - 1);
+    }
+  }
+
+  async openLink(url: string): Promise<void> {
+    window.open(url, '_blank', 'noopener');
+  }
+
+  dispose() {}
+}
