@@ -3,12 +3,12 @@ Este é o roteiro para os oito marcos de fechamento, não um certificado de conc
 
 | Marco | Evidência exigida | Estado deste checkpoint |
 |---|---|---|
-| M1 Continuidade | Upgrade V4 → V5 e V5 → próximo pacote: preservar identidades, eventos, curadoria, relações, arquivos, versões, backup e rollback. Testar falha e data root antigo. | Transferência local opt-in conhecida implementada; desconhecidos, caminhos históricos, concorrência externa e recuperação real pendentes. |
-| M2 Instalação | Instalação limpa, reabertura, upgrade, revogação, stop/restart e CLI estrito; nenhum token em chat. | Launcher e Core já integrados; correção de stdout e CI novo pendente; App real pendente. |
-| M3 Fundação intelectual | Rubrica V5, revisão completa de entidades com evidência e cenários representativos, roteamento sem edição; rejeitar boilerplate e falsa invariante. | Melhorias estruturais e nova composição obrigatória; qualidade humana e descoberta semântica aprofundada pendentes. |
+| M1 Continuidade | Upgrade V4 → V5 e V5 → próximo pacote: preservar identidades, eventos, curadoria, relações, arquivos, versões, backup e rollback. Testar falha e data root antigo. | Transferência local conhecida e recuperação portátil da Academia implementadas; fontes externas/desconhecidas, concorrência externa e recuperação real devem ser verificadas. |
+| M2 Instalação | Instalação limpa, reabertura, upgrade, revogação, stop/restart e CLI estrito; nenhum token em chat. | Launcher, Core e fallback integrados; smoke Windows/Linux aprovado em 69881fe. App real pendente. |
+| M3 Fundação intelectual | Rubrica V5, revisão completa de entidades com evidência e cenários representativos, roteamento sem edição; rejeitar boilerplate e falsa invariante. | Rubrica, composição e reconciliação de revisões históricas implementadas; avaliação intelectual e descoberta semântica real pendentes. |
 | M4 Portal | Superfícies oficiais, dados reais, artefatos completos, ações humanas autenticadas, zoom/teclado, isolamento, reconexão. | Leitura nativa e fallback local; paridade visual/operacional e host real pendentes. |
-| M5 Biblioteca Viva | Curadoria, versão exata, avaliação, autorização independente, provas da reutilização e rollback. | Curadoria, genealogia, vínculos e consulta implementados; promoção/execução continua limitada pelos gates. |
-| M6 Auditoria | Revalidar D01–D17, 108 IDs, casos positivos/negativos e C01–C30 com SHA. | Rastreabilidade incremental atualizada; auditoria normativa integral pendente. |
+| M5 Biblioteca Viva | Curadoria, versão exata, avaliação, autorização independente, provas da reutilização e rollback. | Curadoria, genealogia, avaliação, preparação automática de variantes, gate humano, instalação e rollback de skill implementados; outros tipos e execução real limitados pelos gates. |
+| M6 Auditoria | Revalidar D01–D17, 108 IDs, casos positivos/negativos e C01–C30 com SHA. | Auditoria individual dos 108 IDs e teste de rastreabilidade registrados; C01–C30 e aceite normativo final pendentes. |
 | M7 Candidata | CI Windows/Linux/package verde e artefato do SHA exato, manifesto e checksum. | Aguardar CI do HEAD; nenhuma release estável. |
 | M8 Piloto | Host Windows real e revisão humana; materializar apenas após aceite explícito. | Roteiro disponível; execução local necessária. |
 
@@ -41,3 +41,6 @@ A Academia ganhou um fluxo de avaliação comportamental restrito a skills de um
 
 ## Auditoria e recuperação portátil
 A matriz [V5_REQUIREMENT_AUDIT.md](V5_REQUIREMENT_AUDIT.md) relaciona os 108 requisitos com testes e lacunas individuais; não declara Consagração. A restauração da Academia resolve snapshots pelo projeto/operação no data root atual e verifica os bytes antes de restaurar; nunca segue o caminho histórico da origem. Recovery pendente rejeita alteração externa. A promoção ganhou preparação automática das duas worktrees e teste real de instalação/rollback em fixture. O fluxo completo exige aprovação local explícita e testes reais do host no piloto.
+
+## Reconciliação intelectual da proposta V4
+Após concluir as revisões V5, use `read_previous_foundation_review` (páginas de até 50) e `reconcile_previous_foundation_review` (lotes de até 50) até reconciliar cada revisão anterior. Vincule `integrated` somente a um registro `reviewed` atual com hash e evidência; `historical_only` preserva o registro sem afirmar que foi incorporado, com justificativa explícita. O Core impede aprovação sem recibo completo e vincula aprovação e materialização ao hash exato do recibo. Mudança da proposta exige reconciliação nova; mudança do arquivo histórico bloqueia o fluxo. O usuário confere os registros no dashboard, e nenhuma revisão do Arquimago equivale a certificação independente. Se não houver revisões anteriores, use lote vazio para registrar explicitamente esse estado quando necessário.

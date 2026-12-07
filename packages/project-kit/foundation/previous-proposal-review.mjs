@@ -55,7 +55,7 @@ export function reconcilePreviousProposal(db,session,input){
  if(!session?.previousProposalArchiveId||session.stage!=='composition'||session.approval||['defer','reject'].includes(session.humanDecision?.decision))throw Error('PREVIOUS_PROPOSAL_REVIEW_STAGE_INVALID');
  const {a,review}=current(db,session);
  if(input.expectedProposalHash!==review.proposalHash||input.expectedArchiveHash!==a.archiveHash||input.expectedReviewHash!==digest(review))throw Error('PREVIOUS_PROPOSAL_REVIEW_CHANGED');
- if(!Array.isArray(input.reviews)||!input.reviews.length||input.reviews.length>50)throw Error('PREVIOUS_PROPOSAL_BATCH_INVALID');
+ if(!Array.isArray(input.reviews)||(a.records.length>0&&!input.reviews.length)||input.reviews.length>50)throw Error('PREVIOUS_PROPOSAL_BATCH_INVALID');
  const batch=validateRecords(a,session,input.reviews.map(v=>({entityId:v.entityId,recordHash:v.recordHash,disposition:v.disposition,reason:v.reason,targetEntityId:v.targetEntityId??null,targetRecordHash:v.targetRecordHash??null})));
  const all=new Map(review.reviews.map(x=>[x.entityId,x]));for(const v of batch)all.set(v.entityId,v);
  return {...review,reviews:validateRecords(a,session,[...all.values()].sort((x,y)=>x.entityId.localeCompare(y.entityId)))};

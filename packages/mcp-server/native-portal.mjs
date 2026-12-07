@@ -5,7 +5,7 @@ const titles=['Biblioteca Arcana','Fundação Arcana','Missões e Conselho','Aca
 const MIME='text/html;profile=mcp-app';
 export function portalTools(projectId){
  const inputSchema={type:'object',properties:{expectedProjectId:{type:'string',enum:[projectId],description:'Public pinned project; optional only for read-only host menu launch.'}},additionalProperties:false};
- return PORTAL_TOOL_NAMES.map((name,i)=>({name,description:'Read-only '+titles[i]+' for the locally authorized project. No approval, execution or materialization.',inputSchema,_meta:{ui:{resourceUri:PORTAL_URI},'com.google.antigravity/ui':{entrypoints:[{type:i?'aux_pane':'global',title:titles[i]}]}}}));
+ return PORTAL_TOOL_NAMES.map((name,i)=>({name,description:'Read-only '+titles[i]+' for the locally authorized project. No approval, execution or materialization.',inputSchema:name==='open_arcane_missions'?{...inputSchema,properties:{...inputSchema.properties,missionId:{type:'string',description:'Optional selected durable mission ID in the pinned project'}}}:inputSchema,_meta:{ui:{resourceUri:PORTAL_URI},'com.google.antigravity/ui':{entrypoints:[{type:i?'aux_pane':'global',title:titles[i]}]}}}));
 }
 export function portalResource(){return {uri:PORTAL_URI,name:'MagicArchive · Biblioteca Arcana',mimeType:MIME,_meta:{ui:{}}};}
 export function portalRead(uri){
@@ -26,7 +26,7 @@ const text=(v,max=180)=>typeof v==='string'?v.slice(0,max):null;
 const number=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 function parse(result){if(result?.isError)throw Error('PORTAL_SOURCE_UNAVAILABLE');return JSON.parse(result.content[0].text);}
 export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation',binding={}){
- if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>k!=='expectedProjectId')||(Object.hasOwn(args,'expectedProjectId')&&args.expectedProjectId!==pinned))throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
+ if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>k!=='expectedProjectId'&&!(surface==='open_arcane_missions'&&k==='missionId'))||(Object.hasOwn(args,'missionId')&&(typeof args.missionId!=='string'||!args.missionId||args.missionId.length>128))||(Object.hasOwn(args,'expectedProjectId')&&args.expectedProjectId!==pinned))throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
  // Empty args are allowed only for this locally granted, pinned, read-only
  // summary. No implicit selector is introduced to other MCP tools.
  const selector={expectedProjectId:pinned};
@@ -57,6 +57,17 @@ export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation'
  }
  if(surface==='open_arcane_missions'){
   data.missions=read('list_missions',{limit:30},v=>list(v,m=>({id:text(m.missionId),title:text(m.objective),state:text(m.state),planVersion:number(m.planVersion),planHash:text(m.plan?.hash,64),tasks:(m.plan?.tasks??[]).slice(0,32).map(t=>({id:text(t.id),title:text(t.title??t.id),criteria:number(t.criteria?.length)})),tasksTruncated:(m.plan?.tasks?.length??0)>32})));
+  if(args.missionId){
+   data.selectedMission=read('resume_mission',{missionId:args.missionId},v=>{
+    const m=v.mission;
+    if(m?.projectId!==pinned||m?.missionId!==args.missionId)throw Error('PORTAL_PROJECT_MISMATCH');
+    return {id:text(m.missionId),title:text(m.objective,500),state:text(m.state),planVersion:number(m.planVersion),planHash:text(m.plan?.hash,64),tasks:(m.plan?.tasks??[]).slice(0,60).map(t=>({id:text(t.id),title:text(t.title,300),criteria:(t.criteria??[]).slice(0,30).map(c=>({id:text(c.id),description:text(c.description,500)}))})),truncated:(m.plan?.tasks?.length??0)>60||(m.plan?.tasks??[]).some(t=>(t.criteria?.length??0)>30)};
+   });
+   if(data.selectedMission.available){
+    data.selectedMission.results=read('list_mission_results',{missionId:args.missionId},v=>({items:(Array.isArray(v)?v:v.items??[]).slice(0,200).map(x=>({taskId:text(x.taskId),criterionId:text(x.criterionId),planVersion:number(x.planVersion),accepted:typeof x.accepted==='boolean'?x.accepted:null,receiptId:text(x.receiptId??x.resultId),state:text(x.state??x.status)})),truncated:(Array.isArray(v)?v.length:v.items?.length??0)>200||Boolean(v.nextCursor)}));
+    data.selectedMission.questions=read('list_mission_answers',{missionId:args.missionId,limit:30},v=>list(v,q=>({id:text(q.questionId??q.id),title:text(q.question??q.title??q.context??q.id,500),state:text(q.state),planVersion:number(q.planVersion),options:(q.options??[]).slice(0,10).map(o=>({id:text(o.id),label:text(o.label,300)}))})));
+   }
+  }
   data.council=read('list_open_questions',{},v=>({items:(Array.isArray(v)?v:[]).slice(0,30).map(q=>({id:text(q.questionId??q.id),title:text(q.title??q.question??q.id,200),state:text(q.state)})),truncated:Array.isArray(v)&&v.length>30}));
  }
  if(surface==='open_arcane_academy'){

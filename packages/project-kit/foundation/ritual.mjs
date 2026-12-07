@@ -661,7 +661,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     updatedAt: new Date().toISOString()
   };
 
-  if(existing?.previousProposalArchiveId&&!opts.isRegeneration&&!migrated)throw Error('PREVIOUS_PROPOSAL_REVIEW_REQUIRED: revise the existing migrated proposal rather than rediscovering');
+  if(existing?.previousProposalArchiveId&&!existing.materialization&&!migrated)throw Error('PREVIOUS_PROPOSAL_REVIEW_REQUIRED: revise the existing migrated proposal rather than rediscovering or regenerating');
   if(migrated&&!opts.isRegeneration){
     db.exec('SAVEPOINT migrated_foundation_archive');
     try{

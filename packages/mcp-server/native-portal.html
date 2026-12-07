@@ -18,6 +18,7 @@
 'use strict';
 const el=id=>document.getElementById(id),set=(id,v)=>{el(id).textContent=v;};
 let dashboardUrl=null;
+let selectedMissionId=null;
 let pinned=null,ready=false,next=0,surface='open_arcane_library',activeMap=null,preview=null,artifactPage=null,artifactEpoch=0,viewEpoch=0;
 function clearInspection(){artifactEpoch++;preview=null;artifactPage=null;el('artifact-select').replaceChildren();for(const id of ['artifact-select','read-artifact','artifact-start','artifact-next'])el(id).disabled=true;set('artifact-body','');set('artifact-status','');}
 function toolValue(result){if(result?.isError)throw Error('Consulta recusada pelo Core');if(result?.structuredContent)return result.structuredContent;const v=result?.content?.find(x=>x.type==='text');if(!v)throw Error('Resposta ausente');return JSON.parse(v.text);}
@@ -62,8 +63,16 @@ function renderRoom(d){
  const views={open_arcane_foundation:['Fundação',null],open_arcane_missions:['Missões e Conselho',d.missions],open_arcane_academy:['Academia e genealogia',d.curation],open_arcane_forge:['Forja Arcana',d.tools]};const v=views[d.surface];if(!v){panel.hidden=true;return;}set('room-title',v[0]);
  if(!v[1]){set('room-status','Examine proposta e revisões acima.');return;}
  if(!v[1].available){set('room-status','Consulta indisponível; não significa ausência de registros.');return;}
- const rows=v[1].items??[];items.replaceChildren(...rows.map(r=>{const node=item(r.title??r.id,[r.state,r.version!=null?'v'+r.version:null,r.planVersion!=null?'Plano v'+r.planVersion:null,r.destination,r.sourceMissionId?'Origem '+r.sourceMissionId:null,r.candidate?'Versão '+r.candidate.id+' v'+r.candidate.version:null,r.packageHash?'SHA-256 '+r.packageHash:null].filter(Boolean).join(' · '));if(r.tasks?.length){const detail=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Plano · '+r.tasks.length+' tarefas exibidas';detail.append(summary,...r.tasks.map(t=>item(t.title,fmt(t.criteria)+' critérios planejados; não comprovam execução')));node.append(detail);}return node;}));
+ const rows=v[1].items??[];items.replaceChildren(...rows.map(r=>{const node=item(r.title??r.id,[r.state,r.version!=null?'v'+r.version:null,r.planVersion!=null?'Plano v'+r.planVersion:null,r.destination,r.sourceMissionId?'Origem '+r.sourceMissionId:null,r.candidate?'Versão '+r.candidate.id+' v'+r.candidate.version:null,r.packageHash?'SHA-256 '+r.packageHash:null].filter(Boolean).join(' · '));if(r.tasks?.length){const detail=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Plano · '+r.tasks.length+' tarefas exibidas';detail.append(summary,...r.tasks.map(t=>item(t.title,fmt(t.criteria)+' critérios planejados; não comprovam execução')));node.append(detail);}if(d.surface==='open_arcane_missions'&&r.id){const button=document.createElement('button');button.textContent='Inspecionar missão';button.addEventListener('click',()=>openSurface('open_arcane_missions',r.id));node.append(button);}return node;}));
  set('room-status',(rows.length?rows.length+' registros exibidos.':'Nenhum registro nesta consulta.')+(v[1].truncated?' Lista limitada.':'')+' Decisões e ações no dashboard local.');
+ if(d.selectedMission){const m=d.selectedMission;
+  if(!m.available)items.append(item('Missão selecionada','Consulta indisponível ou fora do escopo'));
+  else{items.append(item('Missão selecionada',m.title+' · '+m.state+' · plano '+fmt(m.planVersion)+' · '+(m.planHash??'sem hash')));const results=m.results?.items??[];
+   for(const t of m.tasks??[]){const node=item(t.title??t.id,'Critérios do plano vigente');for(const c of t.criteria??[]){const matching=results.filter(r=>r.taskId===t.id&&r.criterionId===c.id&&r.planVersion===m.planVersion);const accepted=matching.some(r=>r.accepted===true);node.append(item(c.description??c.id,accepted?'Aceite registrado no plano vigente':matching.length?'Sem aceite confirmado':'Sem resultado nesta consulta'));}items.append(node);}
+   items.append(item('Resultados',m.results?.available?(results.length+' registros consultados'+(m.results.truncated?' · lista limitada':'')):'Indisponíveis'));
+   items.append(item('Consultas da missão',m.questions?.available?(m.questions.items.length+' registros consultados'):'Indisponíveis'));for(const q of m.questions?.items??[])items.append(item(q.title??q.id,[q.state,...q.options.map(o=>o.label)].join(' · ')));
+  }
+ }
  if(d.council){items.append(item('Conselho',d.council.available?'Consultas pendentes nesta página; decisões no dashboard':'Consulta indisponível'));for(const q of d.council.items??[])items.append(item(q.title??q.id,q.state));}
  if(d.genealogy?.available){items.append(item('Genealogia',fmt(d.genealogy.nodes.length)+' versões exibidas; '+fmt(d.genealogy.edgeCount)+' relações declaradas'));for(const n of d.genealogy.nodes){const parents=(d.genealogy.edges??[]).filter(e=>e.child===n.id).map(e=>d.genealogy.nodes.find(p=>p.id===e.parent)).filter(Boolean);items.append(item(n.entityId??n.id,'v'+fmt(n.version)+' · '+(n.state??'')+' · profundidade '+fmt(n.depth)+' · pais exibidos: '+(parents.map(p=>p.entityId+' v'+p.version).join(', ')||'nenhum')));}}
 }
@@ -89,8 +98,8 @@ window.addEventListener('message',e=>{
  if(m.method==='ui/resource-teardown'&&m.id!==undefined)send({id:m.id,result:{}});
  if(m.method==='ping'&&m.id!==undefined)send({id:m.id,result:{}});
 });
-async function openSurface(name){if(!ready||!pinned)return;const epoch=++viewEpoch;clearInspection();el('load-preview').disabled=true;el('refresh').disabled=true;try{const result=await request('tools/call',{name,arguments:{expectedProjectId:pinned}});if(epoch===viewEpoch)render(result);}catch{if(epoch===viewEpoch)set('error','Não foi possível atualizar. Confira a conexão.');}finally{if(epoch===viewEpoch){el('refresh').disabled=false;el('load-preview').disabled=surface!=='open_arcane_foundation';}}}
-el('refresh').addEventListener('click',()=>openSurface(surface));
+async function openSurface(name,missionId=null){if(!ready||!pinned)return;selectedMissionId=name==='open_arcane_missions'?missionId:null;const epoch=++viewEpoch;clearInspection();el('load-preview').disabled=true;el('refresh').disabled=true;try{const result=await request('tools/call',{name,arguments:{expectedProjectId:pinned,...(selectedMissionId?{missionId:selectedMissionId}:{})}});if(epoch===viewEpoch)render(result);}catch{if(epoch===viewEpoch)set('error','Não foi possível atualizar. Confira a conexão.');}finally{if(epoch===viewEpoch){el('refresh').disabled=false;el('load-preview').disabled=surface!=='open_arcane_foundation';}}}
+el('refresh').addEventListener('click',()=>openSurface(surface,selectedMissionId));
 for(const btn of el('rooms').querySelectorAll('button'))btn.addEventListener('click',()=>openSurface(btn.dataset.surface));
 (async()=>{try{await request('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'MagicArchive',version:'0.8.2'},appCapabilities:{}});ready=true;send({method:'ui/notifications/initialized'});if(pinned){el('refresh').disabled=false;el('load-preview').disabled=surface!=='open_arcane_foundation';}}catch{set('error','Host MCP Apps não conectado. Use o dashboard externo.');}})();
 </script></body></html>

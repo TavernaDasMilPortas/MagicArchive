@@ -127,11 +127,11 @@ test('RC.2: Academy prevents staging overwrite, rolls back partial multi-file fa
       expectedHash: p1.manifest.packageHash
     });
     assert(existsSync(skillPath));
-    // Simulate crash-pending entry pointing to snapshot
+    // Simulate crash after writes but before the final install journal entry.
+    // The pending operation and its snapshot retain the same operation ID.
     const jPath = join(dataDir, 'academy-journal', projectId, 'journal.json');
     const jItems = JSON.parse(readFileSync(jPath, 'utf8'));
-    jItems.push({ ...op2, operationId: 'op-crashed', type: 'install_pending' });
-    writeFileSync(jPath, JSON.stringify(jItems, null, 2));
+    writeFileSync(jPath, JSON.stringify(jItems.filter(j=>!(j.type==='install'&&j.operationId===op2.operationId)), null, 2));
     const recovered = recoverPendingAcademyJournal(dataDir, projectId, root);
     assert.equal(recovered.length, 1);
     assert(!existsSync(skillPath));
