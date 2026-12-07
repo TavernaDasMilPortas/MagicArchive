@@ -21,13 +21,13 @@
 | P11 | P1 | M6 | Retomar instalação/atualização do plugin sem duplicar ativos | M6 (`scripts/pilot-install-plugin.mjs`, `installer/`) | Pendente M6 | pending_user |
 | P12 | P0 | M6 | Teste Windows real/simulado de instalação, lock e fallback | M6 (`tests/v55-m6-installer-commands.test.mjs`, CI Windows) | Pendente M6 | pending_user |
 | P13a | P0 | M6 | Launcher independente e lifecycle seguro do Core | M6 (`scripts/`, `installer/`) | Pendente M6 | pending_user |
-| P13b | P1 | M3 | Sessão de guidance obsoleta explícita com caminho de retomada | M3 (`packages/project-kit/foundation/guidance.mjs`) | Pendente M3 | pending_user |
+| P13b | P1 | M3 | Sessão de guidance obsoleta explícita com caminho de retomada | `packages/project-kit/foundation/guidance.mjs` | `tests/v55-m3-archmage-partitioning.test.mjs` | tested_automated |
 | P14 | P1 | M1 | Paginação em `guidance` e `regeneration` | `guidance.mjs`, `regeneration.mjs`, `core-client.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P15 | P0 | M6 | Fluxo oficial do plugin distinguível do diagnóstico/fallback | M6 (`plugins/antigravity/`, `project-activation.mjs`) | Pendente M6 | pending_user |
 | P16 | P0 | M6/M7 | Autorização visual local confiável sem expor token | M6/M7 (`local-consent-broker.mjs`, `MagicArchiveSetup.exe`) | Pendente M6 | pending_user |
 | P17 | P1 | M6 | Instrução de retomada compacta e clara por estado | M6 (`project-activation.mjs`, `SKILL.md`) | Pendente M6 | pending_user |
-| P18 | P1 | M3/M6 | Continuidade sem refreshes repetitivos | M3/M6 (`guidance.mjs`, `project-activation.mjs`) | Pendente M3 | pending_user |
-| P19 | P0 | M2/M3 | Raiz e propriedade precisa por arquivo/inclusão/exclusão, sem desligar gate de dono | `artifact-classifier.mjs`, `discovery.mjs` (M3 escopo pendente) | `tests/v55-m2-semantic-cartography.test.mjs` | implemented |
+| P18 | P1 | M3/M6 | Continuidade sem refreshes repetitivos | `guidance.mjs` (`ARCHMAGE_PHASES`, `advancePhase`) (M6 `project-activation.mjs` pendente) | `tests/v55-m3-archmage-partitioning.test.mjs` | implemented |
+| P19 | P0 | M2/M3 | Raiz e propriedade precisa por arquivo/inclusão/exclusão, sem desligar gate de dono | `model/ownership-scope.mjs`, `guild-plan.mjs`, `quality-gates.mjs`, `artifact-classifier.mjs`, `discovery.mjs` | `tests/v55-m2-semantic-cartography.test.mjs`, `tests/v55-m3-archmage-partitioning.test.mjs` | tested_automated |
 | P20 | P1 | M2 | `subdomainLeads` reais ou estado explícito de indisponibilidade | `discovery.mjs` | `tests/v55-m2-semantic-cartography.test.mjs` | tested_automated |
 | P21 | P1 | M2/M3 | Investigação focalizada para sistemas `not_analyzed` relevantes | `discovery.mjs` (`focusedInvestigationTasks`), `evidence-engine.mjs` | `tests/v55-m2-semantic-cartography.test.mjs` | tested_automated |
 | P22 | P0 | M5 | Invalidação seletiva e cálculo de dependências transitivas | M5 (`semantic-review.mjs`, `revision-evidence.mjs`) | Pendente M5 | pending_user |
@@ -47,9 +47,9 @@
 | P36 | P1 | M5 | 4 eixos de validação separados sem promoção indevida | M5 (`model/coverage-axes.mjs`, `previous-proposal-review.mjs`) | Pendente M5 | pending_user |
 | P37 | P1 | M5 | Registro persistente de riscos/oportunidades e relatório sanitizado | M5 (`risk-registry.mjs`) | Pendente M5 | pending_user |
 | P38 | P0 | M4/M5 | Preservar refinamentos autorais ao alterar paths; zero vazamento entre projetos | M4/M5 (`semantic-review.mjs`, `ritual.mjs`, `guild-composer.mjs`) | Pendente M4/M5 | pending_user |
-| P39 | P1 | M2/M3 | Editor aninhado separado do runtime com colaboração explícita | `discovery.mjs`, `adapters/csharp-unity.mjs`, `artifact-classifier.mjs` (M3 escopo pendente) | `tests/v55-m2-semantic-cartography.test.mjs` | implemented |
+| P39 | P1 | M2/M3 | Editor aninhado separado do runtime com colaboração explícita | `discovery.mjs`, `csharp-unity.mjs`, `artifact-classifier.mjs`, `guild-plan.mjs` | `tests/v55-m2-semantic-cartography.test.mjs`, `tests/v55-m3-archmage-partitioning.test.mjs` | tested_automated |
 | P40 | P1 | M4 | Skills existentes realmente vinculadas por ID/hash/versão | M4 (`guild-composer.mjs`, `knowledge-model.mjs`) | Pendente M4 | pending_user |
-| P41 | P1 | M3/M4 | Conselho e magos universais operacionais com gatilhos reais | M3/M4 (`guild-plan.mjs`, `guild-composer.mjs`) | Pendente M3/M4 | pending_user |
+| P41 | P1 | M3/M4 | Conselho e magos universais operacionais com gatilhos reais | `knowledge-model.mjs` (`guild.council`, M4 demais papéis pendente) | `tests/v55-m3-archmage-partitioning.test.mjs` | implemented |
 | P42 | P0 | M1 | Preview imutável cacheado por hash, zero regeneração na leitura | `compact-views.mjs`, `ritual.mjs`, `migration-v36.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P43 | P0 | M7 | UX nativa baseada no mapa da Biblioteca e tema opcional | M7 (`apps/dashboard/`, `native-portal.mjs`) | Pendente M7 | pending_user |
 | P44 | P0 | M1/M7 | Diagnosticar travamentos nativos, eliminar `spawnSync` bloqueante, Core responsivo | `pilot-app-bridge.mjs`, `core-client.mjs`, `POST_PILOT_V5_5.md` (UI pendente M7) | `tests/v55-m1-compact-mcp-jobs.test.mjs` | implemented |

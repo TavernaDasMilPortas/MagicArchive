@@ -9,6 +9,7 @@ import {staleReusedOwners} from './guild-plan.mjs';
 import {staleRevisionSystems} from './revision-evidence.mjs';
 import {operationalEntityRubric} from './operational-rubric.mjs';
 import {previousProposalSummary} from './previous-proposal-review.mjs';
+import {validateOwnershipScopes} from './model/ownership-scope.mjs';
 
 const GENERIC_BOILERPLATE_PATTERNS = [
   /Contrato completo com evidências independentes\./i,
@@ -416,6 +417,17 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   if(model){
     for(const owner of staleReusedOwners(root,model))addFinding(findings,byEntity,owner,'specialist',{code:'V4_REUSED_OWNER_CHANGED',classification:'blocking',message:'Definição reutilizada ou skill mudou desde o planejamento: '+owner});
     if(model.guildPlan)for(const omitted of proposal.omittedSystems??[])addFinding(findings,byEntity,omitted.id,'system',{code:'V4_SYSTEM_WITHOUT_OWNER',classification:'blocking',message:'Sistema relevante sem responsável Artífice com escopo explícito: '+omitted.name});
+    if(Array.isArray(model.ownershipScopes)&&model.ownershipScopes.length){
+      const filesUniverse=[...new Set((model.systems??[]).flatMap(s=>s.files??[]))];
+      try{
+        const scopeCheck=validateOwnershipScopes(model.ownershipScopes,{filesUniverse,projectRoot:root});
+        for(const conflict of scopeCheck.conflicts){
+          for(const owner of conflict.owners)addFinding(findings,byEntity,owner,'specialist',{code:conflict.code,classification:'blocking',message:conflict.message});
+        }
+      }catch(err){
+        addFinding(findings,byEntity,model.guildPlan?.groups?.[0]?.id??'guild.archmage','specialist',{code:err.code||'OWNERSHIP_SCOPE_INVALID',classification:'blocking',message:err.message});
+      }
+    }
     for(const c of model.boundaryContracts??[]){
       if(boundaryStale(root,c,model.systems))addFinding(findings,byEntity,c.id,'boundary_contract',{code:'BOUNDARY_EVIDENCE_STALE',classification:'blocking',message:'Contrato de fronteira sem evidência atual ou endpoints válidos: '+c.name});
       if(c.verification.kind!=='manual_runtime'&&!model.verifiers.some(v=>v.checkerId===BOUNDARY_CHECKER))addFinding(findings,byEntity,c.id,'boundary_contract',{code:'BOUNDARY_CHECKER_MISSING',classification:'blocking',message:'Verificador estático obrigatório ausente'});

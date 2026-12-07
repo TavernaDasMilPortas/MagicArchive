@@ -2,7 +2,8 @@ import {hash} from '../../domain/index.mjs';
 import {bindRevisionFiles} from './revision-evidence.mjs';
 import {normalizeSafeRelPath} from '../safe-path.mjs';
 import {loadCatalog} from '../importer.mjs';
-export const significantGuildSystems=systems=>systems.filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&(s.fileCount>=2||Boolean(s.asmdef)));
+import { normalizeOwnershipScope, validateOwnershipScopes } from './model/ownership-scope.mjs';
+export const significantGuildSystems=systems=>systems.filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&s.rootPath!=='.'&&s.scopeKind!=='workspace_hygiene'&&(s.scopeKind==='editor_tooling'||s.fileCount>=2||Boolean(s.asmdef)));
 export function guildDiscoveryDigest(report){
  return hash(JSON.stringify({systems:report.systems.map(s=>({id:s.id,rootPath:s.rootPath,classification:s.classification,files:s.files,asmdef:s.asmdef,investigationState:s.investigationState})),observations:(report.inventory?.files??[]).map(f=>({path:f.path,bytes:f.bytes,sha256:f.sha256,complete:f.complete})).sort((a,b)=>a.path.localeCompare(b.path)),edges:report.dependencyGraph?.edges??[],stack:report.stack,coverage:report.completeness?.coverage}));
 }
@@ -88,4 +89,102 @@ export function assertGuildPlanFresh(root,report,plan){
 export function staleReusedOwners(root,model){
  const groups=(model.guildPlan?.groups??[]).filter(g=>g.reuseExisting===true);if(!groups.length)return [];
  try{const candidates=new Map(existingGuildCandidates(root,{systems:model.systems}).map(c=>[c.id,c]));return groups.filter(g=>{const c=candidates.get(g.id);return !c||g.systemIds.some(id=>!c.systemIds.includes(id))||JSON.stringify(c.sourceHashes)!==JSON.stringify(model.guildPlan?.reuseProofs?.[g.id]);}).map(g=>g.id);}catch{return groups.map(g=>g.id);}
+}
+
+export function buildCompetencyPlan(discovery = {}, guildPlan = null, { existingCatalog = null, projectRoot = null } = {}) {
+  const systems = discovery.systems ?? [];
+  const sysById = new Map(systems.map(s => [s.id, s]));
+  const filesUniverse = [...new Set(systems.flatMap(s => s.files ?? []))];
+  const edges = discovery.dependencyGraph?.edges ?? [];
+  const catalogSkills = existingCatalog?.skills ?? [];
+  const groups = guildPlan?.groups?.length
+    ? guildPlan.groups
+    : significantGuildSystems(systems).map(s => ({
+        id: `artifice-${String(s.id).replace(/[^a-z0-9-]+/gi, '-').toLowerCase().slice(0, 36)}`,
+        title: s.name || s.id,
+        systemIds: [s.id],
+        scopeKind: s.scopeKind ?? 'runtime',
+        rootPaths: [s.rootPath],
+        writableAuthority: 'primary_exclusive'
+      }));
+
+  const groupBySystem = new Map();
+  for (const g of groups) {
+    for (const sid of (g.systemIds ?? [])) groupBySystem.set(sid, g.id);
+  }
+
+  const profiles = [];
+  const ownershipScopes = [];
+
+  for (const g of groups) {
+    const ownedSystems = (g.systemIds ?? []).map(id => sysById.get(id)).filter(Boolean);
+    const scopeKind = g.scopeKind ?? (ownedSystems.some(s => s.scopeKind === 'editor_tooling') ? 'editor_tooling' : 'runtime');
+    const includeRaw = [
+      ...(g.include ?? []),
+      ...(g.rootPaths ?? []),
+      ...ownedSystems.map(s => s.rootPath)
+    ].filter(p => p && p !== '.');
+    const include = [...new Set(includeRaw)];
+    const exclude = [...new Set([
+      ...(g.exclude ?? []),
+      ...systems
+        .filter(s => s.scopeKind === 'editor_tooling' && scopeKind !== 'editor_tooling' && include.some(inc => s.rootPath.startsWith(inc + '/')))
+        .map(s => s.rootPath)
+    ])];
+
+    const dependsOn = [...new Set(
+      edges
+        .filter(e => (g.systemIds ?? []).includes(e.from) && e.kind !== 'inferred_unconfirmed')
+        .map(e => groupBySystem.get(e.to))
+        .filter(targetOwner => targetOwner && targetOwner !== g.id)
+    )];
+
+    const matchedSkills = catalogSkills.filter(sk =>
+      (g.reuseSkills ?? []).includes(sk.id) ||
+      ownedSystems.some(s => String(sk.id).toLowerCase().includes(String(s.id).toLowerCase()))
+    );
+
+    const scopeObj = include.length
+      ? normalizeOwnershipScope({
+          systemId: g.systemIds?.[0] ?? null,
+          primaryOwner: g.id,
+          collaborators: g.collaborators ?? [],
+          dependsOn,
+          include,
+          exclude,
+          writableAuthority: g.writableAuthority ?? 'primary_exclusive',
+          scopeKind
+        }, { projectRoot })
+      : null;
+
+    if (scopeObj) ownershipScopes.push(scopeObj);
+
+    const technologies = [...new Set(ownedSystems.map(s => s.language || (s.asmdef ? 'unity-csharp' : 'generic')).filter(Boolean))];
+    profiles.push({
+      specialistId: g.id,
+      title: g.title || g.id,
+      scopeKind,
+      systemIds: [...(g.systemIds ?? [])],
+      technologies,
+      dependsOn,
+      collaborators: [...(g.collaborators ?? [])],
+      reusedSkills: matchedSkills.map(sk => ({ skillId: sk.id, version: sk.version ?? '1.0.0', contentHash: sk.contentHash ?? null })),
+      proposedLayers: ['universal', ...technologies, ...(g.systemIds ?? []).slice(0, 3)],
+      ownershipScope: scopeObj,
+      justification: g.rationale || `Coordinated boundary for ${ownedSystems.map(s => s.name || s.id).join(', ') || g.id}`
+    });
+  }
+
+  const ownershipValidation = ownershipScopes.length
+    ? validateOwnershipScopes(ownershipScopes, { filesUniverse, projectRoot })
+    : { valid: true, resolved: [], conflicts: [] };
+
+  return {
+    schemaVersion: 1,
+    profiles,
+    ownershipScopes,
+    ownershipValidation,
+    reusedSkillsCount: profiles.reduce((n, p) => n + p.reusedSkills.length, 0),
+    createdAt: new Date().toISOString()
+  };
 }

@@ -7,6 +7,17 @@ import {getFoundationStatus,canRecomposeMigratedFoundation} from './ritual.mjs';
 import {guildPlanningSummary,validateGuildPlan,existingGuildCandidates} from './guild-plan.mjs';
 import {realpathSync} from 'node:fs';
 const fail=(code,message)=>{const e=Error(message);e.code=code;throw e;};
+export const ARCHMAGE_PHASES=[
+ 'reconnaissance',
+ 'cartography',
+ 'partition_alternatives',
+ 'critique',
+ 'decision',
+ 'competency_plan',
+ 'routing_simulation',
+ 'refinement',
+ 'submit'
+];
 const inventory=(root,opts={})=>discoverProject(root,{inventoryOnly:true,pageSize:100,...opts});
 const proof=(value)=>hash(JSON.stringify(value));
 function exactKeys(input,allowed){if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!allowed.includes(k)))throw Error('Unknown or invalid guidance parameter');}
@@ -76,13 +87,14 @@ export function openFoundationGuidance(db){
    if(migrated&&input.requireQualityRubric!==true)fail('V5_RECOMPOSITION_REQUIRED','Migrated proposal requires a fresh V5 quality profile');
    if(prior&&!migrated&&(prior.stage!=='composition'||prior.materialization||prior.proposal?.revisions?.length))fail('GUIDANCE_CONTINUITY_REQUIRED','Existing reviewed or materialized Foundation must use continuity-aware regeneration');
    const report=inventory(root);
-   const next={schemaVersion:1,guidanceId:'guide-'+randomUUID(),projectId,state:'awaiting_scope_plan',requireGuildPlan:input.requireGuildPlan===true||input.requireQualityRubric===true||old?.requireGuildPlan===true,requireQualityRubric:input.requireQualityRubric===true||old?.requireQualityRubric===true,root:realpathSync(root),inventory:report,baselineProposalHash:prior?.proposal?.proposalHash??null,...(migrated?{migrationRecomposition:true,baselineSessionHash:proof(prior)}:{}),createdAt:new Date().toISOString(),plan:null};
+   const next={schemaVersion:2,guidanceId:'guide-'+randomUUID(),projectId,state:'awaiting_scope_plan',archmagePhase:'reconnaissance',phaseHistory:[{phase:'reconnaissance',at:new Date().toISOString()}],phaseDeliverables:{},requireGuildPlan:input.requireGuildPlan===true||input.requireQualityRubric===true||old?.requireGuildPlan===true,requireQualityRubric:input.requireQualityRubric===true||old?.requireQualityRubric===true,root:realpathSync(root),inventory:report,baselineProposalHash:prior?.proposal?.proposalHash??null,...(migrated?{migrationRecomposition:true,baselineSessionHash:proof(prior)}:{}),createdAt:new Date().toISOString(),plan:null};
    return write(projectId,next,old);
  }
  function submit(projectId,root,input){
    exactKeys(input,['guidanceId','expectedGuidanceHash','inventoryHash','rootScopes','focusPaths','maxTotalReadBytes','maxFiles','summary','preserveInvestigation']);
    const old=load(projectId);
-   if(!old||old.guidanceId!==input.guidanceId||old.guidanceHash!==input.expectedGuidanceHash)fail('GUIDANCE_CAS_CONFLICT','Missing or changed guidance; reload');
+   if(!old||old.guidanceId!==input.guidanceId)fail('GUIDANCE_STALE_SESSION','Guidance session missing or superseded; call get_foundation_guidance to resume without losing prior evidence.');
+   if(old.guidanceHash!==input.expectedGuidanceHash)fail('GUIDANCE_CAS_CONFLICT','Cannot update changed guidance (expected '+old.guidanceHash+'); reload get_foundation_guidance and retry without refreshing.');
    if(input.preserveInvestigation!==undefined&&typeof input.preserveInvestigation!=='boolean')throw Error('preserveInvestigation must be boolean');
    if(view(projectId,old).state==='composed')fail('GUIDANCE_CONTINUITY_REQUIRED','Composed guidance cannot be changed');
    if(typeof input.summary!=='string'||!input.summary.trim()||input.summary.length>4000||!Array.isArray(input.rootScopes)||!Array.isArray(input.focusPaths))throw Error('Guidance needs summary, explicit rootScopes and focusPaths');
@@ -104,7 +116,7 @@ export function openFoundationGuidance(db){
      if(replay.completeness.coverage.uniqueFilesRead!==_ledger.samples.length||replay.completeness.coverage.outsideInventoryReads!==0)fail('INVESTIGATION_REPROJECTION_MISMATCH','Prior observations no longer reconcile; review source changes');
      retained={..._ledger,remainingSources:null};
    }
-   return write(projectId,{...rest,state:'planned',...(retained?{investigationLedger:retained}:{}),plan:{summary:input.summary,rootScopes:report.rootScopes,focusPaths:input.focusPaths,maxTotalReadBytes,maxFiles,evidenceHashes,classificationAuthority:'archmage_declared_not_verified'},updatedAt:new Date().toISOString()},old);
+   return write(projectId,{...rest,archmagePhase:'cartography',phaseHistory:[...(rest.phaseHistory??[]),{phase:'cartography',at:new Date().toISOString()}],state:'planned',...(retained?{investigationLedger:retained}:{}),plan:{summary:input.summary,rootScopes:report.rootScopes,focusPaths:input.focusPaths,maxTotalReadBytes,maxFiles,evidenceHashes,classificationAuthority:'archmage_declared_not_verified'},updatedAt:new Date().toISOString()},old);
  }
  function currentPlan(projectId,root,input,states){
    const old=load(projectId);
@@ -163,5 +175,19 @@ export function openFoundationGuidance(db){
    if(previous&&!migrated)archive.run(projectId,old.guidanceId,'baseline:'+old.baselineProposalHash,JSON.stringify({kind:'unmaterialized_baseline',session:previous}));
    return {opts:{...(old.guildPlan?{guildPlan:old.guildPlan}:{}),...investigationOpts(old),forceRediscover:Boolean(previous),...(migrated?{migrationRecomposition:{baselineSessionHash:old.baselineSessionHash}}:{}),guidance:{guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,inventoryHash:old.inventory.inventoryHash,summary:old.plan.summary,classificationAuthority:old.plan.classificationAuthority,...(old.requireQualityRubric?{qualityProfile:'v5_operational_entities_v1'}:{})}}};
  }
- return {get:(projectId,opts)=>view(projectId,load(projectId),opts),begin,submit,advanceInvestigation,prepareGuild,submitGuild,resolvePlan};
+ function advancePhase(projectId,root,input){
+   exactKeys(input,['guidanceId','expectedGuidanceHash','phase','deliverable']);
+   if(!ARCHMAGE_PHASES.includes(input.phase))fail('INVALID_ARCHMAGE_PHASE','Unsupported Archmage phase: '+input.phase);
+   const old=load(projectId);
+   if(!old||old.guidanceId!==input.guidanceId)fail('GUIDANCE_STALE_SESSION','Guidance session missing or superseded; call get_foundation_guidance to resume.');
+   if(old.guidanceHash!==input.expectedGuidanceHash)fail('GUIDANCE_CAS_CONFLICT','Guidance changed; reload current guidanceHash to continue.');
+   if(view(projectId,old).state==='composed')fail('GUIDANCE_CONTINUITY_REQUIRED','Composed guidance cannot be mutated; use selective revision or regeneration.');
+   const serialized=JSON.stringify(input.deliverable??{});
+   if(Buffer.byteLength(serialized,'utf8')>128*1024)fail('PHASE_DELIVERABLE_TOO_LARGE','Phase deliverable must remain compact (<=128 KiB)');
+   const {guidanceHash:_,...rest}=old;
+   const nextDeliverables={...(old.phaseDeliverables??{}),[input.phase]:{summaryHash:proof(input.deliverable??{}),payload:input.deliverable??{},at:new Date().toISOString()}};
+   const nextHistory=[...(old.phaseHistory??[]),{phase:input.phase,at:new Date().toISOString()}].slice(-40);
+   return write(projectId,{...rest,archmagePhase:input.phase,phaseHistory:nextHistory,phaseDeliverables:nextDeliverables,updatedAt:new Date().toISOString()},old);
+ }
+ return {get:(projectId,opts)=>view(projectId,load(projectId),opts),begin,submit,advanceInvestigation,prepareGuild,submitGuild,advancePhase,resolvePlan};
 }

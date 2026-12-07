@@ -4,7 +4,7 @@ import { hash } from '../../domain/index.mjs';
 import { findSimilarSpecialists } from '../academy/staging.mjs';
 import { normalizeSafeRelPath } from '../safe-path.mjs';
 import { listCheckers, suggestCheckersWithReasons } from '../checkers/registry.mjs';
-import {existingOwnerCovers} from './guild-plan.mjs';
+import {existingOwnerCovers, buildCompetencyPlan} from './guild-plan.mjs';
 import {validateVerificationReferences} from './verification-references.mjs';
 import { buildSemanticGraph, createSemanticEdge, createSemanticNode, createEvidenceRecord } from './model/semantic-graph.mjs';
 import { resolveSymbolReference, identifyEntryPointsAndConsumers } from './model/symbol-resolver.mjs';
@@ -628,6 +628,37 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       triggers: ['Validação antes de encerrar tarefa ou após alteração em ativos/contratos'],
       mandatoryCheckers: selectedGuardians.slice(0, 3).map(g => g.checkerId),
       evidence: ['Papel universal de verificação determinística']
+    },
+    {
+      id: 'guild.council',
+      role: 'council',
+      family: 'conselho',
+      title: 'Conselho',
+      skipIf: reusedDefinitions.some(d => d.role === 'council' || d.id === 'conselho'),
+      objective: 'Arbitrar missões transversais, conflitos de escopo, ambiguidade arquitetônica e alterações críticas de contratos.',
+      responsibilities: [
+        'Convocar especialistas pertinentes quando uma missão cruza múltiplas fronteiras',
+        'Decidir particionamento, desambiguação de roteamento e promoção ou mitigação de riscos críticos'
+      ],
+      boundaries: [
+        'Não executa edições rotineiras de domínio no lugar do Artífice responsável',
+        'Não aprova Fundação ou substitui autoridade humana em decisões irreversíveis'
+      ],
+      competencies: ['arbitragem', 'arquitetura', 'roteamento', 'riscos'],
+      triggers: [
+        'Missão transversal envolvendo >=2 domínios ou autoridade explicit_shared',
+        'Roteamento ambíguo sem especialista dominante claro',
+        'Conflito de OwnershipScope ou risco de segurança/serialização bloqueante'
+      ],
+      convocationCriteria: [
+        'cross_domain_dependency',
+        'ambiguous_routing',
+        'shared_write_authority',
+        'critical_contract_change'
+      ],
+      expectedOutputs: ['decisao_arbitragem', 'plano_convocacao', 'mitigacao_risco'],
+      escalationPolicy: 'Escalar ao usuário humano sempre que exigir aprovação de Fundação, mudança irreversível ou acesso privilegiado.',
+      evidence: ['Papel universal de arbitragem e governança transversal']
     }
   ];
 
@@ -659,6 +690,9 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       risks: [],
       delegationCriteria: 'Papel universal de apoio da Guilda.',
       mandatoryCheckers: u.mandatoryCheckers,
+      ...(u.convocationCriteria ? { convocationCriteria: u.convocationCriteria } : {}),
+      ...(u.expectedOutputs ? { expectedOutputs: u.expectedOutputs } : {}),
+      ...(u.escalationPolicy ? { escalationPolicy: u.escalationPolicy } : {}),
       acceptanceCriteria: ['Evidência independente registrada.'],
       dossier: null,
       evidence: u.evidence,
@@ -668,7 +702,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
   }
 
   // Adaptive specialists justified by real discovered systems
-  const significantSystems = systems.filter(s => !['external_dependency','example','generated'].includes(s.classification) && (s.fileCount >= 2 || Boolean(s.asmdef)));
+  const significantSystems = systems.filter(s => !['external_dependency','example','generated'].includes(s.classification) && s.rootPath !== '.' && s.scopeKind !== 'workspace_hygiene' && (s.scopeKind === 'editor_tooling' || s.fileCount >= 2 || Boolean(s.asmdef)));
   const maxSpecialists = Math.min(64, Math.max(1, Number(opts.maxSpecialists ?? 24) || 24));
   const mergedCatalogForSimilarity = [...reusedDefinitions, ...universalCore];
   const proposedSpecialists = [];
@@ -900,6 +934,16 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     ? 'standard'
     : 'expanded';
 
+  let competencyPlan = null;
+  try {
+    competencyPlan = buildCompetencyPlan(discovery, opts.guildPlan ?? null, {
+      existingCatalog: { skills: existingCatalog?.skills ?? [] },
+      projectRoot: discovery.rootPath ?? null
+    });
+  } catch (err) {
+    competencyPlan = { schemaVersion: 1, profiles: [], ownershipScopes: [], ownershipValidation: { valid: false, resolved: [], conflicts: [{ code: err.code || 'COMPETENCY_PLAN_ERROR', message: err.message, owners: [] }] }, reusedSkillsCount: 0 };
+  }
+
   return {
     schemaVersion: 2,
     generatedAt: new Date().toISOString(),
@@ -923,6 +967,8 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     dossiers: systemDossiers,
     decrees: proposedDecrees,
     omittedSystems,
+    competencyPlan,
+    ownershipScopes: opts.ownershipScopes ?? competencyPlan?.ownershipScopes ?? [],
     ...(opts.guildPlan?{guildPlan:opts.guildPlan}:{}),
     completeness: discovery.completeness,
     risks: discovery.risksAndGaps ?? [],
@@ -985,7 +1031,7 @@ export function deriveOmittedSystems(model){
    return sys.rootPath===safe||sys.rootPath.startsWith(safe+'/');
  });
  const historical=new Map((model.omittedSystems??[]).map(s=>[s.id,s]));
- return (model.systems??[]).filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&(s.fileCount>=2||Boolean(s.asmdef))).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
+ return (model.systems??[]).filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&s.rootPath!=='.'&&s.scopeKind!=='workspace_hygiene'&&(s.scopeKind==='editor_tooling'||s.fileCount>=2||Boolean(s.asmdef))).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
    const prior=historical.get(sys.id);
    return prior??{id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:'No explicitly scoped proposed builder; review existing definitions or assign responsibility',requiresReview:true};
  });
