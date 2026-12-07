@@ -84,7 +84,22 @@ try{
  const review={baseProposalHash:pending.proposal.proposalHash,summary:'Synthetic browser fixture review',evidenceRefs:['src/main.ts'],semanticReviews:pending.qualityReport.semanticReview.requiredEntities.map(entity=>({entityId:entity.entityId,status:'limited',summary:'Synthetic static fixture inspected',evidenceRefs:['src/main.ts'],scenarios:['Preserve source during preview'],gaps:['Host runtime unavailable in this fixture']}))};
  async function revisionJob(revision){const queued=mcp('queue_foundation_revision',{requestKey:randomUUID(),revision});for(let i=0;i<80;i++){const result=mcp('get_foundation_revision_job',{jobId:queued.jobId,includeResult:true});if(result.state==='completed')return result;assert(['queued','running'].includes(result.state),JSON.stringify(result.error));await delay(150);}throw Error('Revision job did not complete');}
  const dry=await revisionJob({...review,dryRun:true});assert.equal(dry.result.dryRun,true);assert.equal(mcp('get_foundation_status',{}).session.proposal.proposalVersion,pending.proposal.proposalVersion);
- await revisionJob(review);await foundationPanel.getByText('Revisão persistente',{exact:true}).waitFor();await page.getByRole('button',{name:/Aprovar Proposta/}).waitFor({state:'visible'});await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent?.includes('Aprovar Proposta')&&!b.disabled),{},{timeout:15000});assert.equal(await page.getByRole('button',{name:/Aprovar Proposta/}).isEnabled(),true);await close();
+ await revisionJob(review);
+ const reviewed=mcp('get_foundation_status',{}).session;
+ assert.equal(reviewed.qualityReport.semanticReview.complete,true);
+ // Review coverage alone must not bypass the new operational profile. Resolve
+ // fixture skill findings with real source locations, then review affected entities.
+ const blockers=reviewed.qualityReport.operationalRubric?.findings?.filter(x=>x.blocking)??[];
+ if(blockers.length){
+  assert.equal(reviewed.qualityReport.foundationSummary.eligibleForApproval,false);
+  assert(blockers.every(x=>x.code==='V5_DISTINCT_OPERATIONAL_SCENARIOS'),'Unexpected fixture rubric blockers: '+JSON.stringify(blockers));
+  const ids=[...new Set(blockers.map(x=>x.entityId))];
+  await revisionJob({baseProposalHash:reviewed.proposal.proposalHash,summary:'Provide distinct source-backed fixture scenarios',evidenceRefs:['src/main.ts','src/other.ts'],skillRefinements:ids.map(id=>({id,concreteScenarios:[{situation:'Change exported value in src/main.ts',validAction:'Inspect exported value and its imports; verify expected value using a focused test.',invalidAction:'Change the export without checking consumers.'},{situation:'Modify FixtureConsumer in src/other.ts',validAction:'Inspect class declaration and usages; verify construction and compilation.',invalidAction:'Assert runtime correctness without running tests.'}]}))});
+  const refined=mcp('get_foundation_status',{}).session;
+  assert.equal(refined.qualityReport.operationalRubric.blockingCount,0);
+  await revisionJob({baseProposalHash:refined.proposal.proposalHash,summary:'Review updated fixture entities',evidenceRefs:['src/main.ts','src/other.ts'],semanticReviews:refined.qualityReport.semanticReview.requiredEntities.map(entity=>({entityId:entity.entityId,status:'limited',summary:'Synthetic fixture source inspected',evidenceRefs:['src/main.ts'],scenarios:['Verify source contracts'],gaps:['Runtime unavailable']}))});
+ }
+ await foundationPanel.getByText('Revisão persistente',{exact:true}).waitFor();await page.getByRole('button',{name:/Aprovar Proposta/}).waitFor({state:'visible'});await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent?.includes('Aprovar Proposta')&&!b.disabled),{},{timeout:15000});assert.equal(await page.getByRole('button',{name:/Aprovar Proposta/}).isEnabled(),true);await close();
  for(const viewport of [{width:1440,height:900},{width:800,height:700},{width:390,height:844}]){
  await page.setViewportSize(viewport);await page.getByRole('button',{name:'Ajustar Tudo',exact:true}).click();
  const labels=page.getByRole('button',{name:'Rótulos',exact:true});const previous=await labels.getAttribute('aria-pressed');await labels.click();assert.notEqual(await labels.getAttribute('aria-pressed'),previous);await labels.click();

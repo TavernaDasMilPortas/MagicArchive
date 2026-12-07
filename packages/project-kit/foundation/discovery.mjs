@@ -426,10 +426,11 @@ export function discoverProject(root, opts = {}) {
   if(opts.inventoryOnly===true){
     const groups=new Map(),subdomains=new Map();
     for(const p of candidates){
-      const rootPath=detect(p)?.rootPath??'.',c=classify(p),g=groups.get(rootPath)??{rootPath,eligibleFiles:0,codeFiles:0,classificationCounts:{},samplePaths:[],childDirectories:Object.create(null)};
+      const rootPath=detect(p)?.rootPath??'.',c=classify(p),g=groups.get(rootPath)??{rootPath,eligibleFiles:0,codeFiles:0,classificationCounts:{},reviewHints:[],reviewHintCount:0,samplePaths:[],childDirectories:Object.create(null)};
       g.eligibleFiles++;if(CODE_EXTS.has(extname(p).toLowerCase()))g.codeFiles++;
       g.classificationCounts[c.classification]=(g.classificationCounts[c.classification]??0)+1;
       if(g.samplePaths.length<8)g.samplePaths.push(p);
+      for(const hint of c.evidence.filter(e=>e.requiresReview===true)){g.reviewHintCount++;if(g.reviewHints.length<24)g.reviewHints.push(hint);}
       const tail=rootPath==='.'?p:p.slice(rootPath.length+1);const parts=tail.split('/');
       if(parts.length>1){const k=parts[0];g.childDirectories[k]=(g.childDirectories[k]??0)+1;}
       // Metadata leads, never semantic claims. Show deeper code-bearing directories

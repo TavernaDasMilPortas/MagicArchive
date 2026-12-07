@@ -41,3 +41,6 @@ Launcher now resumes an existing same-package workspace entry instead of replaci
 
 ## Operational entity gate
 New guided V5 foundations may request `requireQualityRubric:true` (default in the dashboard start and bootstrap instructions). The persisted quality profile enforces explicit builder scope, exclusion of managed plugin infrastructure, responsibilities/boundaries, routing, two distinct operational cases and procedures/verifications through existing deterministic approval/materialization gates. Large and root scopes are flagged for human review rather than arbitrary size-based denial. This is a structural minimum, not a security audit or proof of semantic competence. Older V4 proposals keep their original policy. Repaired duplicated bootstrap frontmatter. Full intellectual acceptance and runtime validation still require human evidence.
+
+## Lifecycle classification and acceptance browser fixture
+Legacy/temporary names surface explicit review hints in inventory and dossier hypotheses; do not assume Unity excludes scripts based on a directory name. This is not automatic proof of discard. Browser integration now checks that review coverage does not bypass operational blockers and provides two distinct fixture cases before expecting approval. CI pending.

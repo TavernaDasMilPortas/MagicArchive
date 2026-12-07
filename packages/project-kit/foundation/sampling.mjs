@@ -11,6 +11,9 @@ export function fairOrder(files, groupFor, rankFor=()=>0) {
 }
 export function classifyPath(path, externalRoots=[]) {
  const evidence=[];
+ // Names alone are weak signals: Unity may compile scripts in a folder named Lixeira.
+ if(/(?:^|\/)(?:legacy|deprecated|obsolete|archive|archived|discarded|trash|lixeira|obsoleto|descontinuado)(?:\/|$)/i.test(path))evidence.push({kind:'legacy_path_hint',path,requiresReview:true});
+ if(/(?:^|\/)(?:tmp|temp|scratch)(?:\/|$)|(?:^|\/)(?:\.?(?:tmp|temp)[_-]|\.temp[_-]|fix_target\.)/i.test(path))evidence.push({kind:'temporary_path_hint',path,requiresReview:true});
  const external=externalRoots.find(root=>path.startsWith(root+'/'));
  if(external)evidence.push({kind:'nested_package_license',path:external});
  if(/(?:^|\/)(?:vendor|vendors|thirdparty|external|plugins)(?:\/|$)/i.test(path))evidence.push({kind:'path_hint',path});

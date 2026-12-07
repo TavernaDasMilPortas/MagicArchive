@@ -276,6 +276,8 @@ function buildRichDossier(sys, modelContext) {
   }
 
   const hypotheses = [];
+  const lifecycleHints=(sys.files??[]).filter(p=>/(?:^|\/)(?:legacy|deprecated|obsolete|archive|archived|discarded|trash|lixeira|obsoleto|descontinuado|tmp|temp|scratch)(?:\/|$)|(?:^|\/)\.?(?:tmp|temp)[_-]/i.test(p));
+  if(lifecycleHints.length)hypotheses.push('Possível código legado/temporário (nome não comprova descarte): '+lifecycleHints.slice(0,8).join(', ')+'. Verificar compilação, referências e histórico antes de excluir ou preservar contratos.');
   if ((sys.testFiles?.length ?? 0) === 0 && sysTestCases.length === 0) {
     hypotheses.push('Hipótese de risco: ausência de testes locais aumenta chance de regressão silenciosa.');
   }
