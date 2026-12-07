@@ -97,14 +97,14 @@ $btnPreview.Text = '1. Validar Ambiente'
 $btnPreview.Location = New-Object System.Drawing.Point(16, 552)
 $btnPreview.Size = New-Object System.Drawing.Size(160, 34)
 $btnPreview.Add_Click({
-  $report = @(Check-Environment, '')
+  $report = @((Check-Environment), '')
   $p = $txtProj.Text.Trim()
   if ($p -and (Test-Path -LiteralPath $p)) {
     $cat = Join-Path $p 'docs\colmeia\catalogo.json'
     if (Test-Path -LiteralPath $cat) {
-      $report += "Catálogo Colmeia detectado (preservação garantida): $cat"
+      $report += "Catálogo Colmeia detectado (preservação deve ser verificada): $cat"
     } else {
-      $report += "Catálogo Colmeia não encontrado; Ritual de Fundação criará Guilda adaptativa."
+      $report += "Catálogo Colmeia não encontrado; Ritual de Fundação poderá propor Guilda adaptativa."
     }
     $unityVer = Join-Path $p 'ProjectSettings\ProjectVersion.txt'
     if (Test-Path -LiteralPath $unityVer) {
@@ -163,25 +163,17 @@ $btnFoundation.Add_Click({
 })
 $form.Controls.Add($btnFoundation)
 
-$btnApproveMat = New-Object System.Windows.Forms.Button
-$btnApproveMat.Text = '4. Aprovar e Materializar'
-$btnApproveMat.Location = New-Object System.Drawing.Point(556, 552)
-$btnApproveMat.Size = New-Object System.Drawing.Size(156, 34)
-$btnApproveMat.Add_Click({
-  $p = $txtProj.Text.Trim()
-  if (!$p -or !(Test-Path -LiteralPath $p)) { return }
-  try {
-    $a1 = node (Join-Path $PSScriptRoot 'foundation-cli.mjs') approve --project-root $p 2>&1 | Out-String
-    $a2 = node (Join-Path $PSScriptRoot 'foundation-cli.mjs') materialize --project-root $p 2>&1 | Out-String
-    $txtPreview.Text = "Aprovação e Materialização concluídas:`r`n$a1`r`n$a2"
-  } catch {
-    $txtPreview.Text = "Erro na Materialização (rollback executado):`r`n$($_.Exception.Message)"
-  }
+$btnReview = New-Object System.Windows.Forms.Button
+$btnReview.Text = '4. Revisar proposta'
+$btnReview.Location = New-Object System.Drawing.Point(556, 552)
+$btnReview.Size = New-Object System.Drawing.Size(156, 34)
+$btnReview.Add_Click({
+  $txtPreview.Text = 'Abra o painel Fundação no dashboard do projeto correto. Confira os critérios de aceite e o diff. Aprovação e materialização são decisões separadas; este assistente não executa nenhuma delas.'
 })
-$form.Controls.Add($btnApproveMat)
+$form.Controls.Add($btnReview)
 
 $btnCopyPrompt = New-Object System.Windows.Forms.Button
-$btnCopyPrompt.Text = 'Copiar Comando /magicarchive-bootstrap para o Antigravity'
+$btnCopyPrompt.Text = 'Copiar Instruções da skill magicarchive-bootstrap para o Antigravity'
 $btnCopyPrompt.Location = New-Object System.Drawing.Point(16, 594)
 $btnCopyPrompt.Size = New-Object System.Drawing.Size(696, 32)
 $btnCopyPrompt.Add_Click({
