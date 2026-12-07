@@ -98,6 +98,7 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};export 
  revise_foundation_proposal:[revisionSchema,'Validate or apply a transactional semantic revision. Set dryRun:true for a non-persistent preview. Canonical semantic review fields: summary, scenarios, evidenceRefs, gaps; status reviewed or limited. Invalid operations reject the entire batch.'],
  get_foundation_status:[object({},[]),'Inspect current Foundation Ritual stage, observable costs, quality gate report and proposal status'],
  get_foundation_preview:[object({},[]),'Preview exact planned writes, base hashes and customization conflicts before approval'],
+ read_foundation_preview_artifact:[object({path:str,expectedProposalHash:str,expectedPreviewHash:str,offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:2,maximum:16000}},['path','expectedProposalHash','expectedPreviewHash']),'Read full planned artifact content in bounded pages, bound to exact current proposal and preview hashes. Use nextOffset until null; no writes or arbitrary file reads.'],
  get_foundation_quality:[object({},[]),'Inspect Foundation Quality Gates deterministic report and semantic review status'],
  read_regeneration_learning:[object({path:str,offset:num},['path']),'Read a prior learning artifact from the regeneration inventory in bounded pages'],
  review_regeneration_learning:[object({planId:str,reviews:{type:'array',items:obj}},['planId','reviews']),'Record reconciliation of prior learning against exact artifact hashes; never authorizes installation'],

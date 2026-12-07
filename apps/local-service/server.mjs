@@ -62,6 +62,7 @@ import {
   getFoundationStatus,
   startOrResumeFoundation,
   buildFoundationPreview,
+  readFoundationPreviewArtifact,
   reviseFoundationProposal,
   approveFoundationProposal,
   materializeFoundation,
@@ -1011,6 +1012,12 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/foundation/guidance')return json(res,200,foundationGuidance.get(project));
       if(req.method==='POST'){const a=await body(req);const action=u.pathname.endsWith('/investigate')?'advanceInvestigation':u.pathname.endsWith('/prepare')?'prepareGuild':u.pathname.endsWith('/submit')?'submitGuild':u.pathname.endsWith('/plan')?'submit':'begin';return json(res,200,foundationGuidance[action](project,conf.root,a));}
       return json(res,404,{error:'Guidance action unavailable'});
+    }
+    if(req.method==='GET'&&u.pathname==='/api/foundation/preview/artifact'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const st=getFoundationStatus(store.db,project);
+      if(!st.session)return json(res,404,{error:'Foundation session not found'});
+      return json(res,200,readFoundationPreviewArtifact(conf.root,st.session,{path:u.searchParams.get('path'),expectedProposalHash:u.searchParams.get('expectedProposalHash'),expectedPreviewHash:u.searchParams.get('expectedPreviewHash'),offset:Number(u.searchParams.get('offset')??0),limit:Number(u.searchParams.get('limit')??12000)}));
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/preview') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot preview project foundation' });

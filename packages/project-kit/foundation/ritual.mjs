@@ -15,7 +15,7 @@ import {
 import { loadCatalog } from '../importer.mjs';
 import { renderTemplate } from '../academy/templates.mjs';
 import { fingerprintAssociatedPaths } from '../knowledge.mjs';
-import { resolveSafeProjectPath, writeAtomicSafe } from '../safe-path.mjs';
+import { normalizeSafeRelPath, resolveSafeProjectPath, writeAtomicSafe } from '../safe-path.mjs';
 import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
 import {assertGuildPlanFresh} from './guild-plan.mjs';
@@ -399,7 +399,7 @@ function previewContent(text) {
   return text.length > 16000 ? text.slice(0,16000) + '\n[prévia truncada]' : text;
 }
 
-export function buildFoundationPreview(root, session, selection = {}) {
+export function buildFoundationPreview(root, session, selection = {}, artifactReader = null) {
   const absRoot = realpathSync(resolve(root));
   const { plannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
   const managedHashes = session.materialization?.managedFileHashes ?? {};
@@ -430,6 +430,7 @@ export function buildFoundationPreview(root, session, selection = {}) {
     else if (customizedExternally) action = 'conflict_customized';
     else if (baseHash !== nextHash) action = 'update';
 
+    if(artifactReader?.path===normalizedRel)artifactReader.capture(w.content);
     const entry = {
       relativePath: normalizedRel,
       kind: 'document_or_config',
@@ -452,6 +453,7 @@ export function buildFoundationPreview(root, session, selection = {}) {
     const currentText = existed ? readFileSync(fullPath,'utf8') : null;
     const baseHash = currentText===null ? null : hash(currentText);
     const nextText = renderPreviewTemplate(skillTemplateSpec(spec, session.proposal));
+    if(artifactReader?.path===rel)artifactReader.capture(nextText);
     const nextHash = hash(nextText);
     const knownManaged = managedHashes[rel] ?? null;
     const customized = existed && ((knownManaged && baseHash !== knownManaged) || (!knownManaged && !priorAcademyOwned.has(rel)));
@@ -477,6 +479,7 @@ export function buildFoundationPreview(root, session, selection = {}) {
     const currentText = existed ? readFileSync(fullPath,'utf8') : null;
     const baseHash = currentText===null ? null : hash(currentText);
     const nextText = renderPreviewTemplate(ruleTemplateSpec(dec));
+    if(artifactReader?.path===rel)artifactReader.capture(nextText);
     const nextHash = hash(nextText);
     baseHashes[rel] = baseHash;
     files.push({
@@ -1345,4 +1348,22 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
     activation,
     stagesHistory: [...session.stagesHistory, { stage: nextStage, at: activation.at, confirmedCount: confirmedRequired.length, requiredCount: requiredDefs.length }]
   });
+}
+
+
+// Read only exact proposed artifacts, never arbitrary workspace paths.
+export function readFoundationPreviewArtifact(root,session,{path,expectedProposalHash,expectedPreviewHash,offset=0,limit=12000}={}){
+ if(!/^[a-f0-9]{64}$/.test(expectedProposalHash??'')||!/^[a-f0-9]{64}$/.test(expectedPreviewHash??''))throw Error('PREVIEW_ARTIFACT_HASHES_REQUIRED');
+ if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<2||limit>16000)throw Error('PREVIEW_ARTIFACT_PAGE_INVALID');
+ const rel=normalizeSafeRelPath(path);
+ if(rel!==path)throw Error('PREVIEW_ARTIFACT_PATH_INVALID');
+ let content=null;
+ const preview=buildFoundationPreview(root,session,{}, {path:rel,capture:value=>{content=value;}});
+ if(preview.proposalHash!==expectedProposalHash||preview.previewHash!==expectedPreviewHash)throw Error('PREVIEW_CHANGED: reload hashes before reading another page');
+ const entry=preview.files.find(f=>f.relativePath===rel);
+ if(!entry||content===null||hash(content)!==entry.nextHash)throw Error('PREVIEW_ARTIFACT_NOT_FOUND');
+ if(offset>content.length||(offset>0&&/[\uDC00-\uDFFF]/.test(content[offset]??'')))throw Error('PREVIEW_ARTIFACT_OFFSET_INVALID');
+ let end=Math.min(content.length,offset+limit);
+ if(end<content.length&&/[\uDC00-\uDFFF]/.test(content[end]))end--;
+ return {path:rel,proposalHash:preview.proposalHash,previewHash:preview.previewHash,artifactHash:entry.nextHash,offset,nextOffset:end<content.length?end:null,totalCharacters:content.length,offsetUnit:'utf16_code_units',content:content.slice(offset,end),readOnly:true};
 }

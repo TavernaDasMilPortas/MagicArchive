@@ -32,3 +32,6 @@ Select only domain-associated documents from observed mentions or a local path; 
 
 ## Native portal first functional slice
 Read-only MCP Apps resource and two entrypoints for a locally authorized persistent plugin: global Arcane Library and auxiliary Foundation panel. Real catalog and proposal summary via scoped MCP, no admin token, external connections, filesystem viewer or mutations. Menu launches may omit selector only on these two bounded read-only tools; authorization is rechecked and mismatches rejected. Standard MCP Apps 2026-01-26 handshake and Antigravity metadata, plain-text fallback. HTML is a themed list and metrics panel, not yet the pixel-art map or full Academy/Forge/mission integration. Requires real host validation on Antigravity App 2.34+. Tests cover resource allowlist and summary, not actual host rendering.
+
+## Full artifact inspection
+New `read_foundation_preview_artifact` MCP/HTTP read-only endpoint reconstructs exact planned content, compares proposal/preview hashes and pages only a named planned artifact. Offsets use UTF-16 code units; hash verifies reconstructed text. No arbitrary file read, approval or materialization. Tests cover page reconstruction, stale preview and traversal rejection. Dashboard pagination integration remains pending.
