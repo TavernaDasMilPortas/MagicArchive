@@ -17,6 +17,7 @@ interface HeaderProps {
   reducedMotion: boolean;
   onToggleReducedMotion: () => void;
   onOpenSearch: () => void;
+  onOpenFoundation?: () => void;
   onRefresh: () => void;
 }
 
@@ -36,6 +37,7 @@ export const Header: React.FC<HeaderProps> = ({
   reducedMotion,
   onToggleReducedMotion,
   onOpenSearch,
+  onOpenFoundation,
   onRefresh
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -103,6 +105,7 @@ export const Header: React.FC<HeaderProps> = ({
           </select>
           <span className="meta" title="Identificador técnico do projeto">{project}</span>
 
+          {onOpenFoundation && <button type="button" className="btn-gold" disabled={!project} onClick={onOpenFoundation} title="Consultar proposta, revisões, aprovação e materialização">Fundação</button>}
           <button type="button" className="btn-arcane header-search-btn" onClick={onOpenSearch} title="Busca global (Ctrl+K)" aria-label="Buscar (Ctrl+K)">
             <span className="btn-icon" aria-hidden="true">⌕</span>
             <span className="btn-label-full">Buscar (Ctrl+K)</span>

@@ -17,3 +17,6 @@ Materialização V4 adiada pelo criador, proposta v3 preservada. [Critérios de 
 
 ## Workspace installer slice
 Local plugin staged and strictly validated via installed agy.exe; generated config pins exact authorized receipt and distribution with no manual variables; preserves previous plugin tree on explicit replacement, rejects changed/unapproved tree, no global edits. Automated tests exercise pinning and negative validation; real Windows CLI/App discovery and migration from existing V4 remain to be homologated. Installer still requires an installed official CLI. Full lifecycle manager and Portal MCP Apps not yet implemented.
+
+## Primeiro ajuste de UX externa
+Acesso direto à Fundação no cabeçalho, distinção de revisões sem lacunas/com lacunas/pendentes no resumo, unidades legíveis com valores exatos no tooltip. Não certifica qualidade por contagem. Notificação persistente de decisão, fluxo de rejeição/adiamento e Portal Nativo ainda pendentes.

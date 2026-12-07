@@ -449,6 +449,7 @@ export const App: React.FC = () => {
         reducedMotion={reducedMotion}
         onToggleReducedMotion={() => setReducedMotion(v => !v)}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenFoundation={() => setActiveDrawer('foundation')}
         onRefresh={() => project && loadProjectData(project)}
       />
 

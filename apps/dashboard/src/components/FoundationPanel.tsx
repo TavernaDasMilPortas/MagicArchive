@@ -323,6 +323,8 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const focusNode=nodes.find(n=>n.id===selectedSystem);
   const shownEdges=focusNode?edges.filter(e=>e.from===focusNode.id||e.to===focusNode.id):edges;
   const review=session?.qualityReport?.semanticReview;
+   const limitedReviewCount=review?.limited?.length??null;
+   const completeReviewCount=limitedReviewCount===null||review?.reviewedCount===undefined?null:Math.max(0,review.reviewedCount-limitedReviewCount);
   const missing=new Set(review?.missing??[]);
   const limited=new Set(review?.limited??[]);
   const reviewItems=(review?.requiredEntities??[]).filter(e=>{
@@ -374,6 +376,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         <div className="foundation-metrics" aria-label="Resumo da proposta">
           {[['Sistemas',nodes.length],['Especialistas propostos',proposal?.proposedSpecialists?.length??0],['Skills propostas',proposal?.proposedSkills?.length??0],['Dossiês',proposal?.systemDossiers?.length??0],['Guardiões selecionados',proposal?.selectedGuardians?.length??0],['Contratos', (proposal?.proposedContracts?.length??0)+(proposal?.proposedBoundaryContracts?.length??0)],['Revisão semântica',review?String(review.reviewedCount??0)+'/'+String(review.requiredCount??0):'—'],['Materializados',matDefs.length]].map(([label,value])=><div key={label}><b>{value}</b><span>{label}</span></div>)}
         </div>
+        {review && <p role="status" className="meta">Revisões sem lacunas declaradas: <strong>{completeReviewCount??'n/d'}</strong> · com lacunas: <strong>{limitedReviewCount??'n/d'}</strong> · pendentes: <strong>{review.missing?.length??'n/d'}</strong>. Revisão registrada não certifica qualidade intelectual nem execução em runtime.</p>}
         <p className="meta">Proposta ≠ instalação ≠ descoberta pelo host ≠ execução. Papéis gerais: {proposal?.universalCore?.length??0}.</p>
         {(session?.rollbackConflicts?.length ?? 0) > 0 && (
           <p className="meta" style={{ color: '#ff8a8a', marginTop: 8 }}>
@@ -467,9 +470,9 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
 
         {session?.observableCosts && (
           <p className="meta" style={{ marginTop: 8 }}>
-            Custo observável: <strong>{session.observableCosts.discoveryBytesRead ?? 0}</strong> bytes lidos ·{' '}
+            Custo observável: <strong title={String(session.observableCosts.discoveryBytesRead ?? 0)+' bytes'}>{((session.observableCosts.discoveryBytesRead ?? 0)/1048576).toLocaleString('pt-BR',{maximumFractionDigits:2})} MiB</strong> lidos ·{' '}
             {session.observableCosts.filesScanned ?? 0} arquivo(s) varrido(s) ·{' '}
-            {session.observableCosts.discoveryDurationMs ?? 0} ms · tokens:{' '}
+            <span title={String(session.observableCosts.discoveryDurationMs ?? 0)+' ms'}>{((session.observableCosts.discoveryDurationMs ?? 0)/1000).toLocaleString('pt-BR',{maximumFractionDigits:2})} s</span> · tokens:{' '}
             <code>{session.observableCosts.tokenCountStatus ?? 'unavailable_not_fabricated'}</code>
           </p>
         )}
