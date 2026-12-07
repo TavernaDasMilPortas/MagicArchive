@@ -35,21 +35,21 @@
 | P24 | P0 | M1 | Core responsivo durante jobs (health/status rápido) | `server.mjs` (`/api/health/fast`), `foundation-jobs.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P25 | P0 | M1 | Fast-fail no enfileiramento e revalidação no worker | `foundation-jobs.mjs`, `foundation-job-worker.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P26 | P0 | M5 | Reconciliação em lote atômica/idempotente/CAS | M5 (`previous-proposal-review.mjs`) | Pendente M5 | pending_user |
-| P27 | P1 | M4 | Skills sem títulos duplicados nem passos repetidos | M4 (`guild-composer.mjs`) | Pendente M4 | pending_user |
+| P27 | P1 | M4 | Skills sem títulos duplicados nem passos repetidos | `model/entity-composition.mjs` (`deduplicateSkillContent`), `knowledge-model.mjs` | `tests/v55-m4-entity-composition.test.mjs` | tested_automated |
 | P28 | P0 | M2 | Parser de eventos C# não confunde `+=` aritmético com evento | `adapters/csharp-unity.mjs` | `tests/v55-m2-semantic-cartography.test.mjs` | tested_automated |
 | P29 | P0 | M2 | Resolução de símbolos com namespaces/assembly/imports (homônimos) | `model/symbol-resolver.mjs`, `evidence-engine.mjs` | `tests/v55-m2-semantic-cartography.test.mjs` | tested_automated |
 | P30 | P1 | M2 | Estados de leitura completa separados de compreensão/runtime | `model/coverage-axes.mjs`, `evidence-engine.mjs`, `discovery.mjs` | `tests/v55-m2-semantic-cartography.test.mjs` | tested_automated |
-| P31 | P1 | M4 | Dossiês preenchem `dependsOn` e entry points a partir de evidência | M4 (`ritual.mjs`, `knowledge-model.mjs`) | Pendente M4 | pending_user |
-| P32 | P1 | M4 | Fronteiras intra-domínio e categorias (risco != invariante) | M4 (`boundary-contracts.mjs`) | Pendente M4 | pending_user |
-| P33 | P1 | M4 | IDs canônicos de verificadores e aliases de migração | M4 (`verification-references.mjs`, `checkers/registry.mjs`) | Pendente M4 | pending_user |
+| P31 | P1 | M4 | Dossiês preenchem `dependsOn` e entry points a partir de evidência | `knowledge-model.mjs` (`buildRichDossier`) | `tests/v55-m4-entity-composition.test.mjs` | tested_automated |
+| P32 | P1 | M4 | Fronteiras intra-domínio e categorias (risco != invariante) | `boundary-contracts.mjs` (`scope: 'intra_domain'`, guarda de risco) | `tests/v55-m4-entity-composition.test.mjs` | tested_automated |
+| P33 | P1 | M4 | IDs canônicos de verificadores e aliases de migração | `checkers/registry.mjs`, `verification-references.mjs` | `tests/v55-m4-entity-composition.test.mjs` | tested_automated |
 | P34 | P1 | M5 | Rubrica ponderada (0–10, âncoras, eliminatórios) e simulação de roteamento | M5 (`operational-rubric.mjs`, `routing-simulator.mjs`) | Pendente M5 | pending_user |
-| P35 | P2 | M4 | Revisão agrupada de `SerializeField` expandida em registros individuais | M4 (`semantic-review.mjs`, `ritual.mjs`) | Pendente M4 | pending_user |
+| P35 | P2 | M4 | Revisão agrupada de `SerializeField` expandida em registros individuais | `semantic-review.mjs` (`expandSerializedContractGroups`) | `tests/v55-m4-entity-composition.test.mjs` | tested_automated |
 | P36 | P1 | M5 | 4 eixos de validação separados sem promoção indevida | M5 (`model/coverage-axes.mjs`, `previous-proposal-review.mjs`) | Pendente M5 | pending_user |
 | P37 | P1 | M5 | Registro persistente de riscos/oportunidades e relatório sanitizado | M5 (`risk-registry.mjs`) | Pendente M5 | pending_user |
-| P38 | P0 | M4/M5 | Preservar refinamentos autorais ao alterar paths; zero vazamento entre projetos | M4/M5 (`semantic-review.mjs`, `ritual.mjs`, `guild-composer.mjs`) | Pendente M4/M5 | pending_user |
+| P38 | P0 | M4/M5 | Preservar refinamentos autorais ao alterar paths; zero vazamento entre projetos | `model/entity-composition.mjs`, `knowledge-model.mjs` (M5 merge de paths pendente) | `tests/v55-m4-entity-composition.test.mjs` | implemented |
 | P39 | P1 | M2/M3 | Editor aninhado separado do runtime com colaboração explícita | `discovery.mjs`, `csharp-unity.mjs`, `artifact-classifier.mjs`, `guild-plan.mjs` | `tests/v55-m2-semantic-cartography.test.mjs`, `tests/v55-m3-archmage-partitioning.test.mjs` | tested_automated |
-| P40 | P1 | M4 | Skills existentes realmente vinculadas por ID/hash/versão | M4 (`guild-composer.mjs`, `knowledge-model.mjs`) | Pendente M4 | pending_user |
-| P41 | P1 | M3/M4 | Conselho e magos universais operacionais com gatilhos reais | `knowledge-model.mjs` (`guild.council`, M4 demais papéis pendente) | `tests/v55-m3-archmage-partitioning.test.mjs` | implemented |
+| P40 | P1 | M4 | Skills existentes realmente vinculadas por ID/hash/versão | `model/entity-composition.mjs` (`resolveSkillBindings`), `knowledge-model.mjs` | `tests/v55-m4-entity-composition.test.mjs` | tested_automated |
+| P41 | P1 | M3/M4 | Conselho e magos universais operacionais com gatilhos reais | `knowledge-model.mjs` (todos os 6 papéis universais operacionais) | `tests/v55-m4-entity-composition.test.mjs` | tested_automated |
 | P42 | P0 | M1 | Preview imutável cacheado por hash, zero regeneração na leitura | `compact-views.mjs`, `ritual.mjs`, `migration-v36.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P43 | P0 | M7 | UX nativa baseada no mapa da Biblioteca e tema opcional | M7 (`apps/dashboard/`, `native-portal.mjs`) | Pendente M7 | pending_user |
 | P44 | P0 | M1/M7 | Diagnosticar travamentos nativos, eliminar `spawnSync` bloqueante, Core responsivo | `pilot-app-bridge.mjs`, `core-client.mjs`, `POST_PILOT_V5_5.md` (UI pendente M7) | `tests/v55-m1-compact-mcp-jobs.test.mjs` | implemented |

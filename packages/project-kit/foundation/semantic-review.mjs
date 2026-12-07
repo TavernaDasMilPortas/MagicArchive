@@ -125,3 +125,41 @@ export function staleSemanticReviews(root,proposal){
  }
  return [...new Set(stale)];
 }
+
+/**
+ * Expands grouped SerializeField review entries into individual contract/field review records
+ * preserving shared rationale, evidenceRefs and linkage to the parent group (P35).
+ */
+export function expandSerializedContractGroups(groupedReviews = [], discoveredContracts = []) {
+  const expanded = [];
+  const seenEntityIds = new Set();
+
+  for (const group of groupedReviews) {
+    if (!group || typeof group !== 'object') continue;
+    const fields = Array.isArray(group.fields) && group.fields.length
+      ? group.fields
+      : discoveredContracts
+          .filter(c => (!group.systemId || c.systemId === group.systemId) && (!group.component || c.component === group.component))
+          .map(c => c.id || `${c.component}.${c.property}`);
+
+    for (const fieldRef of fields) {
+      const entityId = String(fieldRef).startsWith('contract:') ? String(fieldRef) : `contract:${fieldRef}`;
+      if (seenEntityIds.has(entityId)) continue;
+      seenEntityIds.add(entityId);
+      expanded.push({
+        entityId,
+        parentGroupId: group.groupId ?? null,
+        status: group.status ?? 'reviewed',
+        summary: group.summary ? `${group.summary} [campo: ${fieldRef}]` : `Campo serializado revisado em grupo (${fieldRef})`,
+        scenarios: Array.isArray(group.scenarios) && group.scenarios.length
+          ? group.scenarios
+          : [`Verificar vínculo e serialização de ${fieldRef} em cena/prefab ou inicialização runtime.`],
+        gaps: Array.isArray(group.gaps) ? [...group.gaps] : [],
+        evidenceRefs: Array.isArray(group.evidenceRefs) ? [...group.evidenceRefs] : [],
+        groupedExpansion: true
+      });
+    }
+  }
+
+  return expanded;
+}

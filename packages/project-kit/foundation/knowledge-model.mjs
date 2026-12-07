@@ -10,6 +10,11 @@ import { buildSemanticGraph, createSemanticEdge, createSemanticNode, createEvide
 import { resolveSymbolReference, identifyEntryPointsAndConsumers } from './model/symbol-resolver.mjs';
 import { classifyArtifactPath } from './model/artifact-classifier.mjs';
 import { computeSystemCoverageAxes, buildFourAxisSummary } from './model/coverage-axes.mjs';
+import {
+  resolveSkillBindings,
+  deduplicateSkillContent,
+  sanitizeEntityForCrossProjectLeaks
+} from './model/entity-composition.mjs';
 
 export {
   buildSemanticGraph,
@@ -207,7 +212,13 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     'Escalar ao coordenador (Arquimago/Rainha) se a mudança exigir alteração em sistema externo ou quebra de contrato entre domínios.'
   ];
 
-  return {
+  const corpusParts = [
+    ...(systems ?? []).flatMap(s => [s.name, s.rootPath, ...(s.files ?? [])]),
+    ...(docs ?? []).map(d => `${d.title ?? ''} ${d.path ?? ''}`)
+  ];
+  const allowedCorpus = corpusParts.join(' ');
+
+  const rawSkill = {
     id: spec.id,
     skillPath: spec.skillPath ?? `.agents/skills/${spec.id}/SKILL.md`,
     role: spec.role,
@@ -222,6 +233,8 @@ function buildContextualSkillContract(spec, sys, modelContext) {
       paths: spec.paths ?? [],
       keySymbols: keySymbols.slice(0, 12)
     },
+    ...(spec.grimoireLayers ? { grimoireLayers: spec.grimoireLayers } : {}),
+    ...(spec.skillBindings ? { skillBindings: spec.skillBindings } : {}),
     knowledgeToConsult: relatedDocs,
     preconditions,
     procedure,
@@ -235,6 +248,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     evidence: spec.evidence ?? [],
     rollbackPlan: 'Registrar diff e estado inicial; reverter somente alterações próprias por patch ou backup autorizado, preservar mudanças alheias. Journal da Academia cobre apenas operações que ele registrou.'
   };
+  return sanitizeEntityForCrossProjectLeaks(deduplicateSkillContent(rawSkill), allowedCorpus).entity;
 }
 
 function buildRichDossier(sys, modelContext) {
@@ -347,6 +361,8 @@ function buildRichDossier(sys, modelContext) {
       unconfirmed: unconfirmedRels,
       investigationState: sys.investigationState ?? 'not_analyzed'
     },
+    dependsOn: [...new Set(outgoingRels.map(r => r.to))],
+    entryPoints: [...new Set([...(sys.entryPoints ?? []), ...keySymbols.filter(k => k.isEntryPoint).map(k => k.name)])],
     evidenceIds: [...new Set(sysEvidences.slice(0, 25).map(e => e.id))],
     paths: [sys.rootPath],
     sampleFiles: sys.sampleFiles ?? []
@@ -570,6 +586,9 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       boundaries: ['Papel do agente principal no host (ou definição instalada se explícita); nunca criar 2º coordenador quando houver Colmeia'],
       competencies: ['planejamento', 'arquitetura', 'delegacao'],
       triggers: ['Início de missão arquitetônica, revisão da fundação ou coordenação multi-sistema'],
+      convocationCriteria: ['new_foundation', 'multi_domain_orchestration', 'scope_refinement'],
+      expectedOutputs: ['plano_particionamento', 'escopos_nomeados', 'revisao_semantica'],
+      escalationPolicy: 'Nunca aprova ou materializa Fundação; escala ao usuário humano.',
       mandatoryCheckers: ['knowledge-integrity'],
       evidence: ['Papel universal obrigatório de coordenação']
     },
@@ -584,6 +603,9 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       boundaries: ['Não validar código sem execução real do guardião'],
       competencies: ['parecer', 'evidencia', 'fechamento'],
       triggers: ['Fechamento de missão ou consolidação de critérios pendentes'],
+      convocationCriteria: ['mission_closeout', 'pending_acceptance_criteria', 'residual_risk_report'],
+      expectedOutputs: ['parecer_final', 'resumo_criterios', 'riscos_residuais'],
+      escalationPolicy: 'Bloqueia fechamento e escala ao Arquimago/usuário se houver critério sem evidência.',
       mandatoryCheckers: ['regression-incidents'],
       evidence: ['Papel universal de fechamento']
     },
@@ -598,6 +620,9 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       boundaries: ['Não inventar comportamento não observado'],
       competencies: ['documentacao', 'changelog', 'walkthrough'],
       triggers: ['Conclusão de tarefa verificada com necessidade de atualizar crônica/dossiê'],
+      convocationCriteria: ['verified_mission_complete', 'dossier_update_needed', 'incident_chronicle'],
+      expectedOutputs: ['cronica_missao', 'atualizacao_dossie', 'changelog_verificado'],
+      escalationPolicy: 'Escala ao Arquimago quando divergências documentais contradizerem evidências do código.',
       mandatoryCheckers: ['knowledge-integrity'],
       evidence: ['Papel universal de crônica']
     },
@@ -612,6 +637,9 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       boundaries: ['Não alterar mecânicas ou design sem decisão explícita'],
       competencies: ['cartografia', 'dependencias', 'dossies'],
       triggers: ['Mudança de fronteiras entre sistemas, novas dependências ou atualização de GDD'],
+      convocationCriteria: ['boundary_change', 'new_system_dependency', 'gdd_reconciliation'],
+      expectedOutputs: ['mapa_arquitetonico', 'grafo_dependencias', 'contrato_fronteira'],
+      escalationPolicy: 'Escala ao Conselho quando fronteira nova criar conflito de OwnershipScope.',
       mandatoryCheckers: ['knowledge-integrity'],
       evidence: ['Papel universal de cartografia']
     },
@@ -626,6 +654,9 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       boundaries: ['Nunca forjar status passed quando o ambiente estiver indisponível'],
       competencies: ['verificacao', 'contratos', 'regressao'],
       triggers: ['Validação antes de encerrar tarefa ou após alteração em ativos/contratos'],
+      convocationCriteria: ['pre_close_verification', 'cs_or_asset_edit', 'contract_validation'],
+      expectedOutputs: ['recibo_verificador', 'relatorio_falhas', 'limites_ambiente'],
+      escalationPolicy: 'Registra limitação honesta e escala ao Arquimago quando checker falhar ou ambiente faltar.',
       mandatoryCheckers: selectedGuardians.slice(0, 3).map(g => g.checkerId),
       evidence: ['Papel universal de verificação determinística']
     },
@@ -801,8 +832,25 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       evidenceIds: sysEvIds,
       reusedFromExisting: false
     };
+    const bindingInfo = resolveSkillBindings(spec, sys, existingCatalog, modelContext);
+    spec.grimoireLayers = bindingInfo.grimoireLayers;
+    spec.skillBindings = bindingInfo.skillBindings;
+    const reusedProjectSkill = bindingInfo.skillBindings.find(b => b.layer === 'project' && b.reused);
+    if (reusedProjectSkill) {
+      spec.relatedSkills = [...new Set([reusedProjectSkill.skillId, ...spec.relatedSkills])];
+    }
     proposedSpecialists.push(spec);
-    proposedSkills.push(buildContextualSkillContract(spec, sys, modelContext));
+    const contextualSkill = buildContextualSkillContract(spec, sys, modelContext);
+    if (reusedProjectSkill) {
+      contextualSkill.reusedFromExisting = true;
+      contextualSkill.reusedSkillId = reusedProjectSkill.skillId;
+      contextualSkill.skillBindings = bindingInfo.skillBindings;
+      contextualSkill.grimoireLayers = bindingInfo.grimoireLayers;
+    } else {
+      contextualSkill.skillBindings = bindingInfo.skillBindings;
+      contextualSkill.grimoireLayers = bindingInfo.grimoireLayers;
+    }
+    proposedSkills.push(contextualSkill);
   }
 
   // Specialized Unity Guardian when Unity multi-system is confirmed

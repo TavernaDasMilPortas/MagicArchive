@@ -17,9 +17,12 @@ export function validateBoundaryContract(c,systems=null){
   if(!CLAIM_ROLES.includes(c.claimRole)||!nonempty(c.claimRationale))throw Error('Boundary claim requires classification and evidence-based rationale');
   if(!CLAIM_VERIFICATION.includes(c.claimVerification))throw Error('Boundary claim must state structural_only or behavioral_test_required');
   if(['security_risk','technical_debt','obsolete_behavior','hypothesis'].includes(c.claimRole)&&!nonempty(c.riskHandling))throw Error('Risk/debt/obsolete/hypothesis needs explicit handling; never preserve by default');
-  if(c.claimRole==='proposed_invariant'&&c.state==='hypothesis')throw Error('Hypothesis cannot be declared a proposed invariant without supporting evidence');
+  if(c.claimRole==='proposed_invariant'&&(c.state==='hypothesis'||c.severity==='security_risk'||c.classification==='security_risk'))throw Error('Security risk or hypothesis cannot be declared a proposed invariant');
  }
- if(c.producer?.systemId===c.consumer?.systemId)throw Error('Boundary contract requires two distinct systems');
+ const scope=c.scope??'inter_domain';
+ if(!['inter_domain','intra_domain'].includes(scope))throw Error('Boundary contract scope must be inter_domain or intra_domain');
+ if(scope==='inter_domain'&&c.producer?.systemId===c.consumer?.systemId)throw Error('Boundary contract requires two distinct systems');
+ if(scope==='intra_domain'&&c.producer?.systemId===c.consumer?.systemId&&c.producer?.symbol===c.consumer?.symbol)throw Error('Intra-domain contract requires two distinct symbols/components');
  for(const side of ['producer','consumer']){
    const e=c[side];if(!e||!nonempty(e.symbol))throw Error('Boundary endpoint requires symbol or explicit interface name');
    id(e.systemId,'endpoint systemId');const path=normalizeSafeRelPath(e.path);if(path!==e.path||isSensitiveRelPath(path))throw Error('Unsafe boundary endpoint path');

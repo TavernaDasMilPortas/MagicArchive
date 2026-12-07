@@ -100,6 +100,26 @@ export const CHECKER_DEFINITIONS = [
   }
 ];
 
+export const CANONICAL_CHECKER_ALIASES = {
+  knowledge: 'knowledge-integrity',
+  'knowledge-check': 'knowledge-integrity',
+  'duplicate-guid': 'unity-duplicate-guid',
+  guid: 'unity-duplicate-guid',
+  asmdef: 'unity-asmdef-dependencies',
+  serialization: 'unity-serialization-signals',
+  lifecycle: 'unity-lifecycle-signals',
+  'required-references': 'unity-contract-json',
+  'boundary-static': 'boundary-contract-static',
+  incidents: 'regression-incidents',
+  regression: 'regression-incidents'
+};
+
+export function resolveCanonicalCheckerId(checkerId) {
+  if (typeof checkerId !== 'string') return checkerId;
+  const trimmed = checkerId.trim();
+  return CANONICAL_CHECKER_ALIASES[trimmed] ?? trimmed;
+}
+
 export function registerChecker(def) {
   if (!def?.checkerId || !def?.runner) throw new Error('Invalid checker definition');
   const idx = CHECKER_DEFINITIONS.findIndex(c => c.checkerId === def.checkerId);
@@ -112,7 +132,8 @@ export function listCheckers() {
 }
 
 export function getChecker(checkerId) {
-  const def = CHECKER_DEFINITIONS.find(c => c.checkerId === checkerId);
+  const canonicalId = resolveCanonicalCheckerId(checkerId);
+  const def = CHECKER_DEFINITIONS.find(c => c.checkerId === canonicalId);
   if (!def) throw new Error('Unknown checker: ' + checkerId);
   return def;
 }
