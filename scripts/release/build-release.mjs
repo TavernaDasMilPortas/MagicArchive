@@ -12,6 +12,7 @@ const INCLUDE_PATHS = [
   'Install-MagicArchive.cmd',
   'Update-MagicArchive.cmd',
   'Start-MagicArchive-Pilot.cmd',
+  'Stop-MagicArchive-Pilot.cmd',
   'README.md',
   'AGENTS.md',
   'CHANGELOG.md',

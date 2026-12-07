@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {readPilotJson,validatePilotReceipt} from './pilot-resume.mjs';
 import {resolveSafeProjectPath,writeAtomicSafe} from '../packages/project-kit/safe-path.mjs';
-import {readLiveServiceLock} from './service-lock.mjs';
+import {readLiveServiceLock,inspectOrphanLock,archiveOrphanLock} from './service-lock.mjs';
 import {selectPilotPort} from './pilot-port.mjs';
 const install=fileURLToPath(new URL('..',import.meta.url));
 const grantName='workspace-autostart.json';
@@ -51,7 +51,9 @@ export async function ensureWorkspacePilotCore(configPath,c,{cwd=process.cwd(),i
  let lock=readLock(p.data);
  if(lock){
    if(await verifyLocalPilotCore(c,lock,{fetcher}))return {mode:'verified_reuse'};
-   throw Error('WORKSPACE_AUTOSTART_EXISTING_INSTANCE_UNVERIFIED: inspect the lock; no process terminated');
+   const orphan=hasGrant?inspectOrphanLock(p.data):null;
+   if(orphan?.canArchive){archiveOrphanLock(p.data,{expectedHash:orphan.hash,confirm:true});lock=readLock(p.data);}
+   if(lock)throw Error('WORKSPACE_AUTOSTART_EXISTING_INSTANCE_UNVERIFIED: inspect the lock; no process terminated');
  }
  // No bearer credential is transmitted until the new process demonstrates
  // possession of the project secret, via a fresh challenge.

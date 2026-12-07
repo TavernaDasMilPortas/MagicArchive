@@ -62,3 +62,6 @@ Generated workspace plugin includes a public/path-only observer binding; hooks v
 
 ## Native pixel atlas integration
 Native map embeds the packaged local pixel atlas and renders the persisted world tiles, furnishings, stations and resting slots. Clicks identify recorded rooms/stations; no invented working mage state. No network/resource domains required, fallback without assets is explicit. This is a static pixel-art view of the actual layout, not full dashboard camera/simulation/animation parity; real host rendering still untested. Automated resource test checks atlas packaging.
+
+## Local Core stop and startup proof
+Packaged Stop-MagicArchive-Pilot.cmd selects exact workspace receipt and requests an authenticated local cooperative stop. The Core denies active work, other active requests, shared authority, update and mismatched boot/project identity. No foreign kill, stop waits for own lock disappearance. Startup launcher now proves Core identity before sending the admin bearer. Authorized workspace autostart may archive only proven dead locks. Reopening authorized sessions may restart Core; no automatic idle shutdown policy.

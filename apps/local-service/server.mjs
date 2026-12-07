@@ -306,6 +306,16 @@ const server = createServer(async (req, res) => {
 
     const maintenance=maintenanceState(data);
     if(!demo&&(closingForUpdate||maintenance.frozen)&&!(['/api/status','/api/update/status'].includes(u.pathname)&&req.method==='GET'))return json(res,503,{error:'Maintenance epoch: service mutations and cache-producing reads paused'});
+    if(req.method==='POST'&&u.pathname==='/api/service/stop'){
+      if(!actor.admin||demo)return json(res,403,{error:'Local user authority required'});
+      const a=assertShape(await body(req),['expectedBootId','projectId']);
+      if(a.expectedBootId!==lockHandle.owner.bootId||!configs().some(c=>c.pilot===true&&c.projectId===a.projectId))return json(res,409,{error:'Core identity or pilot mismatch'});
+      if(sharedListener||sharedConfig||configs().some(c=>sharedPeerExists(data,c.projectId))||activeMissions()||activeRequests!==1||operationWorkerBusy||foundationJobs.isWorkerBusy()||isUpdateActive(data))return json(res,409,{error:'Core has active work, shared authority, update or another request; no shutdown performed'});
+      // Synchronous fence before sending the receipt; no newly admitted work.
+      closingForUpdate=true;
+      res.once('finish',()=>beginShutdown('local_user'));
+      return json(res,202,{accepted:true,projectId:a.projectId,bootId:lockHandle.owner.bootId,mode:'cooperative_drain'});
+    }
     if(u.pathname.startsWith('/api/update/')){
       if(!actor.admin||demo)return json(res,403,{error:'Atualização requer administrador local em modo real'});
       if(req.method==='GET'&&u.pathname==='/api/update/status')return json(res,200,{version:currentVersion,job:updateStatus(data),reason:updateEligibility(installRoot,data),activeMissions:maintenance.frozen?true:activeMissions()});

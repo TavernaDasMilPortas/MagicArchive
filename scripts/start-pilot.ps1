@@ -98,6 +98,9 @@ for($i=0;$i -lt 60;$i++){
  try{
   $owner=Get-Content -Raw -LiteralPath $lock|ConvertFrom-Json
   if($owner.pid -eq $proc.Id -and $owner.port -eq $Port){
+   $proof=& $node (Join-Path $PSScriptRoot 'pilot-service-state.mjs') (Join-Path $pilot.data 'pilot-receipt.json') 2>$null
+   if($LASTEXITCODE -ne 0){Start-Sleep -Milliseconds 250;continue}
+   if(($proof|ConvertFrom-Json).mode -ne 'verified_reuse'){Start-Sleep -Milliseconds 250;continue}
    $tok=(Get-Content -Raw -LiteralPath (Join-Path $pilot.data 'token')).Trim()
    $status=Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/status" -Headers @{Authorization="Bearer $tok"} -TimeoutSec 2
    if(!$status.demo -and ($status.projects -contains $pilot.projectId)){
