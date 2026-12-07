@@ -498,7 +498,6 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     });
   }
 
-  assertPreviousProposalReview(db,session,session.approval.previousReviewHash);
   const proposalVersion = Number(session.proposal.proposalVersion ?? 1);
   const proposalHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
   const previewHash = hash(JSON.stringify({ proposalVersion, proposalHash, files: files.map(f => [f.relativePath, f.baseHash, f.nextHash, f.action]) }));
@@ -997,6 +996,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     throw new Error('Foundation proposal must be explicitly approved before materialization');
   }
 
+  assertPreviousProposalReview(db,session,session.approval.previousReviewHash);
   const proposalVersion = Number(session.proposal.proposalVersion ?? 1);
   const proposalHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
   if (session.approval.proposalHash && session.approval.proposalHash !== proposalHash) {
