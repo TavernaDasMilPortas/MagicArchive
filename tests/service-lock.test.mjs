@@ -11,6 +11,7 @@ test('T-F27: exclusive acquisition and fencing prevent stale release',()=>{
   const first=acquireServiceLock(dir,{port:12345});
   assert.throws(()=>acquireServiceLock(dir,{port:12346}),/already exists/);
   assert.equal(readLiveServiceLock(dir).bootId,first.owner.bootId);
+  if(first.owner.processFingerprint)assert.equal(readLiveServiceLock(dir).status,'live');
   assert.throws(()=>assertServiceStopped(dir),/service is running/);
   first.release();
   const second=acquireServiceLock(dir,{port:12346});

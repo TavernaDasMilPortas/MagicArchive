@@ -1,4 +1,4 @@
-import {readFileSync,readdirSync,existsSync,realpathSync} from 'node:fs';import {homedir} from 'node:os';import {resolve,join} from 'node:path';import {createHash,randomUUID} from 'node:crypto';import {fileURLToPath} from 'node:url';import {enqueue} from './queue.mjs';
+import {readFileSync,readdirSync,existsSync,realpathSync,lstatSync} from 'node:fs';import {homedir} from 'node:os';import {resolve,join,dirname} from 'node:path';import {createHash,randomUUID} from 'node:crypto';import {fileURLToPath} from 'node:url';import {enqueue} from './queue.mjs';
 const safeId=v=>typeof v==='string'&&/^[a-zA-Z0-9][\w.:-]{0,127}$/.test(v)?v:undefined;
 const canonical=p=>{try{const v=realpathSync(p);return process.platform==='win32'?v.toLowerCase():v}catch{return null}};
 export function eventFromHook(raw,conf){
@@ -21,8 +21,22 @@ export function resolveProject(raw,data){
  const matches=readdirSync(dir).filter(n=>/^project-[a-f0-9]{16}\.json$/.test(n)).flatMap(n=>{try{const c=JSON.parse(readFileSync(join(dir,n),'utf8'));return ws.has(canonical(c.root))&&c.projectId===n.slice(0,-5)?[c]:[]}catch{return []}});
  return matches.length===1?matches[0]:null;
 }
-export function observe(raw,data){const conf=resolveProject(raw,data);if(!conf)return false;const event=eventFromHook(raw,conf);if(!event)return false;if(event.eventType==='host.invocation_observation'){
+export function observe(raw,data,expectedProjectId){const conf=resolveProject(raw,data);if(expectedProjectId&&conf?.projectId!==expectedProjectId)return false;if(!conf)return false;const event=eventFromHook(raw,conf);if(!event)return false;if(event.eventType==='host.invocation_observation'){
  // Explicit opt-in is mirrored to a small config file by Core. Unknown or unreadable = no collection.
  try{const p=JSON.parse(readFileSync(join(data,'telemetry-consent',conf.projectId+'.json'),'utf8'));if(p.enabled!==true)return false;}catch{return false;}
  }enqueue(join(data,'queue'),event);return true}
-if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))){let raw={};try{raw=JSON.parse(readFileSync(0,'utf8')||'{}');const data=process.env.MAGICARCHIVE_DATA??join(process.env.LOCALAPPDATA??homedir(),'MagicArchive');observe(raw,data)}catch(e){console.error('MagicArchive observer: event not collected')}process.stdout.write(JSON.stringify(raw.hookEventName==='PreToolUse'?{decision:'allow'}:{})+'\n')}
+function readBoundJson(path){const st=lstatSync(path);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>262144)throw Error('Invalid observer binding file');return JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));}
+export function resolveObserverBinding(path,raw){
+ const b=readBoundJson(path);
+ if(b.schemaVersion!==1||!/^project-[a-f0-9]{16}$/.test(b.projectId??'')||!canonical(b.root)||!canonical(b.data)||!canonical(b.config))throw Error('Observer binding invalid');
+ const roots=(Array.isArray(raw.workspacePaths)?raw.workspacePaths:[]).map(canonical);
+ if(!roots.includes(canonical(b.root)))throw Error('Observer workspace mismatch');
+ // Check the same pinned pilot and current workspace MCP entry; a replacement
+ // or revoked grant disables old hooks without writing to any other data root.
+ const config=readBoundJson(b.config),receipt=readBoundJson(join(b.data,'pilot-receipt.json')),grant=readBoundJson(join(b.data,'app-persistent-grant.json'));
+ const current=readBoundJson(join(b.root,'.agents','mcp_config.json')).mcpServers?.magicarchive;
+ if(config.pilot!==true||config.projectId!==b.projectId||canonical(config.root)!==canonical(b.root)||canonical(config.data)!==canonical(b.data)||config.sourceCommit!==b.sourceCommit||receipt.projectId!==b.projectId||canonical(receipt.config)!==canonical(b.config)||receipt.package?.sourceCommit!==b.sourceCommit||grant.projectId!==b.projectId||grant.sourceCommit!==b.sourceCommit||grant.credentialFingerprint!==createHash('sha256').update('persistent-app-v1:'+config.token).digest('hex')||canonical(current?.env?.MAGICARCHIVE_CONFIG)!==canonical(b.config))throw Error('Observer authorization stale');
+ return {data:b.data,projectId:b.projectId};
+}
+if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))){let raw={};try{raw=JSON.parse(readFileSync(0,'utf8')||'{}');const binding=join(dirname(fileURLToPath(import.meta.url)),'observer-binding.json');if(existsSync(binding)){const b=resolveObserverBinding(binding,raw);observe(raw,b.data,b.projectId);}else if(process.env.MAGICARCHIVE_DATA){observe(raw,process.env.MAGICARCHIVE_DATA);} // Unbound plugin does not guess production data.
+}catch(e){console.error('MagicArchive observer: event not collected')}process.stdout.write(JSON.stringify(raw.hookEventName==='PreToolUse'?{decision:'allow'}:{})+'\n')}

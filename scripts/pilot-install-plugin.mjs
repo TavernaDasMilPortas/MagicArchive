@@ -45,6 +45,10 @@ export function installWorkspacePlugin(receiptPath,{confirm=false,replaceExistin
  const {variables,...entry}=server;
  cfg.body=Buffer.from(JSON.stringify({mcpServers:{persistent:{...entry,command:process.execPath,args:[join(realpathSync.native(installRoot),'packages/mcp-server/pilot-app-bridge.mjs')],cwd:pilot.root,env:{MAGICARCHIVE_PERSISTENT_RECEIPT:join(pilot.data,'pilot-receipt.json')}}}},null,2)+'\n');
  cfg.hash=digest(cfg.body);
+ // Per-workspace observer binding carries paths and a public ID only.
+ const observer=Buffer.from(JSON.stringify({schemaVersion:1,projectId:pilot.projectId,root:pilot.root,data:pilot.data,config:pilot.config,sourceCommit:pilot.package.sourceCommit})+'\n');
+ if(rows.some(r=>r.rel==='scripts/observer-binding.json'))throw Error('PLUGIN_SOURCE_ALREADY_BOUND');
+ rows.push({rel:'scripts/observer-binding.json',body:observer,hash:digest(observer)});rows.sort((a,b)=>a.rel.localeCompare(b.rel));
  // Some hosts omit initialize instructions. Bind the public selector in both
  // shipped skills as an explicit prompt hint, never a credential or new grant.
  for(const row of rows.filter(r=>/^skills\/magicarchive-(bootstrap|mission)\/SKILL\.md$/.test(r.rel))){

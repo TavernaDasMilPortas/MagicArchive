@@ -56,3 +56,6 @@ Local administrator-only Foundation decisions support request changes, defer, re
 
 ## Boundary claim classification and review dimensions
 New V5 boundary claims require explicit classification, rationale and structural/behavioral verification scope. Risks, debt, obsolete behavior and hypotheses require handling and are excluded from generated preservation obligations; unclassified claims block the V5 gate. Runtime requirements produce explicit gaps; semantic review coverage does not infer execution or independent security proof. Legacy proposals keep original profile. This is not an automated vulnerability detector and does not certify manually authored semantic overrides; inspect those before human approval.
+
+## Observer routing and process identity
+Generated workspace plugin includes a public/path-only observer binding; hooks validate reported workspace, current MCP entry, receipt and persistent grant before queuing into that pilot's data. Revocation or replacement fails closed. Unbound plugin without explicit data env no longer guesses production storage. Invocation metadata keeps existing opt-in policy; actual host hook delivery remains unverified. Windows PID start-time identity uses bounded system PowerShell; failure is unverified, not permission to remove any live lock. No process termination on recovery.

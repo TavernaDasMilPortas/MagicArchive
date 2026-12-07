@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync,renameSync,lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { randomUUID,createHash } from 'node:crypto';
 
 export function getServiceLockPath(dataDir, { demo = false } = {}) {
@@ -12,9 +13,18 @@ export function isProcessAlive(pid) {
 }
 
 // Linux exposes boot and process start identity without running another program.
-// Other platforms conservatively treat identity as unverified, never permission to remove a lock.
+// Windows process creation time is read with a bounded, fixed system command.
+// Unsupported or denied inspection stays unverified; no automatic PID-reuse deletion.
 export function processFingerprint(pid) {
-  if (process.platform !== 'linux' || !Number.isSafeInteger(pid) || pid <= 0) return null;
+  if(!Number.isSafeInteger(pid)||pid<=0)return null;
+  if(process.platform==='win32'){
+    try{
+      const system=process.env.SystemRoot??process.env.SYSTEMROOT;if(!system)return null;
+      const r=spawnSync(join(system,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-Command',`$p=Get-Process -Id ${pid} -ErrorAction Stop; [Console]::Write($p.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture))`],{encoding:'utf8',timeout:2500,maxBuffer:8192,windowsHide:true,shell:false});
+      return r.status===0&&/^\d{15,20}$/.test(r.stdout.trim())?'win-start:'+r.stdout.trim():null;
+    }catch{return null;}
+  }
+  if(process.platform!=='linux')return null;
   try {
     const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
     const stat = readFileSync('/proc/' + pid + '/stat', 'utf8');
