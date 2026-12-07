@@ -242,7 +242,7 @@ if(!demo&&!bootMaintenance.frozen)foundationJobs.recoverInterrupted();
 if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row recovered on next boot */});},250).unref();
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
-const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory});
+const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge});
 const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
 const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations});
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
@@ -787,6 +787,7 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/learning/curation/read')return json(res,200,learningCuration.read(ctx,u.searchParams.get('proposalId')));
       if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation')return json(res,201,learningCuration.capture(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation/review')return json(res,200,learningCuration.review(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation/link-tool')return json(res,200,learningCuration.linkTool(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation/link')return json(res,200,learningCuration.linkCandidate(ctx,await body(req)));
       return json(res,404,{error:'Curation route not found'});
     }
@@ -842,6 +843,7 @@ const server = createServer(async (req, res) => {
       const eid=u.searchParams.get('entityId'),v=Number(u.searchParams.get('version'));
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history')return json(res,200,entityHistory.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/entity-history')return json(res,201,entityHistory.register(ctx,await body(req)));
+      if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/genealogy')return json(res,200,entityHistory.genealogy(ctx));
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/version')return json(res,200,entityHistory.read(ctx,eid,v));
       if(req.method==='GET'&&u.pathname==='/api/v1/entity-history/source')return json(res,200,entityHistory.source(ctx,eid,v,u.searchParams.get('path')));
       if(req.method==='POST'&&u.pathname==='/api/v1/entity-history/restore-preview')return json(res,200,entityHistory.restorePreview(ctx,await body(req)));

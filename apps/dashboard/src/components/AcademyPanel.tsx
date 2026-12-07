@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { CandidateProjection, EntityEvidenceProjection } from '../types';
 import { dashboardApi } from '../api';
+import {LivingLibraryPanel} from './LivingLibraryPanel';
 
 interface AcademyPanelProps {
   project: string;
@@ -47,11 +48,12 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
   };
 
   if (!candidates.length) {
-    return <div className="entry"><p className="meta">Nenhuma candidata na Academia.</p></div>;
+    return <div>{!readOnly&&<LivingLibraryPanel key={project} project={project} token={token}/>}<div className="entry"><p className="meta">Nenhuma candidata na Academia.</p></div></div>;
   }
 
   return (
     <div>
+      {!readOnly&&<LivingLibraryPanel key={project} project={project} token={token}/>}
       {candidates.map(c => {
         const ev = entityEvidence.find(e => e.entityId === c.candidateId);
         return (

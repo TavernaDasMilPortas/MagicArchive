@@ -5,6 +5,7 @@ import {hash} from '../../../packages/domain/index.mjs';
 import {readEvaluationPackage} from '../../../packages/project-kit/academy/staging.mjs';
 import {resolveSafeProjectPath} from '../../../packages/project-kit/safe-path.mjs';
 import {ensureProjectScope} from './scopes.mjs';
+import {buildGenealogy} from '../../../packages/project-kit/academy/genealogy.mjs';
 const compare=(a,b)=>a<b?-1:a>b?1:0;
 const version=v=>{if(!Number.isSafeInteger(v)||v<1)fail('INVALID_INPUT','Positive version required');return v};
 function allowedPaths(id,kind){
@@ -78,5 +79,6 @@ export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date()
   const preview={entityId:id,version:v,snapshotHash:r.snapshot_hash,rootFingerprint:binding.rootFingerprint,changes};
   return {...preview,previewHash:digest(preview),state:'historical_restore_preview_only',executionAuthorized:false,limitations:['No files changed. A restore must create a new reviewed revision, recheck hashes and satisfy the independent gate.','Only exact artifact paths inspected; no workspace-wide consistency guarantee.']};
  }
- return {register,read,list,source,restorePreview};
+ function genealogy(ctx){return buildGenealogy(list(ctx).items);}
+ return {register,read,list,source,restorePreview,genealogy};
 }

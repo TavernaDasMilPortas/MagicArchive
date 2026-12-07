@@ -19,6 +19,7 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};export 
  classify_learning:[object({missionId:str,limit:num,cursor:num},[]),'Review proposed learning destinations from Core receipts; no facts, promotion or execution granted'],
  capture_learning_proposal:[object({sourceId:str,sourceHash:str,proposalId:str},['sourceId','sourceHash','proposalId']),'Persist a Core-derived learning proposal for independent review; no permission or promotion granted.'],
  list_learning_curation:[object({limit:num,offset:num},[]),'List persisted learning proposals and review states, not active instructions.'],
+ get_entity_genealogy:[object({},[]),'Read exact archived entity-version ancestry graph; no inferred competency or activation.'],
  list_entity_history:[object({},[]),'List explicitly archived entity versions and declared ancestry; no activation'],
  read_entity_version:[object({entityId:str,version:num},['entityId','version']),'Read hash-bound historical version metadata; no source or inherited competence'],
  inspect_unity_assets:[object({maxFiles:num,maxBytes:num},[]),'Bounded static Unity scene/prefab script-reference inspection; no Editor verification'],

@@ -1,6 +1,6 @@
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
-export function openLearningCuration(db,{learning,history,now=()=>new Date().toISOString()}={}){
+export function openLearningCuration(db,{learning,history,forge,now=()=>new Date().toISOString()}={}){
  function project(ctx){
   if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project actor required',403);
   return identifier(ctx.projectId);
@@ -55,10 +55,23 @@ export function openLearningCuration(db,{learning,history,now=()=>new Date().toI
    return put({...b,revision:b.revision+1,state:'candidate_linked',candidate:{entityId:a.entityId,version:a.version,snapshotHash:a.snapshotHash,packageHash:a.packageHash,linkedAt:now()}});
   });
  }
+ function linkTool(ctx,input){
+  const p=user(ctx);assertShape(input,['proposalId','expectedRevision','expectedRecordHash','tool','reason']);assertRevision(input.expectedRevision);hashValue(input.expectedRecordHash);const reason=shortText(input.reason,1000);
+  assertShape(input.tool,['toolId','version','packageHash']);
+  return tx(()=>{
+   const row=latest(p,input.proposalId),b=decode(row);
+   if(row.revision!==input.expectedRevision||row.body_hash!==input.expectedRecordHash)fail('REVISION_CONFLICT','Curation revision changed',409);
+   if(b.state!=='accepted_for_staging'||b.proposal.destination!=='forge'||b.candidate)fail('POLICY_DENIED','Accepted unlinked Forge proposal required',409);
+   current(ctx,b);
+   const t=forge.read(ctx,identifier(input.tool.toolId),input.tool.version);
+   if(t.packageHash!==hashValue(input.tool.packageHash)||t.state!=='staged_review_only')fail('REVISION_CONFLICT','Exact staged tool package required',409);
+   return put({...b,revision:b.revision+1,state:'tool_linked',candidate:{kind:'forge_tool',toolId:t.toolId,version:t.version,packageHash:t.packageHash,reason,linkedAt:now(),requiredMeasurements:['manual_baseline','verified_tool_cost','negative_tests','independent_review'],measuredSavings:null}});
+  });
+ }
  function list(ctx,{limit=50,offset=0}={}){
   const p=project(ctx);if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>2000)fail('INVALID_INPUT','Invalid curation page');
   const rows=db.prepare('SELECT a.* FROM learning_curation_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM learning_curation_revisions b WHERE b.project_id=a.project_id AND b.proposal_id=a.proposal_id) ORDER BY a.proposal_id LIMIT ? OFFSET ?').all(p,limit+1,offset);
   return {items:rows.slice(0,limit).map(view),nextOffset:rows.length>limit?offset+limit:null,limitations:['Recorded review proposals, not active rules.','Source classifications may change; acceptance and linking revalidate current evidence.','Candidate links confer no execution, installation or promotion authority.']};
  }
- return {capture,review,linkCandidate,list,read:(ctx,id)=>view(latest(project(ctx),id))};
+ return {capture,review,linkCandidate,linkTool,list,read:(ctx,id)=>view(latest(project(ctx),id))};
 }
