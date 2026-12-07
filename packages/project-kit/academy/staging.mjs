@@ -248,13 +248,38 @@ export function getCandidateDiff(dataDir, projectId, projectRoot, candidateId, v
   return { manifest, integrityOk, computedHash, diff };
 }
 
+// The journal may have been transferred from a different installation. Never
+// follow a historical absolute path; operation identity is the portable key.
+function snapshotFor(dataDir, projectId, op) {
+  const rel='academy-journal/'+id(projectId,'projectId')+'/snapshots/'+id(op.operationId,'operationId');
+  const snapshotDir=resolveSafeProjectPath(dataDir,rel,{allowMissingLeaf:false}).fullPath;
+  const manifestPath=resolveSafeProjectPath(snapshotDir,'_snapshot.json',{allowMissingLeaf:false}).fullPath;
+  const snapshotManifest=JSON.parse(readFileSync(manifestPath,'utf8'));
+  if(!Array.isArray(snapshotManifest)||!Array.isArray(op.files)||snapshotManifest.length!==op.files.length||
+     new Set(snapshotManifest.map(x=>x.relativePath)).size!==snapshotManifest.length||
+     snapshotManifest.some(x=>!op.files.some(f=>f.relativePath===x.relativePath)))
+    throw Error('Snapshot manifest does not match journal operation');
+  return {snapshotDir,snapshotManifest};
+}
 function revertFromSnapshot(projectRoot, snapshotDir, snapshotManifest, writtenPaths = null) {
+  // Validate all backup bytes and targets before making the first change.
+  const restores=[];
   for (const item of snapshotManifest) {
     if (writtenPaths && !writtenPaths.has(item.relativePath)) continue;
-    const target = resolveTarget(projectRoot, item.relativePath);
+    const target=resolveTarget(projectRoot,item.relativePath);
+    if(typeof item.existed!=='boolean')throw Error('Invalid snapshot state');
+    let content=null;
+    if(item.existed){
+      const backup=resolveSafeProjectPath(snapshotDir,item.relativePath,{allowMissingLeaf:false}).fullPath;
+      const st=lstatSync(backup);
+      if(!st.isFile()||st.nlink!==1)throw Error('Unsafe snapshot backup');
+      content=readFileSync(backup);
+      if(hash(content)!==item.priorHash)throw Error('Snapshot backup hash mismatch: '+item.relativePath);
+    }else if(item.priorHash!==null)throw Error('Invalid absent snapshot hash');
+    restores.push({item,target,content});
+  }
+  for (const {item,target,content} of restores) {
     if (item.existed) {
-      const backupFile = join(snapshotDir, item.relativePath);
-      const content = readFileSync(backupFile);
       writeAtomic(target, content);
     } else if (existsSync(target)) {
       rmSync(target, { force: true });
@@ -363,11 +388,16 @@ export function recoverPendingAcademyJournal(dataDir, projectId, projectRoot) {
   const recovered = [];
   for (const op of journal) {
     if (op.type !== 'install_pending' || completed.has(op.operationId)) continue;
-    const snapManifestPath = join(op.snapshotDir, '_snapshot.json');
-    if (existsSync(snapManifestPath)) {
-      const snapshotManifest = JSON.parse(readFileSync(snapManifestPath, 'utf8'));
-      revertFromSnapshot(projectRoot, op.snapshotDir, snapshotManifest);
+    const {snapshotDir,snapshotManifest}=snapshotFor(dataDir,projectId,op);
+    const written=new Set();
+    for(const item of snapshotManifest){
+      const target=resolveTarget(projectRoot,item.relativePath);
+      const current=existsSync(target)?hash(readFileSync(target)):null;
+      if(current===item.priorHash)continue;
+      if(current!==op.files.find(f=>f.relativePath===item.relativePath)?.sha256)throw Error('Pending Academy recovery conflict: '+item.relativePath);
+      written.add(item.relativePath);
     }
+    revertFromSnapshot(projectRoot,snapshotDir,snapshotManifest,written);
     const entry = appendJournal(dataDir, projectId, {
       operationId: 'rec-' + randomUUID().slice(0, 12),
       type: 'install_recovered',
@@ -389,9 +419,7 @@ export function rollbackCandidate(dataDir, projectId, projectRoot, operationId, 
     throw new Error('Operation already rolled back: ' + operationId);
   }
 
-  const snapManifestPath = join(op.snapshotDir, '_snapshot.json');
-  if (!existsSync(snapManifestPath)) throw new Error('Missing rollback snapshot for ' + operationId);
-  const snapshotManifest = JSON.parse(readFileSync(snapManifestPath, 'utf8'));
+  const {snapshotDir,snapshotManifest}=snapshotFor(dataDir,projectId,op);
 
   // Detect post-install user customizations before touching any target file
   const conflicts = [];
@@ -413,7 +441,7 @@ export function rollbackCandidate(dataDir, projectId, projectRoot, operationId, 
     throw err;
   }
 
-  revertFromSnapshot(projectRoot, op.snapshotDir, snapshotManifest);
+  revertFromSnapshot(projectRoot, snapshotDir, snapshotManifest);
 
   return appendJournal(dataDir, projectId, {
     operationId: 'rb-' + randomUUID().slice(0, 12),
