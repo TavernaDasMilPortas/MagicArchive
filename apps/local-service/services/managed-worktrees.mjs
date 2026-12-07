@@ -1,4 +1,5 @@
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {existsSync,lstatSync,realpathSync} from 'node:fs';
 import {dirname,join,resolve,relative,isAbsolute,sep} from 'node:path';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
@@ -282,6 +283,27 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const condition={resourceId:b.resourceId,manifestHash:b.manifestHash,commit:b.commit,arm:input.arm,skillHash,coverage:input.skill?'skill_file_presence_only':'product_condition_not_attested',gitVisibleHash:digest(status)};
   return {...condition,conditionHash:digest(condition)};
  }
+ function observePromotionVariant(ctx,input){
+  const p=user(ctx);assertShape(input,['resourceId','expectedManifestHash','path','sha256','baselineSha256','initial']);
+  const path=normalizeSafeRelPath(input.path),expected=hashValue(input.sha256),base=hashValue(input.baselineSha256);
+  if(!/^\.agents\/skills\/[a-zA-Z0-9._-]+\/SKILL\.md$/.test(path)||typeof input.initial!=='boolean')fail('INVALID_INPUT','Exact archived skill path required');
+  const b=view(row(p,input.resourceId));if(b.state!=='created'||b.manifestHash!==hashValue(input.expectedManifestHash)||b.baseCommit||b.sourceWasDirty)fail('REVISION_CONFLICT','Clean-baseline dedicated worktree required',409);
+  const m=missions.read(ctx,b.missionId);if(!m.plan||m.plan.hash!==b.planHash||m.plan.version!==b.planVersion||m.plan.baseline?.commit!==b.commit)fail('REVISION_CONFLICT','Mission baseline changed',409);
+  const s=source(p,b.resourceId),owned=inspectOwned(b,s);
+  const status=()=>owned.run(['status','--porcelain=v1','-z','--untracked-files=all','--ignored']);
+  const before=status();
+  const inspection=workspaceInspection(()=>owned.target),binding=inspection.bind(ctx);
+  const read=()=>inspection.run(inspection.validate({paths:[path]}),{...ctx,binding}).files[0].sha256;
+  const skillHash=read();
+  if(skillHash!==expected)fail('TREATMENT_MISMATCH','Worktree does not contain exact archived variant',422);
+  const committed=owned.run(['cat-file','blob',b.commit+':'+path]);
+  // Text-only skill archive; LF/CRLF byte differences fail closed.
+  if(createHash('sha256').update(committed,'utf8').digest('hex')!==base)fail('STALE_BASELINE','Committed baseline does not match archived skill',409);
+  if(input.initial&&before!==(expected===base?'':' M '+path+'\0'))fail('DIRTY_WORKTREE','Only the candidate skill replacement is allowed before the trial',422);
+  const observed=observe(ctx,{resourceId:b.resourceId,expectedManifestHash:b.manifestHash});
+  if(status()!==before||read()!==skillHash)fail('STALE_BASELINE','Variant changed during observation',409);
+  return {resourceId:b.resourceId,manifestHash:b.manifestHash,missionId:b.missionId,commit:b.commit,planHash:b.planHash,rootFingerprint:owned.rootHash,skillHash,gitVisibleDigest:observed.gitVisibleDigest,criteriaHash:digest(observed.criteria),coverage:'exact_skill_bytes_and_git_visible_state_only'};
+ }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,createIntegration,publishIntegrationReview,remove,observe,observeExperimentCondition,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','recovery_required') LIMIT 1").get()};
+ return {create,createIntegration,publishIntegrationReview,remove,observe,observeExperimentCondition,observePromotionVariant,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','recovery_required') LIMIT 1").get()};
 }

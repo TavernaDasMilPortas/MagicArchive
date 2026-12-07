@@ -246,7 +246,7 @@ if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row re
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
 const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
-const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations});
+const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations,worktrees:{observePromotionVariant:(...args)=>managedWorktrees.observePromotionVariant(...args)}});
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
@@ -509,8 +509,11 @@ const server = createServer(async (req, res) => {
       if (a.expectedHash && a.expectedHash !== cand.approvedHash) {
         throw Error('Client expectedHash does not match approved candidate packageHash');
       }
+      const gateProof=promotionGate.requireInstall({projectId:project,kind:'local_user',principalId:'local-user'},{candidateId:cid,packageHash:cand.approvedHash,gateId:a.gateId,gateHash:a.gateHash});
+      if(gateProof&&a.overwriteConflicts===true)throw new CommandError('POLICY_DENIED','Behavioral gate never permits forced overwrite',403);
       const op = installCandidate(data, project, conf.root, cid, {
-        version: a.version,
+        version: gateProof?.version??a.version,
+        promotionGate:gateProof,
         expectedHash: cand.approvedHash,
         overwriteConflicts: a.overwriteConflicts === true,
         actor: 'local-user'
@@ -523,7 +526,7 @@ const server = createServer(async (req, res) => {
         sessionId: a.sessionId ?? 'academy',
         runId: a.runId ?? op.operationId,
         agentDefinitionId: 'local-user',
-        payload: { candidateId: cid, packageHash: op.packageHash, operationId: op.operationId, version: op.version },
+        payload: { candidateId: cid, packageHash: op.packageHash, operationId: op.operationId, version: op.version, ...(gateProof?{promotionGate:gateProof}:{}) },
         evidenceRefs: ['academy-journal:' + op.operationId]
       });
       return json(res, 200, op);
@@ -860,6 +863,9 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/promotion-gates')return json(res,200,promotionGate.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates')return json(res,201,promotionGate.prepare(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/review')return json(res,200,promotionGate.review(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/preregister')return json(res,200,promotionGate.preregister(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/record-behavior')return json(res,200,promotionGate.recordBehavior(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/review-behavior')return json(res,200,promotionGate.reviewBehavior(ctx,await body(req)));
       if(req.method==='GET'&&u.pathname==='/api/v1/promotion-gates/read')return json(res,200,promotionGate.read(ctx,u.searchParams.get('gateId')));
       return json(res,404,{error:'Promotion gate route not found'});
     }

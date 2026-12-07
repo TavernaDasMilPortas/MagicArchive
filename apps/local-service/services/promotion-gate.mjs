@@ -2,11 +2,11 @@ import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/c
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 const POLICY={version:'academy-promotion-v1',riskByKind:{skill:'R2',agent:'R2',workflow:'R2',rule:'R4',decree:'R4'},requireHeldoutGain:true,requireAllHeldout:true,requireNoRegressions:true,requireBehavioralEvidence:true,automaticActivation:false};
-export function openPromotionGate(db,{history,evaluations,now=()=>new Date().toISOString()}={}){
+export function openPromotionGate(db,{history,evaluations,worktrees,now=()=>new Date().toISOString()}={}){
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Promotion gate requires independent local user',403);return identifier(ctx.projectId)}
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
  const latest=(p,id)=>db.prepare('SELECT * FROM academy_promotion_gate_revisions WHERE project_id=? AND gate_id=? ORDER BY revision DESC LIMIT 1').get(p,identifier(id));
- function view(r){if(!r)fail('NOT_FOUND','Promotion gate not found',404);const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==r.project_id||b.gateId!==r.gate_id||b.revision!==r.revision)fail('INTEGRITY_FAILED','Gate changed',422);return {...b,gateHash:r.body_hash,promotionAuthorized:false,activationAuthorized:false}}
+ function view(r){if(!r)fail('NOT_FOUND','Promotion gate not found',404);const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==r.project_id||b.gateId!==r.gate_id||b.revision!==r.revision)fail('INTEGRITY_FAILED','Gate changed',422);return {...b,gateHash:r.body_hash,promotionAuthorized:false,eligibleForLocalInstall:b.state==='behavior_reviewed_human_attested',activationAuthorized:false}}
  function put(b){db.prepare('INSERT INTO academy_promotion_gate_revisions VALUES(?,?,?,?,?)').run(b.projectId,b.gateId,b.revision,JSON.stringify(b),digest(b));return view(latest(b.projectId,b.gateId))}
  function archive(ctx,ref){
   assertShape(ref,['entityId','version','snapshotHash']);const a=history.read(ctx,identifier(ref.entityId),ref.version);
@@ -32,6 +32,91 @@ export function openPromotionGate(db,{history,evaluations,now=()=>new Date().toI
   blockers.push('independent_behavioral_gate_unavailable');
   return {policyHash:digest(POLICY),risk,baselineTrialHash:digest(bt),candidateTrialHash:digest(ct),suiteHash:ct.suiteHash,environmentHash:ct.environmentHash,comparison:{heldoutGain:cmp.heldoutGain,heldoutCount:heldout.length,heldoutPassed:heldout.filter(x=>x.passed).length,regressions:cmp.regressions,criticalFailed:cmp.criticalFailed},previewHash:preview.previewHash,rootFingerprint:preview.rootFingerprint,conflicts,blockers,staticEligible,promotionAuthorized:false};
  }
+ function current(ctx,old){
+  const evidence=observe(ctx,old.spec);
+  if(digest(evidence)!==old.evidenceHash)fail('REVISION_CONFLICT','Evaluation, policy or active baseline changed; create a new gate',409);
+  return evidence;
+ }
+ function append(p,old,patch){
+  return tx(()=>{const r=latest(p,old.gateId);if(r.body_hash!==old.gateHash)fail('REVISION_CONFLICT','Gate changed',409);return put({...JSON.parse(r.body),...patch,revision:old.revision+1,previousHash:r.body_hash})});
+ }
+ function exact(ctx,input,fields){
+  const p=user(ctx);assertShape(input,['gateId','expectedRevision','expectedGateHash',...fields]);assertRevision(input.expectedRevision);
+  const old=view(latest(p,input.gateId));
+  if(old.revision!==input.expectedRevision||old.gateHash!==hashValue(input.expectedGateHash))fail('REVISION_CONFLICT','Gate changed',409);
+  return {p,old};
+ }
+ function variant(ctx,old,arm,initial){
+  if(!worktrees)fail('CAPABILITY_UNAVAILABLE','Managed worktrees required',503);
+  const a=archive(ctx,old.spec[arm]);
+  if(a.kind!=='skill'||a.files.length!==1)fail('POLICY_DENIED','V5 behavioral pathway supports a single scoped skill only; other entity kinds require a separate security policy',403);
+  const ref=old.behavior.worktrees[arm];
+  return worktrees.observePromotionVariant(ctx,{...ref,path:a.files[0].path,sha256:a.files[0].sha256,baselineSha256:archive(ctx,old.spec.baseline).files[0].sha256,initial});
+ }
+ function preregister(ctx,input){
+  const {p,old}=exact(ctx,input,['worktrees','environment','cases']);
+  if(old.state!=='static_reviewed_behavior_blocked'||!current(ctx,old).staticEligible)fail('INVALID_TRANSITION','Review static evidence first',422);
+  const b=archive(ctx,old.spec.baseline),c=archive(ctx,old.spec.candidate);
+  if(b.kind!=='skill'||c.kind!=='skill'||b.files.length!==1||c.files.length!==1||b.files[0].path!==c.files[0].path)fail('POLICY_DENIED','Only scoped skill promotion supported',403);
+  assertShape(input.worktrees,['baseline','candidate']);
+  const refs=Object.fromEntries(['baseline','candidate'].map(arm=>{const v=input.worktrees[arm];assertShape(v,['resourceId','expectedManifestHash']);return [arm,{resourceId:identifier(v.resourceId),expectedManifestHash:hashValue(v.expectedManifestHash)}]}));
+  if(refs.baseline.resourceId===refs.candidate.resourceId)fail('INVALID_INPUT','Two separate worktrees required');
+  assertShape(input.environment,['hostVersion','model','protocol']);
+  const environment={hostVersion:shortText(input.environment.hostVersion,100),model:shortText(input.environment.model,100),protocol:shortText(input.environment.protocol,2000)};
+  if(!Array.isArray(input.cases)||input.cases.length<2||input.cases.length>16)fail('INVALID_INPUT','Preregister 2–16 independent behavioral cases');
+  const cases=input.cases.map(x=>{assertShape(x,['id','scenario','expected','critical']);if(typeof x.critical!=='boolean')fail('INVALID_INPUT','Critical flag required');return {id:identifier(x.id),scenario:shortText(x.scenario,1000),expected:shortText(x.expected,1000),critical:x.critical}});
+  if(new Set(cases.map(x=>x.id)).size!==cases.length||new Set(cases.map(x=>x.scenario.trim().toLowerCase())).size!==cases.length||!cases.some(x=>x.critical))fail('INVALID_INPUT','Distinct scenarios and a critical case required');
+  const spec={worktrees:refs,environment,cases,baselineSnapshotHash:b.snapshotHash,candidateSnapshotHash:c.snapshotHash};
+  const draft={...old,behavior:spec},initial={baseline:variant(ctx,draft,'baseline',true),candidate:variant(ctx,draft,'candidate',true)};
+  if(initial.baseline.commit!==initial.candidate.commit||initial.baseline.planHash!==initial.candidate.planHash||initial.baseline.missionId!==initial.candidate.missionId||initial.baseline.rootFingerprint===initial.candidate.rootFingerprint)fail('INCOMPARABLE','Both variants need the same mission baseline and distinct owned worktrees',422);
+  const protocolHash=digest({spec,initial});
+  return append(p,old,{state:'behavior_preregistered',behavior:{...spec,initial,protocolHash,registeredAt:now(),results:null,authority:'local_human_protocol_not_host_attestation'}});
+ }
+ function recordBehavior(ctx,input){
+  const {p,old}=exact(ctx,input,['protocolHash','results','confirmIndependentObservation']);
+  if(old.state!=='behavior_preregistered'||hashValue(input.protocolHash)!==old.behavior.protocolHash||input.confirmIndependentObservation!==true)fail('POLICY_DENIED','Current preregistered protocol and explicit independent human observation required',403);
+  current(ctx,old);
+  const spec=old.behavior;
+  if(!Array.isArray(input.results)||input.results.length!==spec.cases.length)fail('INVALID_INPUT','Every frozen case needs both results');
+  const results=spec.cases.map(c=>{
+   const matching=input.results.filter(x=>x.id===c.id);if(matching.length!==1)fail('INVALID_INPUT','Missing or duplicate case: '+c.id);
+   const x=matching[0];assertShape(x,['id','baseline','candidate']);
+   const arms=Object.fromEntries(['baseline','candidate'].map(arm=>{const a=x[arm];assertShape(a,['passed','observation']);if(typeof a.passed!=='boolean')fail('INVALID_INPUT','Explicit pass/fail required');const observation=shortText(a.observation,4000);return [arm,{passed:a.passed,observation,artifactHash:digest({caseId:c.id,arm,observation})}]}));
+   return {id:c.id,critical:c.critical,...arms};
+  });
+  const final={baseline:variant(ctx,old,'baseline',false),candidate:variant(ctx,old,'candidate',false)};
+  for(const arm of ['baseline','candidate'])for(const key of ['commit','planHash','missionId','rootFingerprint','skillHash','manifestHash'])if(final[arm][key]!==spec.initial[arm][key])fail('STALE_BASELINE','Variant identity changed: '+arm,409);
+  const blockers=[];if(results.some(x=>!x.candidate.passed))blockers.push('behavioral_candidate_case_failed');
+  if(results.some(x=>x.baseline.passed&&!x.candidate.passed))blockers.push('behavioral_regression');
+  if(!results.some(x=>!x.baseline.passed&&x.candidate.passed))blockers.push('no_observed_behavioral_gain');
+  const record={protocolHash:spec.protocolHash,results,final,blockers,recordedAt:now(),reviewer:'local-user',authority:'human_attested_observation_with_core_variant_hashes',independentPersonVerified:false,hostInvocationVerified:false,causalityEstablished:false};
+  return append(p,old,{state:blockers.length?'behavior_failed':'behavior_recorded',behavior:{...spec,record,receiptHash:digest(record)}});
+ }
+ function reviewBehavior(ctx,input){
+  const {p,old}=exact(ctx,input,['receiptHash','decision','reason']);
+  if(old.state!=='behavior_recorded'||hashValue(input.receiptHash)!==old.behavior.receiptHash||!['accept_for_local_install','reject'].includes(input.decision))fail('INVALID_TRANSITION','Current observed behavior receipt required',422);
+  current(ctx,old);
+  for(const arm of ['baseline','candidate'])if(digest(variant(ctx,old,arm,false))!==digest(old.behavior.record.final[arm]))fail('STALE_BASELINE','Worktree changed after receipt',409);
+  const review={actor:'local-user',decision:input.decision,reason:shortText(input.reason,1000),receiptHash:input.receiptHash,at:now()};
+  return append(p,old,{state:input.decision==='reject'?'rejected':'behavior_reviewed_human_attested',behavior:{...old.behavior,review}});
+ }
+ // Gate is evaluated again immediately before the separate transactional install.
+ // Legacy initial candidates are not retroactively blocked; registered successors
+ // and curated versions must have the exact reviewed receipt.
+ function requireInstall(ctx,{candidateId,packageHash,gateId,gateHash}){
+  const p=user(ctx),id=identifier(candidateId),h=hashValue(packageHash);
+  const rows=db.prepare('SELECT version,package_hash,body FROM academy_entity_versions WHERE project_id=? AND entity_id=? ORDER BY version DESC').all(p,id);
+  const curated=Boolean(db.prepare("SELECT 1 FROM learning_curation_revisions WHERE project_id=? AND json_extract(body,'$.candidate.entityId')=? AND json_extract(body,'$.candidate.packageHash')=? LIMIT 1").get(p,id,h));
+  const target=rows.find(x=>x.package_hash===h),successor=rows.length>0&&(rows.length>1||!target||curated);
+  if(!successor&&!curated)return null;
+  if(!gateId||!gateHash)fail('POLICY_DENIED','Registered successor or curated version requires current behavioral gate',403);
+  const old=view(latest(p,gateId));
+  if(old.state!=='behavior_reviewed_human_attested'||old.gateHash!==hashValue(gateHash)||old.spec.candidate.entityId!==id||!target||old.spec.candidate.version!==target.version)fail('POLICY_DENIED','Gate does not authorize this exact package',403);
+  const a=archive(ctx,old.spec.candidate);
+  if(a.packageHash!==h||!current(ctx,old).staticEligible)fail('POLICY_DENIED','Package or current evidence changed',403);
+  for(const arm of ['baseline','candidate'])if(digest(variant(ctx,old,arm,false))!==digest(old.behavior.record.final[arm]))fail('STALE_BASELINE','Behavioral variant changed before installation',409);
+  return {gateId:old.gateId,gateHash:old.gateHash,version:a.version,packageHash:a.packageHash,receiptHash:old.behavior.receiptHash};
+ }
  function prepare(ctx,input){
   const p=user(ctx);assertShape(input,['gateId','baseline','candidate','baselineTrialId','candidateTrialId']);
   const gateId=identifier(input.gateId),spec={baseline:input.baseline,candidate:input.candidate,baselineTrialId:identifier(input.baselineTrialId),candidateTrialId:identifier(input.candidateTrialId)};
@@ -50,5 +135,5 @@ export function openPromotionGate(db,{history,evaluations,now=()=>new Date().toI
   if(input.decision==='review_static_evidence'&&!current.staticEligible)fail('POLICY_DENIED','Policy rejects regression, missing evidence, conflict or R4 effects',403);
   return tx(()=>{const r=latest(p,input.gateId);if(r.body_hash!==old.gateHash)fail('REVISION_CONFLICT','Gate changed',409);return put({...JSON.parse(r.body),state:input.decision==='reject'?'rejected':'static_reviewed_behavior_blocked',review:{actor:'local-user',decision:input.decision,reason:shortText(input.reason,1000),at:now()},reviewHash,revision:old.revision+1,previousHash:r.body_hash})});
  }
- return {prepare,review,read:(ctx,id)=>view(latest(user(ctx),id)),list:ctx=>({items:db.prepare('SELECT a.* FROM academy_promotion_gate_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM academy_promotion_gate_revisions b WHERE b.project_id=a.project_id AND b.gate_id=a.gate_id) ORDER BY a.gate_id LIMIT 200').all(user(ctx)).map(view)})};
+ return {prepare,review,preregister,recordBehavior,reviewBehavior,requireInstall,read:(ctx,id)=>view(latest(user(ctx),id)),list:ctx=>({items:db.prepare('SELECT a.* FROM academy_promotion_gate_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM academy_promotion_gate_revisions b WHERE b.project_id=a.project_id AND b.gate_id=a.gate_id) ORDER BY a.gate_id LIMIT 200').all(user(ctx)).map(view)})};
 }
