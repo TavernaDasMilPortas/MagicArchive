@@ -8,6 +8,7 @@ import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath,writeAto
 import {ensureProjectScope} from './scopes.mjs';
 import {workspaceInspection} from './workspace-inspection.mjs';
 import {runUnityTests} from '../../../packages/portal-unity/test-runner.mjs';
+import {promotionBundle} from '../../../packages/project-kit/academy/promotion-paths.mjs';
 const canonical=p=>realpathSync.native(p);
 const same=(a,b)=>relative(a,b)==='';
 const inside=(a,b)=>{const r=relative(a,b);return r===''||!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+sep)};
@@ -321,6 +322,48 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   writeAtomicSafe(owned.target,ref.path,content,{allowedPrefixes:['.agents/skills/']});
   return observePromotionVariant(ctx,{...ref,initial:true});
  }
+ // Only exact archived entity files may differ before the trial. Resume partial
+ // preparation only if every file still equals its baseline or candidate hash.
+ function promotionBundleState(ctx,input,{allowMixed=false}={}){
+  const p=user(ctx);assertShape(input,['resourceId','expectedManifestHash','kind','entityId','files','initial']);
+  if(typeof input.initial!=='boolean')fail('INVALID_INPUT','Explicit phase required');
+  const files=promotionBundle(input.kind,input.entityId,input.files);
+  const b=view(row(p,input.resourceId));if(b.state!=='created'||b.manifestHash!==hashValue(input.expectedManifestHash)||b.baseCommit||b.sourceWasDirty)fail('REVISION_CONFLICT','Clean-baseline dedicated worktree required',409);
+  const m=missions.read(ctx,b.missionId);
+  if(!m.plan||m.plan.hash!==b.planHash||m.plan.version!==b.planVersion||m.plan.baseline?.commit!==b.commit)fail('REVISION_CONFLICT','Mission baseline changed',409);
+  const s=source(p,b.resourceId),owned=inspectOwned(b,s);
+  const status=()=>owned.run(['status','--porcelain=v1','-z','--untracked-files=all','--ignored']);
+  const before=status(),inspection=workspaceInspection(()=>owned.target),binding=inspection.bind(ctx);
+  const read=()=>inspection.run(inspection.validate({paths:files.map(f=>f.path)}),{...ctx,binding}).files;
+  const observedFiles=read();
+  for(const f of files){
+   const actual=observedFiles.find(x=>x.path===f.path)?.sha256;
+   const committed=owned.run(['cat-file','blob',b.commit+':'+f.path]);
+   if(createHash('sha256').update(committed,'utf8').digest('hex')!==f.baselineSha256)fail('STALE_BASELINE','Committed artifact differs from archive: '+f.path,409);
+   if(actual!==f.sha256&&!(allowMixed&&actual===f.baselineSha256))fail('TREATMENT_MISMATCH','Exact archived artifact required: '+f.path,422);
+  }
+  const actualStatus=before.split('\0').filter(Boolean).sort();
+  if(input.initial){
+   const allowed=files.filter(f=>observedFiles.find(x=>x.path===f.path).sha256!==f.baselineSha256).map(f=>' M '+f.path).sort();
+   if(JSON.stringify(actualStatus)!==JSON.stringify(allowed))fail('DIRTY_WORKTREE','Only reviewed artifact replacements allowed before trial',422);
+  }else if(actualStatus.some(x=>x.startsWith('?? ')||x.startsWith('!! ')))fail('UNOBSERVED_OUTPUTS','Untracked or ignored outputs are outside the proof',422);
+  const observed=observe(ctx,{resourceId:b.resourceId,expectedManifestHash:b.manifestHash});
+  if(status()!==before||digest(read())!==digest(observedFiles))fail('STALE_BASELINE','Bundle changed during observation',409);
+  return {owned,files,observedFiles,receipt:{resourceId:b.resourceId,manifestHash:b.manifestHash,missionId:b.missionId,commit:b.commit,planHash:b.planHash,rootFingerprint:owned.rootHash,bundleHash:digest(observedFiles.map(f=>({path:f.path,sha256:f.sha256}))),gitVisibleDigest:observed.gitVisibleDigest,criteriaHash:digest(observed.criteria),coverage:'exact_entity_bundle_and_git_visible_state_only'}};
+ }
+ function observePromotionBundle(ctx,input){return promotionBundleState(ctx,input).receipt}
+ function applyPromotionBundle(ctx,input){
+  user(ctx);assertShape(input,['resourceId','expectedManifestHash','kind','entityId','files']);
+  const files=promotionBundle(input.kind,input.entityId,input.files,{content:true});
+  if(files.some(f=>typeof f.content!=='string'||createHash('sha256').update(f.content,'utf8').digest('hex')!==f.sha256)||files.reduce((n,f)=>n+Buffer.byteLength(f.content),0)>262144)fail('INTEGRITY_FAILED','Archive bundle bytes do not match',422);
+  const request={...input,files:files.map(({content,...f})=>f),initial:true};
+  for(const f of files){
+   const state=promotionBundleState(ctx,request,{allowMixed:true});
+   if(state.observedFiles.find(x=>x.path===f.path).sha256===f.sha256)continue;
+   writeAtomicSafe(state.owned.target,f.path,f.content,{allowedPrefixes:[f.path]});
+  }
+  return observePromotionBundle(ctx,request);
+ }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,createIntegration,publishIntegrationReview,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','recovery_required') LIMIT 1").get()};
+ return {create,createIntegration,publishIntegrationReview,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','recovery_required') LIMIT 1").get()};
 }

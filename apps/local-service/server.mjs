@@ -248,7 +248,7 @@ if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row re
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
 const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
-const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations,worktrees:{observePromotionVariant:(...args)=>managedWorktrees.observePromotionVariant(...args),create:(...args)=>managedWorktrees.create(...args),applyPromotionVariant:(...args)=>managedWorktrees.applyPromotionVariant(...args)},missions:{read:(...args)=>missions.read(...args)}});
+const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations,worktrees:{observePromotionVariant:(...args)=>managedWorktrees.observePromotionVariant(...args),create:(...args)=>managedWorktrees.create(...args),applyPromotionVariant:(...args)=>managedWorktrees.applyPromotionVariant(...args),observePromotionBundle:(...args)=>managedWorktrees.observePromotionBundle(...args),applyPromotionBundle:(...args)=>managedWorktrees.applyPromotionBundle(...args)},missions:{read:(...args)=>missions.read(...args)}});
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
@@ -511,10 +511,13 @@ const server = createServer(async (req, res) => {
       if (a.expectedHash && a.expectedHash !== cand.approvedHash) {
         throw Error('Client expectedHash does not match approved candidate packageHash');
       }
-      const gateProof=promotionGate.requireInstall({projectId:project,kind:'local_user',principalId:'local-user'},{candidateId:cid,packageHash:cand.approvedHash,gateId:a.gateId,gateHash:a.gateHash});
+      const staged=getCandidateDiff(data,project,conf.root,cid,a.version);
+      if(!staged.integrityOk||staged.computedHash!==cand.approvedHash)throw new CommandError('REVISION_CONFLICT','Staged package differs from approved hash',409);
+      const replacesExisting=staged.diff.some(f=>f.action==='modify');
+      const gateProof=promotionGate.requireInstall({projectId:project,kind:'local_user',principalId:'local-user'},{candidateId:cid,packageHash:cand.approvedHash,gateId:a.gateId,gateHash:a.gateHash,replacesExisting});
       if(gateProof&&a.overwriteConflicts===true)throw new CommandError('POLICY_DENIED','Behavioral gate never permits forced overwrite',403);
       const op = installCandidate(data, project, conf.root, cid, {
-        version: gateProof?.version??a.version,
+        version: gateProof?.version??staged.manifest.version,
         promotionGate:gateProof,
         expectedHash: cand.approvedHash,
         overwriteConflicts: a.overwriteConflicts === true,
