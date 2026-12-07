@@ -400,6 +400,7 @@ export function discoverProject(root, opts = {}) {
       if (!rel || isSensitiveRelPath(rel)) {exclude('sensitive_or_excluded');continue;}
       // Installed MagicArchive implementation is not game source. Keep its skill
       // definitions discoverable for reuse; do not inspect or own its runtime.
+      if (/^\.agents\/\.magicarchive-plugin-(?:stage|backup|install)/i.test(rel)){exclude('magicarchive_managed_infrastructure');continue;}
       if (/^\.agents\/plugins\/magicarchive\//i.test(rel)&&!/^\.agents\/plugins\/magicarchive\/skills(?:\/|$)/i.test(rel)){exclude('magicarchive_managed_infrastructure');continue;}
       const isDir = d.isDirectory();
       if (isGitignored(rel, isDir, localRules)) {exclude('gitignore');continue;}

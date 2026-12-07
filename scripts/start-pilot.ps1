@@ -96,8 +96,53 @@ if(!$AuthorizePersistentPlugin -and !$NoBrowser -and !$ConfirmDisposable){
 if($AuthorizePersistentPlugin){
  & $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') authorize-persistent (Join-Path $pilot.data 'pilot-receipt.json') --confirm-app
  if($LASTEXITCODE -ne 0){throw 'Persistent plugin authorization failed; pilot data preserved'}
- Write-Host "In Antigravity plugin settings, set MAGICARCHIVE_INSTALL_ROOT to $repo"
- Write-Host "Set MAGICARCHIVE_PILOT_RECEIPT to $(Join-Path $pilot.data 'pilot-receipt.json')"
+ $receipt=Join-Path $pilot.data 'pilot-receipt.json'
+ $boundRoot=(Get-Content -Raw -LiteralPath $pilot.config|ConvertFrom-Json).root
+ $agy=Get-Command agy -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+ $installNative=$false
+ if(!$NoBrowser -and !$ConfirmDisposable){
+  if($agy -and $agy.Source -match '\.exe
+}
+if (!$RegisterAppMcp -and !$NoBrowser -and !$ConfirmDisposable) {
+ Add-Type -AssemblyName System.Windows.Forms
+ $RegisterAppMcp=([System.Windows.Forms.MessageBox]::Show('Register the native Antigravity App MCP automatically? This adds an isolated pilot gateway to your global MCP config, preserving other servers. Project access requires a temporary capability.','MagicArchive - Antigravity App','YesNo') -eq 'Yes')
+}
+if($RegisterAppMcp){
+ if(!$UpgradeAppMcp -and !$NoBrowser -and !$ConfirmDisposable -and (Test-Path -LiteralPath (Join-Path $parent 'app-mcp-install.json'))){
+  Add-Type -AssemblyName System.Windows.Forms
+  $UpgradeAppMcp=([System.Windows.Forms.MessageBox]::Show('Update a previously verified MagicArchive App gateway to this distribution if needed? Other servers and previous pilot databases will be preserved. Restart Antigravity after installation.','MagicArchive - App gateway update','YesNo') -eq 'Yes')
+ }
+ $upgradeArgs=@()
+ if($UpgradeAppMcp){$upgradeArgs+='--upgrade-verified'}
+ $registration=& $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') register --confirm-app @upgradeArgs 2>&1
+ if($LASTEXITCODE -ne 0){throw ('App MCP registration failed; service and data preserved: '+($registration -join ' '))}
+ $registered=($registration -join "`n")|ConvertFrom-Json
+ $binding=& $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') issue (Join-Path $pilot.data 'pilot-receipt.json') --confirm-app
+ if($LASTEXITCODE -ne 0){throw 'App MCP binding issuance failed; data preserved.'}
+ $bound=$binding|ConvertFrom-Json
+ Write-Host 'Native App gateway registered. Restart Antigravity, select this project, then use the prompt below. Host discovery is not yet confirmed.'
+ if($registered.legacyEntryPresent){Write-Warning 'A separate global magicarchive entry exists. Disable/remove the OLD manually configured pilot entry in Customizations, preserving other servers. Use magicarchive-pilot.'}
+ Write-Host "Private pilot prompt: $($bound.promptPath)"
+ if(!$NoBrowser){Start-Process notepad.exe -ArgumentList ('"'+$bound.promptPath+'"')}
+}
+if(!$NoBrowser){Start-Process "http://127.0.0.1:$Port/#$tok"}
+Write-Host 'Pilot ready. Close the service console normally when finished. No global plugin installed; optional App MCP gateway is separate.'
+){
+   $installNative=([System.Windows.Forms.MessageBox]::Show('Install the verified native plugin in this workspace, automatically pinning its receipt? No global plugin changes.','MagicArchive - Workspace plugin','YesNo') -eq 'Yes')
+  }else{Write-Warning 'Antigravity CLI agy.exe not found. Install the official CLI from https://antigravity.google/cli and resume this receipt, or configure the plugin manually.'}
+ }
+ if($installNative){
+  $flags=@('--confirm-local')
+  if(Test-Path -LiteralPath (Join-Path $boundRoot '.agents/plugins/magicarchive')){
+   if([System.Windows.Forms.MessageBox]::Show('If the existing local MagicArchive plugin differs, replace it after strict validation and preserve a complete backup? Close Antigravity first.','MagicArchive - Plugin update','YesNo') -eq 'Yes'){$flags+='--replace-existing'}
+  }
+  $installed=& $node (Join-Path $PSScriptRoot 'pilot-install-plugin.mjs') $receipt $agy.Source @flags 2>&1
+  if($LASTEXITCODE -eq 0){Write-Host ($installed -join "`n");Write-Host 'Workspace plugin configured. Reopen Antigravity and test the persistent MCP; host discovery is not yet verified.'}
+  else{Write-Warning ('Plugin installation not completed; Core and previous files preserved: '+($installed -join ' '))}
+ }else{
+  Write-Host "In Antigravity plugin settings, set MAGICARCHIVE_INSTALL_ROOT to $repo"
+  Write-Host "Set MAGICARCHIVE_PILOT_RECEIPT to $receipt"
+ }
 }
 if (!$RegisterAppMcp -and !$NoBrowser -and !$ConfirmDisposable) {
  Add-Type -AssemblyName System.Windows.Forms

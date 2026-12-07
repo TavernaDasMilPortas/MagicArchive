@@ -14,3 +14,6 @@ Prioridade de entrega V5: [especificação, critérios de aceite e evidências V
 
 ## V5 após quarto piloto — critérios e primeira fatia
 Materialização V4 adiada pelo criador, proposta v3 preservada. [Critérios de aceite e evidências](V5_FOUNDATION_ACCEPTANCE.md). Primeira fatia corrige instalação/diagnóstico de locks, compatibilidade de plugin, orientação de subdivisão, schemas e geração contextual. Próximas fatias: instalação/atualização e ciclo de vida completos, classificação e hierarquia semântica, revisão/gates/preview integral, portal nativo real, migração segura e homologação; manter Biblioteca Viva e protocolo das duas missões. Não declarar V5 concluída.
+
+## Workspace installer slice
+Local plugin staged and strictly validated via installed agy.exe; generated config pins exact authorized receipt and distribution with no manual variables; preserves previous plugin tree on explicit replacement, rejects changed/unapproved tree, no global edits. Automated tests exercise pinning and negative validation; real Windows CLI/App discovery and migration from existing V4 remain to be homologated. Installer still requires an installed official CLI. Full lifecycle manager and Portal MCP Apps not yet implemented.
