@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {releaseProvenance} from './provenance.mjs';
+import {buildWindowsInstaller} from './build-installer.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
@@ -22,6 +23,7 @@ const INCLUDE_PATHS = [
   'packages',
   'plugins/antigravity',
   'integrations/unity',
+  'installer',
   'scripts',
   'docs'
 ];
@@ -169,14 +171,30 @@ export function buildRelease({
 
   let zipPath = null;
   let zipSha256 = null;
+  let installerPath = null;
+  let installerSha256 = null;
+  const sumLines = [];
   if (zip) {
     zipPath = join(outDir, `${stageName}.zip`);
     createZipArchive(stageDir, zipPath);
     zipSha256 = createHash('sha256').update(readFileSync(zipPath)).digest('hex');
-    writeFileSync(join(outDir, 'SHA256SUMS.txt'), `${zipSha256}  ${stageName}.zip\n`);
+    sumLines.push(`${zipSha256}  ${stageName}.zip`);
+    if (process.platform === 'win32') {
+      const built = buildWindowsInstaller({
+        sourceCs: join(rootDir, 'installer/windows/MagicArchiveSetup.cs'),
+        outExe: join(outDir, 'MagicArchive-Setup.exe'),
+        runHeadlessSmoke: true
+      });
+      if (built.ok) {
+        installerPath = built.outExe;
+        installerSha256 = createHash('sha256').update(readFileSync(installerPath)).digest('hex');
+        sumLines.push(`${installerSha256}  MagicArchive-Setup.exe`);
+      }
+    }
+    writeFileSync(join(outDir, 'SHA256SUMS.txt'), sumLines.join('\n') + '\n');
   }
 
-  return { version, stageDir, fileCount: files.length, zipPath, zipSha256, provenance };
+  return { version, stageDir, fileCount: files.length, zipPath, zipSha256, installerPath, installerSha256, provenance };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {

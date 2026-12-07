@@ -1,17 +1,17 @@
 {
-  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "magicarchive",
-  "displayName": "MagicArchive · Biblioteca de Magos",
+  "displayName": "MagicArchive · Biblioteca Arcana",
   "version": "0.8.2",
-  "description": "Observação local de missões, memória de projeto e verificações determinísticas.",
+  "description": "Biblioteca Arcana local para Fundação arquitetônica, missões duráveis, contratos e verificadores determinísticos.",
   "suggestedPrompts": [
-    "Use a skill magicarchive-bootstrap para conduzir o Ritual de Fundação da Biblioteca neste projeto.",
-    "Use o protocolo MagicArchive para registrar uma missão curta.",
-    "Busque os grimórios relevantes antes de alterar o código."
+    "/magicarchive para identificar o projeto e abrir a Biblioteca Arcana.",
+    "/magicarchive-foundation para conduzir a Fundação em 9 fases resumíveis.",
+    "/mission para iniciar uma missão escopada com Conselho e Guardiões."
   ],
   "author": {
     "name": "Taverna das Mil Portas"
   },
+  "homepage": "https://github.com/TavernaDasMilPortas/MagicArchive",
   "repository": "https://github.com/TavernaDasMilPortas/MagicArchive",
   "logo": "assets/logo.svg"
 }

@@ -122,5 +122,7 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};export 
  run_reconnaissance:[object({},[]),'Group incremental architectural changes and stale dossier signals into checkpoint recommendations'],
  simulate_foundation_routing:[object({cases:{type:'array',items:obj}},[]),'Simulate prompt routing against proposed specialists, OwnershipScopes, triggers and Council escalation rules before approval'],
  list_foundation_risks:[object({state:str,severity:str,report:{type:'boolean'},limit:num,offset:num},[]),'List persistent sanitized Foundation risks and opportunities'],
- record_foundation_risk:[object({action:str,riskId:str,severity:str,category:str,state:str,ownerId:str,systemId:str,title:str,summary:str,rationale:str,evidenceRefs:{type:'array',items:str},seedFromProposal:{type:'boolean'}},[]),'Upsert, transition or seed a persistent Foundation risk/opportunity record']
+ record_foundation_risk:[object({action:str,riskId:str,severity:str,category:str,state:str,ownerId:str,systemId:str,title:str,summary:str,rationale:str,evidenceRefs:{type:'array',items:str},seedFromProposal:{type:'boolean'}},[]),'Upsert, transition or seed a persistent Foundation risk/opportunity record'],
+ get_project_activation:[object({},[]),'Inspect project activation and local consent status with compact resume hint (never returns secrets)'],
+ request_project_consent:[object({ttlSeconds:num},[]),'Request human local consent for the current project without self-approving or exposing tokens']
 };

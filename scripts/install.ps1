@@ -1,5 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$ProjectRoot,[int]$Port=47831,[switch]$MergeWorkspaceMcp,[switch]$InstallPlugin)
 $ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
 $root=(Resolve-Path $ProjectRoot).Path
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source

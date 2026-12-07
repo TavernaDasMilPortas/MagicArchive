@@ -29,7 +29,8 @@ import {migrateV34} from './migration-v34.mjs';
 import {migrateV35} from './migration-v35.mjs';
 import {migrateV36} from './migration-v36.mjs';
 import {migrateV37} from './migration-v37.mjs';
-export const LATEST_SCHEMA_VERSION = 37;
+import {migrateV38} from './migration-v38.mjs';
+export const LATEST_SCHEMA_VERSION = 38;
 
 const MIGRATIONS = [
   {
@@ -183,7 +184,8 @@ const MIGRATIONS = [
   { version: 34, name: 'v34_shared_devices', up: migrateV34 },
   { version: 35, name: 'v35_learning_curation', up: migrateV35 },
   { version: 36, name: 'v36_foundation_jobs_cache_telemetry', up: migrateV36 },
-  { version: 37, name: 'v37_foundation_risks_and_fingerprints', up: migrateV37 }
+  { version: 37, name: 'v37_foundation_risks_and_fingerprints', up: migrateV37 },
+  { version: 38, name: 'v38_project_activations', up: migrateV38 }
 ];
 
 export function getSchemaVersion(db) {

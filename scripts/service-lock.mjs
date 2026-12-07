@@ -96,9 +96,10 @@ export function inspectOrphanLock(dataDir,{demo=false}={}){
  const lock=readLiveServiceLock(dataDir,{demo});
  if(!lock)return {present:false,canArchive:false};
  let hash=null;try{if(lstatSync(path).isFile()&&!lstatSync(path).isSymbolicLink())hash=createHash('sha256').update(readFileSync(path)).digest('hex')}catch{}
- return {present:true,status:lock.status,reason:lock.reason??null,pid:lock.pid??null,hash,canArchive:!!hash&&lock.status==='recovery_required'&&lock.reason==='owner_not_running'&&Number.isSafeInteger(lock.pid)};
+ const staleReason=lock.reason==='owner_not_running'||lock.reason==='pid_identity_changed';
+ return {present:true,status:lock.status,reason:lock.reason??null,pid:lock.pid??null,hash,canArchive:!!hash&&lock.status==='recovery_required'&&staleReason&&Number.isSafeInteger(lock.pid)};
 }
-// Explicit offline recovery of a provably dead owner only; preserve original
+// Explicit offline recovery of a provably dead or PID-reused owner only; preserve original
 // bytes, never terminate any process. This is cooperative, not hostile OS CAS.
 export function archiveOrphanLock(dataDir,{demo=false,expectedHash,confirm=false}={}){
  if(confirm!==true)throw Error('Explicit recovery confirmation required');
@@ -106,9 +107,10 @@ export function archiveOrphanLock(dataDir,{demo=false,expectedHash,confirm=false
  writeFileSync(guard,randomUUID(),{flag:'wx',mode:0o600});
  try{
   const proof=inspectOrphanLock(dataDir,{demo});
-  if(!proof.canArchive||proof.hash!==expectedHash||isProcessAlive(proof.pid))throw Error('Lock changed or owner not provably dead');
+  const aliveSameOwner=proof.reason!=='pid_identity_changed'&&isProcessAlive(proof.pid);
+  if(!proof.canArchive||proof.hash!==expectedHash||aliveSameOwner)throw Error('Lock changed or owner not provably dead');
   const destination=path+'.orphan-'+randomUUID();
   renameSync(path,destination);
-  return {archived:true,archivePath:destination,hash:proof.hash};
+  return {archived:true,archivePath:destination,hash:proof.hash,reason:proof.reason};
  }finally{rmSync(guard,{force:true})}
 }

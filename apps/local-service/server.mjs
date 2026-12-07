@@ -80,6 +80,7 @@ import {
 import { readFoundationTelemetrySummary } from '../../packages/project-kit/foundation/cache-telemetry.mjs';
 import { openRiskRegistry } from '../../packages/project-kit/foundation/risk-registry.mjs';
 import { simulateFoundationRouting } from '../../packages/project-kit/foundation/routing-simulator.mjs';
+import { openProjectActivations } from './services/project-activation.mjs';
 import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
 import { semanticReviewCoverage } from '../../packages/project-kit/foundation/semantic-review.mjs';
 import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan, readRegenerationLearning, reviewRegenerationLearning } from '../../packages/project-kit/foundation/regeneration.mjs';
@@ -251,6 +252,7 @@ const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspac
 const rootFor=pid=>configs().find(c=>c.projectId===pid)?.root;
 const foundationJobs=openFoundationJobs(store.db,{dbFile:join(data,demo?'demo.sqlite':'events.sqlite'),rootFor,isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
 const riskRegistry=openRiskRegistry(store.db);
+const projectActivations=openProjectActivations(store.db,{dataDir:data});
 if(!demo&&!bootMaintenance.frozen)foundationJobs.recoverInterrupted();
 if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row recovered on next boot */});},250).unref();
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
@@ -1128,6 +1130,26 @@ const server = createServer(async (req, res) => {
         return json(res, 200, riskRegistry.transitionRisk(project, a.riskId, a));
       }
       return json(res, 405, { error: 'Method not allowed' });
+    }
+    if (u.pathname === '/api/activation/status') {
+      if (demo || !conf) return json(res, 200, { projectId: project, status: 'unregistered', resumeHint: 'Registre ou autorize o projeto localmente para iniciar.' });
+      return json(res, 200, projectActivations.getActivation(project, conf.root));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/activation/request') {
+      if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
+      const a = await body(req);
+      const reqRes = projectActivations.beginConsentRequest(project, conf.root, { ttlSeconds: a.ttlSeconds ?? 900, pluginVersion: a.pluginVersion ?? null, corePort: port });
+      // Never return raw consentNonce over non-admin channels if requested by agent; local admin UI receives nonce to bind approval.
+      if (!actor.admin) {
+        const { consentNonce: _hidden, ...publicView } = reqRes;
+        return json(res, 200, publicView);
+      }
+      return json(res, 200, reqRes);
+    }
+    if (req.method === 'POST' && u.pathname === '/api/activation/confirm') {
+      if (demo || !conf || !actor.admin) return json(res, 403, { error: 'Local user authority required to confirm consent' });
+      const a = await body(req);
+      return json(res, 200, projectActivations.confirmConsentLocal(project, conf.root, { consentNonce: a.consentNonce, actor: 'local_user', pluginVersion: a.pluginVersion ?? null, corePort: port }));
     }
     if (u.pathname === '/api/foundation/jobs' || u.pathname === '/api/foundation/jobs/cancel') {
       if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });

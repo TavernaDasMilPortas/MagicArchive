@@ -8,25 +8,25 @@
 
 | ID | Prio | Marco | Requisito corretivo | Implementação (arquivos) | Evidência / Teste | Estado |
 |---|---|---|---|---|---|---|
-| P01 | P0 | M6 | PowerShell 5.1 stderr não causa falha por warning; erros reais preservados | M6 (`scripts/*.ps1`, `scripts/pilot*.mjs`) | Pendente M6 | pending_user |
-| P02 | P0 | M6 | Locks antigos, fingerprint/PID/porta e diagnóstico seguro | M6 (`scripts/service-lock.mjs`, `scripts/pilot-service-state.mjs`) | Pendente M6 | pending_user |
-| P03 | P0 | M6 | Lock com identidade verificada e recuperação segura | M6 (`scripts/service-lock.mjs`, `scripts/pilot-diagnose.mjs`) | Pendente M6 | pending_user |
+| P01 | P0 | M6 | PowerShell 5.1 stderr não causa falha por warning; erros reais preservados | `scripts/file-ops-hardening.mjs`, `scripts/install.ps1` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P02 | P0 | M6 | Locks antigos, fingerprint/PID/porta e diagnóstico seguro | `scripts/service-lock.mjs`, `scripts/pilot-service-state.mjs`, `MagicArchiveSetup.cs` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P03 | P0 | M6 | Lock com identidade verificada e recuperação segura | `scripts/service-lock.mjs` (`pid_identity_changed`), `MagicArchiveSetup.cs` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
 | P04 | P0 | M1 | Autoteste e respostas grandes sem sobrecarga | `compact-views.mjs`, `ritual.mjs`, `core-client.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
 | P05 | P0 | M1 | MCP compacto (≤32 KiB resumo) e paginado na origem | `compact-views.mjs`, `server.mjs`, `definitions.mjs`, `core-client.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
-| P06 | P0 | M6 | Retomada do instalador após falha ou interrupção | M6 (`installer/windows/MagicArchiveSetup.cs`, `scripts/pilot-resume.mjs`) | Pendente M6 | pending_user |
+| P06 | P0 | M6 | Retomada do instalador após falha ou interrupção | `installer/windows/MagicArchiveSetup.cs` (`setup-journal.json`) | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
 | P07 | P0 | M0 | Fixture realista >12 MiB sem dependência de Celestial Cross | `tests/helpers/v55-fixtures.mjs` | `tests/v55-m0-fixtures.test.mjs` | tested_automated |
-| P08 | P0 | M6 | Preflight EBUSY antes de gravação/atualização | M6 (`installer/`, `scripts/`) | Pendente M6 | pending_user |
-| P09 | P0 | M6 | Identificação de processo responsável quando observável | M6 (`scripts/service-lock.mjs`, `installer/`) | Pendente M6 | pending_user |
-| P10 | P1 | M6 | Retry limitado (bounded) em falhas transitórias de arquivo | M6 (`scripts/`, `installer/`) | Pendente M6 | pending_user |
-| P11 | P1 | M6 | Retomar instalação/atualização do plugin sem duplicar ativos | M6 (`scripts/pilot-install-plugin.mjs`, `installer/`) | Pendente M6 | pending_user |
-| P12 | P0 | M6 | Teste Windows real/simulado de instalação, lock e fallback | M6 (`tests/v55-m6-installer-commands.test.mjs`, CI Windows) | Pendente M6 | pending_user |
-| P13a | P0 | M6 | Launcher independente e lifecycle seguro do Core | M6 (`scripts/`, `installer/`) | Pendente M6 | pending_user |
+| P08 | P0 | M6 | Preflight EBUSY antes de gravação/atualização | `scripts/file-ops-hardening.mjs`, `MagicArchiveSetup.cs` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P09 | P0 | M6 | Identificação de processo responsável quando observável | `scripts/file-ops-hardening.mjs` (`detectLockingProcess`), `service-lock.mjs` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P10 | P1 | M6 | Retry limitado (bounded) em falhas transitórias de arquivo | `scripts/file-ops-hardening.mjs` (`withBoundedFileRetry`) | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P11 | P1 | M6 | Retomar instalação/atualização do plugin sem duplicar ativos | `MagicArchiveSetup.cs` (`CopyTreeIdempotent`), `plugins/antigravity/` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P12 | P0 | M6 | Teste Windows real/simulado de instalação, lock e fallback | `tests/v55-m6-installer-commands.test.mjs`, `scripts/release/build-installer.mjs` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P13a | P0 | M6 | Launcher independente e lifecycle seguro do Core | `installer/windows/MagicArchiveSetup.cs`, `scripts/release/build-release.mjs` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
 | P13b | P1 | M3 | Sessão de guidance obsoleta explícita com caminho de retomada | `packages/project-kit/foundation/guidance.mjs` | `tests/v55-m3-archmage-partitioning.test.mjs` | tested_automated |
 | P14 | P1 | M1 | Paginação em `guidance` e `regeneration` | `guidance.mjs`, `regeneration.mjs`, `core-client.mjs` | `tests/v55-m1-compact-mcp-jobs.test.mjs` | tested_automated |
-| P15 | P0 | M6 | Fluxo oficial do plugin distinguível do diagnóstico/fallback | M6 (`plugins/antigravity/`, `project-activation.mjs`) | Pendente M6 | pending_user |
-| P16 | P0 | M6/M7 | Autorização visual local confiável sem expor token | M6/M7 (`local-consent-broker.mjs`, `MagicArchiveSetup.exe`) | Pendente M6 | pending_user |
-| P17 | P1 | M6 | Instrução de retomada compacta e clara por estado | M6 (`project-activation.mjs`, `SKILL.md`) | Pendente M6 | pending_user |
-| P18 | P1 | M3/M6 | Continuidade sem refreshes repetitivos | `guidance.mjs` (`ARCHMAGE_PHASES`, `advancePhase`) (M6 `project-activation.mjs` pendente) | `tests/v55-m3-archmage-partitioning.test.mjs` | implemented |
+| P15 | P0 | M6 | Fluxo oficial do plugin distinguível do diagnóstico/fallback | `plugins/antigravity/{plugin.json,mcp_config.json}`, `project-activation.mjs` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P16 | P0 | M6/M7 | Autorização visual local confiável sem expor token | `local-consent-broker.mjs`, `project-activation.mjs`, `MagicArchiveSetup.cs` | `tests/v55-m6-installer-commands.test.mjs` | implemented |
+| P17 | P1 | M6 | Instrução de retomada compacta e clara por estado | `project-activation.mjs`, `plugins/antigravity/skills/*/SKILL.md` | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P18 | P1 | M3/M6 | Continuidade sem refreshes repetitivos | `guidance.mjs`, `project-activation.mjs`, `MagicArchiveSetup.cs` | `tests/v55-m3-archmage-partitioning.test.mjs`, `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
 | P19 | P0 | M2/M3 | Raiz e propriedade precisa por arquivo/inclusão/exclusão, sem desligar gate de dono | `model/ownership-scope.mjs`, `guild-plan.mjs`, `quality-gates.mjs`, `artifact-classifier.mjs`, `discovery.mjs` | `tests/v55-m2-semantic-cartography.test.mjs`, `tests/v55-m3-archmage-partitioning.test.mjs` | tested_automated |
 | P20 | P1 | M2 | `subdomainLeads` reais ou estado explícito de indisponibilidade | `discovery.mjs` | `tests/v55-m2-semantic-cartography.test.mjs` | tested_automated |
 | P21 | P1 | M2/M3 | Investigação focalizada para sistemas `not_analyzed` relevantes | `discovery.mjs` (`focusedInvestigationTasks`), `evidence-engine.mjs` | `tests/v55-m2-semantic-cartography.test.mjs` | tested_automated |
@@ -58,7 +58,7 @@
 | P47 | P0 | M6/M7 | Fluxo cotidiano native-first sem navegador/PowerShell; consentimento local seguro | M6/M7 (`local-consent-broker.mjs`, `native-portal.mjs`) | Pendente M6/M7 | pending_user |
 | P48 | P0 | M7/M8 | Frontend único reutilizado; fallback administrativo preservado | M7/M8 (`apps/dashboard/`, `scripts/build-native-portal.mjs`) | Pendente M7 | pending_user |
 | P49 | P0 | M7/M8/M9 | Teste interativo no host Antigravity real (simulação não substitui homologação) | M7/M8/M9 (`V5_5_PILOT_RUNBOOK.md`) | Aguardando M9 real | pending_user |
-| P50 | P0 | M6/M8/M9 | `/magicarchive` via skill oficial global visível no menu e invocável | M6/M8/M9 (`plugins/antigravity/skills/magicarchive/SKILL.md`) | Pendente M6/M9 | pending_user |
-| P51 | P0 | M6/M7 | Ativação idempotente, retomada por comando, isolamento e consentimento | M6/M7 (`project-activation.mjs`, `pilot-app-bridge.mjs`) | Pendente M6 | pending_user |
-| P52 | P1 | M3/M6/M8 | Comandos `/magicarchive-foundation`, `/magicarchive-status`, `/magicarchive-repair`, `/magicarchive-mission`, `/mission` | M3/M6/M8 (`plugins/antigravity/skills/`) | Pendente M6 | pending_user |
-| P53 | P0 | M6/M8/M9 | Descoberta pós-instalação, limites de contexto e evidência real do host | M6/M8/M9 (`plugins/antigravity/`, `V5_5_PILOT_RUNBOOK.md`) | Pendente M6/M9 | pending_user |
+| P50 | P0 | M6/M8/M9 | `/magicarchive` via skill oficial global visível no menu e invocável | `plugins/antigravity/skills/magicarchive/SKILL.md`, `agy plugin validate` | `tests/v55-m6-installer-commands.test.mjs` (aguarda host real M9) | tested_automated |
+| P51 | P0 | M6/M7 | Ativação idempotente, retomada por comando, isolamento e consentimento | `migration-v38.mjs`, `project-activation.mjs`, `local-consent-broker.mjs` | `tests/v55-m6-installer-commands.test.mjs` | implemented |
+| P52 | P1 | M3/M6/M8 | Comandos `/magicarchive-foundation`, `/magicarchive-status`, `/magicarchive-repair`, `/magicarchive-mission`, `/mission` | `plugins/antigravity/skills/*/SKILL.md` (`skills: 7`, `findings: []`) | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
+| P53 | P0 | M6/M8/M9 | Descoberta pós-instalação, limites de contexto e evidência real do host | `plugins/antigravity/`, `agy plugin validate --strict` (M9 host pendente) | `tests/v55-m6-installer-commands.test.mjs` | implemented |

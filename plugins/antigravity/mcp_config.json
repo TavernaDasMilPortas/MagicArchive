@@ -3,23 +3,13 @@
     "persistent": {
       "command": "node",
       "args": [
-        "${MAGICARCHIVE_INSTALL_ROOT}/packages/mcp-server/pilot-app-bridge.mjs"
+        "${PLUGIN_ROOT}/packages/mcp-server/pilot-app-bridge.mjs"
       ],
       "env": {
-        "MAGICARCHIVE_PERSISTENT_RECEIPT": "${MAGICARCHIVE_PILOT_RECEIPT}"
+        "MAGICARCHIVE_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "MAGICARCHIVE_PLUGIN_DATA": "${PLUGIN_DATA}",
+        "MAGICARCHIVE_PERSISTENT_RECEIPT": "${PLUGIN_DATA}/pilot-receipt.json"
       },
-      "variables": [
-        {
-          "name": "MAGICARCHIVE_INSTALL_ROOT",
-          "title": "MagicArchive — pasta da distribuição",
-          "description": "Pasta local da distribuição candidata verificada. Não é uma credencial."
-        },
-        {
-          "name": "MAGICARCHIVE_PILOT_RECEIPT",
-          "title": "MagicArchive — recibo do projeto",
-          "description": "Caminho do pilot-receipt.json do projeto descartável autorizado. Não é uma credencial."
-        }
-      ],
       "tools": {
         "get_companion_capabilities": {
           "eager": true
