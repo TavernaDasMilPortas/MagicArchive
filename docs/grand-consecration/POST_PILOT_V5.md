@@ -47,3 +47,6 @@ Legacy/temporary names surface explicit review hints in inventory and dossier hy
 
 ## Artifact viewer and cooperative shutdown
 Dashboard reads exact hash-bound planned artifacts one page at a time, aborts stale project/proposal requests and shows errors. Core normal shutdown stops new requests/work dispatch, closes local and shared listeners and waits for running worker/request drainage before closing SQLite and releasing lock. Signal drain exceeding 30s exits nonzero, durable interrupted jobs require reconciliation. Update waits for drain. OS-level forced termination and Windows console close still require crash recovery; no automatic idle shutdown or unsupported process kill.
+
+## Native rooms and existing geometry
+Native library shows bounded persisted world geometry (simplified pixel-grid renderer, no invented room positions). Mission/Academy/Forge read-only surfaces expose bounded scoped records and explicit source failures; genealogy remains declared ancestry. No new privileges, no simulated live activity. Full sprite renderer and native human authorization remain external-dashboard fallback; host homologation required. Tests verify scoped redaction and source errors.

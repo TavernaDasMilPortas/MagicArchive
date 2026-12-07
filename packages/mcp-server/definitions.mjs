@@ -97,6 +97,7 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};export 
  cancel_foundation_revision_job:[object({jobId:str},['jobId']),'Cancel a queued (not running) revision in this project.'],
  revise_foundation_proposal:[revisionSchema,'Validate or apply a transactional semantic revision. Set dryRun:true for a non-persistent preview. Canonical semantic review fields: summary, scenarios, evidenceRefs, gaps; status reviewed or limited. Invalid operations reject the entire batch.'],
  get_foundation_status:[object({},[]),'Inspect current Foundation Ritual stage, observable costs, quality gate report and proposal status'],
+ get_arcane_world_layout:[object({},[]),'Read persisted Arcane Library geometry for the authorized project. No generation, writes, or inferred live activity.'],
  get_foundation_preview:[object({},[]),'Preview exact planned writes, base hashes and customization conflicts before approval'],
  read_foundation_preview_artifact:[object({path:str,expectedProposalHash:str,expectedPreviewHash:str,offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:2,maximum:16000}},['path','expectedProposalHash','expectedPreviewHash']),'Read full planned artifact content in bounded pages, bound to exact current proposal and preview hashes. Use nextOffset until null; no writes or arbitrary file reads.'],
  get_foundation_quality:[object({},[]),'Inspect Foundation Quality Gates deterministic report and semantic review status'],

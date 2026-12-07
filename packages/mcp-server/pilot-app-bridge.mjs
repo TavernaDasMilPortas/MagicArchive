@@ -32,7 +32,7 @@ export function bridgeCall(name,args,{dataParent=process.env.MAGICARCHIVE_PILOT_
   const opts={dataParent,installRoot,verify,runner,persistentReceipt};
   const pinned=publicPinnedProject(persistentReceipt,opts);
   if(!pinned)throw Error('PERSISTENT_APP_BINDING_INVALID');
-  return portalSnapshot(args,pinned,(tool,params)=>bridgeCall(tool,params,opts));
+  return portalSnapshot(args,pinned,(tool,params)=>bridgeCall(tool,params,opts),name);
  }
  if(!Object.hasOwn(defs,name))throw Error('UNKNOWN_TOOL');
  if(!args||typeof args!=='object'||Array.isArray(args))throw Error('INVALID_ARGUMENTS');
