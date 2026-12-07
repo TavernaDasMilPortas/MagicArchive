@@ -101,33 +101,7 @@ if($AuthorizePersistentPlugin){
  $agy=Get-Command agy -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
  $installNative=$false
  if(!$NoBrowser -and !$ConfirmDisposable){
-  if($agy -and $agy.Source -match '\.exe
-}
-if (!$RegisterAppMcp -and !$NoBrowser -and !$ConfirmDisposable) {
- Add-Type -AssemblyName System.Windows.Forms
- $RegisterAppMcp=([System.Windows.Forms.MessageBox]::Show('Register the native Antigravity App MCP automatically? This adds an isolated pilot gateway to your global MCP config, preserving other servers. Project access requires a temporary capability.','MagicArchive - Antigravity App','YesNo') -eq 'Yes')
-}
-if($RegisterAppMcp){
- if(!$UpgradeAppMcp -and !$NoBrowser -and !$ConfirmDisposable -and (Test-Path -LiteralPath (Join-Path $parent 'app-mcp-install.json'))){
-  Add-Type -AssemblyName System.Windows.Forms
-  $UpgradeAppMcp=([System.Windows.Forms.MessageBox]::Show('Update a previously verified MagicArchive App gateway to this distribution if needed? Other servers and previous pilot databases will be preserved. Restart Antigravity after installation.','MagicArchive - App gateway update','YesNo') -eq 'Yes')
- }
- $upgradeArgs=@()
- if($UpgradeAppMcp){$upgradeArgs+='--upgrade-verified'}
- $registration=& $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') register --confirm-app @upgradeArgs 2>&1
- if($LASTEXITCODE -ne 0){throw ('App MCP registration failed; service and data preserved: '+($registration -join ' '))}
- $registered=($registration -join "`n")|ConvertFrom-Json
- $binding=& $node (Join-Path $PSScriptRoot 'pilot-app-mcp.mjs') issue (Join-Path $pilot.data 'pilot-receipt.json') --confirm-app
- if($LASTEXITCODE -ne 0){throw 'App MCP binding issuance failed; data preserved.'}
- $bound=$binding|ConvertFrom-Json
- Write-Host 'Native App gateway registered. Restart Antigravity, select this project, then use the prompt below. Host discovery is not yet confirmed.'
- if($registered.legacyEntryPresent){Write-Warning 'A separate global magicarchive entry exists. Disable/remove the OLD manually configured pilot entry in Customizations, preserving other servers. Use magicarchive-pilot.'}
- Write-Host "Private pilot prompt: $($bound.promptPath)"
- if(!$NoBrowser){Start-Process notepad.exe -ArgumentList ('"'+$bound.promptPath+'"')}
-}
-if(!$NoBrowser){Start-Process "http://127.0.0.1:$Port/#$tok"}
-Write-Host 'Pilot ready. Close the service console normally when finished. No global plugin installed; optional App MCP gateway is separate.'
-){
+  if($agy -and $agy.Source -match '\.exe$'){
    $installNative=([System.Windows.Forms.MessageBox]::Show('Install the verified native plugin in this workspace, automatically pinning its receipt? No global plugin changes.','MagicArchive - Workspace plugin','YesNo') -eq 'Yes')
   }else{Write-Warning 'Antigravity CLI agy.exe not found. Install the official CLI from https://antigravity.google/cli and resume this receipt, or configure the plugin manually.'}
  }
