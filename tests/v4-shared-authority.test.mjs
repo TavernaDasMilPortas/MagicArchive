@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,copyFileSync,rmSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {DatabaseSync} from 'node:sqlite';
+import {applyMigrations} from '../apps/local-service/migrations.mjs';
+import {openMissions} from '../apps/local-service/services/missions.mjs';
+import {openLearning} from '../apps/local-service/services/learning.mjs';
+import {openPortableProjectIdentities,PROJECT_IDENTITY_PATH} from '../packages/project-kit/project-identity.mjs';
+import {openSharedAuthority,createSharedListener} from '../apps/local-service/services/shared-authority.mjs';
+import {requestShared,importSharedPeer,readSharedPeer} from '../packages/adapter-antigravity/shared-client.mjs';
+test('V4 shared device coordination uses one authority, scoped credentials, revisions and revocation',{timeout:60000},async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-shared-')),root=join(dir,'root'),clone=join(dir,'clone'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);mkdirSync(join(clone,'docs/magicarchive'),{recursive:true});
+ const db=new DatabaseSync(':memory:');let listener;
+ try{
+  applyMigrations(db);const identities=openPortableProjectIdentities(db);
+  const i=identities.initialize('a',root,{confirm:true});copyFileSync(join(root,PROJECT_IDENTITY_PATH),join(clone,PROJECT_IDENTITY_PATH));
+  const missions=openMissions(db,{baselineFor:()=>({status:'missing',reason:'fixture-no-git'})});
+  const service=openSharedAuthority(db,{identityFor:p=>p==='a'?identities.inspect(p,root):null,missions,learning:openLearning(db),foundationFor:()=>({stage:'none'})});
+  const cert=join(dir,'cert.pem'),key=join(dir,'key.pem');
+  const openssl=spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-days','2'],{stdio:'ignore',timeout:30000});
+  if(openssl.status!==0){assert.equal(service.list('a').length,0);t.skip('OpenSSL fixture certificate unavailable on runner');return;}
+  const certificate=readFileSync(cert,'utf8');listener=createSharedListener(service,{certificate,key:readFileSync(key,'utf8')});
+  listener.listen(0,'127.0.0.1');await once(listener,'listening');
+  const endpoint='https://127.0.0.1:'+listener.address().port+'/v1/shared';
+  const make=(label,permission)=>service.issue('a',{label,permission,confirm:true,certificate,endpoint});
+  assert.throws(()=>service.issue('a',{label:'unapproved',certificate,endpoint}),/authorization/);
+  const a=make('PC A','coordinate'),b=make('PC B','coordinate'),reader=make('Viewer','read');
+  const req=(d,method,params={})=>requestShared(d,method,params);
+  assert.equal((await req(a,'get_companion_capabilities')).projectUuid,i.identity.projectUuid);
+  assert.throws(()=>importSharedPeer(data,'clone',clone,b),/CONFIRMATION/);
+  const imported=importSharedPeer(data,'clone',clone,b,{confirm:true});assert.equal(imported.deviceId,b.deviceId);
+  const local=readSharedPeer(data,'clone',clone);assert.equal(local.secret,b.secret);
+  const create={objective:'Cross-PC fixture',scope:{included:['Assets'],excluded:[]},idempotencyKey:'create'};
+  const m=await req(a,'create_mission',create);
+  assert.equal((await req(a,'create_mission',create)).missionId,m.missionId);
+  assert.equal((await req(local,'read_mission',{missionId:m.missionId})).missionId,m.missionId);
+  assert.equal((await req(reader,'list_missions')).items.length,1);
+  const bind={missionId:m.missionId,expectedRevision:m.revision,sessionId:'session-b',idempotencyKey:'bind'};
+  const updated=await req(b,'bind_mission_session',bind);
+  assert(updated.revision>m.revision);
+  await assert.rejects(req(a,'bind_mission_session',{...bind,sessionId:'session-a'}),/SHARED_REVISION_CONFLICT/);
+  await assert.rejects(req(reader,'create_mission',create),/SHARED_POLICY_DENIED/);
+  await assert.rejects(req({...b,secret:'0'.repeat(64)},'list_missions'),/UNAUTHORIZED/);
+  await assert.rejects(req({...b,projectUuid:'12345678-1234-4234-8234-123456789abc'},'list_missions'),/SCOPE_DENIED/);
+  assert.throws(()=>req(b,'execute_mission'),/NOT_ALLOWED/);
+  const resumed=await req(b,'resume_mission',{missionId:m.missionId});assert.equal(resumed.remoteExecution,false);assert.equal(resumed.liveBaseline,null);
+  assert(!JSON.stringify(service.list('a')).includes(a.secret));
+  assert.equal(service.revoke('a',{deviceId:b.deviceId,expectedRevision:0,confirm:true}).revision,1);
+  await assert.rejects(req(b,'list_missions'),/UNAUTHORIZED/);
+  assert.equal((await req(a,'list_missions')).items.length,1);
+ }finally{if(listener)await new Promise(r=>listener.close(r));db.close();rmSync(dir,{recursive:true,force:true});}
+});

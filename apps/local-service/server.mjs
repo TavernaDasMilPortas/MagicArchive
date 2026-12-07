@@ -257,7 +257,7 @@ function activeMissions(){
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
-const sharedAuthority=openSharedAuthority(store.db,{identityFor:p=>rootFor(p)?portableIdentities.inspect(p,rootFor(p)):null,missions,learning,foundationFor:p=>{const st=getFoundationStatus(store.db,p);return {stage:st.stage,sessionId:st.session?.sessionId??null,proposalHash:st.session?.proposal?.proposalHash??null,mode:'authority_summary'};},isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
+const sharedAuthority=openSharedAuthority(store.db,{identityFor:p=>rootFor(p)&&!sharedPeerExists(data,p)?portableIdentities.inspect(p,rootFor(p)):null,missions,learning,foundationFor:p=>{const st=getFoundationStatus(store.db,p);return {stage:st.stage,sessionId:st.session?.sessionId??null,proposalHash:st.session?.proposal?.proposalHash??null,mode:'authority_summary'};},isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
 let sharedListener=null,sharedConfig=null,sharedState='disabled';
 const server = createServer(async (req, res) => {
  activeRequests++;
@@ -943,6 +943,8 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'){
         const a=await body(req);
         if(a.action==='import') {
+          if(activeMissions())return json(res,409,{error:'Finish or suspend active local missions before pairing'});
+          if(portableIdentities.inspect(project,conf.root).state!=='bound')return json(res,409,{error:'Adopt portable identity before pairing'});
           if(sharedAuthority.list(project).some(d=>!d.revokedAt))return json(res,409,{error:'Revoke authority devices before joining another authority'});
           return json(res,200,importSharedPeer(data,project,conf.root,a.descriptor,{confirm:a.confirm}));
         }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { DiagnosticsReport } from '../types';
 import type { WorldLayout } from '../world/model';
 import { dashboardApi } from '../api';
+import {SharedAuthorityPanel} from './SharedAuthorityPanel';
 import {OperationsPanel} from './OperationsPanel';
 import {ObservatoryPanel} from './ObservatoryPanel';
 import {CreatorCodexPanel} from './CreatorCodexPanel';
@@ -40,6 +41,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <SharedAuthorityPanel key={'shared-'+project} project={project} token={token}/>
       <OperationsPanel key={project} project={project} token={token} onError={onError}/>
       <ObservatoryPanel key={'obs-'+project} project={project} token={token} onError={onError}/>
       <CreatorCodexPanel key={'codex-'+project} project={project} token={token} onError={onError}/>
