@@ -23,6 +23,7 @@ import {openEvaluations} from './services/evaluations.mjs';
 import {openAlchemist} from './services/alchemist.mjs';
 import {openLearning} from './services/learning.mjs';
 import {openLearningCuration} from './services/learning-curation.mjs';
+import {buildPilotEvidence} from './services/pilot-evidence.mjs';
 import {openContractCandidates} from './services/contract-candidates.mjs';
 import {openEntityHistory} from './services/entity-history.mjs';
 import {openPromotionGate} from './services/promotion-gate.mjs';
@@ -792,6 +793,26 @@ const server = createServer(async (req, res) => {
       if(u.pathname==='/api/v1/codex/remove'&&req.method==='POST')return json(res,200,codex.remove(ctx,await body(req)));
       if(req.method==='GET'&&u.pathname.startsWith('/api/v1/codex/history/'))return json(res,200,codex.history(ctx,u.pathname.slice('/api/v1/codex/history/'.length)));
       return json(res,404,{error:'Codex route not found'});
+    }
+    if(req.method==='GET'&&u.pathname==='/api/v1/pilot/evidence'){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Pilot evidence export requires local user'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      const a=u.searchParams.get('missionOne'),b=u.searchParams.get('missionTwo');
+      if(Boolean(a)!==Boolean(b)||a&&a===b)throw new CommandError('INVALID_INPUT','Select two distinct missions or omit both',400);
+      const missionRecords=a?[a,b].map(mid=>({mission:missions.read(ctx,mid),results:missions.results(ctx,mid)})):[];
+      const status=getFoundationStatus(store.db,project);
+      const quality=status.session?evaluateFoundationQuality(conf.root,status.session):null;
+      const preview=status.session?buildFoundationPreview(conf.root,status.session):null;
+      const curation=[];let curationTruncated=false,uses=[],usesTruncated=false;
+      if(a){
+        const page=learningCuration.list(ctx,{limit:100});curationTruncated=page.nextOffset!==null;
+        for(const c of page.items.filter(c=>[a,b].includes(c.source?.missionId)).slice(0,100)){
+          let trace=null;try{trace=learningCuration.trace(ctx,c.proposalId)}catch{}
+          curation.push({...c,trace});
+        }
+        const all=forgeMissionUse.list(ctx).items;usesTruncated=all.length>=200;uses=all.filter(u=>[a,b].includes(u.missionId));
+      }
+      return json(res,200,buildPilotEvidence({projectId:project,sourceCommit:conf.sourceCommit,coreVersion:currentVersion,schemaVersion:store.schemaVersion(),status,quality,preview,guidance:foundationGuidance.get(project),missionRecords,curation,curationTruncated,uses,usesTruncated}));
     }
     if(u.pathname==='/api/v1/learning/curation'||u.pathname.startsWith('/api/v1/learning/curation/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});

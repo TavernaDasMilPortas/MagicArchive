@@ -401,3 +401,7 @@ Base V2 fff58cc, branch magicarchive-post-pilot-v3. M2/M3 guided metadata invent
 
 ## Pós-piloto V5 — fechamento incremental, 07/12/2026
 Base V4 777b1ca; V5 d8f912e CI 47754286543 verde Windows/Linux/package (sem host). Continuação 3d36edf CI 47755818905 test Windows/Linux aprovado, package falhou por mistura de aviso SQLite e stdout JSON do launcher. c097924 acrescenta recomposição V5 obrigatória para propostas legadas transferidas e inspeção native. Correção do parser e rastreabilidade de candidatas em curadoria nesta fatia; CI novo pendente. Ver POST_PILOT_V5.md e V5_CLOSURE_PILOT.md. Nenhum dos 108 requisitos integralmente aceito, C01–C30 não homologados; BL01–BL06 permanecem vigentes. Não autorizar materialização ou release estável por inferência.
+
+
+## V5 — fechamento pós-CI 275
+CI 47756592426 (89c15bf) verde e ZIP disponível. CI 47830375144 (ab1dcdd) verde: continuidade por provedor, reinstalação/rollback e risco sem revisão. b773de0 corrige fluxo de proposta V4 revisada transferida e preserva política na regeneração; CI 47830895107 falhou na asserção do código de erro da nova prova; asserção corrigida nesta fatia, novo CI obrigatório. Recibo V5 local e smoke de HTML nativo com Core/MCP fixture, além de teste de integridade D01–D17/108 IDs/C01–C30/BL01–BL06. Não são a auditoria de aceite dos 108 requisitos nem substituem provas reais. Nenhuma release estável.

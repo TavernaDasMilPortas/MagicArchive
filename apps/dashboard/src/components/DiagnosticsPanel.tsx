@@ -6,6 +6,7 @@ import {SharedAuthorityPanel} from './SharedAuthorityPanel';
 import {OperationsPanel} from './OperationsPanel';
 import {ObservatoryPanel} from './ObservatoryPanel';
 import {CreatorCodexPanel} from './CreatorCodexPanel';
+import {PilotEvidencePanel} from './PilotEvidencePanel';
 
 interface DiagnosticsPanelProps {
   project: string;
@@ -45,6 +46,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
       <OperationsPanel key={project} project={project} token={token} onError={onError}/>
       <ObservatoryPanel key={'obs-'+project} project={project} token={token} onError={onError}/>
       <CreatorCodexPanel key={'codex-'+project} project={project} token={token} onError={onError}/>
+      <PilotEvidencePanel key={'pilot-evidence-'+project} project={project} token={token}/>
       <div className="entry">
         <div className="entry-head">
           <strong>Diagnóstico Procedural da Biblioteca</strong>

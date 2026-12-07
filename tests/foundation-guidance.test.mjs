@@ -36,7 +36,7 @@ test('Migrated reviewed V4 proposal can enter new V5 guidance only through expli
   const legacy={...prior,requiresV5Recomposition:true,proposal:{...prior.proposal,revisions:[{summary:'V4 reviewed'}]}};
   db.prepare('UPDATE foundation_sessions SET body=? WHERE project_id=?').run(JSON.stringify(legacy),'p');
   const g=openFoundationGuidance(db);
-  assert.throws(()=>g.begin('p',root,{}),/V5_RECOMPOSITION_REQUIRED/);
+  assert.throws(()=>g.begin('p',root,{}),{code:'V5_RECOMPOSITION_REQUIRED'});
   const first=g.begin('p',root,{requireQualityRubric:true});
   assert.equal(first.migrationRecomposition,true);
   const plan=g.submit('p',root,{guidanceId:first.guidanceId,expectedGuidanceHash:first.guidanceHash,inventoryHash:first.inventory.inventoryHash,rootScopes:[{path:'src',classification:'authored_candidate',reason:'Fixture sources',evidenceRefs:['src/a.ts'],systemName:'Core'}],focusPaths:['src'],summary:'Scope source module'});
@@ -49,8 +49,8 @@ test('Migrated reviewed V4 proposal can enter new V5 guidance only through expli
   assert.equal(fresh.approval,null);assert.equal(fresh.requiresV5Recomposition,undefined);
   assert(fresh.previousProposalArchiveId);
   const archived=listLearningArchives(db,'p');assert(archived.some(a=>a.archiveId===fresh.previousProposalArchiveId));
-  const content=readLearningArchive(db,'p',fresh.previousProposalArchiveId,'@previous-proposal').content;
-  assert(content.includes(prior.proposal.proposalHash));
+  let content='',offset=0;do{const page=readLearningArchive(db,'p',fresh.previousProposalArchiveId,'@previous-proposal',offset);content+=page.content;offset=page.nextOffset;}while(offset!==null);
+  assert.equal(JSON.parse(content).proposalHash,prior.proposal.proposalHash);assert.equal(JSON.parse(content).revisions[0].summary,'V4 reviewed');
   assert.equal(getFoundationStatus(db,'p').session.proposal.proposalHash,fresh.proposal.proposalHash);
   assert.equal(g.get('p').state,'composed');
  }finally{db.close();rmSync(root,{recursive:true,force:true});rmSync(data,{recursive:true,force:true});}

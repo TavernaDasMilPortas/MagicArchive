@@ -32,3 +32,6 @@ Materialização humana separada, descoberta real de entidades e verificadores. 
 
 ### Caminho de proposta V4 revisada, mas nunca materializada
 Use o botão local **Recompor Fundação V5**, após reabrir eventual decisão de adiamento/rejeição. A nova delimitação fica vinculada ao hash da sessão anterior; a composição arquiva a proposta histórica e publica uma candidata V5 sem aprovação em uma transação SQLite. Repetir a requisição antiga ou alterar a sessão durante a delimitação não autoriza descarte. Uma biblioteca materializada continua usando regeneração com continuidade; a regeneração não reduz o perfil de qualidade V5.
+
+### Recibo V5 e integração nativa
+No painel Diagnóstico, gere o **Recibo do piloto V5** antes da aprovação e novamente após materialização e as duas missões. Selecione ambas as missões somente na comparação real. O Core projeta hashes, estados, resultados do plano vigente, vínculos de curadoria e usos observados; limitações e paginação incompleta ficam explícitas. O recibo não certifica discovery, comportamento, ganho causal ou promoção. Não inclui prompts/código/credenciais, mas é metadado privado. O teste Chromium exercita as superfícies MCP Apps em iframe com host simulado, usando Core/MCP real de fixture; não homologa o Antigravity. O fallback terminal inclui investigação cumulativa, planejamento, leitura de preview e acervo.

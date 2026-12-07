@@ -2,6 +2,7 @@
 // No Antigravity, Unity Editor, model invocation or final acceptance is claimed.
 import assert from 'node:assert/strict';
 import {diagnosePilot} from './pilot-diagnose.mjs';
+import {exerciseNativePortal} from './ci-native-portal-smoke.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -142,6 +143,8 @@ try{
  panel=await open('Academia');await panel.getByText('Academia · experimentos controlados',{exact:true}).waitFor({state:'visible'});await close();
  panel=await open('Guardiões');await panel.getByText('Forja · pedidos de uso em missão',{exact:true}).waitFor({state:'visible'});await close();
  panel=await open('Grande Biblioteca');await panel.getByText('Grande Biblioteca · aprovação e adoção de resumos',{exact:true}).waitFor({state:'visible'});await close();
+ await exerciseNativePortal(context,{projectId:p,port,mcp,screenshotDir:process.env.MA_SCREENSHOT_DIR});
+ const pilotReport=await api('/api/v1/pilot/evidence');assert.equal(pilotReport.status,200);assert.equal(pilotReport.payload.projectId,p);assert.equal(pilotReport.payload.foundation.readyToMaterialize,false);assert.equal(pilotReport.payload.hostDiscovery,'not_tested');assert.equal((await api('/api/v1/pilot/evidence',agent)).status,403);
  assert.equal(errors.length,0,'Uncaught browser error: '+errors.join('; '));
  console.log('Browser + Core + MCP + Git fixture integration passed; host/Unity/Consagracao not executed.');
 }finally{

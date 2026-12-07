@@ -312,3 +312,8 @@ SHA `73093ec98e4f8411372e86dd62b4fe8553d31228`, [CI 47595150382](https://github.
 | V5 curadoria e rastreio de versão | B01–B08/B11/AC02/P09–P12 | tests/v5-learning-curation.test.mjs; CI novo pendente | Vínculos, gates históricos e uso observado não autorizam promoção nem provam causalidade |
 | V5 candidato e piloto | RC01–RC06/C01–C30 | V5_CLOSURE_PILOT.md | pacote do SHA final e testes reais ainda necessários |
 Todas as 108 fichas continuam IN_PROGRESS; não substituir a matriz por percentuais estimados.
+
+
+| V5 fechamento adicional | A03/A04/A07/E12/B12 | ab1dcdd; CI 47830375144 aprovado em Windows/Linux/package; transferência e rollback de binding exercitados | Bloqueio conservador de worktrees ativas e dados de outro projeto; não migração distribuída |
+| V5 recomposição | E04/E05/E09/E12/D15 | b773de0 + correção de teste; Fundação migrada exige nova delimitação local e arquivo histórico | CI da revisão completa obrigatório; aprovação humana separada |
+| V5 evidências e UX | M01/UI03/UI04/UI09/B01–B08/RC01–RC06 | teste Chromium native + Core/MCP de fixture; exportação de recibo por projeto; teste de integridade dos IDs | Não comprova host real, qualidade intelectual, promoção ou causalidade |
