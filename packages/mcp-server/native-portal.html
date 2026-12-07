@@ -11,27 +11,39 @@
 <section class="panel"><h2>Guilda instalada</h2><div class="grid" id="agents"></div><p class="muted">Catálogo não comprova ativação ou execução de agentes.</p></section>
 <section class="panel"><h2>Especialistas propostos</h2><div class="grid" id="proposed"></div></section>
 <section class="panel" id="room-panel" hidden><h2 id="room-title"></h2><p id="room-status" class="muted"></p><canvas id="map" hidden style="width:100%;image-rendering:pixelated;max-height:580px;object-fit:contain" aria-label="Mapa da geometria persistida da Biblioteca"></canvas><div id="room-items" class="grid"></div></section>
+<!--MA_PACKAGED_ATLAS-->
 <script>
 'use strict';
 const el=id=>document.getElementById(id),set=(id,v)=>{el(id).textContent=v;};
-let pinned=null,ready=false,next=0,surface='open_arcane_library';const pending=new Map();
+let pinned=null,ready=false,next=0,surface='open_arcane_library',activeMap=null;
+const atlas=JSON.parse(el('ma-atlas')?.textContent??'{"pages":[],"sprites":{}}'),images=new Map();
+for(const p of atlas.pages){const img=new Image();img.onload=()=>{if(activeMap)drawMap(activeMap);};img.onerror=()=>{};img.src=p.src;images.set(p.page,img);}
+const pending=new Map();
 function send(message){window.parent.postMessage({jsonrpc:'2.0',...message},'*');}
 function request(method,params){return new Promise((resolve,reject)=>{const id=++next;const timeout=setTimeout(()=>{pending.delete(id);reject(Error('Sem resposta do host'));},20000);pending.set(id,{resolve,reject,timeout});send({id,method,params});});}
 function item(title,value){const node=document.createElement('div');node.className='mage';const heading=document.createElement('strong');heading.textContent=title??'Não informado';const detail=document.createElement('p');detail.className='muted';detail.textContent=value??'Não informado';node.append(heading,detail);return node;}
 const stages={not_started:'Não iniciada',composition:'Constituição',approval:'Aprovação registrada',materialization:'Materialização',completed:'Concluída'};
 const fmt=n=>n==null?'n/d':String(n);
+function drawMap(w){
+ const canvas=el('map');if(!w?.tiles?.length)return;
+ const minX=Math.min(...w.tiles.map(t=>t.x))-2,minY=Math.min(...w.tiles.map(t=>t.y))-2,maxX=Math.max(...w.tiles.map(t=>t.x))+2,maxY=Math.max(...w.tiles.map(t=>t.y))+2;
+ const scale=Math.min(16,Math.floor(1800/Math.max(maxX-minX+1,maxY-minY+1)));if(scale<1){canvas.hidden=true;return;}
+ canvas.width=(maxX-minX+1)*scale;canvas.height=(maxY-minY+1)*scale;canvas.hidden=false;const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+ const x=v=>(v-minX)*scale,y=v=>(v-minY)*scale;
+ const sprite=(id,px,py,fallback,object=false)=>{const s=atlas.sprites[id],im=images.get(s?.page);if(s&&im?.complete&&im.naturalWidth&&Array.isArray(s.rect)){const [sx,sy,sw,sh]=s.rect;const z=scale/16;const [ax,ay]=s.pivot??[sw/2,sh];ctx.drawImage(im,sx,sy,sw,sh,object?px+scale/2-ax*z:px,object?py+scale-ay*z:py,object?sw*z:scale,object?sh*z:scale);}else{ctx.fillStyle=fallback;ctx.fillRect(px,py,scale,scale);}};
+ const colors={wall:'#394259',floor:'#755c48',corridor:'#3e4054',portal:'#b7a373',courtyard:'#536a44'};
+ for(const t of w.tiles)sprite(t.floorSprite,x(t.x),y(t.y),colors[t.kind]??'#575267');
+ for(const o of [...(w.objects??[])].sort((a,b)=>a.y-b.y||a.x-b.x))sprite(o.sprite,x(o.x),y(o.y),'#a18a66',true);
+ canvas.onclick=e=>{const r=canvas.getBoundingClientRect(),tx=Math.floor((e.clientX-r.left)*canvas.width/r.width/scale)+minX,ty=Math.floor((e.clientY-r.top)*canvas.height/r.height/scale)+minY;const hit=(w.objects??[]).find(o=>Math.abs(o.x-tx)<=1&&Math.abs(o.y-ty)<=1);const room=w.rooms.find(o=>tx>=o.x&&ty>=o.y&&tx<o.x+(o.width??0)&&ty<o.y+(o.height??0));set('room-status',hit?(hit.label??hit.id)+' · '+(hit.agentId?'posto atribuído a '+hit.agentId:'objeto registrado')+' · não comprova trabalho em andamento':room?(room.title??room.id)+' · sala registrada':'Selecione um posto ou sala no mapa.');};
+}
 function renderRoom(d){
- const panel=el('room-panel'),canvas=el('map'),items=el('room-items');panel.hidden=false;canvas.hidden=true;items.replaceChildren();set('room-status','');
+ const panel=el('room-panel'),canvas=el('map'),items=el('room-items');activeMap=null;panel.hidden=false;canvas.hidden=true;items.replaceChildren();set('room-status','');
  if(d.surface==='open_arcane_library'){
   set('room-title','Mapa da Biblioteca');const w=d.world;
   if(!w?.available){set('room-status','Geometria indisponível.');return;}if(!w.exists){set('room-status','Nenhum layout persistido. Abra o dashboard local para gerar a Biblioteca.');return;}
   if(!w.tiles.length){set('room-status','Layout sem células visíveis.');return;}
-  const minX=Math.min(...w.tiles.map(t=>t.x)),minY=Math.min(...w.tiles.map(t=>t.y)),maxX=Math.max(...w.tiles.map(t=>t.x)),maxY=Math.max(...w.tiles.map(t=>t.y));const scale=Math.min(8,Math.floor(1200/Math.max(maxX-minX+1,maxY-minY+1)));
-  if(scale<1){set('room-status','Geometria extensa demais para esta visualização.');return;}
-  canvas.width=(maxX-minX+1)*scale;canvas.height=(maxY-minY+1)*scale;canvas.hidden=false;const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
-  const palette={wall:'#394259',floor:'#755c48',corridor:'#3e4054',portal:'#b7a373',courtyard:'#536a44'};
-  for(const t of w.tiles){ctx.fillStyle=t.floorSprite?.includes('wood')?'#8b6749':t.floorSprite?.includes('grass')?'#536a44':palette[t.kind]??'#575267';ctx.fillRect((t.x-minX)*scale,(t.y-minY)*scale,scale,scale);}
-  items.replaceChildren(...w.rooms.map(r=>item(r.title??r.id,'Sala registrada · revisão '+fmt(w.revision))));set('room-status','Geometria persistida · visualização simplificada; não indica execução de magos.'+(w.truncated?' Mapa limitado.':''));return;
+  activeMap=w;drawMap(w);
+  items.replaceChildren(...w.rooms.map(r=>item(r.title??r.id,'Sala registrada · revisão '+fmt(w.revision))));set('room-status','Geometria e mobiliário persistidos · '+(atlas.pages.length?'atlas local de pixel art':'fallback sem atlas')+' · não indica execução de magos.'+(w.truncated?' Mapa limitado.':''));return;
  }
  const views={open_arcane_foundation:['Fundação',null],open_arcane_missions:['Missões e Conselho',d.missions],open_arcane_academy:['Academia e genealogia',d.curation],open_arcane_forge:['Forja Arcana',d.tools]};const v=views[d.surface];if(!v){panel.hidden=true;return;}set('room-title',v[0]);
  if(!v[1]){set('room-status','Examine proposta e revisões acima.');return;}

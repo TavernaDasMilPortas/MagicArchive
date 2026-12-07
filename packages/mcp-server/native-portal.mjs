@@ -10,7 +10,17 @@ export function portalTools(projectId){
 export function portalResource(){return {uri:PORTAL_URI,name:'MagicArchive · Biblioteca Arcana',mimeType:MIME,_meta:{ui:{}}};}
 export function portalRead(uri){
  if(uri!==PORTAL_URI)throw Error('UNKNOWN_UI_RESOURCE');
- return {contents:[{uri,mimeType:MIME,text:readFileSync(new URL('./native-portal.html',import.meta.url),'utf8'),_meta:{ui:{csp:{connectDomains:[],resourceDomains:[]}}}}]};
+ const html=readFileSync(new URL('./native-portal.html',import.meta.url),'utf8');
+ // Embed the packaged atlas, not files from the project and not remote URLs.
+ // Only geometry needed by the native view is sent (no provenance blob).
+ let assets={pages:[],sprites:{}};
+ try{
+  const atlas=new URL('../pixel-assets/generated/atlases/',import.meta.url);
+  const manifest=JSON.parse(readFileSync(new URL('manifest.json',atlas),'utf8'));
+  assets={pages:manifest.pages.slice(0,8).map(p=>{if(!/^page-\d+\.png$/.test(p.file))throw Error('Unexpected atlas page');const b=readFileSync(new URL(p.file,atlas));if(b.length>1048576)throw Error('Atlas too large');return {page:p.page,src:'data:image/png;base64,'+b.toString('base64')};}),sprites:Object.fromEntries(Object.entries(manifest.sprites).filter(([k])=>!k.startsWith('mage.')||/\.v1\.idle\.01$/.test(k)).map(([k,v])=>[k,{page:v.page,rect:v.rect,pivot:v.pivot}]))};
+ }catch{/* visual fallback is explicit */}
+ const body=html.replace('<!--MA_PACKAGED_ATLAS-->',()=>'<script type="application/json" id="ma-atlas">'+JSON.stringify(assets).replaceAll('<','\\u003c')+'</script>');
+ return {contents:[{uri,mimeType:MIME,text:body,_meta:{ui:{csp:{connectDomains:[],resourceDomains:[]}}}}]};
 }
 const text=(v,max=180)=>typeof v==='string'?v.slice(0,max):null;
 const number=v=>Number.isSafeInteger(v)&&v>=0?v:null;
@@ -35,7 +45,8 @@ export function portalSnapshot(args,pinned,call,surface='open_arcane_foundation'
    const l=v.layout,coord=n=>Number.isInteger(n)&&Math.abs(n)<4096;
    const tiles=Object.values(l.tiles??{}).filter(t=>coord(t.x)&&coord(t.y)).slice(0,16000).map(t=>({x:t.x,y:t.y,kind:text(t.kind,30),floorSprite:text(t.floorSprite,80)}));
    const rooms=(l.rooms??[]).filter(r=>coord(r.x)&&coord(r.y)).slice(0,128).map(r=>({id:text(r.roomId),title:text(r.title),x:r.x,y:r.y,width:number(r.width),height:number(r.height)}));
-   return {exists:true,revision:number(v.revision),tiles,rooms,truncated:Object.keys(l.tiles??{}).length>16000};
+   const objects=[...(l.decor??[]).map(o=>({...o,id:o.decorId,kind:'decor'})),...(l.stations??[]).map(o=>({...o,id:o.stationId,sprite:o.deskSprite,kind:'station'})),...(l.restSlots??[]).map(o=>({...o,id:o.slotId,kind:'rest'}))].filter(o=>coord(o.x)&&coord(o.y)).slice(0,1000).map(o=>({id:text(o.id),kind:o.kind,roomId:text(o.roomId),x:o.x,y:o.y,sprite:text(o.sprite,100),label:text(o.title??o.label??o.slotKind),agentId:text(o.agentId),role:text(o.role)}));
+   return {exists:true,revision:number(v.revision),tiles,rooms,objects,truncated:Object.keys(l.tiles??{}).length>16000||(l.rooms?.length??0)>128};
   });
  }
  if(surface==='open_arcane_missions')data.missions=read('list_missions',{limit:30},v=>list(v,m=>({id:text(m.missionId),title:text(m.objective),state:text(m.state),planVersion:number(m.planVersion)})));

@@ -59,3 +59,6 @@ New V5 boundary claims require explicit classification, rationale and structural
 
 ## Observer routing and process identity
 Generated workspace plugin includes a public/path-only observer binding; hooks validate reported workspace, current MCP entry, receipt and persistent grant before queuing into that pilot's data. Revocation or replacement fails closed. Unbound plugin without explicit data env no longer guesses production storage. Invocation metadata keeps existing opt-in policy; actual host hook delivery remains unverified. Windows PID start-time identity uses bounded system PowerShell; failure is unverified, not permission to remove any live lock. No process termination on recovery.
+
+## Native pixel atlas integration
+Native map embeds the packaged local pixel atlas and renders the persisted world tiles, furnishings, stations and resting slots. Clicks identify recorded rooms/stations; no invented working mage state. No network/resource domains required, fallback without assets is explicit. This is a static pixel-art view of the actual layout, not full dashboard camera/simulation/animation parity; real host rendering still untested. Automated resource test checks atlas packaging.
