@@ -66,6 +66,7 @@ interface FoundationSessionView {
   sessionId?: string;
   requiresV5Recomposition?:boolean;
   previousProposalArchiveId?:string;
+  previousProposalReview?:{reviews:Array<{entityId:string;disposition:string;reason:string;targetEntityId?:string|null}>};
   stage?: string;
   updatedAt?: string;
   rollbackConflicts?: Array<{ relativePath?: string; reason?: string; kind?: string }>;
@@ -115,6 +116,7 @@ interface FoundationSessionView {
     };
   };
   qualityReport?: {
+    previousProposalReview?:{complete:boolean;total:number|null;reviewed:number;reviewHash:string|null;integrated:number;historicalOnly:number};
     foundationSummary?: {eligibleForApproval?:boolean; readyToMaterialize?:boolean; state?:string};
     deterministicValidation?: {
       passed?: boolean;
@@ -397,7 +399,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           {[['Sistemas',nodes.length],['Especialistas propostos',proposal?.proposedSpecialists?.length??0],['Skills propostas',proposal?.proposedSkills?.length??0],['Dossiês',proposal?.systemDossiers?.length??0],['Guardiões selecionados',proposal?.selectedGuardians?.length??0],['Contratos', (proposal?.proposedContracts?.length??0)+(proposal?.proposedBoundaryContracts?.length??0)],['Revisão semântica',review?String(review.reviewedCount??0)+'/'+String(review.requiredCount??0):'—'],['Materializados',matDefs.length]].map(([label,value])=><div key={label}><b>{value}</b><span>{label}</span></div>)}
         </div>
         {review && <p role="status" className="meta">Revisões sem lacunas declaradas: <strong>{completeReviewCount??'n/d'}</strong> · com lacunas: <strong>{limitedReviewCount??'n/d'}</strong> · pendentes: <strong>{review.missing?.length??'n/d'}</strong>. Revisão registrada não certifica qualidade intelectual nem execução em runtime.</p>}
-        {session?.previousProposalArchiveId&&<p className="meta">Proposta anterior preservada no acervo: {session.previousProposalArchiveId}. Nenhuma aprovação herdada.</p>}
+        {session?.previousProposalArchiveId&&<details className="entry"><summary>Reconciliação da proposta anterior: {session.qualityReport?.previousProposalReview?.reviewed??0}/{session.qualityReport?.previousProposalReview?.total??'n/d'}</summary><p className="meta">Acervo: {session.previousProposalArchiveId}. Nenhuma aprovação herdada. Peça ao Arquimago read_previous_foundation_review e reconcile_previous_foundation_review depois de concluir as revisões atuais. Confira cada disposição antes de aprovar.</p><p>Integradas: {session.qualityReport?.previousProposalReview?.integrated??0} · somente históricas: {session.qualityReport?.previousProposalReview?.historicalOnly??0}.</p>{session.previousProposalReview?.reviews.map(v=><p key={v.entityId} className="meta">{v.entityId}: {v.disposition}{v.targetEntityId?' → '+v.targetEntityId:''} — {v.reason}</p>)}</details>}
         <p className="meta">Proposta ≠ instalação ≠ descoberta pelo host ≠ execução. Papéis gerais: {proposal?.universalCore?.length??0}.</p>
         {(session?.rollbackConflicts?.length ?? 0) > 0 && (
           <p className="meta" style={{ color: '#ff8a8a', marginTop: 8 }}>
@@ -432,6 +434,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
                     expectedProposalHash: proposal?.proposalHash,
                     expectedVersion: proposal?.proposalVersion,
                     expectedPreviewHash: previewData?.previewHash,
+                    expectedPreviousReviewHash:session.qualityReport?.previousProposalReview?.reviewHash,
                     note: 'Aprovado pelo usuário no Grimório Vivo após conferência de preview'
                   });
                 })

@@ -8,6 +8,7 @@ import { semanticReviewCoverage,staleSemanticReviews } from './semantic-review.m
 import {staleReusedOwners} from './guild-plan.mjs';
 import {staleRevisionSystems} from './revision-evidence.mjs';
 import {operationalEntityRubric} from './operational-rubric.mjs';
+import {previousProposalSummary} from './previous-proposal-review.mjs';
 
 const GENERIC_BOILERPLATE_PATTERNS = [
   /Contrato completo com evidências independentes\./i,
@@ -431,6 +432,8 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
 
   const rubric=operationalEntityRubric(proposal);
   if(proposal.qualityProfile==='v5_operational_entities_v1')for(const issue of rubric.findings)addFinding(findings,byEntity,issue.entityId,issue.entityKind,{code:issue.code,classification:issue.blocking?'blocking':'warning',message:issue.message});
+  const previousProposalReview=previousProposalSummary(session);
+  if(previousProposalReview&&!previousProposalReview.complete)addFinding(findings,byEntity,'foundation','foundation',{code:'PREVIOUS_PROPOSAL_REVIEW_REQUIRED',classification:'blocking',message:'Reconcilie as revisões históricas com a proposta vigente. O acervo anterior não prova aprendizado incorporado.'});
   const blockingCount = findings.filter(f => f.classification === 'blocking').length;
   const warningCount = findings.filter(f => f.classification === 'warning').length;
   const acceptableGapCount = findings.filter(f => f.classification === 'acceptable_gap').length;
@@ -456,6 +459,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
       lastAuthor: revisions.at(-1)?.author ?? null
     },
     byEntity,
+    previousProposalReview,
     operationalRubric:{...rubric,enforced:proposal.qualityProfile==='v5_operational_entities_v1'},
     foundationSummary: {
       eligibleForApproval: blockingCount === 0 && coverage.complete,

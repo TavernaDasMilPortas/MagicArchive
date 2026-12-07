@@ -65,6 +65,8 @@ import {
   buildFoundationPreview,
   readFoundationPreviewArtifact,
   reviseFoundationProposal,
+  readPreviousFoundationReview,
+  submitPreviousFoundationReview,
   approveFoundationProposal,
   decideFoundationProposal,
   materializeFoundation,
@@ -1047,7 +1049,7 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'){const a=await body(req);return json(res,u.pathname.endsWith('/cancel')?200:202,u.pathname.endsWith('/cancel')?foundationJobs.cancel(project,a.jobId):foundationJobs.submit(project,a));}
       return json(res,404,{error:'Revision job action unavailable'});
     }
-    if(req.method==='POST'&&['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/investigate','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit','/api/foundation/propose','/api/foundation/revise','/api/foundation/approve','/api/foundation/decision','/api/foundation/materialize','/api/foundation/activate','/api/foundation/regenerate/plan','/api/foundation/regenerate/apply','/api/foundation/regenerate/review-learning'].includes(u.pathname)&&foundationJobs.hasActive(project))return json(res,409,{error:'A Foundation revision job is queued or running; inspect its receipt before changing the proposal',code:'FOUNDATION_JOB_ACTIVE'});
+    if(req.method==='POST'&&['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/investigate','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit','/api/foundation/propose','/api/foundation/revise','/api/foundation/approve','/api/foundation/decision','/api/foundation/materialize','/api/foundation/activate','/api/foundation/regenerate/plan','/api/foundation/regenerate/apply','/api/foundation/regenerate/review-learning','/api/foundation/previous-review'].includes(u.pathname)&&foundationJobs.hasActive(project))return json(res,409,{error:'A Foundation revision job is queued or running; inspect its receipt before changing the proposal',code:'FOUNDATION_JOB_ACTIVE'});
     if(['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/investigate','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       if(req.method==='GET'&&u.pathname==='/api/foundation/guidance')return json(res,200,foundationGuidance.get(project));
@@ -1185,6 +1187,7 @@ const server = createServer(async (req, res) => {
         expectedProposalHash: a.expectedProposalHash,
         expectedVersion: a.expectedVersion,
         expectedPreviewHash:a.expectedPreviewHash,
+        expectedPreviousReviewHash:a.expectedPreviousReviewHash,
         note: a.note,
         actor: 'local-user'
       });
@@ -1240,6 +1243,11 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&u.pathname==='/api/foundation/learning-events'){
       if(demo||!conf)throw Error('Project required');
       return json(res,200,listLearningEvents(store.db,project,Number(u.searchParams.get('cursor')??0),Number(u.searchParams.get('limit')??20)));
+    }
+    if(u.pathname==='/api/foundation/previous-review'){
+      if(demo||!conf)throw Error('Project required');
+      if(req.method==='GET')return json(res,200,readPreviousFoundationReview(store.db,project,Number(u.searchParams.get('offset')??0),Number(u.searchParams.get('limit')??20)));
+      if(req.method==='POST')return json(res,200,submitPreviousFoundationReview(store.db,project,await body(req)));
     }
     if(req.method==='GET'&&u.pathname==='/api/foundation/learning-archives'){
       if(demo||!conf)throw Error('Project required');

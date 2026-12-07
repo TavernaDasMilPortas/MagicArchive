@@ -22,6 +22,7 @@ import {assertGuildPlanFresh} from './guild-plan.mjs';
 import { applyModelRevision, projectProposalFromModel, hasReusedOwner } from './knowledge-model.mjs';
 import { evaluateFoundationQuality } from './quality-gates.mjs';
 import {archiveLearning,learningInventory} from './learning-continuity.mjs';
+import {initializePreviousProposalReview,inspectPreviousProposalReview,reconcilePreviousProposal,assertPreviousProposalReview} from './previous-proposal-review.mjs';
 import { validateSemanticReviews, retainSemanticReviews } from './semantic-review.mjs';
 import {
   createFoundationJournal,
@@ -497,6 +498,7 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     });
   }
 
+  assertPreviousProposalReview(db,session,session.approval.previousReviewHash);
   const proposalVersion = Number(session.proposal.proposalVersion ?? 1);
   const proposalHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
   const previewHash = hash(JSON.stringify({ proposalVersion, proposalHash, files: files.map(f => [f.relativePath, f.baseHash, f.nextHash, f.action]) }));
@@ -659,12 +661,16 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     updatedAt: new Date().toISOString()
   };
 
+  if(existing?.previousProposalArchiveId&&!opts.isRegeneration&&!migrated)throw Error('PREVIOUS_PROPOSAL_REVIEW_REQUIRED: revise the existing migrated proposal rather than rediscovering');
   if(migrated&&!opts.isRegeneration){
     db.exec('SAVEPOINT migrated_foundation_archive');
     try{
       if(hash(JSON.stringify(loadSession(db,projectId)))!==opts.migrationRecomposition.baselineSessionHash)throw Error('GUIDANCE_BASELINE_CHANGED');
       const continuity=archiveLearning(db,projectId,absRoot,existing,{planId:'migration-'+randomUUID(),learningInventory:learningInventory(db,projectId,absRoot),learningReviews:[],entityPlan:[]},[]);
-      const saved=saveSession(db,{...session,previousProposalArchiveId:continuity.archiveId});
+      const migratedSession={...session,previousProposalArchiveId:continuity.archiveId};
+      migratedSession.previousProposalReview=initializePreviousProposalReview(db,migratedSession);
+      migratedSession.qualityReport=evaluateFoundationQuality(absRoot,migratedSession);
+      const saved=saveSession(db,migratedSession);
       db.exec('RELEASE migrated_foundation_archive');
       return {resumed:false,recovery,session:saved};
     }catch(error){db.exec('ROLLBACK TO migrated_foundation_archive; RELEASE migrated_foundation_archive');throw error;}
@@ -832,7 +838,7 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
   }
   nextProposal.proposalHash = computeProposalHash(nextProposal);
   const absRoot = root ? realpathSync(resolve(root)) : session.projectRoot;
-  const qualityReport = evaluateFoundationQuality(absRoot, { discovery: session.discovery, proposal: nextProposal });
+  const qualityReport = evaluateFoundationQuality(absRoot, { ...session, approval:null, proposal: nextProposal });
 
   mark('qualityMs');
   const preview=buildFoundationPreview(absRoot,{...session,proposal:nextProposal});mark('previewMs');
@@ -876,6 +882,18 @@ export function decideFoundationProposal(db,projectId,root,input={}){
  if(changed.changes!==1){const e=Error('Foundation decision changed concurrently');e.code='PROPOSAL_CAS_CONFLICT';throw e;}
  return next;
 }
+export function readPreviousFoundationReview(db,projectId,offset,limit){
+ return inspectPreviousProposalReview(db,loadSession(db,projectId),offset,limit);
+}
+export function submitPreviousFoundationReview(db,projectId,input){
+ const session=loadSession(db,projectId);
+ const previousProposalReview=reconcilePreviousProposal(db,session,input);
+ const next={...session,previousProposalReview,updatedAt:new Date().toISOString()};
+ next.qualityReport=evaluateFoundationQuality(session.projectRoot,next);
+ const saved=db.prepare('UPDATE foundation_sessions SET body=?,updated_at=? WHERE project_id=? AND body=?').run(JSON.stringify(next),next.updatedAt,projectId,JSON.stringify(session));
+ if(saved.changes!==1)throw Error('PREVIOUS_PROPOSAL_REVIEW_CHANGED');
+ return inspectPreviousProposalReview(db,next,0,1);
+}
 export function approveFoundationProposal(db, projectId, opts = {}) {
   const session = loadSession(db, projectId);
   if (!session) throw new Error('Foundation session not found; run discovery/composition first');
@@ -898,6 +916,7 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
 
   if(session.humanDecision?.proposalHash===currentHash&&['request_changes','defer','reject'].includes(session.humanDecision.decision))throw Error('FOUNDATION_HUMAN_DECISION_PENDING: revise requested changes or reopen locally');
   if(session.proposal.qualityProfile==='v5_operational_entities_v1'&&(!opts.expectedProposalHash||!opts.expectedPreviewHash||opts.expectedVersion===undefined))throw Error('FOUNDATION_APPROVAL_HASHES_REQUIRED');
+  assertPreviousProposalReview(db,session,opts.expectedPreviousReviewHash);
   const gate=evaluateFoundationQuality(opts.projectRoot ?? session.projectRoot,session);
   if(!gate.foundationSummary.eligibleForApproval){const e=new Error('Foundation approval blocked: deterministic validation or semantic review incomplete');e.code='QUALITY_GATE_BLOCKED';e.qualityReport=gate;throw e;}
   const allSpecIds = session.proposal.proposedSpecialists.map(s => s.id);
@@ -939,6 +958,7 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     proposalVersion: currentVersion,
     proposalHash: currentHash,
     previewHash: preview.previewHash,
+    ...(session.previousProposalArchiveId?{previousReviewHash:opts.expectedPreviousReviewHash}:{}),
     baseHashes: preview.baseHashes,
     approvedSpecialists,
     approvedDossiers,
