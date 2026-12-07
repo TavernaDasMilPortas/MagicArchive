@@ -246,7 +246,7 @@ if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row re
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
 const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
-const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations,worktrees:{observePromotionVariant:(...args)=>managedWorktrees.observePromotionVariant(...args)}});
+const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations,worktrees:{observePromotionVariant:(...args)=>managedWorktrees.observePromotionVariant(...args),create:(...args)=>managedWorktrees.create(...args),applyPromotionVariant:(...args)=>managedWorktrees.applyPromotionVariant(...args)},missions:{read:(...args)=>missions.read(...args)}});
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:pid=>captureMissionBaseline(rootFor(pid)),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
@@ -863,6 +863,7 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/promotion-gates')return json(res,200,promotionGate.list(ctx));
       if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates')return json(res,201,promotionGate.prepare(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/review')return json(res,200,promotionGate.review(ctx,await body(req)));
+      if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/prepare-variants')return json(res,200,promotionGate.prepareVariants(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/preregister')return json(res,200,promotionGate.preregister(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/record-behavior')return json(res,200,promotionGate.recordBehavior(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/promotion-gates/review-behavior')return json(res,200,promotionGate.reviewBehavior(ctx,await body(req)));

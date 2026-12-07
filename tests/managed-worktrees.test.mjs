@@ -116,8 +116,10 @@ test('V5 promotion variant verifies committed baseline and exact skill bytes in 
   const args=(w,sha256)=>({resourceId:w.resourceId,expectedManifestHash:w.manifestHash,path,sha256,baselineSha256:base,initial:true});
   assert.equal(svc.observePromotionVariant(ctx,args(b,base)).skillHash,base);
   assert.throws(()=>svc.observePromotionVariant(ctx,args(c,next)),{code:'TREATMENT_MISMATCH'});
-  writeFileSync(join(data,c.targetRel,path),'new\n');
-  const seen=svc.observePromotionVariant(ctx,args(c,next));assert.equal(seen.skillHash,next);
+  const {initial,...ref}=args(c,next);
+  assert.throws(()=>svc.applyPromotionVariant(ctx,{...ref,content:'wrong'}),{code:'INTEGRITY_FAILED'});
+  const seen=svc.applyPromotionVariant(ctx,{...ref,content:'new\n'});
+  assert.deepEqual(svc.applyPromotionVariant(ctx,{...ref,content:'new\n'}),seen);assert.equal(seen.skillHash,next);
   assert.notEqual(seen.rootFingerprint,svc.observePromotionVariant(ctx,args(b,base)).rootFingerprint);
   writeFileSync(join(data,c.targetRel,'extra.txt'),'unauthorized');
   assert.throws(()=>svc.observePromotionVariant(ctx,args(c,next)),{code:'DIRTY_WORKTREE'});

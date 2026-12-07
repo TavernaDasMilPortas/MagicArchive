@@ -4,7 +4,7 @@ import {existsSync,lstatSync,realpathSync} from 'node:fs';
 import {dirname,join,resolve,relative,isAbsolute,sep} from 'node:path';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue} from '../../../packages/domain/missions.mjs';
-import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath} from '../../../packages/project-kit/safe-path.mjs';
+import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath,writeAtomicSafe} from '../../../packages/project-kit/safe-path.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {workspaceInspection} from './workspace-inspection.mjs';
 import {runUnityTests} from '../../../packages/portal-unity/test-runner.mjs';
@@ -292,6 +292,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const s=source(p,b.resourceId),owned=inspectOwned(b,s);
   const status=()=>owned.run(['status','--porcelain=v1','-z','--untracked-files=all','--ignored']);
   const before=status();
+  if(!input.initial&&before.split('\0').some(x=>x.startsWith('?? ')||x.startsWith('!! ')))fail('UNOBSERVED_OUTPUTS','Stage explicitly reviewed test outputs in the dedicated worktree or remove only known generated files; untracked/ignored bytes are outside the proof',422);
   const inspection=workspaceInspection(()=>owned.target),binding=inspection.bind(ctx);
   const read=()=>inspection.run(inspection.validate({paths:[path]}),{...ctx,binding}).files[0].sha256;
   const skillHash=read();
@@ -304,6 +305,22 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(status()!==before||read()!==skillHash)fail('STALE_BASELINE','Variant changed during observation',409);
   return {resourceId:b.resourceId,manifestHash:b.manifestHash,missionId:b.missionId,commit:b.commit,planHash:b.planHash,rootFingerprint:owned.rootHash,skillHash,gitVisibleDigest:observed.gitVisibleDigest,criteriaHash:digest(observed.criteria),coverage:'exact_skill_bytes_and_git_visible_state_only'};
  }
+ // Called only by the local promotion service with content from an exact
+ // version in the immutable archive. No arbitrary file or execution API.
+ function applyPromotionVariant(ctx,input){
+  const p=user(ctx);assertShape(input,['resourceId','expectedManifestHash','path','sha256','baselineSha256','content']);
+  const {content,...ref}=input;
+  if(typeof content!=='string'||Buffer.byteLength(content)>262144||createHash('sha256').update(content,'utf8').digest('hex')!==hashValue(input.sha256))fail('INTEGRITY_FAILED','Archive bytes do not match candidate',422);
+  try{return observePromotionVariant(ctx,{...ref,initial:true});}catch(e){if(e.code!=='TREATMENT_MISMATCH')throw e;}
+  const baseline=observePromotionVariant(ctx,{...ref,sha256:ref.baselineSha256,initial:true});
+  const b=view(row(p,ref.resourceId)),s=source(p,b.resourceId),owned=inspectOwned(b,s);
+  if(owned.rootHash!==baseline.rootFingerprint)fail('STALE_BASELINE','Worktree changed before materialization',409);
+  // The checked path is inside a dedicated clean worktree. External races
+  // remain possible; do not force cleanup or overwrite unexpected contents.
+  observePromotionVariant(ctx,{...ref,sha256:ref.baselineSha256,initial:true});
+  writeAtomicSafe(owned.target,ref.path,content,{allowedPrefixes:['.agents/skills/']});
+  return observePromotionVariant(ctx,{...ref,initial:true});
+ }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,createIntegration,publishIntegrationReview,remove,observe,observeExperimentCondition,observePromotionVariant,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','recovery_required') LIMIT 1").get()};
+ return {create,createIntegration,publishIntegrationReview,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','recovery_required') LIMIT 1").get()};
 }

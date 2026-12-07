@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {openManagedWorktrees} from '../apps/local-service/services/managed-worktrees.mjs';
+import {installCandidate,rollbackCandidate} from '../packages/project-kit/academy/staging.mjs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {openStore} from '../apps/local-service/store.mjs';
@@ -10,8 +13,8 @@ import {openPromotionGate} from '../apps/local-service/services/promotion-gate.m
 import {workspaceInspection} from '../apps/local-service/services/workspace-inspection.mjs';
 import {hash} from '../packages/domain/index.mjs';
 function stage(data,p,v,text){
- const candidateId='mage',role='specialist',targetKind='skill',relativePath='.agents/skills/mage/SKILL.md',sha256=hash(text),baseHashes={};
- const packageHash=hash(JSON.stringify({candidateId,version:v,role,targetKind,baseHashes:[],files:[{relativePath,sha256}]}));
+ const candidateId='mage',role='specialist',targetKind='skill',relativePath='.agents/skills/mage/SKILL.md',sha256=hash(text),baseHashes={[relativePath]:hash('baseline')};
+ const packageHash=hash(JSON.stringify({candidateId,version:v,role,targetKind,baseHashes:[[relativePath,baseHashes[relativePath]]],files:[{relativePath,sha256}]}));
  const d=join(data,'staging',p,candidateId,'v'+v);mkdirSync(join(d,'files','.agents','skills','mage'),{recursive:true});writeFileSync(join(d,'files',relativePath),text);writeFileSync(join(d,'manifest.json'),JSON.stringify({projectId:p,candidateId,version:v,role,targetKind,baseHashes,files:[{relativePath,sha256}],packageHash}));return packageHash;
 }
 test('B08: exact lineage, replay, heldout gain, conflict and human review cannot grant automatic activation',()=>{
@@ -20,9 +23,11 @@ test('B08: exact lineage, replay, heldout gain, conflict and human review cannot
  const st=openStore(join(data,'db'));
  try{
  const user={projectId:'p',kind:'local_user',principalId:'local-user'},agent={...user,kind:'project_agent',principalId:'agent:p'};
- let changed=false;
- const worktrees={observePromotionVariant:(_ctx,x)=>({resourceId:x.resourceId,manifestHash:x.expectedManifestHash,missionId:'mission',commit:'a'.repeat(40),planHash:'b'.repeat(64),rootFingerprint:x.resourceId,skillHash:x.sha256,gitVisibleDigest:changed?'changed':'stable',criteriaHash:'c'.repeat(64)})};
- const history=openEntityHistory(st.db,data,{rootFor:()=>root,inspection:workspaceInspection(()=>root)}),evals=openEvaluations(st.db,data),svc=openPromotionGate(st.db,{history,evaluations:evals,worktrees});
+ const git=(...args)=>{const x=spawnSync('git',['-C',root,...args],{encoding:'utf8'});assert.equal(x.status,0,x.stderr);return x.stdout.trim()};
+ git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture');git('config','core.autocrlf','false');git('add','.');git('commit','-m','baseline');
+ const plan={version:1,hash:'b'.repeat(64),baseline:{status:'observed',commit:git('rev-parse','HEAD')},tasks:[]},missions={read:()=>({missionId:'mission',plan,state:'planned'})};
+ const worktrees=openManagedWorktrees(st.db,data,{rootFor:()=>root,missions});
+ const history=openEntityHistory(st.db,data,{rootFor:()=>root,inspection:workspaceInspection(()=>root)}),evals=openEvaluations(st.db,data),svc=openPromotionGate(st.db,{history,evaluations:evals,worktrees,missions});
  const s=evals.prepare(user,{expectedVersion:0,suite:{suiteId:'s',entityId:'mage',description:'fixed checks',cases:[{id:'d',split:'development',critical:true,path,check:'not_contains',expected:'bad'},{id:'h',split:'heldout',critical:true,path,check:'contains',expected:'good'}]}});
  const one=stage(data,'p',1,'baseline'),two=stage(data,'p',2,'good'),three=stage(data,'p',3,'good bad');
  const archive=(v,h,prev)=>history.register(user,{entityId:'mage',version:v,expectedLatestVersion:v-1,expectedHash:h,parents:prev?[{entityId:'mage',version:prev.version,snapshotHash:prev.snapshotHash}]:[],reason:'Archive'});
@@ -37,7 +42,14 @@ test('B08: exact lineage, replay, heldout gain, conflict and human review cannot
  writeFileSync(join(root,path),'human edit');assert.throws(()=>svc.review(user,review),{code:'REVISION_CONFLICT'});
  writeFileSync(join(root,path),'baseline');const done=svc.review(user,review);assert.equal(done.state,'static_reviewed_behavior_blocked');assert.equal(done.activationAuthorized,false);
  const bind=x=>({gateId:x.gateId,expectedRevision:x.revision,expectedGateHash:x.gateHash});
- const spec={...bind(done),worktrees:{baseline:{resourceId:'before',expectedManifestHash:'a'.repeat(64)},candidate:{resourceId:'after',expectedManifestHash:'b'.repeat(64)}},environment:{hostVersion:'fixture',model:'fixture',protocol:'Same task and isolated baseline; manual observation'},cases:[{id:'one',scenario:'Reproduce failure',expected:'No failure',critical:true},{id:'two',scenario:'Existing behavior',expected:'Preserve behavior',critical:false}]};
+ const prepInput={...bind(done),missionId:'mission',confirmPrepare:true};
+ assert.throws(()=>svc.prepareVariants(agent,prepInput),{code:'POLICY_DENIED'});
+ const prepared=svc.prepareVariants(user,prepInput);
+ const {baseline:baseVariant,candidate:candidateVariant}=prepared.preparedVariants;
+ const variantPath=join(data,candidateVariant.targetRel,path);
+ assert.equal(readFileSync(variantPath,'utf8'),'good');assert.equal(readFileSync(join(root,path),'utf8'),'baseline');
+ const refFor=x=>({resourceId:x.resourceId,expectedManifestHash:x.expectedManifestHash});
+ const spec={...bind(prepared),worktrees:{baseline:refFor(baseVariant),candidate:refFor(candidateVariant)},environment:{hostVersion:'fixture',model:'fixture',protocol:'Same task and isolated baseline; manual observation'},cases:[{id:'one',scenario:'Reproduce failure',expected:'No failure',critical:true},{id:'two',scenario:'Existing behavior',expected:'Preserve behavior',critical:false}]};
  assert.throws(()=>svc.requireInstall(user,{candidateId:'mage',packageHash:two}),{code:'POLICY_DENIED'});
  assert.throws(()=>svc.preregister(agent,spec),{code:'POLICY_DENIED'});
  assert.throws(()=>svc.preregister(user,{...spec,worktrees:{baseline:spec.worktrees.baseline,candidate:spec.worktrees.baseline}}),{code:'INVALID_INPUT'});
@@ -46,10 +58,14 @@ test('B08: exact lineage, replay, heldout gain, conflict and human review cannot
  assert.throws(()=>svc.recordBehavior(user,{...evidence,results:[evidence.results[0]]}),{code:'INVALID_INPUT'});
  const observed=svc.recordBehavior(user,evidence);assert.equal(observed.state,'behavior_recorded');assert.equal(observed.behavior.record.hostInvocationVerified,false);
  const approve={...bind(observed),receiptHash:observed.behavior.receiptHash,decision:'accept_for_local_install',reason:'Independently reviewed fixture observations'};
- changed=true;assert.throws(()=>svc.reviewBehavior(user,approve),{code:'STALE_BASELINE'});changed=false;
+ writeFileSync(variantPath,'altered');assert.throws(()=>svc.reviewBehavior(user,approve),{code:'TREATMENT_MISMATCH'});writeFileSync(variantPath,'good');
  const approved=svc.reviewBehavior(user,approve);assert.equal(approved.eligibleForLocalInstall,true);assert.equal(approved.activationAuthorized,false);
  assert.equal(svc.requireInstall(user,{candidateId:'mage',packageHash:two,gateId:approved.gateId,gateHash:approved.gateHash}).version,2);
- changed=true;assert.throws(()=>svc.requireInstall(user,{candidateId:'mage',packageHash:two,gateId:approved.gateId,gateHash:approved.gateHash}),{code:'STALE_BASELINE'});changed=false;
+ writeFileSync(variantPath,'altered');assert.throws(()=>svc.requireInstall(user,{candidateId:'mage',packageHash:two,gateId:approved.gateId,gateHash:approved.gateHash}),{code:'TREATMENT_MISMATCH'});writeFileSync(variantPath,'good');
+ const proof=svc.requireInstall(user,{candidateId:'mage',packageHash:two,gateId:approved.gateId,gateHash:approved.gateHash});
+ const op=installCandidate(data,'p',root,'mage',{version:proof.version,expectedHash:proof.packageHash,promotionGate:proof});
+ assert.equal(readFileSync(join(root,path),'utf8'),'good');assert.equal(op.promotionGate.gateHash,proof.gateHash);
+ rollbackCandidate(data,'p',root,op.operationId);assert.equal(readFileSync(join(root,path),'utf8'),'baseline');
  const bad=archive(3,three,c),badTrial=trial(3,three);writeFileSync(join(root,path),'good');
  const rejected=svc.prepare(user,{...req,gateId:'bad',baseline:ref(c),candidate:ref(bad),baselineTrialId:ct.trialId,candidateTrialId:badTrial.trialId});
  assert(rejected.evidence.blockers.includes('critical_case_failed'));assert.equal(rejected.evidence.staticEligible,false);

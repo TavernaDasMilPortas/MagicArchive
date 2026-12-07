@@ -2,11 +2,11 @@ import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/c
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 const POLICY={version:'academy-promotion-v1',riskByKind:{skill:'R2',agent:'R2',workflow:'R2',rule:'R4',decree:'R4'},requireHeldoutGain:true,requireAllHeldout:true,requireNoRegressions:true,requireBehavioralEvidence:true,automaticActivation:false};
-export function openPromotionGate(db,{history,evaluations,worktrees,now=()=>new Date().toISOString()}={}){
+export function openPromotionGate(db,{history,evaluations,worktrees,missions,now=()=>new Date().toISOString()}={}){
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Promotion gate requires independent local user',403);return identifier(ctx.projectId)}
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
  const latest=(p,id)=>db.prepare('SELECT * FROM academy_promotion_gate_revisions WHERE project_id=? AND gate_id=? ORDER BY revision DESC LIMIT 1').get(p,identifier(id));
- function view(r){if(!r)fail('NOT_FOUND','Promotion gate not found',404);const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==r.project_id||b.gateId!==r.gate_id||b.revision!==r.revision)fail('INTEGRITY_FAILED','Gate changed',422);return {...b,gateHash:r.body_hash,promotionAuthorized:false,eligibleForLocalInstall:b.state==='behavior_reviewed_human_attested',candidatePackageHash:db.prepare('SELECT package_hash FROM academy_entity_versions WHERE project_id=? AND entity_id=? AND version=?').get(b.projectId,b.spec.candidate.entityId,b.spec.candidate.version)?.package_hash??null,activationAuthorized:false}}
+ function view(r){if(!r)fail('NOT_FOUND','Promotion gate not found',404);const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==r.project_id||b.gateId!==r.gate_id||b.revision!==r.revision)fail('INTEGRITY_FAILED','Gate changed',422);return {...b,gateHash:r.body_hash,promotionAuthorized:false,eligibleForLocalInstall:b.state==='behavior_reviewed_human_attested',remainingBlockers:[...b.evidence.blockers.filter(x=>x!=='independent_behavioral_gate_unavailable'),...(b.state==='behavior_reviewed_human_attested'?[]:b.behavior?.record?.blockers?.length?b.behavior.record.blockers:['behavioral_review_pending'])],candidatePackageHash:db.prepare('SELECT package_hash FROM academy_entity_versions WHERE project_id=? AND entity_id=? AND version=?').get(b.projectId,b.spec.candidate.entityId,b.spec.candidate.version)?.package_hash??null,activationAuthorized:false}}
  function put(b){db.prepare('INSERT INTO academy_promotion_gate_revisions VALUES(?,?,?,?,?)').run(b.projectId,b.gateId,b.revision,JSON.stringify(b),digest(b));return view(latest(b.projectId,b.gateId))}
  function archive(ctx,ref){
   assertShape(ref,['entityId','version','snapshotHash']);const a=history.read(ctx,identifier(ref.entityId),ref.version);
@@ -52,6 +52,26 @@ export function openPromotionGate(db,{history,evaluations,worktrees,now=()=>new 
   if(a.kind!=='skill'||a.files.length!==1)fail('POLICY_DENIED','V5 behavioral pathway supports a single scoped skill only; other entity kinds require a separate security policy',403);
   const ref=old.behavior.worktrees[arm];
   return worktrees.observePromotionVariant(ctx,{...ref,path:a.files[0].path,sha256:a.files[0].sha256,baselineSha256:archive(ctx,old.spec.baseline).files[0].sha256,initial});
+ }
+ function prepareVariants(ctx,input){
+  const {p,old}=exact(ctx,input,['missionId','confirmPrepare']);
+  if(input.confirmPrepare!==true||old.state!=='static_reviewed_behavior_blocked'||!current(ctx,old).staticEligible)fail('POLICY_DENIED','Explicit local preparation of statically reviewed variants required',403);
+  if(!missions||!worktrees?.create||!worktrees?.applyPromotionVariant)fail('CAPABILITY_UNAVAILABLE','Managed worktree preparation unavailable',503);
+  const m=missions.read(ctx,identifier(input.missionId)),plan=m.plan;
+  if(!plan||plan.baseline?.status!=='observed'||['archived','validated'].includes(m.state))fail('STALE_BASELINE','Observed current mission baseline required',409);
+  const b=archive(ctx,old.spec.baseline),c=archive(ctx,old.spec.candidate);
+  if(b.kind!=='skill'||c.kind!=='skill'||b.files.length!==1||c.files.length!==1||b.files[0].path!==c.files[0].path)fail('POLICY_DENIED','Only scoped skills supported',403);
+  const requestHash=digest({gateId:old.gateId,missionId:m.missionId,planHash:plan.hash,baseline:b.snapshotHash,candidate:c.snapshotHash});
+  if(old.preparedVariants&&old.preparedVariants.requestHash!==requestHash)fail('REVISION_CONFLICT','Gate already prepared for another mission or plan; preserve old variants and create a new gate',409);
+  const make=arm=>worktrees.create(ctx,{resourceId:'promotion-'+digest({requestHash,arm}).slice(0,40),missionId:m.missionId,planVersion:plan.version,planHash:plan.hash,allowDirtySource:false});
+  const baseline=make('baseline');if(baseline.state!=='created')fail('RECOVERY_REQUIRED','Baseline worktree needs recovery; no force cleanup',409);
+  const candidate=make('candidate');if(candidate.state!=='created')fail('RECOVERY_REQUIRED','Candidate worktree needs recovery; baseline preserved',409);
+  const ref=w=>({resourceId:w.resourceId,expectedManifestHash:w.manifestHash});
+  worktrees.observePromotionVariant(ctx,{...ref(baseline),path:b.files[0].path,sha256:b.files[0].sha256,baselineSha256:b.files[0].sha256,initial:true});
+  const source=history.source(ctx,c.entityId,c.version,c.files[0].path);
+  if(source.packageHash!==c.packageHash||source.sha256!==c.files[0].sha256)fail('INTEGRITY_FAILED','Archived candidate changed',422);
+  worktrees.applyPromotionVariant(ctx,{...ref(candidate),path:c.files[0].path,sha256:c.files[0].sha256,baselineSha256:b.files[0].sha256,content:source.content});
+  return append(p,old,{preparedVariants:{requestHash,missionId:m.missionId,baseline:{...ref(baseline),targetRel:baseline.targetRel},candidate:{...ref(candidate),targetRel:candidate.targetRel},preparedAt:now()}});
  }
  function preregister(ctx,input){
   const {p,old}=exact(ctx,input,['worktrees','environment','cases']);
@@ -135,5 +155,5 @@ export function openPromotionGate(db,{history,evaluations,worktrees,now=()=>new 
   if(input.decision==='review_static_evidence'&&!current.staticEligible)fail('POLICY_DENIED','Policy rejects regression, missing evidence, conflict or R4 effects',403);
   return tx(()=>{const r=latest(p,input.gateId);if(r.body_hash!==old.gateHash)fail('REVISION_CONFLICT','Gate changed',409);return put({...JSON.parse(r.body),state:input.decision==='reject'?'rejected':'static_reviewed_behavior_blocked',review:{actor:'local-user',decision:input.decision,reason:shortText(input.reason,1000),at:now()},reviewHash,revision:old.revision+1,previousHash:r.body_hash})});
  }
- return {prepare,review,preregister,recordBehavior,reviewBehavior,requireInstall,read:(ctx,id)=>view(latest(user(ctx),id)),list:ctx=>({items:db.prepare('SELECT a.* FROM academy_promotion_gate_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM academy_promotion_gate_revisions b WHERE b.project_id=a.project_id AND b.gate_id=a.gate_id) ORDER BY a.gate_id LIMIT 200').all(user(ctx)).map(view)})};
+ return {prepare,review,prepareVariants,preregister,recordBehavior,reviewBehavior,requireInstall,read:(ctx,id)=>view(latest(user(ctx),id)),list:ctx=>({items:db.prepare('SELECT a.* FROM academy_promotion_gate_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM academy_promotion_gate_revisions b WHERE b.project_id=a.project_id AND b.gate_id=a.gate_id) ORDER BY a.gate_id LIMIT 200').all(user(ctx)).map(view)})};
 }

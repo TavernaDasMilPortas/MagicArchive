@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, cpSync, copyFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { verifyAtlas } from '../packages/pixel-assets/verify-atlas.mjs';
@@ -8,8 +8,16 @@ import { runArcaneAssetForge } from '../packages/pixel-assets/forge/build-forge.
 import { startForgeStudio } from '../packages/pixel-assets/forge/forge-studio.mjs';
 
 test('Arcane Asset Forge produces deterministic multipage atlases, semantic catalog, and contact sheets', () => {
-  const first = runArcaneAssetForge({ seed: 7071 });
-  const second = runArcaneAssetForge({ seed: 7071 });
+  const repo=mkdtempSync(join(tmpdir(),'ma-asset-forge-')),pixelAssetsRoot=join(repo,'packages/pixel-assets'),dashboardAtlasesDir=join(repo,'apps/dashboard/public/atlases');
+  try{
+    mkdirSync(pixelAssetsRoot,{recursive:true});
+    cpSync('packages/pixel-assets/source',join(pixelAssetsRoot,'source'),{recursive:true});
+    const legacy='packages/pixel-assets/manifest.json';
+    copyFileSync(legacy,join(repo,legacy));
+    const m=JSON.parse(readFileSync(legacy,'utf8'));
+    for(const rel of [m.atlasPath,m.publicAtlasPath].filter(Boolean)){mkdirSync(dirname(join(repo,rel)),{recursive:true});copyFileSync(rel,join(repo,rel));}
+  const first = runArcaneAssetForge({ seed: 7071,pixelAssetsRoot,dashboardAtlasesDir });
+  const second = runArcaneAssetForge({ seed: 7071,pixelAssetsRoot,dashboardAtlasesDir });
 
   assert.equal(first.manifestSha256, second.manifestSha256, 'Same seed must produce byte-identical manifest');
   assert.deepEqual(first.pages.map(p => p.sha256), second.pages.map(p => p.sha256));
@@ -17,15 +25,15 @@ test('Arcane Asset Forge produces deterministic multipage atlases, semantic cata
   assert(first.stats.environmentSprites >= 140);
   assert(first.stats.animationSequences >= 200);
 
-  const verified = verifyAtlas();
+  const verified = verifyAtlas(repo);
   assert.equal(verified.ok, true);
   assert.equal(verified.forge.sprites, first.stats.totalSprites);
 
   // Check contact sheets and provenance/catalog files exist
   for (const sheet of ['sheet-architecture.png', 'sheet-furniture.png', 'sheet-characters.png', 'sheet-fx-ui.png']) {
-    assert(existsSync(`packages/pixel-assets/generated/previews/${sheet}`), `Missing contact sheet ${sheet}`);
+    assert(existsSync(join(pixelAssetsRoot,'generated/previews',sheet)), `Missing contact sheet ${sheet}`);
   }
-  const sources = JSON.parse(readFileSync('packages/pixel-assets/catalog/sources.json', 'utf8'));
+  const sources = JSON.parse(readFileSync(join(pixelAssetsRoot,'catalog/sources.json'), 'utf8'));
   assert.equal(sources.originalsKeptSeparateFromDerived, true);
   assert.equal(sources.packs.length, 3);
   for (const pack of sources.packs) {
@@ -33,7 +41,7 @@ test('Arcane Asset Forge produces deterministic multipage atlases, semantic cata
     assert.equal(pack.hashMatchesExpected, true, `Expected SHA-256 match for ${pack.packId}`);
   }
 
-  const manifest = JSON.parse(readFileSync('apps/dashboard/public/atlases/manifest.json', 'utf8'));
+  const manifest = JSON.parse(readFileSync(join(dashboardAtlasesDir,'manifest.json'), 'utf8'));
   // Verify canonical renderer-consumed sprites use harmonized external CC0 assets
   assert.equal(manifest.sprites['floor.stone.slate'].provenance.sourcePack, '0x72-dungeon-ii');
   assert.equal(manifest.sprites['arch.pillar.stone'].provenance.sourcePack, '0x72-dungeon-ii');
@@ -52,6 +60,7 @@ test('Arcane Asset Forge produces deterministic multipage atlases, semantic cata
       assert(manifest.animations[`mage.${fam}.v1.${st}`], `Missing ${st} anim for ${fam}`);
     }
   }
+  }finally{rmSync(repo,{recursive:true,force:true});}
 });
 
 test('Arcane Asset Forge Studio serves interactive asset browser and manifest API', async () => {
@@ -77,7 +86,7 @@ test('Arcane Asset Forge Studio serves interactive asset browser and manifest AP
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { CanvasBuffer } from '../packages/pixel-assets/forge/png-codec.mjs';
 
 function crc32(buf) {
