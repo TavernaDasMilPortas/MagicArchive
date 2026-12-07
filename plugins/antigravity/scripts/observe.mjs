@@ -1,6 +1,6 @@
 import {readFileSync,readdirSync,existsSync,realpathSync,lstatSync} from 'node:fs';import {homedir} from 'node:os';import {resolve,join,dirname} from 'node:path';import {createHash,randomUUID} from 'node:crypto';import {fileURLToPath} from 'node:url';import {enqueue} from './queue.mjs';
 const safeId=v=>typeof v==='string'&&/^[a-zA-Z0-9][\w.:-]{0,127}$/.test(v)?v:undefined;
-const canonical=p=>{try{const v=realpathSync(p);return process.platform==='win32'?v.toLowerCase():v}catch{return null}};
+const canonical=p=>{try{const v=realpathSync.native(p);return process.platform==='win32'?v.toLowerCase():v}catch{return null}};
 export function eventFromHook(raw,conf){
  const hook=raw.hookEventName;const sid=safeId(raw.conversationId);if(!sid)return null;
  if(hook==='PreInvocation'||hook==='PostInvocation'){
