@@ -27,7 +27,7 @@ function reviewTargets(proposal){
    if(!m){for(const id of targets.keys())out.set(id,digest({id,proposal:{...proposal,semanticReviewRecords:undefined,proposalHash:undefined,revisions:undefined,proposalVersion:undefined}}));return out;}
    const systems=m.systems??[], relations=m.dependencies??[], dossiers=proposal.systemDossiers??[], specialists=proposal.proposedSpecialists??[],skills=proposal.proposedSkills??[], contracts=proposal.proposedContracts??[], boundaries=proposal.proposedBoundaryContracts??[], decrees=proposal.proposedDecrees??[], verifiers=proposal.selectedGuardians??[];
    // Include all unrecognized/global model fields, so a future schema change cannot silently retain reviews.
-   const scopedKeys=new Set(['systems','symbols','dependencies','evidences','contracts','boundaryContracts','specialists','skills','dossiers','decrees','verifiers','designDecisions','omittedSystems']);
+   const scopedKeys=new Set(['systems','symbols','dependencies','evidences','contracts','boundaryContracts','specialists','skills','dossiers','decrees','verifiers','designDecisions','omittedSystems','competencyPlan','ownershipScopes','skillScopeHistory','systemHistory','omissionHistory']);
    const global=Object.fromEntries(Object.entries(m).filter(([k])=>!scopedKeys.has(k)));
    const decisions=m.designDecisions??[];
    const allPolicy={global,policy:proposal.semanticReviewPolicy,globalDecisions:decisions.filter(d=>!d.systemId)};
@@ -162,4 +162,66 @@ export function expandSerializedContractGroups(groupedReviews = [], discoveredCo
   }
 
   return expanded;
+}
+
+/**
+ * Builds an explicit EntityFingerprint dependency graph and calculates direct vs transitive
+ * review impact without spuriously invalidating unrelated entities (P22).
+ */
+export function computeEntityFingerprintGraph(proposal) {
+  const fps = reviewFingerprints(proposal);
+  const relations = proposal?.knowledgeModel?.dependencies ?? [];
+  const specialists = proposal?.proposedSpecialists ?? [];
+  const edges = [];
+
+  for (const sp of specialists) {
+    const ownedSystems = new Set(sp.systems ?? []);
+    for (const r of relations) {
+      if (ownedSystems.has(r.from)) {
+        const consumerSpec = specialists.find(other => (other.systems ?? []).includes(r.to));
+        if (consumerSpec && consumerSpec.id !== sp.id) {
+          edges.push({ from: sp.id, to: consumerSpec.id, reason: `system_dependency:${r.from}->${r.to}` });
+        }
+        edges.push({ from: sp.id, to: `dossier:${r.from}`, reason: 'owns_system_dossier' });
+        edges.push({ from: sp.id, to: `skill:${sp.id}`, reason: 'primary_skill' });
+      }
+    }
+  }
+
+  const nodes = [];
+  for (const [entityId, fp] of fps.entries()) {
+    nodes.push({
+      entityId,
+      fingerprint: fp,
+      dependencies: [...new Set(edges.filter(e => e.from === entityId).map(e => e.to))]
+    });
+  }
+  return { schemaVersion: 1, nodes, edges };
+}
+
+export function computeTransitiveReviewImpact(previous, next, directlyChangedEntityIds = []) {
+  const impact = retainSemanticReviews(previous, next);
+  const graph = computeEntityFingerprintGraph(next);
+  const transitiveSet = new Set(impact.invalidated);
+  const reverseAdj = new Map();
+  for (const e of graph.edges) {
+    const list = reverseAdj.get(e.to) ?? [];
+    list.push(e.from);
+    reverseAdj.set(e.to, list);
+  }
+  const queue = [...new Set([...directlyChangedEntityIds, ...impact.invalidated])];
+  for (let i = 0; i < queue.length; i++) {
+    for (const dep of reverseAdj.get(queue[i]) ?? []) {
+      if (!transitiveSet.has(dep)) {
+        transitiveSet.add(dep);
+        queue.push(dep);
+      }
+    }
+  }
+  return {
+    ...impact,
+    directInvalidated: impact.invalidated,
+    transitiveInvalidated: [...transitiveSet],
+    graph
+  };
 }

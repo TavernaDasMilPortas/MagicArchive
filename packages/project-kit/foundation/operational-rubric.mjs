@@ -38,5 +38,26 @@ export function operationalEntityRubric(proposal){
   if(unique(sk.procedure)<2||!strings(sk.acceptanceCriteria).length||!strings(sk.requiredVerifications).length)issue(sk,'V5_ACTION_AND_VERIFICATION','Skill precisa de procedimento, critérios de aceite e verificações aplicáveis.',true,'skill');
  }
  const targets=new Set((proposal.semanticReviewRecords??[]).map(r=>r.entityId));
- return {profile:'v5_operational_entities_v1',builderCount:builders.length,findings,blockingCount:findings.filter(x=>x.blocking).length,warningCount:findings.filter(x=>!x.blocking).length,reviewRecords:targets.size,intellectualQuality:'requires_human_review',runtimeProof:'not_inferred',securityAssessment:'requires_semantic_review'};
+ const buildersCount=Math.max(1,builders.length);
+ const scopeIssues=findings.filter(f=>['V5_SCOPE_REQUIRED','V5_MANAGED_INFRASTRUCTURE_SCOPE','OWNERSHIP_ROOT_CATCHALL','OWNERSHIP_WRITE_CONFLICT'].includes(f.code)).length;
+ const skillIssues=findings.filter(f=>['V5_OPERATIONAL_SKILL_MISSING','V5_ROUTING_CRITERIA','V5_DISTINCT_OPERATIONAL_SCENARIOS','V5_REPEATED_SCENARIO_ACTIONS','V5_ACTION_AND_VERIFICATION'].includes(f.code)).length;
+ const contractIssues=findings.filter(f=>['V5_SECURITY_REVIEW_INCOMPLETE','SECURITY_RISK_AS_INVARIANT'].includes(f.code)).length;
+ const routingTriggersCount=builders.filter(b=>strings(b.triggers).length>0&&(skills.get(b.id)?strings(skills.get(b.id).whenToUse).length>0:false)).length;
+ const universalCount=(proposal.universalCore??proposal.knowledgeModel?.universalCore??[]).length;
+
+ const clamp10=v=>Math.max(0,Math.min(10,Number(v.toFixed(2))));
+ const weightedBreakdown={
+  scopePrecision:{weight:25,score10:clamp10(10-scopeIssues*(10/buildersCount)),anchor:'OwnershipScope explícito sem "." e sem conflitos'},
+  competencyDepth:{weight:25,score10:clamp10(10-skillIssues*(8/buildersCount)),anchor:'Skills 3 camadas e >=2 cenários distintos baseados em evidência'},
+  contractRigor:{weight:20,score10:clamp10(10-contractIssues*5),anchor:'Fronteiras classificadas separando risco/dívida de invariante'},
+  verificationCoverage:{weight:15,score10:clamp10((builders.filter(b=>strings(b.mandatoryCheckers).length>0).length/buildersCount)*10),anchor:'Verificadores canônicos vinculados sem falsa aprovação'},
+  routingClarity:{weight:10,score10:clamp10((routingTriggersCount/buildersCount)*10),anchor:'Gatilhos positivos/negativos claros sem ambiguidade'},
+  roleCompleteness:{weight:5,score10:clamp10(universalCount>=6?10:(universalCount/6)*10),anchor:'Papéis universais operacionais (incluindo Conselho)'}
+ };
+ const weightedScore=Number(Object.values(weightedBreakdown).reduce((acc,d)=>acc+(d.score10/10)*d.weight,0).toFixed(2));
+ const eliminatoryCodes=new Set(['OWNERSHIP_ROOT_CATCHALL','OWNERSHIP_WRITE_CONFLICT','V4_SYSTEM_WITHOUT_OWNER','V5_MANAGED_INFRASTRUCTURE_SCOPE','SECURITY_RISK_AS_INVARIANT','V5_SECURITY_REVIEW_INCOMPLETE']);
+ const eliminatoryBlockers=findings.filter(f=>f.blocking&&eliminatoryCodes.has(f.code));
+ const rubricPassed=weightedScore>=85&&eliminatoryBlockers.length===0&&findings.filter(x=>x.blocking).length===0;
+
+ return {profile:'v5_operational_entities_v1',builderCount:builders.length,findings,blockingCount:findings.filter(x=>x.blocking).length,warningCount:findings.filter(x=>!x.blocking).length,reviewRecords:targets.size,weightedScore,passingThreshold:85,weightedBreakdown,eliminatoryBlockers,rubricPassed,intellectualQuality:'requires_human_review',runtimeProof:'not_inferred',securityAssessment:'requires_semantic_review'};
 }

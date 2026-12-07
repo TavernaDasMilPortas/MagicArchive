@@ -78,6 +78,8 @@ import {
   recoverPendingFoundationJournals
 } from '../../packages/project-kit/foundation/ritual.mjs';
 import { readFoundationTelemetrySummary } from '../../packages/project-kit/foundation/cache-telemetry.mjs';
+import { openRiskRegistry } from '../../packages/project-kit/foundation/risk-registry.mjs';
+import { simulateFoundationRouting } from '../../packages/project-kit/foundation/routing-simulator.mjs';
 import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
 import { semanticReviewCoverage } from '../../packages/project-kit/foundation/semantic-review.mjs';
 import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan, readRegenerationLearning, reviewRegenerationLearning } from '../../packages/project-kit/foundation/regeneration.mjs';
@@ -248,6 +250,7 @@ let activeRequests=0,closingForUpdate=false,shutdownStarted=false;
 const operations=openOperations(store.db,{handlers:{'workspace.inspect':workspaceInspection(pid=>configs().find(c=>c.projectId===pid)?.root,{protectedRoots:[data,installRoot]})},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 const rootFor=pid=>configs().find(c=>c.projectId===pid)?.root;
 const foundationJobs=openFoundationJobs(store.db,{dbFile:join(data,demo?'demo.sqlite':'events.sqlite'),rootFor,isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
+const riskRegistry=openRiskRegistry(store.db);
 if(!demo&&!bootMaintenance.frozen)foundationJobs.recoverInterrupted();
 if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row recovered on next boot */});},250).unref();
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
@@ -1090,6 +1093,41 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/telemetry') {
       return json(res, 200, readFoundationTelemetrySummary(store.db, project, { limit: Number(u.searchParams.get('limit') ?? 50) }));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/simulate-routing') {
+      if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
+      const st = getFoundationStatus(store.db, project);
+      if (!st.session?.proposal) return json(res, 404, { error: 'Foundation proposal not found' });
+      const a = await body(req);
+      return json(res, 200, simulateFoundationRouting(st.session.proposal, a.cases ?? null));
+    }
+    if (u.pathname === '/api/foundation/risks') {
+      if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
+      if (req.method === 'GET') {
+        if (u.searchParams.get('report') === 'true') return json(res, 200, riskRegistry.sanitizedReport(project));
+        return json(res, 200, riskRegistry.listRisks(project, {
+          state: u.searchParams.get('state') || null,
+          severity: u.searchParams.get('severity') || null,
+          limit: Number(u.searchParams.get('limit') ?? 50),
+          offset: Number(u.searchParams.get('offset') ?? 0)
+        }));
+      }
+      if (req.method === 'POST') {
+        const a = await body(req);
+        if (a.seedFromProposal === true) {
+          const st = getFoundationStatus(store.db, project);
+          return json(res, 200, { seeded: riskRegistry.seedFromProposal(project, st.session?.proposal) });
+        }
+        if (a.action === 'transition' && a.riskId) {
+          return json(res, 200, riskRegistry.transitionRisk(project, a.riskId, a));
+        }
+        return json(res, 201, riskRegistry.upsertRisk(project, a));
+      }
+      if (req.method === 'PATCH') {
+        const a = await body(req);
+        return json(res, 200, riskRegistry.transitionRisk(project, a.riskId, a));
+      }
+      return json(res, 405, { error: 'Method not allowed' });
     }
     if (u.pathname === '/api/foundation/jobs' || u.pathname === '/api/foundation/jobs/cancel') {
       if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });

@@ -1332,11 +1332,18 @@ export function applyModelRevision(model, input = {}) {
       if(Array.isArray(ov.evidenceIds))target.evidenceIds=[...new Set([...(target.evidenceIds??[]),...ov.evidenceIds])];
       for(const key of ['systems','relatedDecrees','risks'])if(Array.isArray(ov[key]))target[key]=ov[key].map(String);
       for(const key of ['delegationCriteria','dossier'])if(ov[key])target[key]=String(ov[key]);
-      target.objective = ov.objective ? String(ov.objective) : justification;
+      // Preserve authored objective when caller submits a scoped field patch (e.g. paths-only update).
+      if (ov.objective) target.objective = String(ov.objective);
+      else if (!target.objective) target.objective = justification;
       if (Array.isArray(ov.responsibilities)) target.responsibilities = ov.responsibilities.map(String);
       if (Array.isArray(ov.boundaries)) target.boundaries = ov.boundaries.map(String);
       if (Array.isArray(ov.dependencies)) target.dependencies = ov.dependencies.map(String);
-      if (Array.isArray(ov.paths)) target.paths = ov.paths.map(String);
+      if (Array.isArray(ov.paths)) {
+        target.paths = ov.paths.map(String);
+        if (Array.isArray(next.ownershipScopes)) {
+          next.ownershipScopes = next.ownershipScopes.map(sc => sc.primaryOwner === specId ? { ...sc, include: [...target.paths] } : sc);
+        }
+      }
       if (Array.isArray(ov.competencies)) target.competencies = ov.competencies.map(String);
       if (Array.isArray(ov.triggers)) target.triggers = ov.triggers.map(String);
       if (Array.isArray(ov.symbols)) target.symbols = ov.symbols.map(String);
@@ -1347,12 +1354,21 @@ export function applyModelRevision(model, input = {}) {
 
       const targetSkill = (next.skills ?? []).find(sk => sk.id === specId);
       if (targetSkill) {
-        targetSkill.title = target.title;
-        targetSkill.objective = target.objective;
-        if (Array.isArray(ov.paths)) targetSkill.allowedScope.paths = target.paths;
-        if (Array.isArray(ov.boundaries)) targetSkill.exclusions = target.boundaries;
-        if (Array.isArray(ov.mandatoryCheckers)) targetSkill.requiredVerifications = target.mandatoryCheckers;
-        if (Array.isArray(ov.acceptanceCriteria)) targetSkill.acceptanceCriteria = target.acceptanceCriteria;
+        const authoredSkillPatch = {};
+        if (ov.title) { targetSkill.title = target.title; authoredSkillPatch.title = target.title; }
+        if (ov.objective) { targetSkill.objective = target.objective; authoredSkillPatch.objective = target.objective; }
+        if (Array.isArray(ov.paths)) targetSkill.allowedScope.paths = [...target.paths];
+        if (Array.isArray(ov.boundaries)) { targetSkill.exclusions = [...target.boundaries]; authoredSkillPatch.exclusions = [...target.boundaries]; }
+        if (Array.isArray(ov.mandatoryCheckers)) targetSkill.requiredVerifications = [...target.mandatoryCheckers];
+        if (Array.isArray(ov.acceptanceCriteria)) { targetSkill.acceptanceCriteria = [...target.acceptanceCriteria]; authoredSkillPatch.acceptanceCriteria = [...target.acceptanceCriteria]; }
+        if (Array.isArray(ov.whenToUse)) { targetSkill.whenToUse = ov.whenToUse.map(String); authoredSkillPatch.whenToUse = targetSkill.whenToUse; }
+        if (Array.isArray(ov.whenNotToUse)) { targetSkill.whenNotToUse = ov.whenNotToUse.map(String); authoredSkillPatch.whenNotToUse = targetSkill.whenNotToUse; }
+        if (Array.isArray(ov.preconditions)) { targetSkill.preconditions = ov.preconditions.map(String); authoredSkillPatch.preconditions = targetSkill.preconditions; }
+        if (Array.isArray(ov.procedure)) { targetSkill.procedure = ov.procedure.map(String); authoredSkillPatch.procedure = targetSkill.procedure; }
+        if (Array.isArray(ov.concreteScenarios)) { targetSkill.concreteScenarios = ov.concreteScenarios; authoredSkillPatch.concreteScenarios = ov.concreteScenarios; }
+        if (Object.keys(authoredSkillPatch).length) {
+          targetSkill.semanticOverrides = { ...(targetSkill.semanticOverrides ?? {}), ...authoredSkillPatch };
+        }
       }
     }
   }
@@ -1611,10 +1627,12 @@ export function applyModelRevision(model, input = {}) {
       let overrides=previous.semanticOverrides;
       if(changedScopes.has(spec.id)){
         const oldSkill=(model.skills??[]).find(s=>s.id===spec.id);
-        // Retain the previous learned text as historical evidence; never
-        // silently apply instructions authored for a different scope.
+        const origSys=JSON.stringify([...(originalById.get(spec.id)?.systems??[])].sort());
+        const nextSys=JSON.stringify([...(spec.systems??[])].sort());
         if(oldSkill){next.skillScopeHistory??=[];next.skillScopeHistory.push({id:spec.id,reason:'scope_changed_requires_review',priorScope:oldSkill.allowedScope,priorSkill:oldSkill});}
-        overrides=explicitSkills.get(spec.id);
+        // Preserve authorial refinements on pure path refinements within the same owned system(s) (P38).
+        overrides=origSys===nextSys?{...(previous.semanticOverrides??{}),...(explicitSkills.get(spec.id)??{})}:explicitSkills.get(spec.id);
+        if(overrides&&!Object.keys(overrides).length)overrides=undefined;
       }
       const priorDocs=(previous.knowledgeToConsult??[]).filter(d=>!String(d.path).startsWith('docs/magicarchive/dossiers/')&&d.path!==BOUNDARY_FILE);
       const result={...generated,knowledgeToConsult:[...new Map([...priorDocs,...generated.knowledgeToConsult].map(d=>[d.path,d])).values()],...(overrides??{}),...(overrides?{semanticOverrides:overrides}:{})};
