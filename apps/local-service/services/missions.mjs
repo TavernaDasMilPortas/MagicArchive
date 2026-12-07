@@ -11,7 +11,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  const saveOp=db.prepare('INSERT INTO operations(operation_id,scope_id,principal_id,kind,idempotency_key,input_hash,state,revision,epoch,body) VALUES(?,?,?,?,?,?,\'completed\',0,0,?)');
  const priorOp=db.prepare('SELECT input_hash,body FROM operations WHERE scope_id=? AND principal_id=? AND kind=? AND idempotency_key=?');
  const projectOf=ctx=>{
-  if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('SCOPE_DENIED','Authenticated project required',403);
+  if(!ctx||!(ctx.kind==='remote_device'?/^device:[0-9a-f-]{36}$/.test(ctx.principalId??''):['local_user','project_agent'].includes(ctx.kind)&&ctx.principalId===(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)))fail('SCOPE_DENIED','Authenticated project required',403);
   return identifier(ctx.projectId);
  };
  function mission(p,m){const row=get.get(p,identifier(m));if(!row)fail('NOT_FOUND','Mission not found',404);return row}

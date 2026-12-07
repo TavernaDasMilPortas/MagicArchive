@@ -1,5 +1,6 @@
 import {ensureWorkspacePilotCore} from '../../scripts/pilot-workspace-autostart.mjs';
 import {defs} from './definitions.mjs';
+import {readSharedPeer,requestShared,SHARED_METHODS} from '../adapter-antigravity/shared-client.mjs';
 import {createInterface} from 'node:readline';import {readFileSync,realpathSync} from 'node:fs';import {join} from 'node:path';import {randomUUID} from 'node:crypto';import {search,readKnowledge,stale,check} from '../project-kit/knowledge.mjs';
 const rootPkg=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8'));
 const config=JSON.parse(readFileSync(process.env.MAGICARCHIVE_CONFIG,'utf8'));const token=config.token;if(typeof token!=='string'||token.length!==64)throw Error('Run installer to generate project credentials');const base='http://127.0.0.1:'+(config.port??47831);
@@ -13,6 +14,11 @@ function diagnosticOnly(){return Boolean(process.env.MAGICARCHIVE_DIAGNOSTIC_UNT
 function assertDiagnosticLifetime(){if(process.env.MAGICARCHIVE_DIAGNOSTIC_UNTIL){const until=Number(process.env.MAGICARCHIVE_DIAGNOSTIC_UNTIL);if(!Number.isFinite(until)||Date.now()>until||until>Date.now()+3600000)throw Error('Temporary diagnostic binding expired');}}
 async function call(n,a){const diagnostic=diagnosticOnly();assertDiagnosticLifetime();if(diagnostic&&!diagnosticNames.has(n))throw Error('Pilot workspace binding unavailable: global sessions are diagnostic only; use workspace-scoped tools');
 if(!Object.hasOwn(defs,n))throw Error('Unknown tool');const schema=defs[n][0];for(const k of schema.required)if(a[k]===undefined)throw Error('Missing '+k);for(const k of Object.keys(a))if(!Object.hasOwn(schema.properties,k))throw Error('Unknown parameter '+k);
+const peer=readSharedPeer(config.data,config.projectId,config.root);
+if(peer){
+ if(SHARED_METHODS.has(n))return requestShared(peer,n,a);
+ if(!['get_catalog','search_knowledge','read_knowledge'].includes(n))throw Error('SHARED_COORDINATION_ONLY: operation not supported by shared authority; no local fallback');
+}
 const projectQuery='?project='+encodeURIComponent(config.projectId);
 const missionPath=id=>'/api/v1/missions/'+encodeURIComponent(id);
 const missionWrite=(action)=>{const {missionId,idempotencyKey,...body}=a;return api(missionPath(missionId)+'/'+action+projectQuery,body,idempotencyKey)};

@@ -1,5 +1,7 @@
 import {companionProof} from '../../scripts/pilot-workspace-autostart.mjs';
 import {openFoundationJobs} from './services/foundation-jobs.mjs';
+import {openSharedAuthority,readSharedListenerConfig,createSharedListener} from './services/shared-authority.mjs';
+import {sharedPeerExists,readSharedPeer,importSharedPeer,requestShared} from '../../packages/adapter-antigravity/shared-client.mjs';
 import {openPortableProjectIdentities} from '../../packages/project-kit/project-identity.mjs';
 import {openFoundationGuidance} from '../../packages/project-kit/foundation/guidance.mjs';
 import { createServer } from 'node:http';
@@ -255,6 +257,8 @@ function activeMissions(){
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
+const sharedAuthority=openSharedAuthority(store.db,{identityFor:p=>rootFor(p)?portableIdentities.inspect(p,rootFor(p)):null,missions,learning,foundationFor:p=>{const st=getFoundationStatus(store.db,p);return {stage:st.stage,sessionId:st.session?.sessionId??null,proposalHash:st.session?.proposal?.proposalHash??null,mode:'authority_summary'};},isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
+let sharedListener=null,sharedConfig=null,sharedState='disabled';
 const server = createServer(async (req, res) => {
  activeRequests++;
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -339,6 +343,7 @@ const server = createServer(async (req, res) => {
     const project = id(u.searchParams.get('project') ?? (demo ? 'demo' : 'default'));
     if (!actor.admin && project !== actor.project) return json(res,403,u.pathname.startsWith('/api/v1/')?{error:{code:'SCOPE_DENIED',message:'Project mismatch',retryable:false},requestId:randomUUID()}:{error:'Project mismatch'});
     const conf = configs().find(c => c.projectId === project);
+    if(!demo&&conf&&sharedPeerExists(data,project)&&(/^\/api\/v1\/(?:missions|questions|learning|orchestration)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
 
     if(u.pathname==='/api/v1/questions'||u.pathname.startsWith('/api/v1/questions/')){
       if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
@@ -929,6 +934,30 @@ const server = createServer(async (req, res) => {
       return json(res, 200, metrics.recordOutcome(project, { ...a, actor: actor.admin ? 'local-user' : 'agent' }));
     }
 
+    if(u.pathname==='/api/v1/shared-authority'){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Local user authorization required'});
+      if(req.method==='GET'){
+        const peer=readSharedPeer(data,project,conf.root);
+        return json(res,200,{listener:sharedState,endpoint:sharedConfig?.endpoint??null,identity:portableIdentities.inspect(project,conf.root),devices:sharedAuthority.list(project),peer:peer?{deviceId:peer.deviceId,projectUuid:peer.projectUuid,permission:peer.permission,endpoint:peer.endpoint}:null});
+      }
+      if(req.method==='POST'){
+        const a=await body(req);
+        if(a.action==='import') {
+          if(sharedAuthority.list(project).some(d=>!d.revokedAt))return json(res,409,{error:'Revoke authority devices before joining another authority'});
+          return json(res,200,importSharedPeer(data,project,conf.root,a.descriptor,{confirm:a.confirm}));
+        }
+        if(a.action==='revoke')return json(res,200,sharedAuthority.revoke(project,a));
+        if(a.action==='issue'){
+          if(sharedState!=='listening'||sharedPeerExists(data,project))return json(res,409,{error:'Local shared authority is not available'});
+          return json(res,200,sharedAuthority.issue(project,{...a,endpoint:sharedConfig.endpoint,certificate:sharedConfig.certificate}));
+        }
+        if(a.action==='test'){
+          const peer=readSharedPeer(data,project,conf.root);if(!peer)return json(res,409,{error:'No shared peer'});
+          return json(res,200,await requestShared(peer,'get_companion_capabilities'));
+        }
+      }
+      return json(res,405,{error:'Unsupported action'});
+    }
     if(u.pathname==='/api/v1/project-identity'){
       if(demo||!conf||!actor.admin)return json(res,403,{error:'Portable identity requires a registered project and local user'});
       if(req.method==='GET')return json(res,200,portableIdentities.inspect(project,conf.root));
@@ -1396,6 +1425,7 @@ if(!demo)setInterval(()=>{
  closingForUpdate=true;
  setUpdateStatus(data,job,'stopping');
  for(const stream of streams)stream.res.end();
+ sharedListener?.close();
  server.close(()=>{cleanupLock();process.exit(0);});
  server.closeIdleConnections?.();
 },500).unref();
@@ -1419,6 +1449,15 @@ server.listen(port, '127.0.0.1', () => {
       }
     }
   }
+  if(!demo)try{
+    sharedConfig=readSharedListenerConfig(data);
+    if(sharedConfig){
+      sharedListener=createSharedListener(sharedAuthority,{...sharedConfig,onStart:()=>activeRequests++,onFinish:()=>activeRequests--});
+      sharedListener.on('error',()=>{sharedState='error';});
+      sharedListener.listen(sharedConfig.port,sharedConfig.bind,()=>{sharedState='listening';});
+      sharedState='starting';
+    }
+  }catch{sharedState='error';}
   console.log('MagicArchive ' + (demo ? 'DEMO ' : '') + 'http://127.0.0.1:' + port + '/#' + token);
 });
 server.on('error', e => {
