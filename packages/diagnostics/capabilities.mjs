@@ -12,7 +12,7 @@ const COMPANION_FILES = [
  ['queue','plugins/antigravity/scripts/queue.mjs','text'],
  ['bootstrap_skill','plugins/antigravity/skills/magicarchive-bootstrap/SKILL.md','text'],
  ['mission_skill','plugins/antigravity/skills/magicarchive-mission/SKILL.md','text'],
- ['bootstrap_workflow','plugins/antigravity/workflows/magicarchive-bootstrap.md','text'],
+ ['persistent_mcp_config','plugins/antigravity/mcp_config.json','text'],
  ['mcp_server','packages/mcp-server/index.mjs','text']
 ];
 function boundedEvidence(root,rel,validate){

@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {existsSync,lstatSync,readdirSync,readFileSync,mkdirSync,writeFileSync,renameSync,rmSync} from 'node:fs';
-import {join,resolve,dirname} from 'node:path';
+import {existsSync,lstatSync,readdirSync,readFileSync,mkdirSync,writeFileSync,renameSync,rmSync,realpathSync} from 'node:fs';
+import {join,resolve,dirname,isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {ensureSafeDirectory,resolveSafeProjectPath} from '../packages/project-kit/safe-path.mjs';
@@ -84,10 +84,12 @@ export function installWorkspacePlugin(receiptPath,{confirm=false,replaceExistin
 if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))){
  try{
   const [receipt,validator,...flags]=process.argv.slice(2);
-  if(!validator||!existsSync(validator)||(process.platform==='win32'&&!/\.exe$/i.test(validator)))throw Error('AGY_EXECUTABLE_REQUIRED: install the official Antigravity CLI or use manual strict validation');
+  if(!validator||!isAbsolute(validator)||!existsSync(validator)||!/^(?:agy|agy\.exe)$/i.test(realpathSync.native(validator).split(/[\\/]/).at(-1)))throw Error('AGY_EXECUTABLE_REQUIRED: install the official Antigravity CLI or use manual strict validation');
   const result=installWorkspacePlugin(receipt,{confirm:flags.includes('--confirm-local'),replaceExisting:flags.includes('--replace-existing'),validate:stage=>{
-   const r=spawnSync(validator,['plugin','validate','--strict',stage],{encoding:'utf8',timeout:60000,maxBuffer:1024*1024,windowsHide:true,shell:false});
-   if(r.error||r.status!==0)throw Error('PLUGIN_STRICT_VALIDATION_FAILED: '+String(r.stderr||r.stdout||r.error?.message||r.status).slice(0,2000));
+   const allowed=new Set(['path','pathext','systemroot','windir','comspec','home','userprofile','localappdata','appdata','temp','tmp','tmpdir','lang','lc_all','programfiles','programfiles(x86)','programdata','systemdrive','xdg_config_home','xdg_data_home','xdg_cache_home']);
+   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>allowed.has(k.toLowerCase())));
+   const r=spawnSync(validator,['plugin','validate','--strict',stage],{env,encoding:'utf8',timeout:60000,maxBuffer:1024*1024,windowsHide:true,shell:false});
+   if(r.error||r.status!==0)throw Error('PLUGIN_STRICT_VALIDATION_FAILED: exit '+String(r.status??r.error?.code??'unknown')+'; use agy plugin validate --strict for local diagnostics');
   }});
   console.log(JSON.stringify(result));
  }catch(e){console.error(e.message);process.exitCode=1}
