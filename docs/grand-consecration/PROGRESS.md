@@ -405,3 +405,9 @@ Base V4 777b1ca; V5 d8f912e CI 47754286543 verde Windows/Linux/package (sem host
 
 ## V5 — fechamento pós-CI 275
 CI 47756592426 (89c15bf) verde e ZIP disponível. CI 47830375144 (ab1dcdd) verde: continuidade por provedor, reinstalação/rollback e risco sem revisão. b773de0 corrige fluxo de proposta V4 revisada transferida e preserva política na regeneração; CI 47830895107 falhou na asserção do código de erro da nova prova; asserção corrigida nesta fatia, novo CI obrigatório. Recibo V5 local e smoke de HTML nativo com Core/MCP fixture, além de teste de integridade D01–D17/108 IDs/C01–C30/BL01–BL06. Não são a auditoria de aceite dos 108 requisitos nem substituem provas reais. Nenhuma release estável.
+
+## V5.5 — A Fundação de Precisão (M0 iniciado em 07/12/2026)
+- Branch `magicarchive-post-pilot-v5.5` criada a partir de `origin/magicarchive-post-pilot-v5` (`9b11b48c8ba352700ba6f0df1ea4b055239e542a`) e publicada.
+- M0 concluído: baseline verificado, diagnóstico M7.0 registrado em `POST_PILOT_V5_5.md`, matriz `P01–P53` iniciada em `V5_5_REQUIREMENT_AUDIT.md`, benchmarks definidos em `V5_5_BENCHMARKS.md`, runbook M9 estruturado em `V5_5_PILOT_RUNBOOK.md` e fixtures sintéticas (>12 MiB, Unity regressão, não-Unity) validadas em `tests/v55-m0-fixtures.test.mjs`.
+- D01–D17, 108 requisitos normativos (`A01–UI14`), `C01–C30` e `BL01–BL06` integralmente preservados.
+
