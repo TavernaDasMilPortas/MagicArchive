@@ -6,11 +6,19 @@ import {isSensitiveRelPath} from './discovery.mjs';
 const jsonTypes=new Set(['string','number','integer','boolean','array','object','null']);
 export const BOUNDARY_CHECKER='boundary-contract-static';
 export const BOUNDARY_FILE='docs/magicarchive/boundary-contracts.json';
+export const CLAIM_ROLES=['observed_behavior','documented_intent','proposed_invariant','technical_debt','security_risk','obsolete_behavior','hypothesis'];
+export const CLAIM_VERIFICATION=['structural_only','behavioral_test_required'];
 const nonempty=v=>typeof v==='string'&&v.trim().length>0&&v.length<=4000;
 const scoped=(path,system)=>system.files?.includes(path)||system.rootPath==='.'||path.startsWith(system.rootPath.replace(/\/$/,'')+'/')||path===system.rootPath;
 export function validateBoundaryContract(c,systems=null){
  id(c.id,'boundary contract id');
  if(!nonempty(c.name)||!nonempty(c.invariant)||!['data_exchange','api_call','shared_model','runtime_integration'].includes(c.kind)||!['observed_static','documented_intent','hypothesis'].includes(c.state))throw Error('Boundary contract needs name, kind, explicit evidence state and invariant');
+ if(c.claimRole!==undefined){
+  if(!CLAIM_ROLES.includes(c.claimRole)||!nonempty(c.claimRationale))throw Error('Boundary claim requires classification and evidence-based rationale');
+  if(!CLAIM_VERIFICATION.includes(c.claimVerification))throw Error('Boundary claim must state structural_only or behavioral_test_required');
+  if(['security_risk','technical_debt','obsolete_behavior','hypothesis'].includes(c.claimRole)&&!nonempty(c.riskHandling))throw Error('Risk/debt/obsolete/hypothesis needs explicit handling; never preserve by default');
+  if(c.claimRole==='proposed_invariant'&&c.state==='hypothesis')throw Error('Hypothesis cannot be declared a proposed invariant without supporting evidence');
+ }
  if(c.producer?.systemId===c.consumer?.systemId)throw Error('Boundary contract requires two distinct systems');
  for(const side of ['producer','consumer']){
    const e=c[side];if(!e||!nonempty(e.symbol))throw Error('Boundary endpoint requires symbol or explicit interface name');
@@ -52,4 +60,4 @@ export function boundaryStale(root,c,systems){
  try{validateBoundaryContract(c,systems);const current=bindRevisionFiles(root,boundaryEvidencePaths(c));return JSON.stringify(current)!==JSON.stringify(c.evidenceHashes??{});}
  catch{return true;}
 }
-export function boundaryDescription(c){return c.name+' ['+c.state+', '+c.kind+'] '+c.producer.systemId+' ('+c.producer.symbol+') → '+c.consumer.systemId+' ('+c.consumer.symbol+'): '+c.invariant+'; verificação '+c.verification.kind+' — '+c.verification.notes;}
+export function boundaryDescription(c){return (c.claimRole?'Classificação '+c.claimRole+'; '+c.claimRationale+'; '+(c.riskHandling?'Tratamento: '+c.riskHandling+'; ':'')+(c.claimVerification?'Cobertura exigida: '+c.claimVerification+'; ':''):'Classificação não revisada; não presumir invariante. ')+c.name+' ['+c.state+', '+c.kind+'] '+c.producer.systemId+' ('+c.producer.symbol+') → '+c.consumer.systemId+' ('+c.consumer.symbol+'): '+c.invariant+'; verificação '+c.verification.kind+' — '+c.verification.notes;}

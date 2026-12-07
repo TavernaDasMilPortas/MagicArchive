@@ -53,3 +53,6 @@ Native library shows bounded persisted world geometry (simplified pixel-grid ren
 
 ## Local creator decision history
 Local administrator-only Foundation decisions support request changes, defer, reject and reopen, with reason, exact proposal/preview hashes and monotonic decision revision. Clear unmaterialized approval, preserve proposal bytes/history, block approval of deferred/rejected/requested proposal. Deferred/rejected state requires explicit local reopening before revision or forced rediscovery. A changed requested proposal can be reviewed anew. V5 operational profile requires exact hashes for approval. Dashboard controls expose history. No agent MCP action grants decision authority.
+
+## Boundary claim classification and review dimensions
+New V5 boundary claims require explicit classification, rationale and structural/behavioral verification scope. Risks, debt, obsolete behavior and hypotheses require handling and are excluded from generated preservation obligations; unclassified claims block the V5 gate. Runtime requirements produce explicit gaps; semantic review coverage does not infer execution or independent security proof. Legacy proposals keep original profile. This is not an automated vulnerability detector and does not certify manually authored semantic overrides; inspect those before human approval.

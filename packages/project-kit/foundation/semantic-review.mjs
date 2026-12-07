@@ -110,7 +110,7 @@ export function semanticReviewCoverage(proposal){
  const records=proposal?.semanticReviewRecords??[];
  const reviewed=new Set(records.map(r=>r.entityId));
  const missing=required.filter(id=>!reviewed.has(id));
- return {complete:missing.length===0,requiredCount:required.length,reviewedCount:required.length-missing.length,missing,requiredEntities:[...targets.values()].map(t=>({entityId:t.id,entityKind:t.entityKind,paths:t.paths??[]})),limited:records.filter(r=>r.status==='limited').map(r=>r.entityId)};
+ return {complete:missing.length===0,requiredCount:required.length,reviewedCount:required.length-missing.length,missing,requiredEntities:[...targets.values()].map(t=>({entityId:t.id,entityKind:t.entityKind,paths:t.paths??[]})),limited:records.filter(r=>r.status==='limited').map(r=>r.entityId),dimensions:{structural:'deterministic_gate_separate',semantic:{reviewed:required.length-missing.length,limited:records.filter(r=>r.status==='limited').length,authority:'archmage_review_records_not_independent_certification'},behavioral:{status:'not_inferred_from_review',note:'Runtime proof requires separately verified execution receipts; a semantic record alone is not proof.'}}};
 }
 
 export function staleSemanticReviews(root,proposal){

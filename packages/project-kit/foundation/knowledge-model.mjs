@@ -118,7 +118,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
       ? ['Preservar campos obrigatórios no Inspector e evitar promover campos inicializados em runtime para obrigatórios sem evidência.']
       : [scopedUnity?'Conferir assinaturas públicas, campos serializados e inicialização de ciclo de vida antes da alteração.':'Conferir assinaturas públicas, consumidores e contratos de entrada/saída antes da alteração; não assumir lifecycle Unity.']),
     ...representativeProcedureHints(sysContracts),
-    ...boundaries.slice(0,6).map(c=>'Investigar fronteira e preservar apenas invariantes legítimas verificadas (não perpetuar riscos observados): '+boundaryDescription(c)),
+    ...boundaries.slice(0,6).map(c=>['security_risk','technical_debt','obsolete_behavior','hypothesis'].includes(c.claimRole)?'Não preservar como obrigação; investigar e escalar: '+boundaryDescription(c):'Investigar fronteira e preservar apenas invariantes legítimas verificadas (não perpetuar riscos observados): '+boundaryDescription(c)),
     ...relevantSymbols.slice(0,6).map(k=>`Localizar a declaração de ${k.qualifiedName??k.name} em ${k.path}; conferir assinatura, chamadores e cobertura antes de propor mudança.`),
     ...(incomingNames.length?[`Verificar regressões nos consumidores observados: ${incomingNames.join(', ')}. Separar impacto confirmado de hipótese.`]:[]),
     ...(outgoingNames.length?[`Conferir contratos das dependências observadas: ${outgoingNames.join(', ')}. Não editar outro domínio por delegação implícita.`]:[]),
@@ -171,7 +171,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
       concreteScenarios.push({situation:'Alteração de '+symbol+' em '+other.path,validAction:'Ler a declaração e usos de '+symbol+'; identificar entradas, saídas e consumidores observáveis. Criar casos reproduzíveis para entrada válida, inválida e regressão do consumidor; executar o teste adequado quando autorizado e registrar lacunas.',invalidAction:'Alterar '+symbol+' por semelhança de nome sem verificar chamadores, ou declarar comportamento aprovado apenas por sinais estáticos.'});
     }
   }
-  const contractsToPreserve = [...sysContracts.map(c => `${c.component}.${c.property} [${c.kind}, ${c.bindingMode}]: ${c.reason}`),...boundaries.map(c=>'Candidato a contrato; verificar intenção, risco e cobertura antes de tratar como invariante: '+boundaryDescription(c))];
+  const contractsToPreserve = [...sysContracts.map(c => `${c.component}.${c.property} [${c.kind}, ${c.bindingMode}]: ${c.reason}`),...boundaries.filter(c=>!['security_risk','technical_debt','obsolete_behavior','hypothesis'].includes(c.claimRole)).map(c=>'Candidato a contrato; verificar intenção, risco e cobertura antes de tratar como invariante: '+boundaryDescription(c))];
   if(!contractsToPreserve.length)contractsToPreserve.push(`Contratos e fronteiras de ${sysRoot} registrados em ${spec.dossier ?? 'docs/magicarchive/'}`);
 
   const acceptanceCriteria = [
@@ -181,6 +181,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
   ];
 
   const limitationsAndEscalation = [
+    ...boundaries.filter(c=>['security_risk','technical_debt','obsolete_behavior','hypothesis'].includes(c.claimRole)).map(c=>'Não converter em regra a preservar. '+boundaryDescription(c)+'; encaminhar ao coordenador e verificar em ambiente autorizado.'),
     ...systems.filter(s=>s.investigationState&&s.investigationState!=='complete').map(s=>`Investigação de ${s.name} (${s.rootPath}): ${s.investigationState}; inspecionar arquivos adicionais antes de assumir ausência de dependências.`),
     ...(scopedUnity ? ['Análise estática não comprova compilação nem cena/prefab no Unity Editor; escalar para verificação autorizada no Editor quando necessário.'] : []),
     'Escalar ao coordenador (Arquimago/Rainha) se a mudança exigir alteração em sistema externo ou quebra de contrato entre domínios.'
