@@ -310,7 +310,7 @@ const server = createServer(async (req, res) => {
       if(!actor.admin||demo)return json(res,403,{error:'Local user authority required'});
       const a=assertShape(await body(req),['expectedBootId','projectId']);
       if(a.expectedBootId!==lockHandle.owner.bootId||!configs().some(c=>c.pilot===true&&c.projectId===a.projectId))return json(res,409,{error:'Core identity or pilot mismatch'});
-      if(sharedListener||sharedConfig||configs().some(c=>sharedPeerExists(data,c.projectId))||activeMissions()||activeRequests!==1||operationWorkerBusy||foundationJobs.isWorkerBusy()||isUpdateActive(data))return json(res,409,{error:'Core has active work, shared authority, update or another request; no shutdown performed'});
+      if(sharedListener||sharedConfig||configs().some(c=>sharedPeerExists(data,c.projectId))||activeMissions()||activeRequests!==1||operationWorkerBusy||foundationJobs.isWorkerBusy()||isUpdateActive(updateStatus(data)))return json(res,409,{error:'Core has active work, shared authority, update or another request; no shutdown performed'});
       // Synchronous fence before sending the receipt; no newly admitted work.
       closingForUpdate=true;
       res.once('finish',()=>beginShutdown('local_user'));
