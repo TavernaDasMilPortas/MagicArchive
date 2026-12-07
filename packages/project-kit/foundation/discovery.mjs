@@ -424,7 +424,7 @@ export function discoverProject(root, opts = {}) {
     return {classification:scope.classification,confidence:'archmage_declared_scope',evidence:[...base.evidence,{kind:'archmage_scope',path:scope.path,reason:scope.reason,evidenceRefs:scope.evidenceRefs}],authorshipVerified:false};
   };
   if(opts.inventoryOnly===true){
-    const groups=new Map();
+    const groups=new Map(),subdomains=new Map();
     for(const p of candidates){
       const rootPath=detect(p)?.rootPath??'.',c=classify(p),g=groups.get(rootPath)??{rootPath,eligibleFiles:0,codeFiles:0,classificationCounts:{},samplePaths:[],childDirectories:Object.create(null)};
       g.eligibleFiles++;if(CODE_EXTS.has(extname(p).toLowerCase()))g.codeFiles++;
@@ -432,11 +432,28 @@ export function discoverProject(root, opts = {}) {
       if(g.samplePaths.length<8)g.samplePaths.push(p);
       const tail=rootPath==='.'?p:p.slice(rootPath.length+1);const parts=tail.split('/');
       if(parts.length>1){const k=parts[0];g.childDirectories[k]=(g.childDirectories[k]??0)+1;}
+      // Metadata leads, never semantic claims. Show deeper code-bearing directories
+      // even when every Unity script belongs to a single physical assembly.
+      if(CODE_EXTS.has(extname(p).toLowerCase())&&!['external_dependency','example','generated','test'].includes(c.classification)){
+        for(let depth=1;depth<=Math.min(5,parts.length-1);depth++){
+          const child=(rootPath==='.'?'':rootPath+'/')+parts.slice(0,depth).join('/');
+          const key=rootPath+'\u0000'+child;
+          if(!subdomains.has(key))subdomains.set(key,{parentRoot:rootPath,path:child,codeFiles:0,samplePaths:[]});
+          const lead=subdomains.get(key);lead.codeFiles++;if(lead.samplePaths.length<4)lead.samplePaths.push(p);
+        }
+      }
       groups.set(rootPath,g);
     }
     const all=[...groups.values()].sort((a,b)=>b.codeFiles-a.codeFiles||a.rootPath.localeCompare(b.rootPath));
+    const hintsByRoot=new Map();
+    for(const lead of subdomains.values()){
+      const parent=groups.get(lead.parentRoot);
+      if(lead.codeFiles<2||lead.codeFiles>=parent.codeFiles)continue;
+      const list=hintsByRoot.get(lead.parentRoot)??[];list.push(lead);hintsByRoot.set(lead.parentRoot,list);
+    }
+    const leadsFor=path=>{const all=hintsByRoot.get(path)??[];return {items:all.sort((a,b)=>b.codeFiles-a.codeFiles||a.path.localeCompare(b.path)).slice(0,40),total:all.length,truncated:all.length>40,authority:'inventory_metadata_only',instruction:'Inspect evidence and responsibilities before declaring named rootScopes; leads may overlap and are not ownership.'};};
     const page=Math.max(1,Math.min(10000,Math.floor(Number(opts.page)||1))),pageSize=Math.max(1,Math.min(100,Math.floor(Number(opts.pageSize)||50)));
-    return {schemaVersion:1,phase:'inventory_only',classificationRequiresReview:true,inventoryHash:createHash('sha256').update(JSON.stringify({paths:[...candidates].sort(),inventoryEntries,exclusions:state.exclusions,unreadableDirectories:state.unreadableDirectories})).digest('hex'),rootScopes,groups:all.slice((page-1)*pageSize,page*pageSize).map(g=>({...g,childDirectories:Object.entries(g.childDirectories).sort((a,b)=>b[1]-a[1]).slice(0,40).map(([path,files])=>({path,files}))})),pagination:{page,pageSize,total:all.length},completeness:{inventoryEntries,inventoryLimit:maxInventoryEntries,eligibleFiles:candidates.length,exclusions:{count:state.excludedCount,byReason:state.exclusions},unreadableDirectories:state.unreadableDirectories,truncated:inventoryEntries>=maxInventoryEntries||state.unreadableDirectories>0},metrics:{contextBytesRead:0,filesRead:0,durationMs:Date.now()-startedAt}};
+    return {schemaVersion:1,phase:'inventory_only',classificationRequiresReview:true,inventoryHash:createHash('sha256').update(JSON.stringify({paths:[...candidates].sort(),inventoryEntries,exclusions:state.exclusions,unreadableDirectories:state.unreadableDirectories})).digest('hex'),rootScopes,groups:all.slice((page-1)*pageSize,page*pageSize).map(g=>({...g,subdomainLeads:leadsFor(g.rootPath),childDirectories:Object.entries(g.childDirectories).sort((a,b)=>b[1]-a[1]).slice(0,40).map(([path,files])=>({path,files}))})),pagination:{page,pageSize,total:all.length},completeness:{inventoryEntries,inventoryLimit:maxInventoryEntries,eligibleFiles:candidates.length,exclusions:{count:state.excludedCount,byReason:state.exclusions},unreadableDirectories:state.unreadableDirectories,truncated:inventoryEntries>=maxInventoryEntries||state.unreadableDirectories>0},metrics:{contextBytesRead:0,filesRead:0,durationMs:Date.now()-startedAt}};
   }
   const ordered=fairOrder(candidates,p=>detect(p)?.rootPath??p.split('/')[0],p=>focusRank(p)||sampleRank(classify(p)));
   if(opts.captureLedger){

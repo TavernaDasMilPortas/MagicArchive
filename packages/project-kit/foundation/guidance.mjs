@@ -46,9 +46,10 @@ export function openFoundationGuidance(db){
    return write(projectId,next,old);
  }
  function submit(projectId,root,input){
-   exactKeys(input,['guidanceId','expectedGuidanceHash','inventoryHash','rootScopes','focusPaths','maxTotalReadBytes','maxFiles','summary']);
+   exactKeys(input,['guidanceId','expectedGuidanceHash','inventoryHash','rootScopes','focusPaths','maxTotalReadBytes','maxFiles','summary','preserveInvestigation']);
    const old=load(projectId);
    if(!old||old.guidanceId!==input.guidanceId||old.guidanceHash!==input.expectedGuidanceHash)fail('GUIDANCE_CAS_CONFLICT','Missing or changed guidance; reload');
+   if(input.preserveInvestigation!==undefined&&typeof input.preserveInvestigation!=='boolean')throw Error('preserveInvestigation must be boolean');
    if(view(projectId,old).state==='composed')fail('GUIDANCE_CONTINUITY_REQUIRED','Composed guidance cannot be changed');
    if(typeof input.summary!=='string'||!input.summary.trim()||input.summary.length>4000||!Array.isArray(input.rootScopes)||!Array.isArray(input.focusPaths))throw Error('Guidance needs summary, explicit rootScopes and focusPaths');
    const report=inventory(root,{rootScopes:input.rootScopes,focusPaths:input.focusPaths});
@@ -60,7 +61,16 @@ export function openFoundationGuidance(db){
    if(!Number.isInteger(maxTotalReadBytes)||maxTotalReadBytes<128||maxTotalReadBytes>2097152||!Number.isInteger(maxFiles)||maxFiles<1||maxFiles>20000)throw Error('Guided read budget outside supported limits: maxFiles 1–20000; maxTotalReadBytes 128–2097152');
    if(input.focusPaths.length>32||input.focusPaths.some(p=>typeof p!=='string'))throw Error('Invalid focusPaths');
    const {guidanceHash:_,guildPlanning:_planning,guildPlan:_guildPlan,investigationLedger:_ledger,...rest}=old;
-   return write(projectId,{...rest,state:'planned',plan:{summary:input.summary,rootScopes:report.rootScopes,focusPaths:input.focusPaths,maxTotalReadBytes,maxFiles,evidenceHashes,classificationAuthority:'archmage_declared_not_verified'},updatedAt:new Date().toISOString()},old);
+   // Reproject a verified cumulative ledger onto the new declared subdomains.
+   // The old plan is archived by CAS; existing sample bytes and round budget
+   // cannot be reset or silently trusted after a source change.
+   let retained=null;
+   if(input.preserveInvestigation===true&&_ledger){
+     const replay=discoverProject(root,{rootScopes:report.rootScopes,focusPaths:input.focusPaths,maxFiles:20000,maxTotalReadBytes,useCache:false,replayLedger:_ledger.samples});
+     if(replay.completeness.coverage.uniqueFilesRead!==_ledger.samples.length||replay.completeness.coverage.outsideInventoryReads!==0)fail('INVESTIGATION_REPROJECTION_MISMATCH','Prior observations no longer reconcile; review source changes');
+     retained={..._ledger,remainingSources:null};
+   }
+   return write(projectId,{...rest,state:'planned',...(retained?{investigationLedger:retained}:{}),plan:{summary:input.summary,rootScopes:report.rootScopes,focusPaths:input.focusPaths,maxTotalReadBytes,maxFiles,evidenceHashes,classificationAuthority:'archmage_declared_not_verified'},updatedAt:new Date().toISOString()},old);
  }
  function currentPlan(projectId,root,input,states){
    const old=load(projectId);
@@ -94,10 +104,12 @@ export function openFoundationGuidance(db){
    return write(projectId,{...rest,requireGuildPlan:true,state:'guild_planning',guildPlanning:{...guildPlanningSummary(report),existingCandidates:existingGuildCandidates(root,guildPlanningSummary(report))},updatedAt:new Date().toISOString()},old);
  }
  function submitGuild(projectId,root,input){
-   exactKeys(input,['guidanceId','expectedGuidanceHash','discoveryDigest','groups']);
+   exactKeys(input,['guidanceId','expectedGuidanceHash','discoveryDigest','groups','validateOnly']);
+   if(input.validateOnly!==undefined&&typeof input.validateOnly!=='boolean')throw Error('validateOnly must be boolean');
    const old=currentPlan(projectId,root,input,['guild_planning','guild_planned']);
    if(input.discoveryDigest!==old.guildPlanning.discoveryDigest)fail('GUILD_DISCOVERY_CONFLICT','Reload the guild planning summary');
    const guildPlan=validateGuildPlan(root,old.guildPlanning,input.groups);
+   if(input.validateOnly===true)return {valid:true,persisted:false,guidanceId:old.guidanceId,guidanceHash:old.guidanceHash,discoveryDigest:old.guildPlanning.discoveryDigest,groupCount:guildPlan.groups.length,assignedSystems:guildPlan.groups.flatMap(g=>g.systemIds),authority:'validation_only_no_approval'};
    const {guidanceHash:_,...rest}=old;
    return write(projectId,{...rest,state:'guild_planned',guildPlan,updatedAt:new Date().toISOString()},old);
  }
