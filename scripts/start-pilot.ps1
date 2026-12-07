@@ -40,7 +40,7 @@ if((Test-Path -LiteralPath $workspaceConfig) -and !$ReplaceVerifiedPilot -and !$
  $existing=Get-Content -Raw -LiteralPath $workspaceConfig|ConvertFrom-Json
  if($existing.mcpServers.magicarchive){
   Add-Type -AssemblyName System.Windows.Forms
-  $ReplaceVerifiedPilot=([System.Windows.Forms.MessageBox]::Show('Replace the verified previous pilot MCP entry? The old pilot database is preserved, a private config backup is created, and a NEW isolated pilot is prepared. Close the old service first.','MagicArchive - Safe reinstall','YesNo') -eq 'Yes')
+  $ReplaceVerifiedPilot=([System.Windows.Forms.MessageBox]::Show('Replace the verified previous pilot MCP entry? The old pilot database is preserved, a private config backup is created, and a NEW isolated pilot is prepared. Close the old service first. A lock whose owner is proven dead will be archived automatically; active or ambiguous owners still block replacement.','MagicArchive - Safe reinstall','YesNo') -eq 'Yes')
   if(!$ReplaceVerifiedPilot){return}
  }
 }
@@ -54,6 +54,7 @@ Write-Host "Pilot data: $($pilot.data)"
 Write-Host "Pilot port: $Port"
 Write-Host "Project configuration: $($pilot.config)"
 Write-Host "Package commit: $($pilot.package.sourceCommit)"
+if($pilot.previousPilot.orphanRecovery.archived){Write-Host "Dead owner lock archived; previous pilot database preserved."}
 if($PrepareOnly){return}
 # Receipt and project configuration now bind the selected port. A race fails closed.
 $null=Select-PilotPort $Port $false

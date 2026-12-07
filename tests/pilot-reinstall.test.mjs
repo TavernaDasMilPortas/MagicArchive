@@ -4,6 +4,8 @@ import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync,realp
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {isProcessAlive} from '../scripts/service-lock.mjs';
 import {preparePilot} from '../scripts/pilot.mjs';
 import {validatePilotReceipt} from '../scripts/pilot-resume.mjs';
 import {restorePilotWorkspace} from '../scripts/pilot-workspace-restore.mjs';
@@ -24,7 +26,9 @@ test('Safe verified replacement creates new isolated pilot, preserves other serv
   const old=preparePilot({...opts,installRoot:oldCore});writeFileSync(join(old.data,'preserve.txt'),'old learning');
   assert.throws(()=>preparePilot({...opts,installRoot:newCore}),/already contains/);
   writeFileSync(join(old.data,'service.lock'),'{}');assert.throws(()=>preparePilot({...opts,installRoot:newCore,replaceVerifiedPilot:true}),/SERVICE_LOCK/);rmSync(join(old.data,'service.lock'));
-  const next=preparePilot({...opts,installRoot:newCore,replaceVerifiedPilot:true});assert.notEqual(next.data,old.data);assert.equal(next.previousPilot.data,old.data);assert.equal(readFileSync(join(old.data,'preserve.txt'),'utf8'),'old learning');assert(existsSync(join(next.data,'workspace-mcp-before.json')));
+  writeFileSync(join(old.data,'service.lock'),JSON.stringify({pid:process.pid}));assert.throws(()=>preparePilot({...opts,installRoot:newCore,replaceVerifiedPilot:true}),/SERVICE_LOCK/);rmSync(join(old.data,'service.lock'));
+  const child=spawnSync(process.execPath,['-p','process.pid'],{encoding:'utf8'});assert.equal(child.status,0);const dead=Number(child.stdout.trim());assert.equal(isProcessAlive(dead),false);writeFileSync(join(old.data,'service.lock'),JSON.stringify({pid:dead}));
+  const next=preparePilot({...opts,installRoot:newCore,replaceVerifiedPilot:true});assert(next.previousPilot.orphanRecovery.archived);assert(existsSync(next.previousPilot.orphanRecovery.archivePath));assert(!existsSync(join(old.data,'service.lock')));assert.notEqual(next.data,old.data);assert.equal(next.previousPilot.data,old.data);assert.equal(readFileSync(join(old.data,'preserve.txt'),'utf8'),'old learning');assert(existsSync(join(next.data,'workspace-mcp-before.json')));
   assert.equal(JSON.parse(readFileSync(cfg,'utf8')).mcpServers.other.command,'keep');
   const globalOpts={home,dataParent:parent,confirm:true};
   registerAppMcp({...globalOpts,installRoot:oldCore});const globalPath=join(home,'.gemini','config','mcp_config.json');

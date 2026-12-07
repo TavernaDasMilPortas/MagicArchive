@@ -8,7 +8,7 @@ export function getServiceLockPath(dataDir, { demo = false } = {}) {
 export function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; }
-  catch (err) { return err?.code === 'EPERM'; }
+  catch (err) { return err?.code !== 'ESRCH'; } // Unknown/denied process status is not proof of death.
 }
 
 // Linux exposes boot and process start identity without running another program.

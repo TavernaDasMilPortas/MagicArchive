@@ -56,7 +56,10 @@ export function validateGuildPlan(root,summary,groups){
  const reuseProofs=Object.create(null);
  const result=groups.map(g=>{
    if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['id','name','systemIds','justification','evidenceRefs','reuseExisting'].includes(k)))throw Error('Invalid guild group');
-   if(typeof g.id!=='string'||!(g.reuseExisting===true?/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/:/^artifice-[a-z0-9][a-z0-9-]{0,47}$/).test(g.id)||groupIds.has(g.id)||/narrat/i.test(g.id)||(g.reuseExisting!==undefined&&typeof g.reuseExisting!=='boolean'))throw Error('Invalid or duplicate guild group ID');
+   if(g.reuseExisting!==undefined&&typeof g.reuseExisting!=='boolean')throw Error('Invalid guild group reuseExisting: expected boolean');
+   if(typeof g.id!=='string'||!(g.reuseExisting===true?/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/:/^artifice-[a-z0-9][a-z0-9-]{0,47}$/).test(g.id))throw Error('Invalid guild group ID '+JSON.stringify(String(g.id).slice(0,128))+': '+(g.reuseExisting===true?'use exact existingCandidates ID':'new IDs must match ^artifice-[a-z0-9][a-z0-9-]{0,47}$ (example artifice-combat)'));
+   if(groupIds.has(g.id))throw Error('Duplicate guild group ID: '+g.id);
+   if(/narrat/i.test(g.id))throw Error('Narrative guild group ID prohibited: '+g.id);
    groupIds.add(g.id);
    if(typeof g.name!=='string'||!g.name.trim()||g.name.length>100||typeof g.justification!=='string'||!g.justification.trim()||g.justification.length>2000)throw Error('Guild group requires name and evidence-backed justification');
    if(!Array.isArray(g.systemIds)||!g.systemIds.length||!Array.isArray(g.evidenceRefs)||!g.evidenceRefs.length)throw Error('Guild group requires systems and observed evidence paths');
@@ -64,7 +67,7 @@ export function validateGuildPlan(root,summary,groups){
    if(g.reuseExisting===true){const candidate=candidates.get(g.id);if(!candidate||members.some(s=>!candidate.systemIds.includes(s.id)))throw Error('Existing owner has no verified declared scope or readable skill: '+g.id);reuseProofs[g.id]=candidate.sourceHashes;}
    const allowed=new Set(members.flatMap(s=>s.observedPaths));
    const evidenceRefs=[...new Set(g.evidenceRefs.map(p=>normalizeSafeRelPath(p)))];
-   if(evidenceRefs.some(p=>!allowed.has(p)))throw Error('Guild evidence must be an observed source path in the group');
+   if(evidenceRefs.some(p=>!allowed.has(p)))throw Error('Guild evidence must be an observed source path in the group '+g.id+': '+evidenceRefs.filter(p=>!allowed.has(p)).slice(0,8).join(', '));
    for(const s of members)if(!evidenceRefs.some(p=>s.observedPaths.includes(p)))throw Error('Guild system lacks observed evidence: '+s.id);
    evidenceRefs.forEach(p=>refs.add(p));
    return {id:g.id,name:g.name.trim(),systemIds:[...g.systemIds],justification:g.justification.trim(),evidenceRefs,...(g.reuseExisting===true?{reuseExisting:true}:{})};

@@ -313,6 +313,7 @@ export function discoverProject(root, opts = {}) {
   if(!Array.isArray(rawScopes)||rawScopes.length>128)throw Error('rootScopes must have at most 128 entries');
   const rootScopes=rawScopes.map(scope=>{
     if(!scope||typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).some(k=>!['path','classification','reason','evidenceRefs','systemName'].includes(k)))throw Error('Invalid root scope');
+    if(scope.path==='.')throw Error('Synthetic inventory root "." cannot be a rootScope; omit it and classify actual project-relative child directories.');
     const path=normalizeSafeRelPath(scope.path);
     if(isSensitiveRelPath(path)||!['authored_candidate','external_dependency','unknown','example','generated'].includes(scope.classification)||typeof scope.reason!=='string'||!scope.reason.trim()||scope.reason.length>1000||!Array.isArray(scope.evidenceRefs)||!scope.evidenceRefs.length||scope.evidenceRefs.length>16)throw Error('Root scope requires classification, rationale and evidence');
     const full=resolveSafeProjectPath(root,path,{allowMissingLeaf:false}).fullPath;
@@ -397,6 +398,9 @@ export function discoverProject(root, opts = {}) {
       const full = join(cur.dir, d.name);
       const rel = relative(root, full).split(sep).join('/');
       if (!rel || isSensitiveRelPath(rel)) {exclude('sensitive_or_excluded');continue;}
+      // Installed MagicArchive implementation is not game source. Keep its skill
+      // definitions discoverable for reuse; do not inspect or own its runtime.
+      if (/^\.agents\/plugins\/magicarchive\//i.test(rel)&&!/^\.agents\/plugins\/magicarchive\/skills(?:\/|$)/i.test(rel)){exclude('magicarchive_managed_infrastructure');continue;}
       const isDir = d.isDirectory();
       if (isGitignored(rel, isDir, localRules)) {exclude('gitignore');continue;}
 

@@ -11,3 +11,6 @@ Grafo determinístico de versões arquivadas com validação de hashes de pais, 
 
 ## Marco P0 aprovado — Portal Arcano Nativo
 Prioridade de entrega V5: [especificação, critérios de aceite e evidências V4](V5_NATIVE_PORTAL_P0.md). Preservar V4 em teste; implementar e homologar após avaliação das evidências, sem prometer superfícies não suportadas. Este marco inclui UX nativa, instalação e ciclo de vida do Core, sem reduzir Academia/Forja/aprendizado.
+
+## V5 após quarto piloto — critérios e primeira fatia
+Materialização V4 adiada pelo criador, proposta v3 preservada. [Critérios de aceite e evidências](V5_FOUNDATION_ACCEPTANCE.md). Primeira fatia corrige instalação/diagnóstico de locks, compatibilidade de plugin, orientação de subdivisão, schemas e geração contextual. Próximas fatias: instalação/atualização e ciclo de vida completos, classificação e hierarquia semântica, revisão/gates/preview integral, portal nativo real, migração segura e homologação; manter Biblioteca Viva e protocolo das duas missões. Não declarar V5 concluída.

@@ -52,7 +52,8 @@ function buildContextualSkillContract(spec, sys, modelContext) {
   const scopedSystems=(spec.systems??[]).map(id=>systemsById?.get(id)).filter(Boolean);
   const systems=scopedSystems.length?scopedSystems:(sys?[sys]:[]);
   const systemIds=new Set(systems.map(s=>s.id));
-  const sysName = systems.length>1?systems.map(s=>s.name).join(' + '):sys?.name??systems[0]?.name??spec.title;
+  const sysName = systems.length>1?[...new Set(systems.map(s=>s.name))].join(' + '):sys?.name??systems[0]?.name??spec.title;
+  const scopedUnity = isUnity && (spec.paths??systems.map(s=>s.rootPath)).some(p=>/^(Assets|ProjectSettings)(\/|$)/.test(p));
   const sysRoot = (spec.paths?.length?spec.paths:systems.map(s=>s.rootPath)).join(', ')||'.';
   const allSymbols=systems.flatMap(s=>s.keySymbols??[]);
   const keySymbols = [...new Set(allSymbols.map(k=>k.qualifiedName??k.name))];
@@ -96,7 +97,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
   const preconditions = [
     `Consultar contexto mínimo de ${sysName} via get_system_context ou ler_conhecimento antes de editar.`,
     ...(sysContracts.length ? [`Inspecionar contratos vinculados em ${sysContracts.map(c => `${c.component}.${c.property}`).slice(0, 3).join(', ')}.`] : []),
-    ...(isUnity ? ['Verificar arquivos .meta correspondentes antes de mover ou renomear scripts em Assets/.'] : [])
+    ...(scopedUnity ? ['Verificar arquivos .meta correspondentes antes de mover ou renomear scripts em Assets/.'] : [])
   ];
 
   const procedure = [
@@ -108,7 +109,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
       ? ['Preservar campos obrigatórios no Inspector e evitar promover campos inicializados em runtime para obrigatórios sem evidência.']
       : ['Preservar assinaturas públicas, campos serializados e inicialização de ciclo de vida existentes.']),
     ...representativeProcedureHints(sysContracts),
-    ...boundaries.slice(0,6).map(c=>'Preservar fronteira: '+boundaryDescription(c)),
+    ...boundaries.slice(0,6).map(c=>'Investigar fronteira e preservar apenas invariantes legítimas verificadas (não perpetuar riscos observados): '+boundaryDescription(c)),
     ...relevantSymbols.map(k=>`Localizar a declaração de ${k.qualifiedName??k.name} em ${k.path}; conferir assinatura, chamadores e cobertura antes de propor mudança.`),
     ...(incomingNames.length?[`Verificar regressões nos consumidores observados: ${incomingNames.join(', ')}. Separar impacto confirmado de hipótese.`]:[]),
     ...(outgoingNames.length?[`Conferir contratos das dependências observadas: ${outgoingNames.join(', ')}. Não editar outro domínio por delegação implícita.`]:[]),
@@ -152,7 +153,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     });
   }
 
-  const contractsToPreserve = [...sysContracts.map(c => `${c.component}.${c.property} [${c.kind}, ${c.bindingMode}]: ${c.reason}`),...boundaries.map(boundaryDescription)];
+  const contractsToPreserve = [...sysContracts.map(c => `${c.component}.${c.property} [${c.kind}, ${c.bindingMode}]: ${c.reason}`),...boundaries.map(c=>'Candidato a contrato; verificar intenção, risco e cobertura antes de tratar como invariante: '+boundaryDescription(c))];
   if(!contractsToPreserve.length)contractsToPreserve.push(`Contratos e fronteiras de ${sysRoot} registrados em ${spec.dossier ?? 'docs/magicarchive/'}`);
 
   const acceptanceCriteria = [
@@ -163,7 +164,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
 
   const limitationsAndEscalation = [
     ...systems.filter(s=>s.investigationState&&s.investigationState!=='complete').map(s=>`Investigação de ${s.name} (${s.rootPath}): ${s.investigationState}; inspecionar arquivos adicionais antes de assumir ausência de dependências.`),
-    ...(isUnity ? ['Análise estática não comprova compilação nem cena/prefab no Unity Editor; escalar para verificação autorizada no Editor quando necessário.'] : []),
+    ...(scopedUnity ? ['Análise estática não comprova compilação nem cena/prefab no Unity Editor; escalar para verificação autorizada no Editor quando necessário.'] : []),
     'Escalar ao coordenador (Arquimago/Rainha) se a mudança exigir alteração em sistema externo ou quebra de contrato entre domínios.'
   ];
 
@@ -193,7 +194,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     limitationsAndEscalation,
     evidenceIds: spec.evidenceIds ?? [],
     evidence: spec.evidence ?? [],
-    rollbackPlan: 'Reverter operação registrada no journal da Academia sem alterar arquivos alheios.'
+    rollbackPlan: 'Registrar diff e estado inicial; reverter somente alterações próprias por patch ou backup autorizado, preservar mudanças alheias. Journal da Academia cobre apenas operações que ele registrou.'
   };
 }
 
@@ -662,9 +663,10 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       continue;
     }
 
+    const scopedUnity = isUnity && paths.some(p=>/^(Assets|ProjectSettings)(\/|$)/.test(p));
     const sysCheckers = suggestCheckersWithReasons(members.flatMap(s=>s.sampleFiles), { closing: false })
       .map(c => c.checkerId)
-      .filter(cid => registeredIds.has(cid));
+      .filter(cid => registeredIds.has(cid) && (scopedUnity || !cid.startsWith('unity-')));
     const sysDeps = [...new Set(typedRelations.filter(r => memberIds.has(r.from) && !memberIds.has(r.to) && r.kind !== 'inferred_unconfirmed').map(r => r.to))];
     const sysSymbols = members.flatMap(s=>s.keySymbols??[]).map(k => k.qualifiedName ?? k.name);
     const sysContracts = members.flatMap(s=>contractsBySys.get(s.id)??[]);
@@ -690,9 +692,9 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       ],
       boundaries: [
         `Não modificar diretamente código fora de ${paths.join(', ')} sem coordenação.`,
-        ...(isUnity?['Não alterar arquivos .meta manualmente sem preservar GUIDs.']:['Não introduzir dependência ou alterar configuração de build sem revisar o contrato do módulo.'])
+        ...(scopedUnity?['Não alterar arquivos .meta manualmente sem preservar GUIDs.']:['Não introduzir dependência ou alterar configuração de build sem revisar o contrato do módulo.'])
       ],
-      competencies: [slug, ...discovery.stack.languages, ...(sys.lifecycleHooks?.length ? ['unity-lifecycle'] : [])],
+      competencies: [...new Set([slug,...members.flatMap(s=>(s.files??[]).map(p=>({cs:'csharp',js:'javascript',mjs:'javascript',cjs:'javascript',ts:'typescript',tsx:'typescript',py:'python',java:'java',rs:'rust',go:'go',cpp:'cpp',c:'c'}[p.split('.').pop()?.toLowerCase()])).filter(Boolean)),...(scopedUnity?['unity']:[]),...(scopedUnity&&members.some(s=>s.lifecycleHooks?.length)?['unity-lifecycle']:[])])],
       triggers: [
         ...paths.map(p=>`Tarefa altera arquivos em ${p}`),
         ...(sysSymbols.length ? [`Tarefa referencia ${sysSymbols.slice(0, 4).join(', ')}`] : [])
@@ -703,11 +705,11 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       dependencies: sysDeps,
       relatedSkills: [candidateId],
       reuseCandidates: similar.slice(0,5).map(({id,score,reasons})=>({id,score,reasons})),
-      relatedDecrees: isUnity ? ['decree-unity-meta-integrity', 'decree-verify-before-close'] : ['decree-verify-before-close'],
+      relatedDecrees: scopedUnity ? ['decree-unity-meta-integrity', 'decree-verify-before-close'] : ['decree-verify-before-close'],
       relatedKnowledge: members.map(s=>`dossier-${slugifyId(s.id)}`),
       risks: [
         ...(sysContracts.length ? [`${sysContracts.length} invariante(s) de contrato observado(s) em ${sys.name}.`] : []),
-        ...((sys.testFiles?.length ?? 0) === 0 ? ['Sem cobertura de testes automatizados locais.'] : [])
+        ...((sys.testFiles?.length ?? 0) === 0 ? ['Nenhum teste automatizado local identificado na amostra.'] : [])
       ],
       delegationCriteria: `Delegar quando o escopo afetar ${paths.join(', ')}${sysSymbols.length ? ` (${sysSymbols.slice(0, 3).join(', ')})` : ''}, respeitando limite máximo de 2 trabalhadores.`,
       mandatoryCheckers: sysCheckers.length ? sysCheckers : ['knowledge-integrity'],

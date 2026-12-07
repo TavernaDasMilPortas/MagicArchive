@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {ensureSafeDirectory,resolveSafeProjectPath,writeAtomicSafe} from '../packages/project-kit/safe-path.mjs';
 import {verifyPortable} from './release/verify-portable.mjs';
 import {validatePilotReceipt} from './pilot-resume.mjs';
+import {inspectOrphanLock,archiveOrphanLock} from './service-lock.mjs';
 const core=fileURLToPath(new URL('..',import.meta.url));
 const within=(a,b)=>{const r=relative(a,b);return r===''||!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+sep)};
 function realDir(p){const s=lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink())throw Error('Explicit nonsymlink directory required');return realpathSync.native(p)}
@@ -17,7 +18,7 @@ export function preparePilot({projectRoot,dataParent,port=47841,confirmDisposabl
  const production=process.env.LOCALAPPDATA?join(process.env.LOCALAPPDATA,'MagicArchive'):null;
  if(production&&[root,parent].some(p=>within(production,p)||within(p,production)))throw Error('Production MagicArchive storage cannot be used');
  const mcpPath=resolveSafeProjectPath(root,'.agents/mcp_config.json').fullPath;
- let existing={},prior=null,previousPilot=null;
+ let existing={},prior=null,previousPilot=null,orphanRecovery=null;
  if(existsSync(mcpPath)){
   const st=lstatSync(mcpPath);if(!st.isFile()||st.nlink!==1||st.size>256*1024)throw Error('Unsafe workspace MCP config');
   prior=readFileSync(mcpPath,'utf8');
@@ -30,7 +31,13 @@ export function preparePilot({projectRoot,dataParent,port=47841,confirmDisposabl
    const oldInstall=dirname(dirname(dirname(old.args[0]))),oldReceipt=join(dirname(dirname(old.env.MAGICARCHIVE_CONFIG)),'pilot-receipt.json');
    previousPilot=validatePilotReceipt(oldReceipt,{installRoot:oldInstall,dataParent:parent,verify});
    if(previousPilot.root!==root||previousPilot.config!==old.env.MAGICARCHIVE_CONFIG)throw Error('OLD_PILOT_SCOPE_MISMATCH');
-   if(existsSync(resolveSafeProjectPath(previousPilot.data,'service.lock').fullPath))throw Error('OLD_PILOT_SERVICE_LOCK: close the old service normally or use documented stale-lock recovery');
+   if(existsSync(resolveSafeProjectPath(previousPilot.data,'service.lock').fullPath)){
+    const proof=inspectOrphanLock(previousPilot.data);
+    if(!proof.canArchive)throw Error('OLD_PILOT_SERVICE_LOCK: '+(proof.reason??proof.status??'unknown')+'; close the old service normally or inspect recovery. No process stopped.');
+    // Explicit verified replacement already authorizes preserving a dead owner's lock.
+    orphanRecovery=archiveOrphanLock(previousPilot.data,{expectedHash:proof.hash,confirm:true});
+    if(existsSync(resolveSafeProjectPath(previousPilot.data,'service.lock').fullPath))throw Error('OLD_PILOT_SERVICE_LOCK: owner restarted; retry only after normal shutdown');
+   }
   }
  }
  const data=mkdtempSync(join(parent,'pilot-')),id='project-'+createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0,16);
@@ -39,7 +46,7 @@ export function preparePilot({projectRoot,dataParent,port=47841,confirmDisposabl
  const record={projectId:id,root,data,port,token,pilot:true,sourceCommit:packageProof.sourceCommit,allowUnityBatchmode:false};
  writeFileSync(config,JSON.stringify(record,null,2)+'\n',{flag:'wx',mode:0o600});
  const entry={command:process.execPath,args:[join(install,'packages/mcp-server/index.mjs')],cwd:root,env:{MAGICARCHIVE_CONFIG:config},tools:{get_catalog:{eager:true},get_foundation_status:{eager:true},get_companion_capabilities:{eager:true}}};
- const result={schemaVersion:1,projectId:id,data,config,port,package:packageProof,workspaceMcp:'pending',globalPluginInstalled:false,productionDataTouched:false,hostDiscovery:'not_tested',workspaceBackup:prior===null?null:{path:'workspace-mcp-before.json',sha256:createHash('sha256').update(prior).digest('hex')},...(previousPilot?{previousPilot:{data:previousPilot.data,sourceCommit:previousPilot.package.sourceCommit,projectId:previousPilot.projectId}}:{})};
+ const result={schemaVersion:1,projectId:id,data,config,port,package:packageProof,workspaceMcp:'pending',globalPluginInstalled:false,productionDataTouched:false,hostDiscovery:'not_tested',workspaceBackup:prior===null?null:{path:'workspace-mcp-before.json',sha256:createHash('sha256').update(prior).digest('hex')},...(previousPilot?{previousPilot:{data:previousPilot.data,sourceCommit:previousPilot.package.sourceCommit,projectId:previousPilot.projectId,...(orphanRecovery?{orphanRecovery}:{})}}:{})};
  if(prior!==null)writeFileSync(join(data,'workspace-mcp-before.json'),prior,{flag:'wx',mode:0o600});
  const receipt=join(data,'pilot-receipt.json');
  writeFileSync(receipt,JSON.stringify(result,null,2),{flag:'wx',mode:0o600});
