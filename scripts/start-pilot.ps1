@@ -67,9 +67,12 @@ if((Test-Path -LiteralPath $workspaceConfig) -and !$ReplaceVerifiedPilot -and !$
 $replaceArgs=@()
 if($ReplaceVerifiedPilot){$replaceArgs+= '--replace-verified-pilot'}
 if($TransferAcervo){$replaceArgs+= '--transfer-acervo'}
-$raw=& $node (Join-Path $PSScriptRoot 'pilot.mjs') $ProjectRoot $parent $Port --confirm-disposable @replaceArgs 2>&1
-if($LASTEXITCODE -ne 0){throw ('Pilot preparation failed: '+($raw -join ' '))}
-$pilot=($raw -join "`n")|ConvertFrom-Json
+$diagnosticFile=[IO.Path]::GetTempFileName()
+try {
+ $raw=& $node (Join-Path $PSScriptRoot 'pilot.mjs') $ProjectRoot $parent $Port --confirm-disposable @replaceArgs 2> $diagnosticFile
+ if($LASTEXITCODE -ne 0){throw ('Pilot preparation failed: '+((Get-Content -LiteralPath $diagnosticFile) -join ' '))}
+ $pilot=($raw -join "`n")|ConvertFrom-Json
+} finally { Remove-Item -LiteralPath $diagnosticFile -Force -ErrorAction SilentlyContinue }
 }
 }
 Write-Host "Pilot data: $($pilot.data)"

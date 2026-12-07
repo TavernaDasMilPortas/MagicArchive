@@ -1,6 +1,6 @@
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
-export function openLearningCuration(db,{learning,history,forge,now=()=>new Date().toISOString()}={}){
+export function openLearningCuration(db,{learning,history,forge,forgeUses,promotionGate,now=()=>new Date().toISOString()}={}){
  function project(ctx){
   if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project actor required',403);
   return identifier(ctx.projectId);
@@ -73,5 +73,24 @@ export function openLearningCuration(db,{learning,history,forge,now=()=>new Date
   const rows=db.prepare('SELECT a.* FROM learning_curation_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM learning_curation_revisions b WHERE b.project_id=a.project_id AND b.proposal_id=a.proposal_id) ORDER BY a.proposal_id LIMIT ? OFFSET ?').all(p,limit+1,offset);
   return {items:rows.slice(0,limit).map(view),nextOffset:rows.length>limit?offset+limit:null,limitations:['Recorded review proposals, not active rules.','Source classifications may change; acceptance and linking revalidate current evidence.','Candidate links confer no execution, installation or promotion authority.']};
  }
- return {capture,review,linkCandidate,linkTool,list,read:(ctx,id)=>view(latest(project(ctx),id))};
+ function trace(ctx,id){
+  const p=user(ctx),b=decode(latest(p,id));
+  let sourceCurrent=false;try{current(ctx,b);sourceCurrent=true;}catch{/* stale/unavailable source is not proof of a current classification */}
+  const result={proposalId:b.proposalId,revision:b.revision,state:b.state,sourceCurrent,sourceMissionId:b.source.missionId,candidate:null,recordedGates:[],observedUses:null,measuredSavings:null,promotionAuthorized:false,executionAuthorized:false,limitations:['Exact-version links are provenance only.','Observed reuse is not causal improvement or host activation.','Recorded gates are historical; their authority is not extended by this view.']};
+  if(!b.candidate)return result;
+  const c=b.candidate;
+  try{
+   if(c.kind==='forge_tool'){
+    const t=forge.read(ctx,c.toolId,c.version);if(t.packageHash!==c.packageHash)throw Error('stale');
+    result.candidate={kind:'forge_tool',id:t.toolId,version:t.version,hash:t.packageHash,state:t.state};
+    if(forgeUses){const use=forgeUses.reuse(ctx,t.toolId,t.version,t.packageHash);result.observedUses={successfulUses:use.successfulUses,distinctMissions:use.distinctMissions,receipts:use.receipts.map(x=>({useId:x.useId,missionId:x.missionId,useHash:x.useHash})),hostInvocationVerified:false};}
+   }else{
+    const a=history.read(ctx,c.entityId,c.version);if(a.snapshotHash!==c.snapshotHash||a.packageHash!==c.packageHash)throw Error('stale');
+    result.candidate={kind:'archived_entity',id:a.entityId,version:a.version,hash:a.snapshotHash,state:a.state};
+    if(promotionGate)result.recordedGates=promotionGate.list(ctx).items.filter(g=>g.spec?.candidate?.entityId===a.entityId&&g.spec.candidate.version===a.version&&g.spec.candidate.snapshotHash===a.snapshotHash).map(g=>({gateId:g.gateId,gateHash:g.gateHash,state:g.state,blockers:g.evidence?.blockers??[]}));
+   }
+  }catch{result.candidate={kind:c.kind??'archived_entity',id:c.toolId??c.entityId,version:c.version,state:'verification_unavailable'};result.recordedGates=[];result.observedUses=null;}
+  return result;
+ }
+ return {capture,review,linkCandidate,linkTool,list,trace,read:(ctx,id)=>view(latest(project(ctx),id))};
 }

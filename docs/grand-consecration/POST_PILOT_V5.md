@@ -65,3 +65,9 @@ Native map embeds the packaged local pixel atlas and renders the persisted world
 
 ## Local Core stop and startup proof
 Packaged Stop-MagicArchive-Pilot.cmd selects exact workspace receipt and requests an authenticated local cooperative stop. The Core denies active work, other active requests, shared authority, update and mismatched boot/project identity. No foreign kill, stop waits for own lock disappearance. Startup launcher now proves Core identity before sending the admin bearer. Authorized workspace autostart may archive only proven dead locks. Reopening authorized sessions may restart Core; no automatic idle shutdown policy.
+
+## Fechamento adicional V5 — continuidade e operação da Biblioteca Viva
+- Commits 3d36edf e c097924: transferência local opt-in com backup SQLite, schema validado, locks cooperativos, verificação de artefatos conhecidos, preservação da fonte e credenciais novas. Propostas antigas exigem nova composição V5 antes de aprovação. Escopo incompleto: desconhecidos e caminhos históricos não são reescritos; não certificar recuperação distribuída nem writers externos.
+- Native: diagnóstico, leitura paginada de artefatos com hashes e URL loopback derivada de recibo autorizado; fallback humano pelo launcher, sem credencial no HTML. Host real ainda não exercitado.
+- Fundação: cenário de relação observada não presume vínculo de símbolo ou contrato legítimo; segundo símbolo distinto pode existir no mesmo arquivo. Não constitui avaliação intelectual independente.
+- Novo incremento: painel de curadoria permite vínculo explícito de candidata exata em staging e consulta local de classificação, estado, gates registrados e recibos de uso. Sem promoção automática ou inferência de ganho. Correção da mistura de stderr/JSON observada no CI 47755818905, que passou nos dois jobs test mas falhou no smoke do ZIP; novo CI obrigatório.

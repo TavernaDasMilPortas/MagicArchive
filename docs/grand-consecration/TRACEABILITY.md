@@ -300,3 +300,15 @@ SHA `73093ec98e4f8411372e86dd62b4fe8553d31228`, [CI 47595150382](https://github.
 | M4 contextualização | E05/E09, D05/D11 | v080-generalization-matrix; v080-audit-regressions | Preservada e ampliada |
 | M6 estados da UI | UI01–UI14, D14, C30 | typecheck/build; browser pendente | Parcial |
 | M7 pacote | RC01–RC06, C01 | Suíte inicial Node24: 178 pass, 1 skip | Empacotamento final pendente |
+
+
+## Pós-piloto V4/V5 — checkpoint incremental, não aceite
+| Fatia | IDs relacionados (não exaustivos) | Evidência | Limite |
+|---|---|---|---|
+| V4 autoridade, ledger, guilda, revisão | A04/A06/A08/M01/E01–E05/G01/O01 | POST_PILOT_V4.md; CI V4 | Dois PCs, TLS e host real não homologados |
+| V5 transferência opt-in e inventário | A03/A04/A07/A10/E12/B12 | 3d36edf; tests/v5-pilot-continuity.test.mjs; tests/learning-providers.test.mjs; CI 47755818905 test verde/package falhou | Somente acervo conhecido, sem writers externos/rollback distribuído |
+| V5 recomposição e qualidade | E04/E05/E09/E11/D15 | c097924; tests/v5-contextual-entities.test.mjs, tests/v5-operational-rubric.test.mjs | Gate estrutural não certifica intelecto ou runtime |
+| V5 Portal/preview | M01/UI03/UI04/UI09/UI14 | c097924; tests/v5-native-portal.test.mjs | MCP Apps real e acessibilidade precisam homologação; mutações locais |
+| V5 curadoria e rastreio de versão | B01–B08/B11/AC02/P09–P12 | tests/v5-learning-curation.test.mjs; CI novo pendente | Vínculos, gates históricos e uso observado não autorizam promoção nem provam causalidade |
+| V5 candidato e piloto | RC01–RC06/C01–C30 | V5_CLOSURE_PILOT.md | pacote do SHA final e testes reais ainda necessários |
+Todas as 108 fichas continuam IN_PROGRESS; não substituir a matriz por percentuais estimados.
