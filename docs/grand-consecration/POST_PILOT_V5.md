@@ -26,3 +26,6 @@ Inventário agora mostra pistas de subdiretórios com código até cinco níveis
 
 ## Persistent MCP usability
 Authorized project selector is now advertised as a one-value JSON Schema enum/examples only when the exact receipt and local grant validate. Generated local bootstrap and mission skills also carry the public project ID, never credentials. Every call still requires explicit matching expectedProjectId and fresh authorization; no claim of verified host identity. Revocation removes schema hint on next listing. Real App consumption of this hint remains unverified.
+
+## Contextual entity generation and parser preflight
+Select only domain-associated documents from observed mentions or a local path; do not assign global GDD/README as mandatory to every specialist. Link scenarios to actual symbol source locations, add a second distinct source scenario when evidence exists, separate structural observations from runtime proof and remove Unity lifecycle boilerplate outside Unity scopes. Added regression fixture for mixed C#/Unity/Python project. CI parses PowerShell before expensive build/tests to catch launcher syntax regressions early. This improves templates but does not certify semantic depth or implement the full human acceptance rubric.

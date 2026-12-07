@@ -17,6 +17,15 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Parse all PowerShell launch and installation scripts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-ChildItem scripts,tests -Recurse -Filter '*.ps1' | ForEach-Object {
+            $tokens = $null; $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count) { $errors | ForEach-Object { Write-Host $_ }; throw ('Invalid PowerShell: '+$_.FullName) }
+          }
       - name: Roslyn semantic worker self-test (no Unity Editor)
         working-directory: packages/portal-unity/roslyn
         run: dotnet run --project MagicArchive.Roslyn.csproj --configuration Release -- --self-test

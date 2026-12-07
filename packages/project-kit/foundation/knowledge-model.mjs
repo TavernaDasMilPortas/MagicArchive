@@ -47,6 +47,15 @@ function representativeProcedureHints(contracts) {
   if(runtime.length) hints.push('Inspecionar a ordem de inicialização e uso em runtime: '+runtime.slice(0,3).map(c=>c.component+'.'+c.property).join(', ')+'.');
   return hints;
 }
+// A document is relevant only when its observed mentions or its own path
+// associate it with the domain. Global README/GDD is not mandatory by default.
+function relevantDocuments(docs,systems){
+ const ids=new Set(systems.map(s=>s.id));
+ const roots=systems.map(s=>s.rootPath).filter(p=>p&&p!=='.');
+ return docs.filter(d=>d.path&&!d.path.startsWith('docs/magicarchive/dossiers/'))
+  .map(d=>({doc:d,score:(d.mentionedSystems??[]).some(id=>ids.has(id))?2:roots.some(p=>d.path.startsWith(p+'/'))?1:0}))
+  .filter(x=>x.score>0).sort((a,b)=>b.score-a.score||a.doc.path.localeCompare(b.doc.path)).map(x=>x.doc);
+}
 function buildContextualSkillContract(spec, sys, modelContext) {
   const { systemsById, typedRelations, contractsBySys, docs, isUnity } = modelContext;
   const scopedSystems=(spec.systems??[]).map(id=>systemsById?.get(id)).filter(Boolean);
@@ -67,16 +76,16 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     ...generatedDossiers,
     ...(spec.dossier&&!generatedDossiers.some(d=>d.path===spec.dossier) ? [{ id: `dossier-${slugifyId(sys?.id ?? spec.id)}`, path: spec.dossier, hint: 'Ler seções relevantes via MCP ler_conhecimento ou get_system_context.' }] : []),
     ...(boundaries.length?[{id:'boundary-contracts',path:BOUNDARY_FILE,hint:'Consultar contratos entre sistemas, estado de evidência e verificações antes de alterar a fronteira.'}]:[]),
-    ...docs.filter(d => !d.path.startsWith('docs/magicarchive/dossiers/')).slice(0, 2).map(d => ({
+    ...relevantDocuments(docs,systems).slice(0, 2).map(d => ({
       id: d.path,
       path: d.path,
-      hint: `Referência documental: ${d.title}`
+      hint: `Intenção documentada a confrontar com o código (não é invariante): ${d.title}`
     }))
   ];
 
-  const firstSymbol = keySymbols[0] ?? null;
-  const firstFile = sampleFiles[0] ?? sysRoot;
-  const relevantSymbols=allSymbols.filter(k=>k.path&&keySymbols.includes(k.qualifiedName??k.name)).slice(0,6);
+  const relevantSymbols=[...new Map(allSymbols.filter(k=>k.path&&keySymbols.includes(k.qualifiedName??k.name)).map(k=>[k.path+'#'+(k.qualifiedName??k.name),k])).values()].slice(0,12);
+  const firstSymbol = relevantSymbols[0]?.qualifiedName??relevantSymbols[0]?.name??null;
+  const firstFile = relevantSymbols[0]?.path??sampleFiles[0]??sysRoot;
   const incomingNames=[...new Set(incomingRels.map(r=>systemsById.get(r.from)?.name??r.from))].slice(0,6);
   const outgoingNames=[...new Set(outgoingRels.map(r=>systemsById.get(r.to)?.name??r.to))].slice(0,6);
   const observedTests=[...new Set(systems.flatMap(s=>s.testFiles??[]))].slice(0,6);
@@ -107,10 +116,10 @@ function buildContextualSkillContract(spec, sys, modelContext) {
       : [`Mapear dependências declaradas e pontos de entrada em ${sysRoot}.`]),
     ...(sysContracts.some(c => c.bindingMode === 'inspector_required')
       ? ['Preservar campos obrigatórios no Inspector e evitar promover campos inicializados em runtime para obrigatórios sem evidência.']
-      : ['Preservar assinaturas públicas, campos serializados e inicialização de ciclo de vida existentes.']),
+      : [scopedUnity?'Conferir assinaturas públicas, campos serializados e inicialização de ciclo de vida antes da alteração.':'Conferir assinaturas públicas, consumidores e contratos de entrada/saída antes da alteração; não assumir lifecycle Unity.']),
     ...representativeProcedureHints(sysContracts),
     ...boundaries.slice(0,6).map(c=>'Investigar fronteira e preservar apenas invariantes legítimas verificadas (não perpetuar riscos observados): '+boundaryDescription(c)),
-    ...relevantSymbols.map(k=>`Localizar a declaração de ${k.qualifiedName??k.name} em ${k.path}; conferir assinatura, chamadores e cobertura antes de propor mudança.`),
+    ...relevantSymbols.slice(0,6).map(k=>`Localizar a declaração de ${k.qualifiedName??k.name} em ${k.path}; conferir assinatura, chamadores e cobertura antes de propor mudança.`),
     ...(incomingNames.length?[`Verificar regressões nos consumidores observados: ${incomingNames.join(', ')}. Separar impacto confirmado de hipótese.`]:[]),
     ...(outgoingNames.length?[`Conferir contratos das dependências observadas: ${outgoingNames.join(', ')}. Não editar outro domínio por delegação implícita.`]:[]),
     ...(observedTests.length?[`Reexecutar os testes identificados em ${observedTests.join(', ')} quando houver ambiente e autorização; registrar resultado e lacunas.`]:['Nenhum teste local foi identificado na amostra: propor caso de regressão reproduzível antes de declarar comportamento corrigido.']),
@@ -153,6 +162,15 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     });
   }
 
+  // Prefer different observed source locations for additional cases. These are
+  // investigation/verification procedures, not claims of runtime behavior.
+  if(spec.role==='builder'&&concreteScenarios.length<2){
+    const other=relevantSymbols.find(k=>k.path!==firstFile&&!concreteScenarios.some(c=>c.situation.includes(k.path)));
+    if(other){
+      const symbol=other.qualifiedName??other.name;
+      concreteScenarios.push({situation:'Alteração de '+symbol+' em '+other.path,validAction:'Ler a declaração e usos de '+symbol+'; identificar entradas, saídas e consumidores observáveis. Criar casos reproduzíveis para entrada válida, inválida e regressão do consumidor; executar o teste adequado quando autorizado e registrar lacunas.',invalidAction:'Alterar '+symbol+' por semelhança de nome sem verificar chamadores, ou declarar comportamento aprovado apenas por sinais estáticos.'});
+    }
+  }
   const contractsToPreserve = [...sysContracts.map(c => `${c.component}.${c.property} [${c.kind}, ${c.bindingMode}]: ${c.reason}`),...boundaries.map(c=>'Candidato a contrato; verificar intenção, risco e cobertura antes de tratar como invariante: '+boundaryDescription(c))];
   if(!contractsToPreserve.length)contractsToPreserve.push(`Contratos e fronteiras de ${sysRoot} registrados em ${spec.dossier ?? 'docs/magicarchive/'}`);
 
@@ -242,9 +260,7 @@ function buildRichDossier(sys, modelContext) {
     `Estado de investigação neste escopo: ${sys.investigationState ?? 'not_analyzed'}.`
   ];
 
-  const documentedIntentions = docs
-    .filter(d => !d.path.startsWith('docs/magicarchive/dossiers/'))
-    .filter(d => (d.mentionedSystems ?? []).includes(sys.id) || d.kind === 'gdd' || d.kind === 'readme')
+  const documentedIntentions = relevantDocuments(docs,[sys])
     .slice(0, 4)
     .map(d => `Referência documental existente: ${d.title} (${d.path}).`);
 
@@ -264,7 +280,7 @@ function buildRichDossier(sys, modelContext) {
     hypotheses.push('Hipótese de risco: ausência de testes locais aumenta chance de regressão silenciosa.');
   }
   if (outgoingRels.length > 0) {
-    hypotheses.push(`Acoplamento observado com: ${[...new Set(outgoingRels.map(r => r.to))].join(', ')}.`);
+    observedFacts.push(`Referências entre sistemas observadas estaticamente: ${[...new Set(outgoingRels.map(r => r.to))].join(', ')}. Não comprovam fluxo em runtime.`);
   }
   if (sys.investigationState === 'partial' || sys.investigationState === 'not_analyzed') {
     hypotheses.push(`Lacuna de cobertura: investigação está em estado "${sys.investigationState}"; pode haver dependências não amostradas.`);
