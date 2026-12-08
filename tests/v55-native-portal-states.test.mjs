@@ -389,6 +389,9 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       '--disable-gpu',
       '--no-first-run',
       '--no-default-browser-check',
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
       '--no-sandbox',
       ...(process.platform === 'linux' ? ['--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
       `--user-data-dir=${profileDir}`,
@@ -400,15 +403,18 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
     browserProc.stdout.on('data', d => { stderrBuf += d.toString(); });
 
     let wsEndpoint = null;
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 300; i++) {
+      if (browserProc.exitCode !== null) break;
       const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
       if (m) {
         const baseHttp = m[1].replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '');
-        const list = await fetch(`${baseHttp}/json/list`).then(r => r.json());
-        const target = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
-        if (target) { wsEndpoint = target.webSocketDebuggerUrl; break; }
+        try {
+          const list = await fetch(`${baseHttp}/json/list`).then(r => r.json());
+          const target = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
+          if (target) { wsEndpoint = target.webSocketDebuggerUrl; break; }
+        } catch { /* DevTools HTTP JSON endpoint warming up */ }
       }
-      await new Promise(r => setTimeout(r, 80));
+      await new Promise(r => setTimeout(r, 100));
     }
     assert.ok(wsEndpoint, 'Chromium DevTools did not start: ' + stderrBuf.slice(0, 300));
     cdp = new MiniCdp(wsEndpoint);
