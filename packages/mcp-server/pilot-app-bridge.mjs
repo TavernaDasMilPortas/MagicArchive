@@ -520,6 +520,17 @@ async function dispatch(m) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let serialChain = Promise.resolve();
+  const handleLine = async parsed => {
+    try {
+      const response = await dispatch(parsed);
+      if (response) process.stdout.write(JSON.stringify(response) + '\n');
+    } catch {
+      if (parsed?.id !== undefined) {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: 'Bridge request failed' } }) + '\n');
+      }
+    }
+  };
   rl.on('line', line => {
     if (!line.trim()) return;
     let parsed;
@@ -529,14 +540,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) + '\n');
       return;
     }
-    dispatch(parsed)
-      .then(response => {
-        if (response) process.stdout.write(JSON.stringify(response) + '\n');
-      })
-      .catch(() => {
-        if (parsed?.id !== undefined) {
-          process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: 'Bridge request failed' } }) + '\n');
-        }
-      });
+    if (parsed.method === 'ping') {
+      void handleLine(parsed);
+      return;
+    }
+    serialChain = serialChain.then(() => handleLine(parsed));
   });
 }

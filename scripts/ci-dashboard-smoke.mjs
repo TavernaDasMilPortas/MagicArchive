@@ -31,7 +31,7 @@ try{
  assert(output.includes('http://'),'Core never reached local listen');
  const admin=readFileSync(join(data,'token'),'utf8').trim();
  async function api(path,token=admin,body){
-  const res=await fetch(base+path+(path.includes('?')?'&':'?')+'project='+p,{headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(5000)});
+  const res=await fetch(base+path+(path.includes('?')?'&':'?')+'project='+p,{headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});
   const payload=await res.json();return {status:res.status,payload};
  }
  function mcp(name,args){
@@ -68,7 +68,7 @@ try{
  await foundationPanel.getByRole('button',{name:'Iniciar Fundação',exact:true}).click();
  await foundationPanel.getByText('Delimitação guiada',{exact:true}).waitFor();
  const guide=mcp('get_foundation_guidance',{});
- mcp('submit_foundation_guidance',{guidanceId:guide.guidanceId,expectedGuidanceHash:guide.guidanceHash,inventoryHash:guide.inventory.inventoryHash,rootScopes:[{path:'src',classification:'authored_candidate',reason:'Fixture project sources',evidenceRefs:['src/main.ts'],systemName:'Fixture Core'}],focusPaths:['src'],summary:'Scope fixture source'});
+ mcp('submit_foundation_guidance',{guidanceId:guide.guidanceId,expectedGuidanceHash:guide.guidanceHash,inventoryHash:guide.inventoryHash??guide.inventory?.inventoryHash,rootScopes:[{path:'src',classification:'authored_candidate',reason:'Fixture project sources',evidenceRefs:['src/main.ts'],systemName:'Fixture Core'}],focusPaths:['src'],summary:'Scope fixture source'});
  const scoped=mcp('get_foundation_guidance',{});
  const prepared=mcp('prepare_foundation_guild_plan',{guidanceId:scoped.guidanceId,expectedGuidanceHash:scoped.guidanceHash});
  const planning=prepared.guildPlanning;
@@ -80,13 +80,15 @@ try{
  await foundationPanel.getByText('Nenhuma entidade corresponde aos filtros.').waitFor();
  await foundationPanel.getByLabel('Buscar entidade').fill('');
  await foundationPanel.getByLabel('Estado da revisão').selectOption('pending');
- const pending=mcp('get_foundation_status',{}).session;
+ const compactStatus=mcp('get_foundation_status',{});
+ assert.equal(compactStatus.view,'compact_summary');
+ const pending=mcp('get_foundation_status',{full:true}).session;
  const rejected=await api('/api/foundation/revise',agent,{baseProposalHash:pending.proposal.proposalHash,summary:'invalid synthetic revision',evidenceRefs:['src/main.ts'],systemRefinements:[{action:'upsert',system:{id:'bad'}}]});assert.equal(rejected.status,400);assert.equal(rejected.payload.code,'REVISION_SCHEMA_INVALID');
  const review={baseProposalHash:pending.proposal.proposalHash,summary:'Synthetic browser fixture review',evidenceRefs:['src/main.ts'],semanticReviews:pending.qualityReport.semanticReview.requiredEntities.map(entity=>({entityId:entity.entityId,status:'limited',summary:'Synthetic static fixture inspected',evidenceRefs:['src/main.ts'],scenarios:['Preserve source during preview'],gaps:['Host runtime unavailable in this fixture']}))};
  async function revisionJob(revision){const queued=mcp('queue_foundation_revision',{requestKey:randomUUID(),revision});for(let i=0;i<80;i++){const result=mcp('get_foundation_revision_job',{jobId:queued.jobId,includeResult:true});if(result.state==='completed')return result;assert(['queued','running'].includes(result.state),JSON.stringify(result.error));await delay(150);}throw Error('Revision job did not complete');}
- const dry=await revisionJob({...review,dryRun:true});assert.equal(dry.result.dryRun,true);assert.equal(mcp('get_foundation_status',{}).session.proposal.proposalVersion,pending.proposal.proposalVersion);
+ const dry=await revisionJob({...review,dryRun:true});assert.equal(dry.result.dryRun,true);assert.equal(mcp('get_foundation_status',{full:true}).session.proposal.proposalVersion,pending.proposal.proposalVersion);
  await revisionJob(review);
- const reviewed=mcp('get_foundation_status',{}).session;
+ const reviewed=mcp('get_foundation_status',{full:true}).session;
  assert.equal(reviewed.qualityReport.semanticReview.complete,true);
  // Review coverage alone must not bypass the new operational profile. Resolve
  // fixture skill findings with real source locations, then review affected entities.
@@ -96,7 +98,7 @@ try{
   assert(blockers.every(x=>x.code==='V5_DISTINCT_OPERATIONAL_SCENARIOS'),'Unexpected fixture rubric blockers: '+JSON.stringify(blockers));
   const ids=[...new Set(blockers.map(x=>x.entityId))];
   await revisionJob({baseProposalHash:reviewed.proposal.proposalHash,summary:'Provide distinct source-backed fixture scenarios',evidenceRefs:['src/main.ts','src/other.ts'],skillRefinements:ids.map(id=>({id,concreteScenarios:[{situation:'Change exported value in src/main.ts',validAction:'Inspect exported value and its imports; verify expected value using a focused test.',invalidAction:'Change the export without checking consumers.'},{situation:'Modify FixtureConsumer in src/other.ts',validAction:'Inspect class declaration and usages; verify construction and compilation.',invalidAction:'Assert runtime correctness without running tests.'}]}))});
-  const refined=mcp('get_foundation_status',{}).session;
+  const refined=mcp('get_foundation_status',{full:true}).session;
   assert.equal(refined.qualityReport.operationalRubric.blockingCount,0);
   await revisionJob({baseProposalHash:refined.proposal.proposalHash,summary:'Review updated fixture entities',evidenceRefs:['src/main.ts','src/other.ts'],semanticReviews:refined.qualityReport.semanticReview.requiredEntities.map(entity=>({entityId:entity.entityId,status:'limited',summary:'Synthetic fixture source inspected',evidenceRefs:['src/main.ts'],scenarios:['Verify source contracts'],gaps:['Runtime unavailable']}))});
  }

@@ -17,6 +17,6 @@
 | Revisões não afetadas após patch de `paths` | 100% preservadas | 0% (16 invalidadas no piloto) | **100% preservadas** + objetivo/procedure mantidos (`v55-m5-audit-preservation-routing.test.mjs`) | tested_automated |
 | Acurácia de roteamento pré-materialização | ≥ 90% inequívocos | Sem simulador na V5 | **`100%` (`1.0`)** na fixture Unity (3 casos + escalonamento ao Conselho) | verified_local |
 | Rubrica operacional ponderada | ≥ 85/100 (0 bloqueios) | Sem peso ponderado | **`100/100`** (`rubricPassed: true`) | verified_local |
-| Portal Nativo (`native-portal.html`) tamanho único | < 10 MiB CSP | HTML separado / inertes | **`723,968` bytes (~707 KiB)**, `0` `innerHTML`, atlas base64 + `drawMap` | verified_local |
+| Portal Nativo (`native-portal.html`) tamanho único | < 10 MiB CSP | HTML separado / inertes | **`724,005` bytes (~707 KiB)**, `0` `innerHTML`, atlas base64 + `drawMap` | verified_local |
 | UI Portal Nativo: 20 ciclos + Edge CDP real (zoom/pan/jobs/resize) | Fluidez sem travar; ≤4 em voo | Botões silenciosamente inertes | **20 ciclos OK; Edge CDP: `60.5` FPS, gap máx `16.8 ms`, clique `0.5 ms`, `peakInFlight: 4`, `0` overflows (`1440/1024/600/390`)** | tested_automated |
 | Economia de tokens (contador oficial do host) | ≥ 50% (se mensurável) | `unavailable` | `unavailable (no official host token counter)` | unavailable |

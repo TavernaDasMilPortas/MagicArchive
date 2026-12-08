@@ -668,16 +668,72 @@ namespace MagicArchive.Setup
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
-            using (var proc = Process.Start(psi))
+            var stdoutSb = new StringBuilder();
+            var stderrSb = new StringBuilder();
+            var outLock = new object();
+            var errLock = new object();
+            using (var outDone = new ManualResetEventSlim(false))
+            using (var errDone = new ManualResetEventSlim(false))
+            using (var proc = new Process { StartInfo = psi })
             {
-                string stdout = proc.StandardOutput.ReadToEnd();
-                string stderr = proc.StandardError.ReadToEnd();
+                proc.OutputDataReceived += (_, e) =>
+                {
+                    if (e.Data == null)
+                    {
+                        outDone.Set();
+                    }
+                    else
+                    {
+                        lock (outLock) { stdoutSb.AppendLine(e.Data); }
+                    }
+                };
+                proc.ErrorDataReceived += (_, e) =>
+                {
+                    if (e.Data == null)
+                    {
+                        errDone.Set();
+                    }
+                    else
+                    {
+                        lock (errLock) { stderrSb.AppendLine(e.Data); }
+                    }
+                };
+                proc.Start();
+                proc.BeginOutputReadLine();
+                proc.BeginErrorReadLine();
+
                 if (!proc.WaitForExit(120000))
                 {
                     try { proc.Kill(); } catch { }
-                    return new ProcessResult { ExitCode = 124, Stdout = stdout, Stderr = "Process timed out after 120s" };
+                    try { proc.CancelOutputRead(); } catch { }
+                    try { proc.CancelErrorRead(); } catch { }
+                    string errSnapshot;
+                    string outSnapshot;
+                    lock (outLock) { outSnapshot = stdoutSb.ToString(); }
+                    lock (errLock) { errSnapshot = stderrSb.ToString(); }
+                    return new ProcessResult
+                    {
+                        ExitCode = 124,
+                        Stdout = outSnapshot,
+                        Stderr = string.IsNullOrEmpty(errSnapshot) ? "Process timed out after 120s" : errSnapshot
+                    };
                 }
-                return new ProcessResult { ExitCode = proc.ExitCode, Stdout = stdout, Stderr = stderr };
+
+                // Wait briefly for buffered stdout/stderr lines without hanging if a detached child inherited pipe handles.
+                outDone.Wait(400);
+                errDone.Wait(400);
+                try { proc.CancelOutputRead(); } catch { }
+                try { proc.CancelErrorRead(); } catch { }
+                lock (outLock)
+                lock (errLock)
+                {
+                    return new ProcessResult
+                    {
+                        ExitCode = proc.ExitCode,
+                        Stdout = stdoutSb.ToString(),
+                        Stderr = stderrSb.ToString()
+                    };
+                }
             }
         }
 

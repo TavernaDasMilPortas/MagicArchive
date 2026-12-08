@@ -13,7 +13,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { installCompanion } from './companion-install.mjs';
-import { inspectOrphanLock, archiveOrphanLock, readLiveServiceLock } from './service-lock.mjs';
+import { inspectOrphanLock, archiveOrphanLock, isProcessAlive, readLiveServiceLock } from './service-lock.mjs';
 import { applyArcaneTheme } from './arcane-theme.mjs';
 import { normalizeSafeRelPath, resolveSafeProjectPath, ensureSafeDirectory } from '../packages/project-kit/safe-path.mjs';
 
@@ -233,34 +233,65 @@ export async function ensureCoreStartedAndVerified({
     archiveOrphanLock(data, { expectedHash: lockProof.hash, confirm: true });
   }
 
-  const stderrLog = join(data, 'core-boot-stderr.log');
-  const { openSync, closeSync } = await import('node:fs');
-  const errFd = openSync(stderrLog, 'w');
-  const child = spawn(process.execPath, [join(target, 'apps/local-service/server.mjs')], {
-    cwd: target,
-    detached: true,
-    stdio: ['ignore', 'ignore', errFd],
-    windowsHide: true,
-    env: {
-      ...process.env,
-      MAGICARCHIVE_DATA: data,
-      MAGICARCHIVE_PORT: String(port)
-    }
-  });
-  closeSync(errFd);
+  const serverScript = join(target, 'apps', 'local-service', 'server.mjs');
+  let childPid = null;
+  let childRef = null;
   let spawnErr = null;
-  child.on('error', err => { spawnErr = err; });
-  child.unref();
 
-  const deadline = Date.now() + 15000;
+  if (process.platform === 'win32') {
+    // Launch via ShellExecuteEx (Start-Process) so detached Core NEVER inherits anonymous stdout/stderr pipe handles.
+    const q = s => `'${String(s).replaceAll("'", "''")}'`;
+    const quotedArg = `"${serverScript}"`;
+    const psLines = [
+      "$ErrorActionPreference = 'Stop'",
+      `$p = Start-Process -FilePath ${q(process.execPath)} -ArgumentList ${q(quotedArg)} -WorkingDirectory ${q(target)} -WindowStyle Hidden -PassThru`,
+      '[Console]::Write($p.Id)'
+    ];
+    const encoded = Buffer.from(psLines.join('\n'), 'utf16le').toString('base64');
+    const launch = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+      encoding: 'utf8',
+      timeout: 30000,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        MAGICARCHIVE_DATA: data,
+        MAGICARCHIVE_PORT: String(port)
+      }
+    });
+    if (launch.status !== 0) {
+      throw Error(`CORE_SPAWN_FAILED: ${launch.stderr || launch.stdout || launch.error?.message}`);
+    }
+    childPid = Number(launch.stdout.trim());
+    if (!Number.isInteger(childPid) || childPid <= 0) {
+      throw Error(`CORE_SPAWN_FAILED: invalid PID output (${launch.stdout})`);
+    }
+  } else {
+    childRef = spawn(process.execPath, [serverScript], {
+      cwd: target,
+      detached: true,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        MAGICARCHIVE_DATA: data,
+        MAGICARCHIVE_PORT: String(port)
+      }
+    });
+    childRef.on('error', err => { spawnErr = err; });
+    childRef.unref();
+    childPid = childRef.pid ?? null;
+  }
+
+  const deadline = Date.now() + 45000;
   let statusJson = null;
   let healthJson = null;
+  const startedAt = Date.now();
   while (Date.now() < deadline) {
     if (spawnErr) throw Error(`CORE_SPAWN_FAILED: ${spawnErr.message}`);
-    if (child.exitCode !== null) {
-      let detail = '';
-      try { detail = readFileSync(stderrLog, 'utf8').trim().slice(-400); } catch {}
-      throw Error(`CORE_EXITED_EARLY: code ${child.exitCode}${detail ? ' — ' + detail : ''}`);
+    if (childRef && childRef.exitCode !== null) {
+      throw Error(`CORE_EXITED_EARLY: code ${childRef.exitCode}`);
+    }
+    if (!childRef && Date.now() - startedAt > 500 && !isProcessAlive(childPid)) {
+      throw Error(`CORE_EXITED_EARLY: PID ${childPid} is no longer alive`);
     }
     healthJson = await checkHealth();
     const tokenPath = join(data, 'token');
@@ -274,11 +305,11 @@ export async function ensureCoreStartedAndVerified({
         if (res.ok) {
           statusJson = await res.json();
           const lock = readLiveServiceLock(data);
-          if (lock && lock.pid === child.pid && (lock.status === 'live' || lock.status === 'live_identity_unverified')) {
+          if (lock && lock.pid === childPid && (lock.status === 'live' || lock.status === 'live_identity_unverified')) {
             return {
               verified: true,
               alreadyRunning: false,
-              pid: child.pid,
+              pid: childPid,
               port,
               version: statusJson.version,
               bootId: healthJson.bootId ?? null
@@ -292,7 +323,7 @@ export async function ensureCoreStartedAndVerified({
     await new Promise(r => setTimeout(r, 200));
   }
   try {
-    if (child.pid) process.kill(child.pid);
+    if (childPid) process.kill(childPid);
   } catch {}
   throw Error(`CORE_STARTUP_TIMEOUT: Core did not reach healthy /api/status on port ${port}`);
 }
@@ -357,7 +388,7 @@ export function createWindowsShortcuts({
   const encoded = Buffer.from(lines.join('\n'), 'utf16le').toString('base64');
   const res = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
     encoding: 'utf8',
-    timeout: 20000,
+    timeout: 45000,
     windowsHide: true
   });
   if (res.status !== 0) {

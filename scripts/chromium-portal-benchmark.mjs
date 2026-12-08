@@ -147,6 +147,9 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
       '--disable-gpu',
       '--no-first-run',
       '--no-default-browser-check',
+      '--disable-background-timer-throttling',
+      '--disable-renderer-backgrounding',
+      '--disable-backgrounding-occluded-windows',
       ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
       `--user-data-dir=${profileDir}`,
       '--window-size=1440,900',
@@ -200,6 +203,14 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
         doc.getElementById(id).click();
         clickLatencies.push(performance.now() - t0);
       };
+      const waitFor = async (fn, ms = 4000) => {
+        const deadline = Date.now() + ms;
+        while (Date.now() < deadline) {
+          if (fn()) return true;
+          await new Promise(r => setTimeout(r, 25));
+        }
+        return false;
+      };
 
       // Measure real animation FPS over 450ms while world renders
       const fStart = performance.now();
@@ -233,25 +244,25 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
 
       // Cross-project rejection check
       window.pushForeign();
-      await new Promise(r => setTimeout(r, 30));
+      await waitFor(() => doc.getElementById('error').textContent.includes('Projeto divergente'));
       const foreignErr = doc.getElementById('error').textContent;
 
       // Reconnection check
       window.pushCancel();
-      await new Promise(r => setTimeout(r, 30));
+      await waitFor(() => doc.getElementById('error').textContent.includes('cancelada'));
       const cancelErr = doc.getElementById('error').textContent;
       clickEl('refresh');
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => doc.getElementById('connection').textContent.includes('Conectado'));
       const postRefreshConn = doc.getElementById('connection').textContent;
 
       // Navigation & delayed job responsiveness
       window.__delayMs = 120;
       doc.querySelector('[data-surface="open_arcane_foundation"]').click();
-      await new Promise(r => setTimeout(r, 30));
+      await waitFor(() => doc.getElementById('room-title').textContent.includes('Fundação'));
       clickEl('load-preview');
-      await new Promise(r => setTimeout(r, 160));
+      await waitFor(() => doc.querySelector('#artifact-select option'));
       clickEl('read-artifact');
-      await new Promise(r => setTimeout(r, 160));
+      await waitFor(() => doc.getElementById('artifact-body').textContent.includes('# Combat Skill'));
       const artifactText = doc.getElementById('artifact-body').textContent;
       window.__delayMs = 0;
 
@@ -260,7 +271,7 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
       for (let i = 0; i < 6; i++) doc.getElementById('refresh').click();
       clickEl('toggle-drawer');
       clickEl('toggle-drawer');
-      await new Promise(r => setTimeout(r, 220));
+      await waitFor(() => window.__inFlight === 0 && window.__peakInFlight >= 1);
 
       return {
         fps: Number(((frames / Math.max(1, elapsed)) * 1000).toFixed(1)),

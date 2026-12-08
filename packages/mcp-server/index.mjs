@@ -81,18 +81,20 @@ async function dispatch(m) {
 }
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', line => {
-  if (!line.trim()) return;
+for await (const line of rl) {
+  if (!line.trim()) continue;
   let parsed;
   try {
     parsed = JSON.parse(line);
   } catch {
     send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
-    return;
+    continue;
   }
-  dispatch(parsed).catch(err => {
+  try {
+    await dispatch(parsed);
+  } catch (err) {
     if (parsed?.id !== undefined) {
       send({ jsonrpc: '2.0', id: parsed.id, error: { code: -32603, message: err?.message ?? 'Internal error' } });
     }
-  });
-});
+  }
+}
