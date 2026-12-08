@@ -672,10 +672,10 @@ namespace MagicArchive.Setup
             {
                 string stdout = proc.StandardOutput.ReadToEnd();
                 string stderr = proc.StandardError.ReadToEnd();
-                if (!proc.WaitForExit(45000))
+                if (!proc.WaitForExit(120000))
                 {
                     try { proc.Kill(); } catch { }
-                    return new ProcessResult { ExitCode = 124, Stdout = stdout, Stderr = "Process timed out after 45s" };
+                    return new ProcessResult { ExitCode = 124, Stdout = stdout, Stderr = "Process timed out after 120s" };
                 }
                 return new ProcessResult { ExitCode = proc.ExitCode, Stdout = stdout, Stderr = stderr };
             }

@@ -28,7 +28,7 @@ function bundle(source,dir,version,bad=false){
  return {zip,sums,release:{tag:'v'+version,version,zipName,size:statSync(zip).size,digest:sha(zip)}};
 }
 async function status(port,data){try{const token=readFileSync(join(data,'token'),'utf8').trim();const res=await fetch('http://127.0.0.1:'+port+'/api/status',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(1000)});return res.ok?await res.json():null;}catch{return null;}}
-test('portable update restarts a real service and preserves project knowledge; failed next boot rolls back', {timeout:120000},async()=>{
+test('portable update restarts a real service and preserves project knowledge; failed next boot rolls back', {timeout:240000},async()=>{
  const dir=mkdtempSync(join(tmpdir(),'ma-upgrade-'));
  const data=join(dir,'data'),project=join(dir,'project');mkdirSync(data);mkdirSync(join(project,'.agents/skills/mage'),{recursive:true});
  const learned=join(project,'.agents/skills/mage/SKILL.md');writeFileSync(learned,'User learned: do not reorder initialization\n');

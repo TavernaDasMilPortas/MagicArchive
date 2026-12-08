@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node apps/local-service/server.mjs",
     "demo": "node apps/local-service/server.mjs --demo",
-    "test": "node --test",
+    "test": "node --test --test-concurrency=4",
     "mcp": "node packages/mcp-server/index.mjs",
     "check": "node scripts/diagnose.mjs",
     "backup": "node scripts/backup.mjs",

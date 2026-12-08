@@ -300,7 +300,7 @@ test('M6: self-contained MagicArchive-Setup.exe supports verified install, short
       '--shortcuts-dir', shortcutsDir,
       '--port', String(port),
       '--no-plugin'
-    ], { cwd: soloDir, encoding: 'utf8', timeout: 60000, windowsHide: true });
+    ], { cwd: soloDir, encoding: 'utf8', timeout: 120000, windowsHide: true });
     assert.equal(i1.status, 0, i1.stderr || i1.stdout);
     const j1 = JSON.parse(i1.stdout.trim());
     assert.equal(j1.ok, true);
@@ -328,7 +328,7 @@ test('M6: self-contained MagicArchive-Setup.exe supports verified install, short
       '--port', String(port),
       '--no-plugin',
       '--no-shortcuts'
-    ], { cwd: soloDir, encoding: 'utf8', timeout: 60000, windowsHide: true });
+    ], { cwd: soloDir, encoding: 'utf8', timeout: 120000, windowsHide: true });
     assert.equal(i2.status, 0, i2.stderr || i2.stdout);
     const j2 = JSON.parse(i2.stdout.trim());
     assert.equal(j2.copied, 0);

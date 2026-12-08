@@ -147,6 +147,7 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
       '--disable-gpu',
       '--no-first-run',
       '--no-default-browser-check',
+      ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
       `--user-data-dir=${profileDir}`,
       '--window-size=1440,900',
       '--remote-debugging-port=0',
@@ -156,7 +157,8 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
     browserProc.stdout.on('data', d => { stderrBuf += d.toString(); });
 
     let wsEndpoint = null;
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 200; i++) {
+      if (browserProc.exitCode !== null) break;
       const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
       if (m) {
         // Discover page target via /json
