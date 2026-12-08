@@ -128,7 +128,7 @@ export function buildNativePortal({ runVite = true } = {}) {
     '#artifact-body{background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px;font-family:Consolas,ui-monospace,monospace;font-size:12px;margin:0}',
     '.muted{color:var(--muted);font-size:12px;overflow-wrap:anywhere}',
     '.alert-text,#error,#onboarding-error{color:var(--danger);font-size:12.5px;font-weight:600;overflow-wrap:anywhere}',
-    '@media(max-width:860px){.workspace-grid{grid-template-columns:minmax(0,1fr)}.stepper{grid-template-columns:minmax(0,1fr)}.bind-row{grid-template-columns:minmax(0,1fr)}}',
+    '@media(max-width:780px){.workspace-grid{grid-template-columns:minmax(0,1fr)}.stepper{grid-template-columns:minmax(0,1fr)}.bind-row{grid-template-columns:minmax(0,1fr)}}',
     '@media(max-width:480px){.ma-portal{padding:8px}.onboarding-stage{padding:14px}}',
     '@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}'
   ].join('');
