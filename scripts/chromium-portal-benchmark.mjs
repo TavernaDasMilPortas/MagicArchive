@@ -150,7 +150,8 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows',
-      ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
+      '--no-sandbox',
+      ...(process.platform === 'linux' ? ['--disable-setuid-sandbox', '--disable-dev-shm-usage'] : []),
       `--user-data-dir=${profileDir}`,
       '--window-size=1440,900',
       '--remote-debugging-port=0',
@@ -212,13 +213,19 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
         return false;
       };
 
-      // Measure real animation FPS over 450ms while world renders
-      const fStart = performance.now();
+      // Measure real animation FPS over 450ms while world renders using iframe's own RAF clock origin
+      let fStart = null;
       let frames = 0;
-      let prev = fStart;
+      let prev = null;
       let maxDelta = 0;
       await new Promise(r => {
         const step = now => {
+          if (fStart === null) {
+            fStart = now;
+            prev = now;
+            win.requestAnimationFrame(step);
+            return;
+          }
           frames++;
           maxDelta = Math.max(maxDelta, now - prev);
           prev = now;
@@ -227,7 +234,7 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
         };
         win.requestAnimationFrame(step);
       });
-      const elapsed = performance.now() - fStart;
+      const elapsed = Math.max(1, (prev ?? 0) - (fStart ?? 0));
 
       // Zoom / pan / entity inspect / theme
       clickEl('zoom-in');

@@ -9,7 +9,8 @@ import {
   existsSync,
   statSync,
   readdirSync,
-  copyFileSync
+  copyFileSync,
+  realpathSync
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -312,10 +313,13 @@ test('M6: self-contained MagicArchive-Setup.exe supports verified install, short
     assert.equal(j1.postInstall.steps.shortcuts.verified, true);
     startedCorePid = j1.postInstall.steps.core.pid;
 
-    // Verify real global mcp_config.json written without tokens
+    // Verify real global mcp_config.json written without tokens (normalize 8.3 short paths on Windows CI)
     const globalMcp = JSON.parse(readFileSync(join(homeDir, '.gemini/config/mcp_config.json'), 'utf8'));
     assert.ok(globalMcp.mcpServers.magicarchive.args[0].endsWith('pilot-app-bridge.mjs'));
-    assert.equal(globalMcp.mcpServers.magicarchive.env.MAGICARCHIVE_DATA, dataDir);
+    assert.equal(
+      realpathSync.native(globalMcp.mcpServers.magicarchive.env.MAGICARCHIVE_DATA),
+      realpathSync.native(dataDir)
+    );
     assert.ok(existsSync(join(shortcutsDir, 'Abrir Biblioteca Arcana.lnk')));
     assert.ok(existsSync(join(shortcutsDir, 'Reparar MagicArchive.lnk')));
 

@@ -42,7 +42,7 @@ jobs:
           node scripts/build-native-portal.mjs
           node scripts/ci-native-portal-smoke.mjs
       - name: Run full test suite
-        run: node --test --test-concurrency=2
+        run: node scripts/ci-run-tests.mjs
       - name: Real Chromium dashboard and Core/MCP/Git integration smoke (not host)
         if: runner.os == 'Linux'
         shell: bash
