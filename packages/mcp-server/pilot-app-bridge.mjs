@@ -18,6 +18,7 @@ import {
   requestProjectConsentForWorkspace,
   resolveAuthorizedProject
 } from '../../scripts/project-bootstrap.mjs';
+import { ensureCoreStartedAndVerified } from '../../scripts/setup-runtime.mjs';
 import {
   portalTools,
   appOnlyPortalTools,
@@ -362,6 +363,114 @@ function validateAppOnlyToolArgs(name, args) {
   return obj;
 }
 
+const coreBootInFlight = new Map();
+
+async function ensureActivatedCoreReady({ installRoot, dataDir, port = 47831 }) {
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const res = await fetch(`${baseUrl}/api/health/fast`, { signal: AbortSignal.timeout(1200) });
+    if (res.ok) return { ok: true, alreadyRunning: true };
+  } catch {
+    // Core is not responding on the expected loopback port yet
+  }
+  if (process.env.MAGICARCHIVE_NO_AUTOSTART_CORE === '1') {
+    return { ok: false, error: `CORE_OFFLINE: Core local offline na porta ${port} (autostart desabilitado).` };
+  }
+  if (!dataDir || !installRoot || !existsSync(join(installRoot, 'apps', 'local-service', 'server.mjs'))) {
+    return { ok: false, error: 'CORE_RUNTIME_MISSING: runtime do Core local não encontrado.' };
+  }
+  const key = `${resolve(dataDir)}:${port}`;
+  let pending = coreBootInFlight.get(key);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const started = await ensureCoreStartedAndVerified({ runtimeDir: installRoot, dataDir, port });
+        return { ok: Boolean(started?.verified), started };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'CORE_STARTUP_FAILED' };
+      } finally {
+        coreBootInFlight.delete(key);
+      }
+    })();
+    coreBootInFlight.set(key, pending);
+  }
+  return pending;
+}
+
+function buildCoreOfflinePortalPayload({ surface = 'open_arcane_library', summary, port = 47831, coreError = null, installRoot = install, dataDir = null } = {}) {
+  const setupUiAvailable = Boolean(findInstalledSetupExe(installRoot, dataDir));
+  const localUrl = `http://127.0.0.1:${port}/`;
+  return {
+    content: [{
+      type: 'text',
+      text: `Biblioteca Arcana: projeto ${summary.projectId} autorizado (${summary.status}), porém Core local offline na porta ${port}.`
+    }],
+    structuredContent: {
+      scope: 'read_only',
+      projectId: summary.projectId,
+      surface,
+      stage: 'not_started',
+      activation: {
+        ...summary,
+        status: 'consented_active',
+        coreOnline: false,
+        coreError,
+        setupUiAvailable
+      },
+      world: { available: false, exists: false },
+      foundation: {},
+      investigation: {},
+      agents: [],
+      proposed: [],
+      localDashboard: { url: localUrl, authentication: 'start_local_launcher' }
+    }
+  };
+}
+
+async function loadActivatedPortalSnapshot({ surface, summary, verified, snapArgs, opts }) {
+  const dataDir = opts.bootstrapDataDir;
+  const setupUiAvailable = Boolean(findInstalledSetupExe(opts.installRoot, dataDir));
+  const coreReady = await ensureActivatedCoreReady({
+    installRoot: opts.installRoot,
+    dataDir,
+    port: verified.port
+  });
+  if (!coreReady.ok) {
+    return buildCoreOfflinePortalPayload({
+      surface,
+      summary,
+      port: verified.port,
+      coreError: coreReady.error,
+      installRoot: opts.installRoot,
+      dataDir
+    });
+  }
+  try {
+    const snap = await portalSnapshotAsync(
+      snapArgs,
+      verified.projectId,
+      (tool, params) => bridgeCallAsync(tool, params, opts),
+      surface,
+      { port: verified.port, sourceCommit: verified.package.sourceCommit }
+    );
+    snap.structuredContent.activation = {
+      ...summary,
+      coreOnline: true,
+      setupUiAvailable
+    };
+    return snap;
+  } catch (err) {
+    return buildCoreOfflinePortalPayload({
+      surface,
+      summary,
+      port: verified.port,
+      coreError: err instanceof Error ? err.message : 'PORTAL_SNAPSHOT_FAILED',
+      installRoot: opts.installRoot,
+      dataDir
+    });
+  }
+}
+
 async function handleBootstrapOnboardingAppTool(name, args, opts) {
   const dataDir = opts.bootstrapDataDir;
   if (name === 'portal_check_activation') {
@@ -373,18 +482,13 @@ async function handleBootstrapOnboardingAppTool(name, args, opts) {
     const summary = getProjectActivationSummary(dataDir, { workspaceRoot, expectedProjectId });
     if (summary.status === 'consented_active' && summary.configPresent) {
       const verified = resolveAuthorizedProject(summary.projectId, { dataDir });
-      const snap = await portalSnapshotAsync(
-        { expectedProjectId: verified.projectId },
-        verified.projectId,
-        (tool, params) => bridgeCallAsync(tool, params, opts),
-        'open_arcane_library',
-        { port: verified.port, sourceCommit: verified.package.sourceCommit }
-      );
-      snap.structuredContent.activation = {
-        ...summary,
-        setupUiAvailable: Boolean(findInstalledSetupExe(opts.installRoot, dataDir))
-      };
-      return snap;
+      return loadActivatedPortalSnapshot({
+        surface: 'open_arcane_library',
+        summary,
+        verified,
+        snapArgs: { expectedProjectId: verified.projectId },
+        opts
+      });
     }
     return buildOnboardingPortalPayload({ surface: 'open_arcane_library', summary, installRoot: opts.installRoot, dataDir });
   }
@@ -602,18 +706,13 @@ export async function bridgeCallAsync(name, args, {
       }
       const verified = resolveAuthorizedProject(summary.projectId, { dataDir: bootstrapDataDir });
       const snapArgs = requestedWorkspace ? { expectedProjectId: verified.projectId, ...(args?.missionId ? { missionId: args.missionId } : {}) } : args;
-      const snap = await portalSnapshotAsync(
+      return loadActivatedPortalSnapshot({
+        surface: name,
+        summary,
+        verified,
         snapArgs,
-        verified.projectId,
-        (tool, params) => bridgeCallAsync(tool, params, opts),
-        name,
-        { port: verified.port, sourceCommit: verified.package.sourceCommit }
-      );
-      snap.structuredContent.activation = {
-        ...summary,
-        setupUiAvailable: Boolean(findInstalledSetupExe(installRoot, bootstrapDataDir))
-      };
-      return snap;
+        opts
+      });
     }
     const pinned = publicPinnedProject(persistentReceipt, opts);
     if (!pinned) throw Error('PERSISTENT_APP_BINDING_INVALID');
@@ -637,6 +736,12 @@ export async function bridgeCallAsync(name, args, {
 
   if (!Object.hasOwn(defs, name)) throw Error('UNKNOWN_TOOL');
   const { pilot, params } = resolvePilotAuth(args, { dataParent, installRoot, verify, persistentReceipt, bootstrapDataDir });
+  if (bootstrapDataDir && !persistentReceipt) {
+    const coreReady = await ensureActivatedCoreReady({ installRoot, dataDir: bootstrapDataDir, port: pilot.port });
+    if (!coreReady.ok) {
+      throw Error(coreReady.error || `CORE_OFFLINE: Core local indisponível na porta ${pilot.port}`);
+    }
+  }
   const prevRequire = process.env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE;
   if (persistentReceipt || bootstrapDataDir) process.env.MAGICARCHIVE_REQUIRE_VERIFIED_CORE = '1';
   try {

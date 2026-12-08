@@ -26,6 +26,8 @@ export interface ActivationSummaryPayload {
   consentGrantedAt?: string | null;
   configPresent?: boolean;
   setupUiAvailable?: boolean;
+  coreOnline?: boolean;
+  coreError?: string | null;
   localDashboardUrl?: string | null;
   resumeHint?: string | null;
   legacyDetected?: {
@@ -544,8 +546,11 @@ export function mountNativeArcanePortal(
             renderResult(data);
             return;
           }
-        } catch {
-          // Keep waiting quietly until user finishes local confirmation or polling cap is reached
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (msg) {
+            onboardingStatus.textContent = `Aguardando verificação (${msg}). Se já confirmou no Windows, clique em "Verificar Autorização".`;
+          }
         }
         scheduleNext();
       }, 2500);
@@ -947,12 +952,22 @@ export function mountNativeArcanePortal(
     }
 
     stopConsentPolling();
-    statusConnection.textContent = 'Conectado · somente leitura';
+    const coreOffline = d.activation?.coreOnline === false;
+    statusConnection.textContent = coreOffline
+      ? 'Projeto autorizado · Core local offline'
+      : 'Conectado · somente leitura';
     statusProject.textContent = pinnedProject ? `Projeto vinculado: ${pinnedProject}` : 'Aguardando projeto vinculado';
+    if (coreOffline) {
+      statusError.textContent = d.activation?.coreError
+        ? `Core local indisponível: ${d.activation.coreError}`
+        : 'Core local offline na porta configurada.';
+    }
 
     const f = d.foundation ?? {};
     const inv = d.investigation ?? {};
-    if (nextUiState === 'project_active_not_started') {
+    if (coreOffline) {
+      contextBanner.textContent = 'Autorização confirmada! O Core local não respondeu ainda. Clique em "Atualizar" para iniciar/reconectar ou execute "Reparar Locks / Integridade" no MagicArchive-Setup.exe.';
+    } else if (nextUiState === 'project_active_not_started') {
       contextBanner.textContent = 'Projeto ativo e isolado. Próximo passo: execute /magicarchive-foundation no chat para investigar o projeto e propor a Guilda.';
     } else if (f.eligibleForApproval && !f.readyToMaterialize) {
       contextBanner.textContent = 'Proposta da Fundação pronta para revisão humana local. Inspecione artefatos ao lado e use Consentimento Local / Dashboard para aprovar.';

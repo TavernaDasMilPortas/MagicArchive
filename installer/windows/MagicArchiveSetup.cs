@@ -963,49 +963,65 @@ namespace MagicArchive.Setup
                     status.Text = "Código de desafio incorreto.";
                     return;
                 }
-                string bootstrapJs = Path.Combine(runtimeDir, "scripts", "project-bootstrap.mjs");
-                if (!File.Exists(bootstrapJs)) bootstrapJs = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", "project-bootstrap.mjs");
-                string actJs = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(bootstrapJs)), "apps", "local-service", "services", "project-activation.mjs");
-                string migJs = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(bootstrapJs)), "apps", "local-service", "migrations.mjs");
-                string script =
-                    "import { DatabaseSync } from 'node:sqlite'; import { join } from 'node:path'; " +
-                    "import { applyMigrations } from " + ToJsUri(migJs) + "; " +
-                    "import { openProjectActivations } from " + ToJsUri(actJs) + "; " +
-                    "import { confirmActivationFromTrustedLocalUi } from " + ToJsUri(bootstrapJs) + "; " +
-                    "const d = process.env.MA_C_DATA, pid = process.env.MA_C_PID, root = process.env.MA_C_ROOT, prop = process.env.MA_C_PROP || null, act = process.env.MA_C_ACT || 'activate_project'; " +
-                    "const db = new DatabaseSync(join(d, 'events.sqlite')); applyMigrations(db); " +
-                    "const a = openProjectActivations(db, { dataDir: d }); " +
-                    "const req = a.beginConsentRequest(pid, root, { action: act, proposalHash: prop }); db.close(); " +
-                    "const out = confirmActivationFromTrustedLocalUi({ dataDir: d, projectId: pid, workspaceRoot: root, consentNonce: req.consentNonce, expectedProposalHash: prop }); " +
-                    "console.log(JSON.stringify(out));";
+                btnOk.Enabled = false;
+                status.Text = "Confirmando autorização e iniciando Core local...";
+                Application.DoEvents();
+                try
+                {
+                    string bootstrapJs = Path.Combine(runtimeDir, "scripts", "project-bootstrap.mjs");
+                    if (!File.Exists(bootstrapJs)) bootstrapJs = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", "project-bootstrap.mjs");
+                    string resolvedRuntime = Path.GetDirectoryName(Path.GetDirectoryName(bootstrapJs));
+                    string actJs = Path.Combine(resolvedRuntime, "apps", "local-service", "services", "project-activation.mjs");
+                    string migJs = Path.Combine(resolvedRuntime, "apps", "local-service", "migrations.mjs");
+                    string setupRuntimeJs = Path.Combine(resolvedRuntime, "scripts", "setup-runtime.mjs");
+                    string script =
+                        "import { DatabaseSync } from 'node:sqlite'; import { join } from 'node:path'; " +
+                        "import { applyMigrations } from " + ToJsUri(migJs) + "; " +
+                        "import { openProjectActivations } from " + ToJsUri(actJs) + "; " +
+                        "import { confirmActivationFromTrustedLocalUi } from " + ToJsUri(bootstrapJs) + "; " +
+                        "import { ensureCoreStartedAndVerified } from " + ToJsUri(setupRuntimeJs) + "; " +
+                        "const d = process.env.MA_C_DATA, pid = process.env.MA_C_PID, root = process.env.MA_C_ROOT, prop = process.env.MA_C_PROP || null, act = process.env.MA_C_ACT || 'activate_project', rt = process.env.MA_C_RUNTIME; " +
+                        "const db = new DatabaseSync(join(d, 'events.sqlite')); applyMigrations(db); " +
+                        "const a = openProjectActivations(db, { dataDir: d }); " +
+                        "const req = a.beginConsentRequest(pid, root, { action: act, proposalHash: prop }); db.close(); " +
+                        "const out = confirmActivationFromTrustedLocalUi({ dataDir: d, projectId: pid, workspaceRoot: root, consentNonce: req.consentNonce, expectedProposalHash: prop }); " +
+                        "try { out.coreBoot = await ensureCoreStartedAndVerified({ runtimeDir: rt, dataDir: d, port: out.port || 47831 }); } " +
+                        "catch (ce) { out.coreBoot = { verified: false, error: ce && ce.message ? ce.message : String(ce) }; } " +
+                        "console.log(JSON.stringify(out));";
 
-                var psi = new ProcessStartInfo("node", "--input-type=module -e " + Program.QuoteWin32Arg(script))
-                {
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true
-                };
-                psi.EnvironmentVariables["MA_C_DATA"] = dataDir;
-                psi.EnvironmentVariables["MA_C_PID"] = projectId;
-                psi.EnvironmentVariables["MA_C_ROOT"] = rootPath;
-                psi.EnvironmentVariables["MA_C_PROP"] = proposalHash ?? "";
-                psi.EnvironmentVariables["MA_C_ACT"] = action ?? "activate_project";
-                using (var p = Process.Start(psi))
-                {
-                    string stdout = p.StandardOutput.ReadToEnd();
-                    string stderr = p.StandardError.ReadToEnd();
-                    p.WaitForExit(15000);
-                    if (p.ExitCode == 0)
+                    var psi = new ProcessStartInfo("node", "--input-type=module -e " + Program.QuoteWin32Arg(script))
                     {
-                        Console.WriteLine(stdout);
-                        DialogResult = DialogResult.OK;
-                        Close();
-                    }
-                    else
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true
+                    };
+                    psi.EnvironmentVariables["MA_C_DATA"] = dataDir;
+                    psi.EnvironmentVariables["MA_C_PID"] = projectId;
+                    psi.EnvironmentVariables["MA_C_ROOT"] = rootPath;
+                    psi.EnvironmentVariables["MA_C_PROP"] = proposalHash ?? "";
+                    psi.EnvironmentVariables["MA_C_ACT"] = action ?? "activate_project";
+                    psi.EnvironmentVariables["MA_C_RUNTIME"] = resolvedRuntime;
+                    using (var p = Process.Start(psi))
                     {
-                        status.Text = "Falha na confirmação: " + (string.IsNullOrEmpty(stderr) ? stdout : stderr);
+                        string stdout = p.StandardOutput.ReadToEnd();
+                        string stderr = p.StandardError.ReadToEnd();
+                        p.WaitForExit(60000);
+                        if (p.ExitCode == 0)
+                        {
+                            Console.WriteLine(stdout);
+                            DialogResult = DialogResult.OK;
+                            Close();
+                        }
+                        else
+                        {
+                            status.Text = "Falha na confirmação: " + (string.IsNullOrEmpty(stderr) ? stdout : stderr);
+                        }
                     }
+                }
+                finally
+                {
+                    if (!IsDisposed) btnOk.Enabled = true;
                 }
             };
 

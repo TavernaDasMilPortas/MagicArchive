@@ -5,13 +5,16 @@ import { createServer as createNetServer } from 'node:net';
 import { once } from 'node:events';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
+import { applyMigrations } from '../apps/local-service/migrations.mjs';
+import { openProjectActivations } from '../apps/local-service/services/project-activation.mjs';
 import { findChromiumBinary } from '../scripts/chromium-portal-benchmark.mjs';
 import { portalRead, PORTAL_URI } from '../packages/mcp-server/native-portal.mjs';
 import { bridgeCallAsync } from '../packages/mcp-server/pilot-app-bridge.mjs';
-import { computeProjectId } from '../scripts/project-bootstrap.mjs';
+import { computeProjectId, confirmActivationFromTrustedLocalUi } from '../scripts/project-bootstrap.mjs';
 
 async function freePort() {
   const s = createNetServer();
@@ -158,6 +161,81 @@ test('MCP portal bridge supports menu launch ({}), onboarding check, non-leaking
     assert.equal(JSON.parse(stillActive.content[0].text).projectId, expectedId);
   } finally {
     if (srvProc && srvProc.exitCode === null) srvProc.kill('SIGTERM');
+    if (prevNoGui === undefined) delete process.env.MAGICARCHIVE_NO_GUI_SPAWN;
+    else process.env.MAGICARCHIVE_NO_GUI_SPAWN = prevNoGui;
+    try { rmSync(tmp, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test('MCP portal_check_activation degrades cleanly when Core offline (no fetch failed) and auto-recovers from dead-PID orphan lock', async () => {
+  const prevNoGui = process.env.MAGICARCHIVE_NO_GUI_SPAWN;
+  const prevNoAutostart = process.env.MAGICARCHIVE_NO_AUTOSTART_CORE;
+  process.env.MAGICARCHIVE_NO_GUI_SPAWN = '1';
+  const tmp = mkdtempSync(join(tmpdir(), 'v55-core-autostart-'));
+  const dataDir = join(tmp, 'data');
+  const workspace = join(tmp, 'fragmentos-autostart');
+  let spawnedPid = null;
+
+  try {
+    mkdirSync(workspace, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    const adminToken = randomBytes(32).toString('hex');
+    writeFileSync(join(dataDir, 'token'), adminToken, { mode: 0o600 });
+    const port = await freePort();
+    const projectId = computeProjectId(workspace);
+
+    const db = new DatabaseSync(join(dataDir, 'events.sqlite'));
+    applyMigrations(db);
+    const act = openProjectActivations(db, { dataDir });
+    const req = act.beginConsentRequest(projectId, workspace, { action: 'activate_project', corePort: port });
+    db.close();
+    confirmActivationFromTrustedLocalUi({
+      dataDir,
+      projectId,
+      workspaceRoot: workspace,
+      consentNonce: req.consentNonce,
+      adminSecret: adminToken,
+      port
+    });
+
+    // Write a dead-PID orphan service.lock matching real post-restart state
+    writeFileSync(join(dataDir, 'service.lock'), JSON.stringify({
+      pid: 999999,
+      port,
+      demo: false,
+      bootId: 'orphan-boot',
+      startedAt: new Date(Date.now() - 60000).toISOString()
+    }));
+
+    // 1. With autostart disabled, portal_check_activation returns structured coreOnline=false (never raw fetch failed)
+    process.env.MAGICARCHIVE_NO_AUTOSTART_CORE = '1';
+    const offline = await bridgeCallAsync('portal_check_activation', { workspaceRoot: workspace }, { bootstrapDataDir: dataDir });
+    assert.equal(offline.structuredContent.projectId, projectId);
+    assert.equal(offline.structuredContent.activation.status, 'consented_active');
+    assert.equal(offline.structuredContent.activation.coreOnline, false);
+    assert.match(offline.structuredContent.activation.coreError, /CORE_OFFLINE/);
+
+    // 2. With autostart allowed, portal_check_activation archives orphan lock, boots Core on free port, and loads snapshot!
+    delete process.env.MAGICARCHIVE_NO_AUTOSTART_CORE;
+    const recovered = await bridgeCallAsync('portal_check_activation', { workspaceRoot: workspace }, { bootstrapDataDir: dataDir });
+    assert.equal(recovered.structuredContent.projectId, projectId);
+    assert.equal(recovered.structuredContent.activation.status, 'consented_active');
+    assert.equal(recovered.structuredContent.activation.coreOnline, true);
+    assert.equal(recovered.structuredContent.scope, 'read_only');
+
+    try {
+      const lock = JSON.parse(readFileSync(join(dataDir, 'service.lock'), 'utf8'));
+      if (Number.isInteger(lock.pid) && lock.pid > 0 && lock.pid !== 999999) spawnedPid = lock.pid;
+    } catch {}
+  } finally {
+    if (spawnedPid) {
+      try {
+        if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(spawnedPid), '/T', '/F'], { windowsHide: true });
+        else process.kill(spawnedPid, 'SIGTERM');
+      } catch {}
+    }
+    if (prevNoAutostart === undefined) delete process.env.MAGICARCHIVE_NO_AUTOSTART_CORE;
+    else process.env.MAGICARCHIVE_NO_AUTOSTART_CORE = prevNoAutostart;
     if (prevNoGui === undefined) delete process.env.MAGICARCHIVE_NO_GUI_SPAWN;
     else process.env.MAGICARCHIVE_NO_GUI_SPAWN = prevNoGui;
     try { rmSync(tmp, { recursive: true, force: true }); } catch {}

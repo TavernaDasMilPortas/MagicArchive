@@ -843,7 +843,11 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
               renderResult(data);
               return;
             }
-          } catch {
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "";
+            if (msg) {
+              onboardingStatus.textContent = `Aguardando verificação (${msg}). Se já confirmou no Windows, clique em "Verificar Autorização".`;
+            }
           }
           scheduleNext();
         }, 2500);
@@ -1171,7 +1175,7 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
       }
     }
     function renderResult(raw) {
-      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
+      var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r;
       const d = (raw == null ? void 0 : raw.structuredContent) ?? raw;
       if (!d || d.scope && d.scope !== "read_only" || d.projectId && !/^project-[a-f0-9]{16}$/.test(d.projectId)) {
         statusError.textContent = "Dados indisponíveis. Confirme autorização e conexão do Core.";
@@ -1198,11 +1202,17 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
         return;
       }
       stopConsentPolling();
-      statusConnection.textContent = "Conectado · somente leitura";
+      const coreOffline = ((_e = d.activation) == null ? void 0 : _e.coreOnline) === false;
+      statusConnection.textContent = coreOffline ? "Projeto autorizado · Core local offline" : "Conectado · somente leitura";
       statusProject.textContent = pinnedProject ? `Projeto vinculado: ${pinnedProject}` : "Aguardando projeto vinculado";
+      if (coreOffline) {
+        statusError.textContent = ((_f = d.activation) == null ? void 0 : _f.coreError) ? `Core local indisponível: ${d.activation.coreError}` : "Core local offline na porta configurada.";
+      }
       const f = d.foundation ?? {};
       const inv = d.investigation ?? {};
-      if (nextUiState === "project_active_not_started") {
+      if (coreOffline) {
+        contextBanner.textContent = 'Autorização confirmada! O Core local não respondeu ainda. Clique em "Atualizar" para iniciar/reconectar ou execute "Reparar Locks / Integridade" no MagicArchive-Setup.exe.';
+      } else if (nextUiState === "project_active_not_started") {
         contextBanner.textContent = "Projeto ativo e isolado. Próximo passo: execute /magicarchive-foundation no chat para investigar o projeto e propor a Guilda.";
       } else if (f.eligibleForApproval && !f.readyToMaterialize) {
         contextBanner.textContent = "Proposta da Fundação pronta para revisão humana local. Inspecione artefatos ao lado e use Consentimento Local / Dashboard para aprovar.";
@@ -1221,8 +1231,8 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
         makeMetricCard("Bloqueios", String(f.blocking ?? 0)),
         makeMetricCard("Proposta", String(d.proposalVersion ?? "n/d"))
       );
-      agentsGrid.replaceChildren(...(((_e = d.agents) == null ? void 0 : _e.length) ? d.agents : [{ id: "empty", title: "Nenhuma entidade instalada", role: "Aguardando materialização da Fundação" }]).map((a) => makeCard(a.title ?? a.id ?? "Agente", [a.role, a.availability].filter(Boolean).join(" · "))));
-      proposedGrid.replaceChildren(...(((_f = d.proposed) == null ? void 0 : _f.length) ? d.proposed : [{ id: "empty", title: "Nenhum especialista proposto", objective: "Execute /magicarchive-foundation" }]).map((s) => makeCard(s.title ?? s.id ?? "Especialista", [s.role, s.objective, ...s.paths ?? []].filter(Boolean).join(" · "))));
+      agentsGrid.replaceChildren(...(((_g = d.agents) == null ? void 0 : _g.length) ? d.agents : [{ id: "empty", title: "Nenhuma entidade instalada", role: "Aguardando materialização da Fundação" }]).map((a) => makeCard(a.title ?? a.id ?? "Agente", [a.role, a.availability].filter(Boolean).join(" · "))));
+      proposedGrid.replaceChildren(...(((_h = d.proposed) == null ? void 0 : _h.length) ? d.proposed : [{ id: "empty", title: "Nenhum especialista proposto", objective: "Execute /magicarchive-foundation" }]).map((s) => makeCard(s.title ?? s.id ?? "Especialista", [s.role, s.objective, ...s.paths ?? []].filter(Boolean).join(" · "))));
       const findings = f.findings ?? [];
       qualityFindings.replaceChildren(
         makeCard("Proposta", f.proposalHash ?? "n/d"),
@@ -1232,7 +1242,7 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
       );
       localDashboardUrl = null;
       btnDashboard.hidden = true;
-      const candidateDashUrl = ((_g = d.localDashboard) == null ? void 0 : _g.url) ?? ((_h = d.activation) == null ? void 0 : _h.localDashboardUrl) ?? null;
+      const candidateDashUrl = ((_i = d.localDashboard) == null ? void 0 : _i.url) ?? ((_j = d.activation) == null ? void 0 : _j.localDashboardUrl) ?? null;
       if (candidateDashUrl && /^http:\/\/127\.0\.0\.1:[0-9]{4,5}\/$/.test(candidateDashUrl)) {
         localDashboardUrl = candidateDashUrl;
         btnDashboard.hidden = false;
@@ -1244,7 +1254,7 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
         mapStage.hidden = false;
         roomTitle.textContent = "Mapa da Biblioteca";
         const w = d.world;
-        if ((w == null ? void 0 : w.exists) && ((_i = w.tiles) == null ? void 0 : _i.length)) {
+        if ((w == null ? void 0 : w.exists) && ((_k = w.tiles) == null ? void 0 : _k.length)) {
           updateMapControlAvailability(true);
           drawMap(w);
           const choices = [...w.rooms ?? [], ...w.avatars ?? [], ...w.objects ?? []];
@@ -1310,25 +1320,25 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
           if (activeSurface === "open_arcane_foundation") {
             roomItems.replaceChildren(
               makeCard("Estado da Fundação", stageText.textContent || "Não iniciada"),
-              makeCard("Especialistas propostos", String(((_j = d.proposed) == null ? void 0 : _j.length) ?? 0))
+              makeCard("Especialistas propostos", String(((_l = d.proposed) == null ? void 0 : _l.length) ?? 0))
             );
           }
         }
-        if (activeSurface === "open_arcane_missions" && ((_k = d.selectedMission) == null ? void 0 : _k.available)) {
+        if (activeSurface === "open_arcane_missions" && ((_m = d.selectedMission) == null ? void 0 : _m.available)) {
           const sm = d.selectedMission;
           const criteriaLines = (sm.tasks ?? []).flatMap((t) => (t.criteria ?? []).map((c) => c.description ?? c.id)).filter(Boolean);
           roomItems.append(makeCard("Missão selecionada", `${sm.title ?? ""} · ${sm.state ?? "ativa"} · plano v${sm.planVersion ?? 1}${criteriaLines.length ? " · " + criteriaLines.join(" | ") : ""}`));
           for (const cr of criteriaLines) {
             roomItems.append(makeCard(String(cr), "Critério fixo do plano"));
           }
-          for (const q of ((_l = sm.questions) == null ? void 0 : _l.items) ?? []) {
+          for (const q of ((_n = sm.questions) == null ? void 0 : _n.items) ?? []) {
             roomItems.append(makeCard(`Conselho · ${q.title ?? q.id}`, String(q.state ?? "aberta")));
           }
         }
-        if ((_n = (_m = d.genealogy) == null ? void 0 : _m.nodes) == null ? void 0 : _n.length) {
+        if ((_p = (_o = d.genealogy) == null ? void 0 : _o.nodes) == null ? void 0 : _p.length) {
           roomItems.append(makeCard("Genealogia", `${d.genealogy.nodes.length} versões · ${d.genealogy.edgeCount ?? 0} relações`));
         }
-        if ((_p = (_o = d.council) == null ? void 0 : _o.items) == null ? void 0 : _p.length) {
+        if ((_r = (_q = d.council) == null ? void 0 : _q.items) == null ? void 0 : _r.length) {
           for (const q of d.council.items) roomItems.append(makeCard(`Conselho · ${q.title ?? q.id}`, String(q.state ?? "aberta")));
         }
       }
