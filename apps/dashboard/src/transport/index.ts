@@ -249,7 +249,8 @@ export class LocalHttpTransport implements PortalTransport {
         portal_get_summary: `/api/foundation/status${q}&view=compact`,
         get_foundation_preview: `/api/foundation/preview${q}`,
         get_catalog: `/api/catalog${q}`,
-        get_project_activation: `/api/activation/status${q}`
+        get_project_activation: `/api/activation/status${q}`,
+        portal_check_activation: `/api/activation/status${q}`
       };
       if (mapGet[name]) {
         const res = await fetch(`${this.baseUrl}${mapGet[name]}`, { headers });

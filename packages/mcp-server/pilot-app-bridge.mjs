@@ -5,8 +5,8 @@
 // 3. V5 temporary pilot capability mode (MAGICARCHIVE_PILOT_DATA_PARENT + workspaceBinding).
 // V5.5: Live runtime uses async non-blocking Core HTTP calls via createCoreToolCaller.
 import { createInterface } from 'node:readline';
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defs } from './definitions.mjs';
@@ -94,7 +94,10 @@ function bootstrapPortalTools() {
       ...tool.inputSchema,
       properties: {
         ...(tool.inputSchema?.properties ?? {}),
-        expectedProjectId: { type: 'string', description: 'Locally authorized project-<16hex> identifier.' }
+        expectedProjectId: { type: 'string', description: 'Locally authorized project-<16hex> identifier.' },
+        ...(tool.name === 'portal_check_activation' || tool.name === 'portal_request_local_consent'
+          ? { workspaceRoot: { type: 'string', description: 'Absolute workspace path for onboarding or initial consent.' } }
+          : {})
       }
     }
   }));
@@ -242,15 +245,105 @@ function getCachedCaller(pilot) {
 }
 
 const APP_TOOL_ALLOWED_KEYS = {
+  portal_check_activation: new Set(['expectedProjectId', 'workspaceRoot']),
   portal_get_summary: new Set(['expectedProjectId']),
   portal_get_room_data: new Set(['expectedProjectId', 'room', 'section', 'cursor', 'limit', 'missionId']),
   portal_get_entity_detail: new Set(['expectedProjectId', 'entityId', 'entityKind']),
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
-  portal_request_local_consent: new Set(['expectedProjectId', 'action', 'proposalHash'])
+  portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash'])
 };
-const VALID_CONSENT_ACTIONS = new Set(['approve_foundation', 'materialize_foundation', 'open_repair', 'revoke_project']);
+const VALID_CONSENT_ACTIONS = new Set(['activate_project', 'approve_foundation', 'materialize_foundation', 'open_repair', 'revoke_project']);
 const VALID_ROOMS = new Set(['library', 'foundation', 'missions', 'academy', 'forge']);
+
+function findInstalledSetupExe(installRoot, dataDir) {
+  const candidates = [
+    installRoot ? join(installRoot, 'MagicArchive-Setup.exe') : null,
+    installRoot ? join(installRoot, '..', 'MagicArchive-Setup.exe') : null,
+    dataDir ? join(dataDir, '..', 'runtime', 'MagicArchive-Setup.exe') : null
+  ].filter(Boolean);
+  for (const p of candidates) {
+    try {
+      if (existsSync(p) && lstatSync(p).isFile()) return p;
+    } catch { /* ignore unreadable path */ }
+  }
+  return null;
+}
+
+function tryLaunchInteractiveConsentGui({ installRoot, dataDir, projectId, rootPath, action, proposalHash }) {
+  if (process.platform !== 'win32') return { launched: false, reason: 'non_windows' };
+  if (process.env.MAGICARCHIVE_NO_GUI_SPAWN === '1' || process.env.NODE_TEST_CONTEXT) {
+    return { launched: false, reason: 'test_suppressed' };
+  }
+  const setupExe = findInstalledSetupExe(installRoot, dataDir);
+  if (!setupExe || !projectId || !rootPath || !dataDir) {
+    return { launched: false, reason: 'setup_or_project_unavailable' };
+  }
+  try {
+    const cliArgs = [
+      '--consent',
+      '--project-id', projectId,
+      '--project', rootPath,
+      '--data', resolve(dataDir),
+      '--target', installRoot,
+      '--action', action || 'activate_project'
+    ];
+    if (proposalHash && typeof proposalHash === 'string') {
+      cliArgs.push('--proposal-hash', proposalHash);
+    }
+    const child = spawn(setupExe, cliArgs, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false
+    });
+    child.unref();
+    return { launched: true, setupExe };
+  } catch (err) {
+    return { launched: false, reason: err instanceof Error ? err.message : 'spawn_failed' };
+  }
+}
+
+function buildOnboardingPortalPayload({ surface = 'open_arcane_library', summary = null, installRoot = install, dataDir = null, defaultPort = 47831 } = {}) {
+  const setupUiAvailable = Boolean(findInstalledSetupExe(installRoot, dataDir));
+  const localUrl = summary?.localDashboardUrl ?? `http://127.0.0.1:${defaultPort}/`;
+  const activation = summary
+    ? { ...summary, setupUiAvailable }
+    : {
+        status: 'unlinked',
+        projectId: null,
+        rootPath: null,
+        consentExpiresAt: null,
+        consentGrantedAt: null,
+        configPresent: false,
+        legacyDetected: null,
+        setupUiAvailable,
+        localDashboardUrl: localUrl,
+        resumeHint: 'Informe a pasta do projeto abaixo ou execute /magicarchive no chat do Antigravity.'
+      };
+  return {
+    content: [{
+      type: 'text',
+      text: summary
+        ? `Biblioteca Arcana: projeto ${summary.projectId} em estado ${summary.status}. Confirme localmente para liberar a leitura.`
+        : 'Biblioteca Arcana: nenhum projeto vinculado ainda. Informe o caminho do workspace para iniciar o consentimento local.'
+    }],
+    structuredContent: {
+      scope: 'read_only',
+      projectId: summary?.projectId ?? null,
+      surface,
+      stage: 'not_started',
+      activation,
+      world: { available: false, exists: false },
+      foundation: {},
+      investigation: {},
+      agents: [],
+      proposed: [],
+      localDashboard: /^http:\/\/127\.0\.0\.1:\d+\/$/.test(localUrl)
+        ? { url: localUrl, authentication: 'start_local_launcher' }
+        : undefined
+    }
+  };
+}
 
 function validateAppOnlyToolArgs(name, args) {
   if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) {
@@ -269,13 +362,112 @@ function validateAppOnlyToolArgs(name, args) {
   return obj;
 }
 
+async function handleBootstrapOnboardingAppTool(name, args, opts) {
+  const dataDir = opts.bootstrapDataDir;
+  if (name === 'portal_check_activation') {
+    const workspaceRoot = typeof args.workspaceRoot === 'string' && args.workspaceRoot.trim() ? args.workspaceRoot.trim() : null;
+    const expectedProjectId = typeof args.expectedProjectId === 'string' && args.expectedProjectId.trim() ? args.expectedProjectId.trim() : null;
+    if (!workspaceRoot && !expectedProjectId) {
+      return buildOnboardingPortalPayload({ surface: 'open_arcane_library', summary: null, installRoot: opts.installRoot, dataDir });
+    }
+    const summary = getProjectActivationSummary(dataDir, { workspaceRoot, expectedProjectId });
+    if (summary.status === 'consented_active' && summary.configPresent) {
+      const verified = resolveAuthorizedProject(summary.projectId, { dataDir });
+      const snap = await portalSnapshotAsync(
+        { expectedProjectId: verified.projectId },
+        verified.projectId,
+        (tool, params) => bridgeCallAsync(tool, params, opts),
+        'open_arcane_library',
+        { port: verified.port, sourceCommit: verified.package.sourceCommit }
+      );
+      snap.structuredContent.activation = {
+        ...summary,
+        setupUiAvailable: Boolean(findInstalledSetupExe(opts.installRoot, dataDir))
+      };
+      return snap;
+    }
+    return buildOnboardingPortalPayload({ surface: 'open_arcane_library', summary, installRoot: opts.installRoot, dataDir });
+  }
+
+  if (name === 'portal_request_local_consent') {
+    let workspaceRoot = typeof args.workspaceRoot === 'string' && args.workspaceRoot.trim() ? args.workspaceRoot.trim() : null;
+    let expectedProjectId = typeof args.expectedProjectId === 'string' && args.expectedProjectId.trim() ? args.expectedProjectId.trim() : null;
+    const summary = (workspaceRoot || expectedProjectId)
+      ? getProjectActivationSummary(dataDir, { workspaceRoot, expectedProjectId })
+      : null;
+    if (!workspaceRoot && summary?.rootPath) {
+      workspaceRoot = summary.rootPath;
+      expectedProjectId = summary.projectId ?? expectedProjectId;
+    }
+    if (!workspaceRoot) {
+      throw Error('WORKSPACE_ROOT_OR_PROJECT_ID_REQUIRED');
+    }
+    const alreadyActive = summary?.status === 'consented_active' && summary?.configPresent;
+    const requested = alreadyActive && args.action !== 'activate_project'
+      ? summary
+      : requestProjectConsentForWorkspace({
+          dataDir,
+          workspaceRoot,
+          action: args.action,
+          proposalHash: args.proposalHash ?? null
+        });
+    const gui = tryLaunchInteractiveConsentGui({
+      installRoot: opts.installRoot,
+      dataDir,
+      projectId: requested.projectId,
+      rootPath: requested.rootPath,
+      action: args.action,
+      proposalHash: args.proposalHash ?? null
+    });
+    const payload = {
+      accepted: false,
+      consentRequired: true,
+      status: requested.status ?? 'awaiting_local_consent',
+      action: args.action,
+      projectId: requested.projectId,
+      rootPath: requested.rootPath,
+      consentExpiresAt: requested.consentExpiresAt ?? null,
+      legacyDetected: requested.legacyDetected ?? null,
+      proposalHash: args.proposalHash ?? null,
+      launchedConsentUi: gui.launched,
+      setupUiAvailable: Boolean(findInstalledSetupExe(opts.installRoot, dataDir)),
+      localLauncherUrl: requested.localDashboardUrl ?? null,
+      instruction: gui.launched
+        ? 'Janela local de confirmação aberta no Windows. Conclua o consentimento interativo por ela; a Biblioteca atualizará automaticamente.'
+        : 'Confirme localmente pela janela MagicArchive-Setup.exe --consent ou pelo dashboard local autenticado. Nunca aprove dentro do chat ou iframe.'
+    };
+    return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload };
+  }
+
+  throw Error('UNKNOWN_TOOL');
+}
+
 async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
   const args = validateAppOnlyToolArgs(name, rawArgs);
+  if (opts.bootstrapDataDir && !opts.persistentReceipt && (name === 'portal_check_activation' || name === 'portal_request_local_consent')) {
+    return handleBootstrapOnboardingAppTool(name, args, opts);
+  }
   const verified = opts.bootstrapDataDir && !opts.persistentReceipt
     ? resolveAuthorizedProject(pinned, { dataDir: opts.bootstrapDataDir })
     : resolvePersistentAppBinding(opts.persistentReceipt, pinned, opts);
   const callTool = (tool, params) => bridgeCallAsync(tool, { ...params, expectedProjectId: pinned }, opts);
   switch (name) {
+    case 'portal_check_activation': {
+      const snap = await portalSnapshotAsync(
+        { expectedProjectId: pinned },
+        pinned,
+        (t, p) => bridgeCallAsync(t, p, opts),
+        'open_arcane_library',
+        { port: verified.port, sourceCommit: verified.package.sourceCommit }
+      );
+      snap.structuredContent.activation = {
+        status: 'consented_active',
+        projectId: pinned,
+        rootPath: verified.root,
+        setupUiAvailable: Boolean(findInstalledSetupExe(opts.installRoot, opts.bootstrapDataDir))
+      };
+      return snap;
+    }
     case 'portal_get_summary': {
       const [statusRes, catalogRes] = await Promise.all([
         callTool('get_foundation_status', {}),
@@ -328,14 +520,27 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       return { content: [{ type: 'text', text: JSON.stringify(parsed) }], structuredContent: parsed };
     }
     case 'portal_request_local_consent': {
+      const gui = tryLaunchInteractiveConsentGui({
+        installRoot: opts.installRoot,
+        dataDir: verified.data ?? opts.bootstrapDataDir,
+        projectId: pinned,
+        rootPath: verified.root,
+        action: args.action,
+        proposalHash: args.proposalHash ?? null
+      });
       const payload = {
         accepted: false,
         consentRequired: true,
+        status: 'awaiting_local_consent',
         action: args.action,
         projectId: pinned,
         proposalHash: args.proposalHash ?? null,
+        launchedConsentUi: gui.launched,
+        setupUiAvailable: Boolean(findInstalledSetupExe(opts.installRoot, verified.data ?? opts.bootstrapDataDir)),
         localLauncherUrl: Number.isInteger(verified.port) ? `http://127.0.0.1:${verified.port}/` : null,
-        instruction: 'Privileged human decisions require the local trusted consent broker or local authenticated launcher. Never approve inside chat or iframe.'
+        instruction: gui.launched
+          ? 'Janela local de confirmação aberta no Windows. Conclua o consentimento interativo por ela.'
+          : 'Privileged human decisions require the local trusted consent broker or local authenticated launcher. Never approve inside chat or iframe.'
       };
       return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload };
     }
@@ -379,30 +584,36 @@ export async function bridgeCallAsync(name, args, {
 
   if (PORTAL_TOOL_NAMES.includes(name)) {
     if (bootstrapDataDir && !persistentReceipt) {
-      let targetProjectId = args?.expectedProjectId ?? null;
-      if (!targetProjectId && args?.workspaceRoot) {
-        const summary = getProjectActivationSummary(bootstrapDataDir, { workspaceRoot: args.workspaceRoot });
-        if (summary.status !== 'consented_active' || !summary.configPresent) {
-          const onboarding = {
-            scope: 'read_only',
-            projectId: summary.projectId,
-            surface: name,
-            stage: 'not_started',
-            activation: summary,
-            world: { available: false, exists: false },
-            foundation: {},
-            investigation: {},
-            agents: [],
-            proposed: [],
-            localDashboard: summary.localDashboardUrl ? { url: summary.localDashboardUrl } : null
-          };
-          return { content: [{ type: 'text', text: JSON.stringify(onboarding) }], structuredContent: onboarding };
-        }
-        targetProjectId = summary.projectId;
+      const requestedProjectId = typeof args?.expectedProjectId === 'string' && args.expectedProjectId.trim()
+        ? args.expectedProjectId.trim()
+        : null;
+      const requestedWorkspace = typeof args?.workspaceRoot === 'string' && args.workspaceRoot.trim()
+        ? args.workspaceRoot.trim()
+        : null;
+      if (!requestedProjectId && !requestedWorkspace) {
+        return buildOnboardingPortalPayload({ surface: name, summary: null, installRoot, dataDir: bootstrapDataDir });
       }
-      if (!targetProjectId) throw Error('EXPECTED_PROJECT_ID_OR_WORKSPACE_ROOT_REQUIRED');
-      const verified = resolveAuthorizedProject(targetProjectId, { dataDir: bootstrapDataDir });
-      return portalSnapshotAsync(args, verified.projectId, (tool, params) => bridgeCallAsync(tool, params, opts), name, { port: verified.port, sourceCommit: verified.package.sourceCommit });
+      const summary = getProjectActivationSummary(bootstrapDataDir, {
+        workspaceRoot: requestedWorkspace,
+        expectedProjectId: requestedProjectId
+      });
+      if (summary.status !== 'consented_active' || !summary.configPresent) {
+        return buildOnboardingPortalPayload({ surface: name, summary, installRoot, dataDir: bootstrapDataDir });
+      }
+      const verified = resolveAuthorizedProject(summary.projectId, { dataDir: bootstrapDataDir });
+      const snapArgs = requestedWorkspace ? { expectedProjectId: verified.projectId, ...(args?.missionId ? { missionId: args.missionId } : {}) } : args;
+      const snap = await portalSnapshotAsync(
+        snapArgs,
+        verified.projectId,
+        (tool, params) => bridgeCallAsync(tool, params, opts),
+        name,
+        { port: verified.port, sourceCommit: verified.package.sourceCommit }
+      );
+      snap.structuredContent.activation = {
+        ...summary,
+        setupUiAvailable: Boolean(findInstalledSetupExe(installRoot, bootstrapDataDir))
+      };
+      return snap;
     }
     const pinned = publicPinnedProject(persistentReceipt, opts);
     if (!pinned) throw Error('PERSISTENT_APP_BINDING_INVALID');
@@ -412,6 +623,9 @@ export async function bridgeCallAsync(name, args, {
 
   if (APP_ONLY_PORTAL_TOOL_NAMES.includes(name)) {
     if (bootstrapDataDir && !persistentReceipt) {
+      if (name === 'portal_check_activation' || name === 'portal_request_local_consent') {
+        return handleAppOnlyPortalTool(name, args, args?.expectedProjectId ?? null, opts);
+      }
       if (!args?.expectedProjectId) throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
       return handleAppOnlyPortalTool(name, args, args.expectedProjectId, opts);
     }

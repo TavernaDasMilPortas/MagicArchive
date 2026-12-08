@@ -9,6 +9,7 @@ export const PORTAL_TOOL_NAMES = [
   'open_arcane_forge'
 ];
 export const APP_ONLY_PORTAL_TOOL_NAMES = [
+  'portal_check_activation',
   'portal_get_summary',
   'portal_get_room_data',
   'portal_get_entity_detail',
@@ -48,6 +49,19 @@ export function appOnlyPortalTools(projectId) {
   const pin = { type: 'string', enum: [projectId], description: 'Pinned authorized project ID.' };
   const appMeta = { ui: { visibility: ['app'] } };
   return [
+    {
+      name: 'portal_check_activation',
+      description: 'App-only read-only activation status check for onboarding and consent polling (returns live snapshot once active).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          expectedProjectId: pin,
+          workspaceRoot: { type: 'string', description: 'Optional workspace root path entered by the user.' }
+        },
+        additionalProperties: false
+      },
+      _meta: appMeta
+    },
     {
       name: 'portal_get_summary',
       description: 'App-only compact summary of the Biblioteca Arcana (<=32 KiB).',
@@ -127,7 +141,8 @@ export function appOnlyPortalTools(projectId) {
         type: 'object',
         properties: {
           expectedProjectId: pin,
-          action: { type: 'string', enum: ['approve_foundation', 'materialize_foundation', 'open_repair', 'revoke_project'] },
+          workspaceRoot: { type: 'string', description: 'Optional workspace root when requesting initial local project activation.' },
+          action: { type: 'string', enum: ['activate_project', 'approve_foundation', 'materialize_foundation', 'open_repair', 'revoke_project'] },
           proposalHash: { type: 'string' }
         },
         required: ['action'],
