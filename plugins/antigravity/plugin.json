@@ -1,7 +1,7 @@
 {
   "name": "magicarchive",
   "displayName": "MagicArchive · Biblioteca Arcana",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "description": "Biblioteca Arcana local para Fundação arquitetônica, missões duráveis, contratos e verificadores determinísticos.",
   "suggestedPrompts": [
     "/magicarchive para identificar o projeto e abrir a Biblioteca Arcana.",

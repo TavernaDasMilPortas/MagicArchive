@@ -101,7 +101,18 @@ namespace MagicArchive.Setup
                         if (idx != 64) continue;
                         string expected = line.Substring(0, 64).Trim().ToLowerInvariant();
                         string rel = line.Substring(66).Trim().Replace('/', Path.DirectorySeparatorChar);
-                        string target = Path.Combine(full, rel);
+                        if (Path.IsPathRooted(rel) || rel.Contains(".."))
+                        {
+                            Console.Error.WriteLine("Unsafe traversal or rooted path in SHA256SUMS: " + rel);
+                            return 3;
+                        }
+                        string fullBase = full.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                        string target = Path.GetFullPath(Path.Combine(full, rel));
+                        if (!target.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
+                        {
+                            Console.Error.WriteLine("Path escapes manifest directory: " + rel);
+                            return 3;
+                        }
                         if (!File.Exists(target))
                         {
                             Console.Error.WriteLine("Missing file from SHA256SUMS: " + rel);
@@ -214,7 +225,20 @@ namespace MagicArchive.Setup
             {
                 broker = Path.Combine(Directory.GetCurrentDirectory(), "scripts", "local-consent-broker.mjs");
             }
-            var psi = new ProcessStartInfo("node", "\"" + broker + "\" --confirm --data \"" + dataDir + "\" --project-id \"" + projectId + "\" --project \"" + project + "\"" + (string.IsNullOrEmpty(nonce) ? "" : " --nonce \"" + nonce + "\""))
+            var cliArgs = new List<string>
+            {
+                QuoteWin32Arg(broker),
+                "--confirm",
+                "--data", QuoteWin32Arg(dataDir),
+                "--project-id", QuoteWin32Arg(projectId),
+                "--project", QuoteWin32Arg(project)
+            };
+            if (!string.IsNullOrEmpty(nonce))
+            {
+                cliArgs.Add("--nonce");
+                cliArgs.Add(QuoteWin32Arg(nonce));
+            }
+            var psi = new ProcessStartInfo("node", string.Join(" ", cliArgs.ToArray()))
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
@@ -318,6 +342,36 @@ namespace MagicArchive.Setup
         private static string EscapeJson(string s)
         {
             return (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+        }
+
+        private static string QuoteWin32Arg(string arg)
+        {
+            string s = arg ?? "";
+            var sb = new StringBuilder();
+            sb.Append('"');
+            int backslashes = 0;
+            foreach (char c in s)
+            {
+                if (c == '\\')
+                {
+                    backslashes++;
+                }
+                else if (c == '"')
+                {
+                    sb.Append('\\', backslashes * 2 + 1);
+                    sb.Append('"');
+                    backslashes = 0;
+                }
+                else
+                {
+                    sb.Append('\\', backslashes);
+                    sb.Append(c);
+                    backslashes = 0;
+                }
+            }
+            sb.Append('\\', backslashes * 2);
+            sb.Append('"');
+            return sb.ToString();
         }
     }
 

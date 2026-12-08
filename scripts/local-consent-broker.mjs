@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations } from '../apps/local-service/migrations.mjs';
 import { openProjectActivations } from '../apps/local-service/services/project-activation.mjs';
+import { id as assertId } from '../packages/domain/index.mjs';
 
 export function requestLocalConsent({ dataDir, projectId, rootPath, ttlSeconds = 900 }) {
+  assertId(projectId, 'projectId');
   mkdirSync(dataDir, { recursive: true });
   const db = new DatabaseSync(join(dataDir, 'events.sqlite'));
   try {
@@ -28,6 +30,7 @@ export function requestLocalConsent({ dataDir, projectId, rootPath, ttlSeconds =
 }
 
 export function confirmLocalConsent({ dataDir, projectId, rootPath, consentNonce = null, actor = 'local_user' }) {
+  assertId(projectId, 'projectId');
   const db = new DatabaseSync(join(dataDir, 'events.sqlite'));
   try {
     applyMigrations(db);
@@ -38,7 +41,11 @@ export function confirmLocalConsent({ dataDir, projectId, rootPath, consentNonce
       const pending = JSON.parse(readFileSync(pendingPath, 'utf8'));
       nonce = pending.consentNonce;
     }
-    return activations.confirmConsentLocal(projectId, rootPath, { consentNonce: nonce, actor });
+    const result = activations.confirmConsentLocal(projectId, rootPath, { consentNonce: nonce, actor });
+    if (existsSync(pendingPath)) {
+      rmSync(pendingPath, { force: true });
+    }
+    return result;
   } finally {
     db.close();
   }

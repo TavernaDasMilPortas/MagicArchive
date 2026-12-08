@@ -106,10 +106,10 @@ function makeCard(title: string, detail: string): HTMLDivElement {
 
 export function mountNativeArcanePortal(
   container: HTMLElement,
-  options: { transport?: PortalTransport; embeddedAtlas?: EmbeddedAtlas } = {}
+  options: { transport?: PortalTransport; embeddedAtlas?: EmbeddedAtlas; projectId?: string } = {}
 ) {
   const transport = options.transport ?? new McpAppTransport();
-  let pinnedProject: string | null = null;
+  let pinnedProject: string | null = options.projectId && /^project-[a-f0-9]{16}$/.test(options.projectId) ? options.projectId : null;
   let activeSurface: PortalSurface = 'open_arcane_library';
   let selectedMissionId: string | null = null;
   let viewEpoch = 0;
@@ -308,18 +308,20 @@ export function mountNativeArcanePortal(
     canvas.style.width = `${Math.round(mapZoom * 100)}%`;
   }
 
-  function drawMap(w: NonNullable<PortalPayload['world']>) {
-    currentWorld = w;
+  let lastDrawnWorldRef: PortalPayload['world'] | null = null;
+
+  function renderWorldCanvasFrame(w: NonNullable<PortalPayload['world']>) {
     if (!w?.tiles?.length) return;
     const minX = Math.min(...w.tiles.map(t => t.x)) - 2;
     const minY = Math.min(...w.tiles.map(t => t.y)) - 2;
     const maxX = Math.max(...w.tiles.map(t => t.x)) + 2;
     const maxY = Math.max(...w.tiles.map(t => t.y)) + 2;
     const scale = Math.min(16, Math.max(4, Math.floor(1400 / Math.max(maxX - minX + 1, maxY - minY + 1))));
-    canvas.width = (maxX - minX + 1) * scale;
-    canvas.height = (maxY - minY + 1) * scale;
+    const targetW = (maxX - minX + 1) * scale;
+    const targetH = (maxY - minY + 1) * scale;
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
     canvas.hidden = false;
-    updateZoomLabel();
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -356,8 +358,23 @@ export function mountNativeArcanePortal(
         ctx.strokeRect(toPxX(a.x), toPxY(a.y), scale, scale);
       }
     }
+  }
 
-    // Build WorldLayout adapter for shared hitTestWorld / camera utilities
+  function drawMap(w: NonNullable<PortalPayload['world']>) {
+    currentWorld = w;
+    if (!w?.tiles?.length) return;
+    renderWorldCanvasFrame(w);
+    updateZoomLabel();
+    if (lastDrawnWorldRef === w && currentLayout) return;
+    lastDrawnWorldRef = w;
+
+    const minX = Math.min(...w.tiles.map(t => t.x)) - 2;
+    const minY = Math.min(...w.tiles.map(t => t.y)) - 2;
+    const maxX = Math.max(...w.tiles.map(t => t.x)) + 2;
+    const maxY = Math.max(...w.tiles.map(t => t.y)) + 2;
+    const scale = Math.min(16, Math.max(4, Math.floor(1400 / Math.max(maxX - minX + 1, maxY - minY + 1))));
+
+    // Build WorldLayout adapter once per world change for shared hitTestWorld / camera utilities
     const tilesRecord: WorldLayout['tiles'] = {};
     for (const t of w.tiles) {
       tilesRecord[`${t.x},${t.y}`] = {
@@ -681,7 +698,10 @@ export function mountNativeArcanePortal(
       return;
     }
     try {
-      await transport.callTool('portal_request_local_consent', { expectedProjectId: pinnedProject });
+      await transport.callTool('portal_request_local_consent', {
+        expectedProjectId: pinnedProject,
+        action: 'approve_foundation'
+      });
       statusConnection.textContent = 'Solicitação registrada. Confirme localmente no MagicArchive-Setup.exe --consent.';
     } catch {
       statusConnection.textContent = 'Solicitação indisponível; confirme localmente via Setup ou painel.';
@@ -747,7 +767,7 @@ export function mountNativeArcanePortal(
   if (!reducedMotion && typeof requestAnimationFrame !== 'undefined') {
     const loop = () => {
       if (currentWorld && activeSurface === 'open_arcane_library') {
-        drawMap(currentWorld);
+        renderWorldCanvasFrame(currentWorld);
       }
       animFrameId = requestAnimationFrame(loop);
     };
@@ -763,6 +783,9 @@ export function mountNativeArcanePortal(
     if (variables?.panel) root.style.setProperty('--panel', variables.panel);
     if (variables?.ink) root.style.setProperty('--ink', variables.ink);
     statusConnection.textContent = 'Host MCP Apps conectado · aguardando dados do projeto.';
+    if (pinnedProject && transport.mode === 'local_http') {
+      void openSurface(activeSurface);
+    }
   }).catch(() => {
     statusConnection.textContent = 'Modo desconectado (sem host MCP ativo) · botões responsivos com orientação local.';
   });

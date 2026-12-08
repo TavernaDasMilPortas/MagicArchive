@@ -214,7 +214,9 @@ function buildContextualSkillContract(spec, sys, modelContext) {
 
   const corpusParts = [
     ...(systems ?? []).flatMap(s => [s.name, s.rootPath, ...(s.files ?? [])]),
-    ...(docs ?? []).map(d => `${d.title ?? ''} ${d.path ?? ''}`)
+    ...(docs ?? []).map(d => `${d.title ?? ''} ${d.path ?? ''}`),
+    ...(sysContracts ?? []).flatMap(c => [c.component, c.property, c.reason]),
+    ...keySymbols
   ];
   const allowedCorpus = corpusParts.join(' ');
 
@@ -689,6 +691,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       ],
       expectedOutputs: ['decisao_arbitragem', 'plano_convocacao', 'mitigacao_risco'],
       escalationPolicy: 'Escalar ao usuário humano sempre que exigir aprovação de Fundação, mudança irreversível ou acesso privilegiado.',
+      mandatoryCheckers: ['knowledge-integrity'],
       evidence: ['Papel universal de arbitragem e governança transversal']
     }
   ];

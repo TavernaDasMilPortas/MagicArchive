@@ -27,7 +27,7 @@ export const NativeArcanePortal: React.FC<NativeArcanePortalProps> = ({
     const activeTransport =
       transport ??
       (baseUrl && token && projectId ? new LocalHttpTransport({ baseUrl, token, projectId }) : undefined);
-    const handle = mountNativeArcanePortal(el, { transport: activeTransport });
+    const handle = mountNativeArcanePortal(el, { transport: activeTransport, projectId });
     return () => {
       handle.destroy();
     };

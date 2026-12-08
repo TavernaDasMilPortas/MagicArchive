@@ -153,7 +153,7 @@ export class McpAppTransport implements PortalTransport {
     try {
       const result = await this.sendRequest<{ hostInfo?: unknown; styles?: { variables?: HostThemeVariables } }>('ui/initialize', {
         protocolVersion: '2026-01-26',
-        appInfo: { name: 'MagicArchive', version: '0.9.0-rc.1' },
+        appInfo: { name: 'MagicArchive', version: '0.9.0' },
         appCapabilities: {}
       });
       this.sendRaw({ method: 'ui/notifications/initialized' });
@@ -261,6 +261,52 @@ export class LocalHttpTransport implements PortalTransport {
         const limit = encodeURIComponent(String(args.limit ?? 20));
         const res = await fetch(`${this.baseUrl}/api/foundation/section${q}&section=${encodeURIComponent(section)}&cursor=${cursor}&limit=${limit}`, { headers });
         return { content: [{ type: 'text', text: await res.text() }] } as T;
+      }
+      if (name === 'read_foundation_preview_artifact') {
+        const p = encodeURIComponent(String(args.path ?? ''));
+        const ph = encodeURIComponent(String(args.expectedProposalHash ?? ''));
+        const prh = encodeURIComponent(String(args.expectedPreviewHash ?? ''));
+        const off = encodeURIComponent(String(args.offset ?? 0));
+        const lim = encodeURIComponent(String(args.limit ?? 8000));
+        const res = await fetch(`${this.baseUrl}/api/foundation/preview/artifact${q}&path=${p}&expectedProposalHash=${ph}&expectedPreviewHash=${prh}&offset=${off}&limit=${lim}`, { headers });
+        return { content: [{ type: 'text', text: await res.text() }] } as T;
+      }
+      if (name === 'portal_request_local_consent') {
+        const res = await fetch(`${this.baseUrl}/api/activation/request${q}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ action: String(args.action || 'approve_foundation') })
+        });
+        return { content: [{ type: 'text', text: await res.text() }] } as T;
+      }
+      if (name.startsWith('open_arcane_')) {
+        const [stRes, catRes, worldRes] = await Promise.all([
+          fetch(`${this.baseUrl}/api/foundation/status${q}&view=compact`, { headers }),
+          fetch(`${this.baseUrl}/api/catalog${q}`, { headers }),
+          fetch(`${this.baseUrl}/api/world/layout${q}`, { headers })
+        ]);
+        const st = await stRes.json() as Record<string, unknown>;
+        const cat = await catRes.json() as { agents?: Array<Record<string, unknown>> };
+        const worldJson = await worldRes.json() as { exists?: boolean; revision?: number; layout?: Record<string, unknown> };
+        const layout = worldJson.layout as { tiles?: Record<string, unknown>; rooms?: unknown[]; avatars?: unknown[] } | undefined;
+        const structuredContent = {
+          scope: 'read_only',
+          projectId: this.projectId,
+          surface: name,
+          stage: (st.stage as string) ?? 'not_started',
+          proposalVersion: (st.summary as { proposalVersion?: number } | undefined)?.proposalVersion ?? null,
+          foundation: st.summary ?? {},
+          agents: cat.agents ?? [],
+          world: {
+            available: Boolean(worldJson.exists),
+            exists: Boolean(worldJson.exists),
+            revision: worldJson.revision ?? 0,
+            tiles: layout?.tiles ? Object.values(layout.tiles) : [],
+            rooms: layout?.rooms ?? [],
+            avatars: layout?.avatars ?? []
+          }
+        };
+        return { structuredContent } as T;
       }
       throw new Error(`Ação ${name} indisponível no transporte local HTTP`);
     } finally {

@@ -280,7 +280,7 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
       try {
         const result = await this.sendRequest("ui/initialize", {
           protocolVersion: "2026-01-26",
-          appInfo: { name: "MagicArchive", version: "0.9.0-rc.1" },
+          appInfo: { name: "MagicArchive", version: "0.9.0" },
           appCapabilities: {}
         });
         this.sendRaw({ method: "ui/notifications/initialized" });
@@ -354,6 +354,7 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
       return { hostInfo: { mode: "local_http" } };
     }
     async callTool(name, args = {}) {
+      var _a;
       this.inFlight += 1;
       try {
         const q = `?project=${encodeURIComponent(this.projectId)}`;
@@ -375,6 +376,52 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
           const limit = encodeURIComponent(String(args.limit ?? 20));
           const res = await fetch(`${this.baseUrl}/api/foundation/section${q}&section=${encodeURIComponent(section)}&cursor=${cursor}&limit=${limit}`, { headers });
           return { content: [{ type: "text", text: await res.text() }] };
+        }
+        if (name === "read_foundation_preview_artifact") {
+          const p = encodeURIComponent(String(args.path ?? ""));
+          const ph = encodeURIComponent(String(args.expectedProposalHash ?? ""));
+          const prh = encodeURIComponent(String(args.expectedPreviewHash ?? ""));
+          const off = encodeURIComponent(String(args.offset ?? 0));
+          const lim = encodeURIComponent(String(args.limit ?? 8e3));
+          const res = await fetch(`${this.baseUrl}/api/foundation/preview/artifact${q}&path=${p}&expectedProposalHash=${ph}&expectedPreviewHash=${prh}&offset=${off}&limit=${lim}`, { headers });
+          return { content: [{ type: "text", text: await res.text() }] };
+        }
+        if (name === "portal_request_local_consent") {
+          const res = await fetch(`${this.baseUrl}/api/activation/request${q}`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ action: String(args.action || "approve_foundation") })
+          });
+          return { content: [{ type: "text", text: await res.text() }] };
+        }
+        if (name.startsWith("open_arcane_")) {
+          const [stRes, catRes, worldRes] = await Promise.all([
+            fetch(`${this.baseUrl}/api/foundation/status${q}&view=compact`, { headers }),
+            fetch(`${this.baseUrl}/api/catalog${q}`, { headers }),
+            fetch(`${this.baseUrl}/api/world/layout${q}`, { headers })
+          ]);
+          const st = await stRes.json();
+          const cat = await catRes.json();
+          const worldJson = await worldRes.json();
+          const layout = worldJson.layout;
+          const structuredContent = {
+            scope: "read_only",
+            projectId: this.projectId,
+            surface: name,
+            stage: st.stage ?? "not_started",
+            proposalVersion: ((_a = st.summary) == null ? void 0 : _a.proposalVersion) ?? null,
+            foundation: st.summary ?? {},
+            agents: cat.agents ?? [],
+            world: {
+              available: Boolean(worldJson.exists),
+              exists: Boolean(worldJson.exists),
+              revision: worldJson.revision ?? 0,
+              tiles: (layout == null ? void 0 : layout.tiles) ? Object.values(layout.tiles) : [],
+              rooms: (layout == null ? void 0 : layout.rooms) ?? [],
+              avatars: (layout == null ? void 0 : layout.avatars) ?? []
+            }
+          };
+          return { structuredContent };
         }
         throw new Error(`Ação ${name} indisponível no transporte local HTTP`);
       } finally {
@@ -430,7 +477,7 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
   function mountNativeArcanePortal(container, options = {}) {
     var _a;
     const transport = options.transport ?? new McpAppTransport();
-    let pinnedProject = null;
+    let pinnedProject = options.projectId && /^project-[a-f0-9]{16}$/.test(options.projectId) ? options.projectId : null;
     let activeSurface = "open_arcane_library";
     let selectedMissionId = null;
     let viewEpoch = 0;
@@ -602,19 +649,20 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
       zoomLabel.textContent = `${Math.round(mapZoom * 100)}%`;
       canvas.style.width = `${Math.round(mapZoom * 100)}%`;
     }
-    function drawMap(w) {
+    let lastDrawnWorldRef = null;
+    function renderWorldCanvasFrame(w) {
       var _a2;
-      currentWorld = w;
       if (!((_a2 = w == null ? void 0 : w.tiles) == null ? void 0 : _a2.length)) return;
       const minX = Math.min(...w.tiles.map((t) => t.x)) - 2;
       const minY = Math.min(...w.tiles.map((t) => t.y)) - 2;
       const maxX = Math.max(...w.tiles.map((t) => t.x)) + 2;
       const maxY = Math.max(...w.tiles.map((t) => t.y)) + 2;
       const scale = Math.min(16, Math.max(4, Math.floor(1400 / Math.max(maxX - minX + 1, maxY - minY + 1))));
-      canvas.width = (maxX - minX + 1) * scale;
-      canvas.height = (maxY - minY + 1) * scale;
+      const targetW = (maxX - minX + 1) * scale;
+      const targetH = (maxY - minY + 1) * scale;
+      if (canvas.width !== targetW) canvas.width = targetW;
+      if (canvas.height !== targetH) canvas.height = targetH;
       canvas.hidden = false;
-      updateZoomLabel();
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.imageSmoothingEnabled = false;
@@ -648,6 +696,20 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
           ctx.strokeRect(toPxX(a.x), toPxY(a.y), scale, scale);
         }
       }
+    }
+    function drawMap(w) {
+      var _a2;
+      currentWorld = w;
+      if (!((_a2 = w == null ? void 0 : w.tiles) == null ? void 0 : _a2.length)) return;
+      renderWorldCanvasFrame(w);
+      updateZoomLabel();
+      if (lastDrawnWorldRef === w && currentLayout) return;
+      lastDrawnWorldRef = w;
+      const minX = Math.min(...w.tiles.map((t) => t.x)) - 2;
+      const minY = Math.min(...w.tiles.map((t) => t.y)) - 2;
+      const maxX = Math.max(...w.tiles.map((t) => t.x)) + 2;
+      const maxY = Math.max(...w.tiles.map((t) => t.y)) + 2;
+      const scale = Math.min(16, Math.max(4, Math.floor(1400 / Math.max(maxX - minX + 1, maxY - minY + 1))));
       const tilesRecord = {};
       for (const t of w.tiles) {
         tilesRecord[`${t.x},${t.y}`] = {
@@ -960,7 +1022,10 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
         return;
       }
       try {
-        await transport.callTool("portal_request_local_consent", { expectedProjectId: pinnedProject });
+        await transport.callTool("portal_request_local_consent", {
+          expectedProjectId: pinnedProject,
+          action: "approve_foundation"
+        });
         statusConnection.textContent = "Solicitação registrada. Confirme localmente no MagicArchive-Setup.exe --consent.";
       } catch {
         statusConnection.textContent = "Solicitação indisponível; confirme localmente via Setup ou painel.";
@@ -1037,7 +1102,7 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
     if (!reducedMotion && typeof requestAnimationFrame !== "undefined") {
       const loop = () => {
         if (currentWorld && activeSurface === "open_arcane_library") {
-          drawMap(currentWorld);
+          renderWorldCanvasFrame(currentWorld);
         }
         animFrameId = requestAnimationFrame(loop);
       };
@@ -1051,6 +1116,9 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
       if (variables == null ? void 0 : variables.panel) root.style.setProperty("--panel", variables.panel);
       if (variables == null ? void 0 : variables.ink) root.style.setProperty("--ink", variables.ink);
       statusConnection.textContent = "Host MCP Apps conectado · aguardando dados do projeto.";
+      if (pinnedProject && transport.mode === "local_http") {
+        void openSurface(activeSurface);
+      }
     }).catch(() => {
       statusConnection.textContent = "Modo desconectado (sem host MCP ativo) · botões responsivos com orientação local.";
     });
@@ -1072,7 +1140,7 @@ var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "sy
     const httpToken = window.location.hash.length > 1 ? window.location.hash.slice(1) : "";
     const projectId = params.get("project") || "";
     const transport = httpBase && httpToken && projectId ? new LocalHttpTransport({ baseUrl: httpBase, token: httpToken, projectId }) : new McpAppTransport();
-    mountNativeArcanePortal(rootEl, { transport });
+    mountNativeArcanePortal(rootEl, { transport, projectId: projectId || void 0 });
   }
   if (typeof document !== "undefined") {
     if (document.readyState === "loading") {

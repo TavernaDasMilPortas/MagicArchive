@@ -17,7 +17,7 @@ export function validateBoundaryContract(c,systems=null){
   if(!CLAIM_ROLES.includes(c.claimRole)||!nonempty(c.claimRationale))throw Error('Boundary claim requires classification and evidence-based rationale');
   if(!CLAIM_VERIFICATION.includes(c.claimVerification))throw Error('Boundary claim must state structural_only or behavioral_test_required');
   if(['security_risk','technical_debt','obsolete_behavior','hypothesis'].includes(c.claimRole)&&!nonempty(c.riskHandling))throw Error('Risk/debt/obsolete/hypothesis needs explicit handling; never preserve by default');
-  if(c.claimRole==='proposed_invariant'&&(c.state==='hypothesis'||c.severity==='security_risk'||c.classification==='security_risk'))throw Error('Security risk or hypothesis cannot be declared a proposed invariant');
+  if(c.claimRole==='proposed_invariant'&&(c.state==='hypothesis'||c.severity==='security_risk'||c.classification==='security_risk'))throw Error('Hypothesis or security risk cannot be declared a proposed invariant');
  }
  const scope=c.scope??'inter_domain';
  if(!['inter_domain','intra_domain'].includes(scope))throw Error('Boundary contract scope must be inter_domain or intra_domain');

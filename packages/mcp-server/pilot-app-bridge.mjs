@@ -140,7 +140,36 @@ function getCachedCaller(pilot) {
   return caller;
 }
 
-async function handleAppOnlyPortalTool(name, args, pinned, opts) {
+const APP_TOOL_ALLOWED_KEYS = {
+  portal_get_summary: new Set(['expectedProjectId']),
+  portal_get_room_data: new Set(['expectedProjectId', 'room', 'section', 'cursor', 'limit', 'missionId']),
+  portal_get_entity_detail: new Set(['expectedProjectId', 'entityId', 'entityKind']),
+  portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
+  portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
+  portal_request_local_consent: new Set(['expectedProjectId', 'action', 'proposalHash'])
+};
+const VALID_CONSENT_ACTIONS = new Set(['approve_foundation', 'materialize_foundation', 'open_repair', 'revoke_project']);
+const VALID_ROOMS = new Set(['library', 'foundation', 'missions', 'academy', 'forge']);
+
+function validateAppOnlyToolArgs(name, args) {
+  if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) {
+    throw Error('INVALID_APP_TOOL_ARGUMENTS');
+  }
+  const obj = args ?? {};
+  const allowed = APP_TOOL_ALLOWED_KEYS[name];
+  if (!allowed || Object.keys(obj).some(k => !allowed.has(k))) {
+    throw Error('UNKNOWN_APP_TOOL_ARGUMENT');
+  }
+  if (name === 'portal_get_room_data' && !VALID_ROOMS.has(obj.room)) throw Error('INVALID_ROOM');
+  if (name === 'portal_get_entity_detail' && (!obj.entityId || typeof obj.entityId !== 'string')) throw Error('INVALID_ENTITY_ID');
+  if (name === 'portal_get_preview_artifact' && (!obj.path || !obj.expectedProposalHash || !obj.expectedPreviewHash)) throw Error('INVALID_PREVIEW_ARTIFACT_ARGS');
+  if (name === 'portal_get_job_status' && (!obj.jobId || typeof obj.jobId !== 'string')) throw Error('INVALID_JOB_ID');
+  if (name === 'portal_request_local_consent' && !VALID_CONSENT_ACTIONS.has(obj.action)) throw Error('INVALID_CONSENT_ACTION');
+  return obj;
+}
+
+async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
+  const args = validateAppOnlyToolArgs(name, rawArgs);
   const verified = resolvePersistentAppBinding(opts.persistentReceipt, pinned, opts);
   const callTool = (tool, params) => bridgeCallAsync(tool, { ...params, expectedProjectId: pinned }, opts);
   switch (name) {

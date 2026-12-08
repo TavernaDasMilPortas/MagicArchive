@@ -31,12 +31,16 @@ jobs:
         run: dotnet run --project MagicArchive.Roslyn.csproj --configuration Release -- --self-test
       - name: Verify pixel atlas manifest
         run: node packages/pixel-assets/verify-atlas.mjs
-      - name: Install, typecheck and build React/TS dashboard
+      - name: Install, typecheck and build React/TS dashboard and native portal
         working-directory: apps/dashboard
         run: |
           npm ci
           npm run typecheck
           npm run build
+      - name: Build single-file native portal and run smoke check
+        run: |
+          node scripts/build-native-portal.mjs
+          node scripts/ci-native-portal-smoke.mjs
       - name: Run full test suite
         run: npm test
       - name: Real Chromium dashboard and Core/MCP/Git integration smoke (not host)
@@ -182,6 +186,7 @@ jobs:
           name: MagicArchive-Windows-portable
           path: |
             portable-release/*.zip
+            portable-release/MagicArchive-Setup.exe
             portable-release/SHA256SUMS.txt
             portable-release/RELEASE_NOTES.md
             portable-release/RELEASE_MANIFEST.json

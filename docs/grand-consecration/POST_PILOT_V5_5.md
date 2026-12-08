@@ -61,4 +61,14 @@ Inspeção direta do código V5 (`packages/mcp-server/pilot-app-bridge.mjs`, `pa
 
 ## 4. Comparativo V5 vs V5.5 e Melhorias do Arquimago
 
-*(Atualizado ao longo de M1–M8 com medições reais do `scripts/benchmark-v55.mjs` e evidências por marco.)*
+Medições comparáveis reproduzidas por `node scripts/benchmark-v55.mjs` e suítes `tests/v55-m*.test.mjs`:
+
+| Dimensão | V5 Baseline (`9b11b48`) | V5.5 (`0.9.0`, candidata M9) |
+|---|---|---|
+| Status da Fundação (fixture >12 MiB) | `13,108,057` bytes integrais | **`1,948` bytes** compactos em SQLite JSON1 (P95 `140.63 ms`) + paginação por seção (`5,426` bytes/página) |
+| Responsividade do Core (`/api/health/fast`) | Sujeito a bloqueios sob carga | **P50 `18.81 ms`, P95 `759.28 ms`** + bridge stdio assíncrona sem `spawnSync` |
+| Cache de Preview Imutável | Regeneração repetida por leitura | `188.9 ms` (cold) → **`39.5 ms` (warm)** com `0` regenerações |
+| Precisão do Arquimago & Cartografia | Falsos positivos `+=`, catch-all `.`, invalidação global por `skillScopeHistory` | Parser estrito de eventos (`P28`), desambiguação `.asmdef`/`using` (`P29`), `Editor/` separado (`P39`), `OwnershipScope` sem `.`, 9 fases resumíveis, preservação 100% de revisões não afetadas (`P22`/`P38`) |
+| Governança & Roteamento | Rubrica binária simples, sem simulador | Rubrica ponderada `100/100` (`>=85` + eliminatórios), simulador pré-materialização (`100%` na fixture Unity) + Conselho e `RiskRegistry` persistente |
+| Experiência Nativa Antigravity | Travamentos, botões inertes, variáveis manuais MCP | Instalador x64 GUI PE `MagicArchive-Setup.exe`, 6 comandos `/magicarchive*` (`agy plugin validate --strict` com 0 findings), consentimento local anti-autoaprovação e `native-portal.html` em `705 KiB` sem `innerHTML` |
+| Tokens do Host | `unavailable` | `unavailable (no official host token counter)` |

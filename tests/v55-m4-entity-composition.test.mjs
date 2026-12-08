@@ -142,7 +142,7 @@ test('M4: intra-domain contracts, security_risk separation, SerializeField group
     consumer: { systemId: 'telemetry', symbol: 'LogSink', path: 'Assets/Scripts/Telemetry/LogSink.cs' },
     evidenceRefs: ['Assets/Scripts/Combat/CombatController.cs'],
     verification: { kind: 'manual_runtime', notes: 'Needs audit' }
-  }), /Security risk or hypothesis cannot be declared a proposed invariant/);
+  }), /Hypothesis or security risk cannot be declared a proposed invariant/);
 
   // Grouped SerializeField expansion (P35)
   const expanded = expandSerializedContractGroups([

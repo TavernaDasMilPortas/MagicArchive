@@ -12,7 +12,7 @@ function boot() {
     ? new LocalHttpTransport({ baseUrl: httpBase, token: httpToken, projectId })
     : new McpAppTransport();
 
-  mountNativeArcanePortal(rootEl, { transport });
+  mountNativeArcanePortal(rootEl, { transport, projectId: projectId || undefined });
 }
 
 if (typeof document !== 'undefined') {
