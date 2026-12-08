@@ -38,7 +38,7 @@ namespace MagicArchive.Setup
             if (opts.ContainsKey("headless-test"))
             {
                 bool hasEmb = HasEmbeddedPayload();
-                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"embeddedPayload\":" + (hasEmb ? "true" : "false") + ",\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"verify-manifest\",\"verify-embedded\"]}");
+                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"embeddedPayload\":" + (hasEmb ? "true" : "false") + ",\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"recover-companion\",\"verify-manifest\",\"verify-embedded\"]}");
                 return 0;
             }
             if (opts.ContainsKey("verify-embedded"))
@@ -433,6 +433,7 @@ namespace MagicArchive.Setup
                     if (opts.ContainsKey("no-plugin")) cli.Add("--no-plugin");
                     if (opts.ContainsKey("no-start-core")) cli.Add("--no-start-core");
                     if (opts.ContainsKey("no-shortcuts")) cli.Add("--no-shortcuts");
+                    if (opts.ContainsKey("recover-companion")) cli.Add("--recover-companion");
 
                     var post = RunNodeCommand(cli);
                     if (post.ExitCode != 0)
@@ -801,6 +802,88 @@ namespace MagicArchive.Setup
             return sb.ToString();
         }
 
+        internal static string BuildPreflightReport(Dictionary<string, string> opts)
+        {
+            string target = opts != null && opts.ContainsKey("target") && !string.IsNullOrEmpty(opts["target"])
+                ? Path.GetFullPath(opts["target"])
+                : DefaultRuntimeDir();
+            string dataDir = opts != null && opts.ContainsKey("data") && !string.IsNullOrEmpty(opts["data"])
+                ? Path.GetFullPath(opts["data"])
+                : DefaultDataDir();
+            string homeDir = opts != null && opts.ContainsKey("home") && !string.IsNullOrEmpty(opts["home"])
+                ? Path.GetFullPath(opts["home"])
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            var sb = new StringBuilder();
+            sb.AppendLine("Diagnóstico inicial (somente leitura):");
+            sb.AppendLine("• Runtime alvo: " + target + (Directory.Exists(target) ? " (presente)" : " (novo)"));
+
+            string parentRoot = Directory.GetParent(dataDir) != null ? Directory.GetParent(dataDir).FullName : dataDir;
+            bool hasLegacyDb = File.Exists(Path.Combine(dataDir, "events.sqlite")) || File.Exists(Path.Combine(parentRoot, "events.sqlite"));
+            bool hasLegacyProjects = Directory.Exists(Path.Combine(parentRoot, "projects"));
+            if (hasLegacyDb || hasLegacyProjects)
+            {
+                sb.AppendLine("• Acervo V4/V5 anterior detectado em " + parentRoot + " (será 100% preservado).");
+            }
+
+            string mcpPath = Path.Combine(homeDir, ".gemini", "config", "mcp_config.json");
+            if (File.Exists(mcpPath))
+            {
+                try
+                {
+                    string mcpRaw = File.ReadAllText(mcpPath, Encoding.UTF8);
+                    if (mcpRaw.Contains("\"magicarchive-pilot\""))
+                        sb.AppendLine("• MCP legado (magicarchive-pilot) detectado em ~/.gemini/config/mcp_config.json.");
+                }
+                catch { }
+            }
+
+            string hostCfg = Path.Combine(homeDir, ".gemini", "config", "config.json");
+            if (File.Exists(hostCfg))
+            {
+                try
+                {
+                    string cfgRaw = File.ReadAllText(hostCfg, Encoding.UTF8);
+                    if (cfgRaw.Contains("\"magicarchive\""))
+                        sb.AppendLine("• Registro anterior de plugin (plugins.magicarchive) detectado no host.");
+                }
+                catch { }
+            }
+
+            string compDir = Path.Combine(dataDir, "companion");
+            bool ambiguousFound = false;
+            if (Directory.Exists(compDir))
+            {
+                foreach (string f in Directory.GetFiles(compDir, "*.json"))
+                {
+                    try
+                    {
+                        string raw = File.ReadAllText(f, Encoding.UTF8);
+                        if (raw.Contains("\"ambiguous\"") || raw.Contains("\"started\""))
+                        {
+                            ambiguousFound = true;
+                            sb.AppendLine("! Recibo ambíguo detectado: " + Path.GetFileName(f));
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            if (ambiguousFound)
+            {
+                sb.AppendLine("→ Ação recomendada: feche execuções pendentes do Antigravity e clique em 'Recuperar / Migrar Plugin'.");
+            }
+            else if (hasLegacyDb || hasLegacyProjects)
+            {
+                sb.AppendLine("→ Pronto para migração segura para V5.5 preservando dados existentes.");
+            }
+            else
+            {
+                sb.AppendLine("→ Pronto para operação verificada.");
+            }
+            return sb.ToString();
+        }
+
         private static void WriteSetupJournal(string path, string state, string source, string target)
         {
             string body = "{\"state\":\"" + EscapeJson(state) + "\",\"source\":\"" + EscapeJson(source) + "\",\"target\":\"" + EscapeJson(target) + "\",\"updatedAt\":\"" + DateTime.UtcNow.ToString("o") + "\"}\n";
@@ -946,7 +1029,7 @@ namespace MagicArchive.Setup
             _opts = opts ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Text = "MagicArchive V5.5 · Biblioteca Arcana";
             Width = 580;
-            Height = 460;
+            Height = 520;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(20, 22, 34);
             ForeColor = Color.FromArgb(236, 226, 198);
@@ -968,25 +1051,38 @@ namespace MagicArchive.Setup
 
             var btnInstall = new Button { Text = "Instalar / Atualizar Runtime", Location = new Point(24, 102), Width = 248, Height = 38 };
             var btnRepair = new Button { Text = "Reparar Locks / Integridade", Location = new Point(292, 102), Width = 248, Height = 38 };
-            var btnTheme = new Button { Text = "Alternar Tema Arcano (IDE)", Location = new Point(24, 152), Width = 248, Height = 38 };
-            var btnUninstall = new Button { Text = "Desinstalar (Preserva Acervo)", Location = new Point(292, 152), Width = 248, Height = 38 };
+            var btnTheme = new Button { Text = "Alternar Tema Arcano (IDE)", Location = new Point(24, 150), Width = 248, Height = 38 };
+            var btnUninstall = new Button { Text = "Desinstalar (Preserva Acervo)", Location = new Point(292, 150), Width = 248, Height = 38 };
+            var btnRecover = new Button { Text = "Recuperar / Migrar Plugin (V4/V5 → V5.5)", Location = new Point(24, 198), Width = 516, Height = 36 };
 
             _log = new TextBox
             {
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                Location = new Point(24, 206),
+                Location = new Point(24, 246),
                 Width = 516,
-                Height = 196,
+                Height = 216,
                 BackColor = Color.FromArgb(14, 15, 24),
                 ForeColor = Color.FromArgb(215, 220, 232),
                 Font = new Font("Consolas", 9),
-                Text = "Pronto para operação verificada."
+                Text = Program.BuildPreflightReport(_opts)
             };
 
             btnInstall.Click += async (s, e) => await RunActionAsync("Instalação / Atualização", () => Program.RunInstallOrUpdate(new Dictionary<string, string>(_opts)));
             btnRepair.Click += async (s, e) => await RunActionAsync("Reparo Seguro", () => Program.RunRepair(new Dictionary<string, string>(_opts)));
+            btnRecover.Click += async (s, e) =>
+            {
+                var confirm = MessageBox.Show(
+                    "Esta recuperação arquiva recibos de instalação ambíguos, remove registro prévio conflitante do plugin 'magicarchive' no CLI do Antigravity e reinstala a versão V5.5.\r\n\r\nSeus bancos SQLite, skills, dossiês e projetos permanecem 100% preservados.\r\n\r\nDeseja continuar?",
+                    "MagicArchive · Recuperação / Migração Segura",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+                if (confirm != DialogResult.Yes) return;
+                var next = new Dictionary<string, string>(_opts);
+                next["recover-companion"] = "";
+                await RunActionAsync("Recuperação / Migração do Plugin", () => Program.RunInstallOrUpdate(next));
+            };
             btnTheme.Click += async (s, e) =>
             {
                 var next = new Dictionary<string, string>(_opts);
@@ -998,7 +1094,7 @@ namespace MagicArchive.Setup
             };
             btnUninstall.Click += async (s, e) => await RunActionAsync("Desinstalação", () => Program.RunUninstall(new Dictionary<string, string>(_opts)));
 
-            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, _log });
+            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, btnRecover, _log });
         }
 
         private async Task RunActionAsync(string label, Func<ProcessResult> work)
@@ -1026,7 +1122,10 @@ namespace MagicArchive.Setup
             }
             else
             {
-                MessageBox.Show(label + " falhou (código " + res.ExitCode + "). Nenhuma operação incompleta foi dada como concluída.\r\n\r\n" + outText, "MagicArchive · Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                string hint = (outText ?? "").IndexOf("ambiguous", StringComparison.OrdinalIgnoreCase) >= 0 || (outText ?? "").IndexOf("COMPANION_", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "\r\n\r\nSugestão acionável: clique em 'Recuperar / Migrar Plugin (V4/V5 → V5.5)' para arquivar o recibo ambíguo e reinstalar o plugin sem apagar seus dados."
+                    : "";
+                MessageBox.Show(label + " falhou (código " + res.ExitCode + "). Nenhuma operação incompleta foi dada como concluída." + hint + "\r\n\r\n" + outText, "MagicArchive · Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
     }

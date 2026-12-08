@@ -7,6 +7,20 @@ import {ensureSafeDirectory,resolveSafeProjectPath} from '../packages/project-ki
 import {inspectCompanionMaterialization} from '../packages/diagnostics/capabilities.mjs';
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const root=fileURLToPath(new URL('..',import.meta.url));
+function redactSecrets(text){
+ return String(text??'')
+  .replace(/Bearer\s+[A-Za-z0-9._-]+/gi,'Bearer [REDACTED]')
+  .replace(/\b[a-f0-9]{64}\b/gi,'[REDACTED_HEX64]');
+}
+function parsePluginList(out){
+ try{
+  const trimmed=String(out??'').trim();
+  const idx=trimmed.indexOf('[');
+  if(idx<0)return null;
+  const arr=JSON.parse(trimmed.slice(idx));
+  return Array.isArray(arr)?arr:null;
+ }catch{return null;}
+}
 function pluginDigest(installRoot){
  const plugin=resolveSafeProjectPath(installRoot,'plugins/antigravity',{allowMissingLeaf:false}).fullPath;
  let total=0;const files=[];
@@ -38,10 +52,46 @@ function inspectReceipt(dataDir,key){
  return observeFile(p);
 }
 function safeEnv(){
- const allow=new Set(['path','pathext','systemroot','windir','comspec','home','userprofile','localappdata','appdata','temp','tmp','tmpdir','lang','lc_all','programfiles','programfiles(x86)','programdata','systemdrive','xdg_config_home','xdg_data_home','xdg_cache_home']);
+ const allow=new Set(['path','pathext','systemroot','windir','comspec','home','userprofile','homedrive','homepath','os','processor_architecture','localappdata','appdata','temp','tmp','tmpdir','lang','lc_all','programfiles','programfiles(x86)','programdata','systemdrive','xdg_config_home','xdg_data_home','xdg_cache_home']);
  return Object.fromEntries(Object.entries(process.env).filter(([k])=>allow.has(k.toLowerCase())));
 }
-export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnSync,confirm=false,allowUpgrade=false,now=()=>new Date().toISOString()}={}){
+export function inspectCompanionState({dataDir,cliPath,runner=spawnSync}={}){
+ const cli=cliPath?realpathSync.native(cliPath):null;
+ const key=cli?hash(cli):null;
+ const receiptPath=dataDir&&key?resolveSafeProjectPath(dataDir,'companion/'+key+'.json').fullPath:null;
+ const lockPath=dataDir&&key?resolveSafeProjectPath(dataDir,'companion/'+key+'.lock').fullPath:null;
+ let prior=null;
+ try{prior=receiptPath?observeFile(receiptPath):null;}catch{}
+ let hostPluginInstalled=false,hostPluginVersion=null,hostPluginPath=null,hostListOk=false;
+ if(cli&&existsSync(cli)){
+  const r=runner(cli,['plugin','list','--json'],{env:safeEnv(),encoding:'utf8',timeout:15000,maxBuffer:256*1024,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']});
+  if(r?.status===0&&!r?.error){
+   const list=parsePluginList(r.stdout);
+   if(list){
+    hostListOk=true;
+    const found=list.find(x=>x?.name==='magicarchive');
+    if(found){
+     hostPluginInstalled=true;
+     hostPluginVersion=typeof found.version==='string'?found.version:null;
+     hostPluginPath=typeof found.path==='string'?found.path:null;
+    }
+   }
+  }
+ }
+ return {
+  receiptState:prior?.state??null,
+  receiptPath:receiptPath&&existsSync(receiptPath)?receiptPath:null,
+  lockPresent:Boolean(lockPath&&existsSync(lockPath)),
+  lastDiagnostic:prior?.diagnostic??null,
+  lastExitCode:prior?.exitCode??null,
+  lastErrorCode:prior?.errorCode??null,
+  hostListOk,
+  hostPluginInstalled,
+  hostPluginVersion,
+  hostPluginPath
+ };
+}
+export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnSync,confirm=false,allowUpgrade=false,recoverAmbiguous=false,now=()=>new Date().toISOString()}={}){
  if(confirm!==true)throw Error('Explicit native Companion installation required');
  if(!dataDir||!cliPath||!isAbsolute(cliPath))throw Error('Explicit local data and CLI executable required');
  const cli=realpathSync.native(cliPath),st=lstatSync(cli);
@@ -58,7 +108,7 @@ export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnS
   const run=(args,timeout=15000)=>{
    const result=runner(cli,args,{env:safeEnv(),cwd:installRoot,encoding:'utf8',timeout,maxBuffer:256*1024,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']});
    const out=String(result?.stdout??'')+'\n'+String(result?.stderr??'');
-   return {ok:result?.status===0&&!result?.error,hash:hash(out),out};
+   return {ok:result?.status===0&&!result?.error,status:result?.status??null,errorCode:result?.error?.code??null,hash:hash(out),out};
   };
   const version=run(['--version']),cliVersion=version.ok?version.out.match(/\b\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?\b/)?.[0]:null;
   if(!cliVersion)throw Error('CLI version not observed; no install performed');
@@ -69,12 +119,37 @@ export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnS
     const list=run(['plugin','list']);
     return {state:'already_recorded',cliVersion,packageHash:pkg.digest,listStatus:list.ok?'observed':'unavailable',listHash:list.hash,hostDiscovery:'not_tested',invocation:'not_tested'};
    }
-   if(!allowUpgrade||prior.state!=='installed'){
-    throw Error('Companion receipt changed or ambiguous; review host manually before repair/update');
+   const isAmbiguousPrior=prior.state==='ambiguous'||prior.state==='started';
+   if(isAmbiguousPrior){
+    if(!recoverAmbiguous){
+     const err=Error('Companion receipt changed or ambiguous; review host manually before repair/update');
+     err.code='COMPANION_RECEIPT_AMBIGUOUS';
+     err.receiptPath=path;
+     err.diagnostic=prior.diagnostic??null;
+     throw err;
+    }
+    const archivedPath=`${path}.recovered-${Date.now()}-${randomUUID().slice(0,8)}`;
+    renameSync(path,archivedPath);
+    const listJson=run(['plugin','list','--json']);
+    const parsed=listJson.ok?parsePluginList(listJson.out):null;
+    if(parsed?.some(p=>p?.name==='magicarchive')){
+     run(['plugin','uninstall','magicarchive'],30000);
+    }
+   }else if(!allowUpgrade){
+    const err=Error('Companion receipt changed or ambiguous; review host manually before repair/update');
+    err.code='COMPANION_RECEIPT_CHANGED';
+    err.receiptPath=path;
+    throw err;
    }
   }
   const validation=run(['plugin','validate','--strict',pkg.plugin],30000);
-  if(!validation.ok)throw Error('Native plugin validation failed; no install attempted');
+  if(!validation.ok){
+   const diag=redactSecrets(validation.out).trim().slice(0,600);
+   const err=Error('Native plugin validation failed; no install attempted'+(diag?' — '+diag.slice(0,240):''));
+   err.code='COMPANION_VALIDATION_FAILED';
+   err.diagnostic=diag||null;
+   throw err;
+  }
   if(pluginDigest(installRoot).digest!==pkg.digest)throw Error('Companion changed after validation');
   const receipt={schemaVersion:1,packageHash:pkg.digest,cliVersion,validationHash:validation.hash,at:now(),state:'started'};
   writeReceipt(path,receipt);
@@ -83,8 +158,17 @@ export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnS
   const installation=run(['plugin','install',pkg.plugin],120000);
   const stable=pluginDigest(installRoot).digest===pkg.digest;
   const state=installation.ok&&stable?'installed':'ambiguous';
-  writeReceipt(path,{...receipt,state,installHash:installation.hash,finishedAt:now()});
-  if(state!=='installed')throw Error('Installation ambiguous; inspect host, no automatic retry');
+  const diag=state==='installed'?null:(redactSecrets(installation.out).trim().slice(0,600)||(installation.errorCode?`CLI error: ${installation.errorCode}`:''));
+  writeReceipt(path,{...receipt,state,installHash:installation.hash,finishedAt:now(),...(state!=='installed'?{exitCode:installation.status,errorCode:installation.errorCode,diagnostic:diag}:{})});
+  if(state!=='installed'){
+   const err=Error('Installation ambiguous; inspect host, no automatic retry'+(diag?' — '+diag.slice(0,240):''));
+   err.code='COMPANION_INSTALL_AMBIGUOUS';
+   err.exitCode=installation.status;
+   err.errorCode=installation.errorCode;
+   err.diagnostic=diag||null;
+   err.receiptPath=path;
+   throw err;
+  }
   const list=run(['plugin','list']);
   return {state:'installation_recorded',cliVersion,packageHash:pkg.digest,listStatus:list.ok?'observed':'unavailable',listHash:list.hash,hostDiscovery:'not_tested',invocation:'not_tested'};
  }finally{rmdirSync(lock)}

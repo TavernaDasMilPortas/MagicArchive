@@ -28,7 +28,8 @@ import {
   withBoundedFileRetry
 } from '../scripts/file-ops-hardening.mjs';
 import { inspectOrphanLock, archiveOrphanLock, processFingerprint } from '../scripts/service-lock.mjs';
-import { installCompanion } from '../scripts/companion-install.mjs';
+import { installCompanion, inspectCompanionState } from '../scripts/companion-install.mjs';
+import { inspectEnvironment } from '../scripts/setup-runtime.mjs';
 import { buildWindowsInstaller, verifyWindowsPe64 } from '../scripts/release/build-installer.mjs';
 import { createZipArchive } from '../scripts/release/build-release.mjs';
 
@@ -467,6 +468,134 @@ test('M6: companion-install upgrades global plugin receipt when allowUpgrade=tru
     const upgraded = installCompanion({ dataDir, installRoot, cliPath: cliExe, runner, confirm: true, allowUpgrade: true });
     assert.equal(upgraded.state, 'installation_recorded');
     assert.ok(seenCmds.filter(c => c.startsWith('plugin install')).length === 2);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('M6: companion-install captures redacted diagnostic on failure and supports explicit V4/V5 recovery without automatic retry', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'v55-m6-comp-rec-'));
+  try {
+    const installRoot = join(tmp, 'rt');
+    const dataDir = join(tmp, 'data');
+    const fakeCliDir = join(tmp, 'cli');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(join(installRoot, 'packages/mcp-server'), { recursive: true });
+    mkdirSync(fakeCliDir, { recursive: true });
+    const cliExe = join(fakeCliDir, process.platform === 'win32' ? 'agy.exe' : 'agy');
+    writeFileSync(cliExe, 'mock-cli');
+
+    const cpPlugin = (a, b) => {
+      mkdirSync(b, { recursive: true });
+      for (const d of readdirSync(a, { withFileTypes: true })) {
+        if (d.isDirectory()) cpPlugin(join(a, d.name), join(b, d.name));
+        else if (d.isFile()) copyFileSync(join(a, d.name), join(b, d.name));
+      }
+    };
+    cpPlugin(join(process.cwd(), 'plugins/antigravity'), join(installRoot, 'plugins/antigravity'));
+    copyFileSync(join(process.cwd(), 'packages/mcp-server/index.mjs'), join(installRoot, 'packages/mcp-server/index.mjs'));
+
+    let shouldFailInstall = true;
+    const cmds = [];
+    const secretToken = 'a'.repeat(64);
+    const runner = (_cli, args) => {
+      cmds.push(args.join(' '));
+      if (args[0] === '--version') return { status: 0, stdout: '1.5.25\n', stderr: '' };
+      if (args[0] === 'plugin' && args[1] === 'list' && args[2] === '--json') {
+        return { status: 0, stdout: JSON.stringify([{ name: 'magicarchive', version: '0.8.2', path: 'C:\\legacy\\magicarchive' }]), stderr: '' };
+      }
+      if (args[0] === 'plugin' && args[1] === 'list') return { status: 0, stdout: 'magicarchive\n', stderr: '' };
+      if (args[0] === 'plugin' && args[1] === 'validate') return { status: 0, stdout: '{"findings":[]}', stderr: '' };
+      if (args[0] === 'plugin' && args[1] === 'install' && shouldFailInstall) {
+        return { status: 1, stdout: '', stderr: `EBUSY locked by Bearer ${secretToken} target` };
+      }
+      return { status: 0, stdout: 'ok', stderr: '' };
+    };
+
+    assert.throws(
+      () => installCompanion({ dataDir, installRoot, cliPath: cliExe, runner, confirm: true, allowUpgrade: true }),
+      err => {
+        assert.equal(err.code, 'COMPANION_INSTALL_AMBIGUOUS');
+        assert.ok(err.message.includes('EBUSY'));
+        assert.ok(!err.message.includes(secretToken));
+        return true;
+      }
+    );
+
+    const stateAfterFail = inspectCompanionState({ dataDir, cliPath: cliExe, runner });
+    assert.equal(stateAfterFail.receiptState, 'ambiguous');
+    assert.equal(stateAfterFail.lastExitCode, 1);
+    assert.ok(stateAfterFail.lastDiagnostic.includes('[REDACTED]'));
+    assert.ok(!stateAfterFail.lastDiagnostic.includes(secretToken));
+
+    // Retry without explicit recoverAmbiguous MUST remain blocked
+    assert.throws(
+      () => installCompanion({ dataDir, installRoot, cliPath: cliExe, runner, confirm: true, allowUpgrade: true }),
+      err => err.code === 'COMPANION_RECEIPT_AMBIGUOUS'
+    );
+
+    // Explicit user-confirmed recovery archives prior receipt, uninstalls conflicting plugin, and succeeds
+    shouldFailInstall = false;
+    const recovered = installCompanion({
+      dataDir,
+      installRoot,
+      cliPath: cliExe,
+      runner,
+      confirm: true,
+      allowUpgrade: true,
+      recoverAmbiguous: true
+    });
+    assert.equal(recovered.state, 'installation_recorded');
+    assert.ok(cmds.includes('plugin uninstall magicarchive'));
+    const compFiles = readdirSync(join(dataDir, 'companion'));
+    assert.ok(compFiles.some(f => f.includes('.recovered-')));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('M6: inspectEnvironment detects V4/V5 legacy artifacts, MCP config, host plugin and ambiguous receipts read-only', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'v55-m6-inspect-'));
+  try {
+    const baseRoot = join(tmp, 'MagicArchive');
+    const dataDir = join(baseRoot, 'data');
+    const homeDir = join(tmp, 'home');
+    mkdirSync(join(baseRoot, 'projects'), { recursive: true });
+    mkdirSync(join(dataDir, 'companion'), { recursive: true });
+    mkdirSync(join(homeDir, '.gemini', 'config'), { recursive: true });
+
+    writeFileSync(join(baseRoot, 'events.sqlite'), 'sqlite-stub');
+    writeFileSync(join(homeDir, '.gemini', 'config', 'mcp_config.json'), JSON.stringify({
+      mcpServers: {
+        'magicarchive-pilot': { command: 'node', args: ['old/pilot-app-bridge.mjs'], env: { MAGICARCHIVE_PILOT_DATA_PARENT: 'x' } }
+      }
+    }));
+    writeFileSync(join(homeDir, '.gemini', 'config', 'config.json'), JSON.stringify({
+      plugins: {
+        magicarchive: { enabled: true, mcp: { magicarchive_persistent: { variables: { MAGICARCHIVE_INSTALL_ROOT: 'C:\\old-v5' } } } }
+      }
+    }));
+    writeFileSync(join(dataDir, 'companion', '1'.repeat(64) + '.json'), JSON.stringify({
+      schemaVersion: 1,
+      packageHash: '2'.repeat(64),
+      cliVersion: '1.5.25',
+      at: new Date().toISOString(),
+      state: 'ambiguous'
+    }));
+
+    const report = inspectEnvironment({
+      runtimeDir: join(baseRoot, 'runtime'),
+      dataDir,
+      homeDir,
+      skipHostCli: true
+    });
+    assert.equal(report.ok, true);
+    assert.equal(report.legacyV4V5DataPresent, true);
+    assert.equal(report.legacyMcpPilotPresent, true);
+    assert.equal(report.legacyConfigPluginPresent, true);
+    assert.equal(report.legacyConfigPluginRoot, 'C:\\old-v5');
+    assert.equal(report.companion.receiptState, 'ambiguous');
+    assert.equal(report.recommendedAction, 'recover_companion_plugin');
   } finally {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

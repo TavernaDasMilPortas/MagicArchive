@@ -4,6 +4,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -12,7 +13,7 @@ import {
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { installCompanion } from './companion-install.mjs';
+import { installCompanion, inspectCompanionState } from './companion-install.mjs';
 import { inspectOrphanLock, archiveOrphanLock, isProcessAlive, readLiveServiceLock } from './service-lock.mjs';
 import { applyArcaneTheme } from './arcane-theme.mjs';
 import { normalizeSafeRelPath, resolveSafeProjectPath, ensureSafeDirectory } from '../packages/project-kit/safe-path.mjs';
@@ -448,6 +449,111 @@ export function runSafeRepair(dataDir) {
   };
 }
 
+export function inspectEnvironment({
+  runtimeDir = null,
+  dataDir,
+  homeDir = process.env.USERPROFILE || process.env.HOME,
+  agyPath = null,
+  skipHostCli = false
+} = {}) {
+  const resolvedData = resolve(dataDir);
+  const parentRoot = dirname(resolvedData);
+  const legacyDbCandidates = [
+    join(resolvedData, 'events.sqlite'),
+    join(parentRoot, 'events.sqlite')
+  ];
+  const legacyV4V5DataPresent = legacyDbCandidates.some(p => existsSync(p)) || existsSync(join(parentRoot, 'projects'));
+
+  let legacyMcpPilotPresent = false;
+  let globalMcpMagicArchivePresent = false;
+  let mcpServers = [];
+  if (homeDir) {
+    const mcpCfgPath = join(resolve(homeDir), '.gemini', 'config', 'mcp_config.json');
+    if (existsSync(mcpCfgPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(mcpCfgPath, 'utf8').replace(/^\uFEFF/, ''));
+        const srv = parsed?.mcpServers && typeof parsed.mcpServers === 'object' ? parsed.mcpServers : {};
+        mcpServers = Object.keys(srv);
+        legacyMcpPilotPresent = Object.hasOwn(srv, 'magicarchive-pilot');
+        globalMcpMagicArchivePresent = Object.hasOwn(srv, 'magicarchive');
+      } catch {
+        // leave unparsed flag false
+      }
+    }
+  }
+
+  let legacyConfigPluginPresent = false;
+  let legacyConfigPluginRoot = null;
+  if (homeDir) {
+    const hostCfgPath = join(resolve(homeDir), '.gemini', 'config', 'config.json');
+    if (existsSync(hostCfgPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(hostCfgPath, 'utf8').replace(/^\uFEFF/, ''));
+        const maPlugin = parsed?.plugins?.magicarchive;
+        if (maPlugin && typeof maPlugin === 'object') {
+          legacyConfigPluginPresent = true;
+          legacyConfigPluginRoot = maPlugin?.mcp?.magicarchive_persistent?.variables?.MAGICARCHIVE_INSTALL_ROOT ?? null;
+        }
+      } catch {
+        // ignore parse errors on read-only inspect
+      }
+    }
+  }
+
+  let cliPath = null;
+  if (!skipHostCli) {
+    try {
+      cliPath = findAgyCli(agyPath);
+    } catch {
+      cliPath = null;
+    }
+  }
+  const companion = cliPath
+    ? inspectCompanionState({ dataDir: resolvedData, cliPath })
+    : { receiptState: null, receiptPath: null, lockPresent: false, lastDiagnostic: null, hostPluginInstalled: false };
+
+  // Also scan companion/*.json read-only in case a receipt was created by another CLI path or without CLI present
+  const compDir = join(resolvedData, 'companion');
+  if (!companion.receiptState && existsSync(compDir)) {
+    try {
+      for (const name of readdirSync(compDir)) {
+        if (!name.endsWith('.json') || name.includes('.recovered-')) continue;
+        const parsed = JSON.parse(readFileSync(join(compDir, name), 'utf8'));
+        if (parsed?.state === 'ambiguous' || parsed?.state === 'started' || !companion.receiptState) {
+          companion.receiptState = parsed?.state ?? null;
+          companion.receiptPath = join(compDir, name);
+          companion.lastDiagnostic = parsed?.diagnostic ?? null;
+          companion.lastExitCode = parsed?.exitCode ?? null;
+          if (parsed?.state === 'ambiguous' || parsed?.state === 'started') break;
+        }
+      }
+    } catch {
+      // ignore malformed candidate files in read-only inspect
+    }
+  }
+
+  let recommendedAction = 'ready_to_install';
+  if (companion.lockPresent) recommendedAction = 'inspect_companion_lock';
+  else if (companion.receiptState === 'ambiguous' || companion.receiptState === 'started') recommendedAction = 'recover_companion_plugin';
+  else if (legacyV4V5DataPresent || legacyMcpPilotPresent || legacyConfigPluginPresent) recommendedAction = 'safe_migrate_v4_v5';
+
+  return {
+    ok: true,
+    action: 'inspect',
+    runtimeInstalled: Boolean(runtimeDir && existsSync(join(resolve(runtimeDir), 'package.json'))),
+    dataDir: resolvedData,
+    legacyV4V5DataPresent,
+    legacyMcpPilotPresent,
+    globalMcpMagicArchivePresent,
+    mcpServers,
+    legacyConfigPluginPresent,
+    legacyConfigPluginRoot,
+    cliFound: Boolean(cliPath),
+    companion,
+    recommendedAction
+  };
+}
+
 export async function runPostInstall({
   runtimeDir,
   dataDir,
@@ -459,7 +565,8 @@ export async function runPostInstall({
   skipHost = false,
   noPlugin = false,
   noStartCore = false,
-  noShortcuts = false
+  noShortcuts = false,
+  recoverCompanion = false
 } = {}) {
   assertMinNodeVersion();
   const runtime = verifyInstalledRuntime(runtimeDir);
@@ -486,7 +593,8 @@ export async function runPostInstall({
           installRoot: runtime.target,
           cliPath,
           confirm: true,
-          allowUpgrade: true
+          allowUpgrade: true,
+          recoverAmbiguous: recoverCompanion
         });
         steps.plugin = { verified: true, installed: true, cliPath, ...res };
       }
@@ -538,7 +646,15 @@ if (process.argv[1] && isAbsolute(process.argv[1]) && resolve(process.argv[1]) =
     return idx >= 0 ? args[idx + 1] : null;
   };
   try {
-    if (sub === 'repair') {
+    if (sub === 'inspect') {
+      const res = inspectEnvironment({
+        runtimeDir: flag('--target'),
+        dataDir: flag('--data') || resolve(process.env.LOCALAPPDATA || '.', 'MagicArchive', 'data'),
+        homeDir: flag('--home') || process.env.USERPROFILE || process.env.HOME,
+        agyPath: flag('--agy-path')
+      });
+      console.log(JSON.stringify(res, null, 2));
+    } else if (sub === 'repair') {
       const res = runSafeRepair(flag('--data'));
       console.log(JSON.stringify(res, null, 2));
     } else if (sub === 'post-install') {
@@ -553,7 +669,8 @@ if (process.argv[1] && isAbsolute(process.argv[1]) && resolve(process.argv[1]) =
         skipHost: args.includes('--skip-host'),
         noPlugin: args.includes('--no-plugin'),
         noStartCore: args.includes('--no-start-core'),
-        noShortcuts: args.includes('--no-shortcuts')
+        noShortcuts: args.includes('--no-shortcuts'),
+        recoverCompanion: args.includes('--recover-companion')
       });
       console.log(JSON.stringify(res, null, 2));
     } else if (sub === 'theme') {
@@ -569,11 +686,17 @@ if (process.argv[1] && isAbsolute(process.argv[1]) && resolve(process.argv[1]) =
       });
       console.log(JSON.stringify(res, null, 2));
     } else {
-      console.error('Usage: setup-runtime.mjs <repair|post-install|theme> ...');
+      console.error('Usage: setup-runtime.mjs <inspect|repair|post-install|theme> ...');
       process.exit(2);
     }
   } catch (err) {
-    console.error(JSON.stringify({ ok: false, error: err.message, code: err.code ?? 'SETUP_RUNTIME_FAILED' }));
-    process.exit(err.code === 'LOCK_OWNER_ACTIVE_OR_UNIFIED' ? 3 : 1);
+    console.error(JSON.stringify({
+      ok: false,
+      error: err.message,
+      code: err.code ?? 'SETUP_RUNTIME_FAILED',
+      ...(err.diagnostic ? { diagnostic: err.diagnostic } : {}),
+      ...(err.receiptPath ? { receiptPath: err.receiptPath } : {})
+    }));
+    process.exit(['LOCK_OWNER_ACTIVE_OR_UNVERIFIED', 'LOCK_OWNER_ACTIVE_OR_UNIFIED'].includes(err.code) ? 3 : 1);
   }
 }
