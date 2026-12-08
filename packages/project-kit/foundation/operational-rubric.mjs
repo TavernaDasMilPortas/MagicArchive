@@ -1,63 +1,318 @@
-// Structural criteria only. No simulated competence score or runtime certification.
-const text=v=>typeof v==='string'&&v.trim().length>0;
-const strings=v=>Array.isArray(v)?v.filter(text):[];
-const unique=v=>new Set(strings(v).map(x=>x.trim().toLowerCase())).size;
-const protectedPath=p=>{const s=String(p).replaceAll('\\','/').replace(/\/$/,'').toLowerCase();return ['.agents','.agents/plugins','.agents/plugins/magicarchive'].includes(s)||s.startsWith('.agents/plugins/magicarchive/')||s.startsWith('.agents/.magicarchive-plugin-');};
-// A limited security review is never a sufficient structural approval.
- // This is a review coverage gate, not a vulnerability detector or runtime test.
-export function securityBoundaryReviewFindings(proposal){
- const records=new Map((proposal.semanticReviewRecords??[]).map(r=>[r.entityId,r]));
- const out=[];
- for(const c of proposal.knowledgeModel?.boundaryContracts??proposal.proposedBoundaryContracts??[]){
-  if(c.claimRole!=='security_risk')continue;
-  const r=records.get('boundary:'+c.id),paths=[...new Set([c.producer?.path,c.consumer?.path].filter(text))];
-  if(r?.status!=='reviewed'||!paths.length||paths.some(p=>!(/^[a-f0-9]{64}$/.test(r.evidenceHashes?.[p]??''))))out.push({entityId:c.id,entityKind:'boundary_contract',code:'V5_SECURITY_REVIEW_INCOMPLETE',blocking:true,message:'Risco de segurança exige revisão semântica sem lacuna de compreensão, com evidência atual dos dois endpoints. Runtime e aprovação humana continuam separados.'});
- }
- return out;
+// Structural + automated intellectual heuristics (never equivalent to human review or runtime proof).
+const text = v => typeof v === 'string' && v.trim().length > 0;
+const strings = v => Array.isArray(v) ? v.filter(text) : [];
+const unique = v => new Set(strings(v).map(x => x.trim().toLowerCase())).size;
+const protectedPath = p => {
+  const s = String(p).replaceAll('\\', '/').replace(/\/$/, '').toLowerCase();
+  return ['.agents', '.agents/plugins', '.agents/plugins/magicarchive'].includes(s) ||
+    s.startsWith('.agents/plugins/magicarchive/') ||
+    s.startsWith('.agents/.magicarchive-plugin-');
+};
+
+const GENERIC_BOILERPLATE_PHRASES = [
+  'seguir boas praticas',
+  'seguir boas práticas',
+  'follow best practices',
+  'manter codigo limpo',
+  'manter código limpo',
+  'verificar tudo',
+  'testar mudancas',
+  'testar mudanças',
+  'sem detalhes',
+  'contrato completo com evidencias independentes',
+  'referencia ausente ou alteracao fora do escopo',
+  'implementar melhorias gerais',
+  'refatorar conforme necessario'
+];
+
+function normalizeTokens(val) {
+  return String(val ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .replace(/[^a-z0-9_./-]+/g, ' ')
+    .split(/\s+/)
+    .filter(t => t.length >= 3);
 }
-export function operationalEntityRubric(proposal){
- const findings=securityBoundaryReviewFindings(proposal),builders=(proposal.proposedSpecialists??[]).filter(s=>['builder','specialist','constructor'].includes(s.role)&&s.entityKind!=='skill_only');
- const skills=new Map((proposal.proposedSkills??[]).map(s=>[s.id,s])),systems=new Map((proposal.knowledgeModel?.systems??[]).map(s=>[s.id,s]));
- const issue=(s,code,message,blocking=true,entityKind='specialist')=>findings.push({entityId:s.id,entityKind,code,message,blocking});
- for(const s of builders){
-  const paths=strings(s.paths);
-  if(!paths.length)issue(s,'V5_SCOPE_REQUIRED','Defina escopo explícito do especialista, fundamentado em sistemas observados.');
-  if(paths.some(protectedPath))issue(s,'V5_MANAGED_INFRASTRUCTURE_SCOPE','Infraestrutura gerenciada do MagicArchive não é responsabilidade autoral de um Artífice do projeto.');
-  // Flat repositories may have root-level source files. Flag broad scope for
-  // review rather than inventing subdomains or blocking all such projects.
-  if(paths.some(p=>p==='.'||p==='./'))issue(s,'V5_BROAD_ROOT_SCOPE','Escopo raiz exige revisão humana e exclusões específicas; prefira arquivos/diretórios delimitados.',false);
-  if(!strings(s.responsibilities).length||!strings(s.boundaries).length)issue(s,'V5_RESPONSIBILITY_BOUNDARIES','Declare responsabilidades e limites de atuação.');
-  const owned=(s.systems??[]).map(id=>systems.get(id)).filter(Boolean),count=owned.reduce((n,x)=>n+(x.fileCount??0),0);
-  if(count>=200)issue(s,'V5_LARGE_SPECIALIST_REVIEW','Domínio com '+count+' arquivos: justifique coesão ou refine subdomínios; quantidade isolada não determina especialização.',false);
-  const sk=skills.get(s.id);
-  if(!sk){issue(s,'V5_OPERATIONAL_SKILL_MISSING','Especialista proposto sem skill operacional correspondente.');continue;}
-  if(!strings(sk.whenToUse).length||!strings(sk.whenNotToUse).length)issue(sk,'V5_ROUTING_CRITERIA','Skill precisa de gatilhos positivos e negativos.',true,'skill');
-  const cases=(sk.concreteScenarios??[]).filter(c=>text(c.situation)&&text(c.validAction)&&text(c.invalidAction));
-  if(unique(cases.map(c=>c.situation))<2)issue(sk,'V5_DISTINCT_OPERATIONAL_SCENARIOS','Apresente dois cenários distintos com situação, ação válida e ação inválida, vinculados a evidência real. Não duplique exemplos.',true,'skill');
-  if(cases.length>=2&&(unique(cases.map(c=>c.validAction))<2||unique(cases.map(c=>c.invalidAction))<2))issue(sk,'V5_REPEATED_SCENARIO_ACTIONS','Ações repetidas entre cenários exigem revisão de especificidade; não confundir texto distinto com competência.',false,'skill');
-  if(unique(sk.procedure)<2||!strings(sk.acceptanceCriteria).length||!strings(sk.requiredVerifications).length)issue(sk,'V5_ACTION_AND_VERIFICATION','Skill precisa de procedimento, critérios de aceite e verificações aplicáveis.',true,'skill');
- }
- const targets=new Set((proposal.semanticReviewRecords??[]).map(r=>r.entityId));
- const buildersCount=Math.max(1,builders.length);
- const scopeIssues=findings.filter(f=>['V5_SCOPE_REQUIRED','V5_MANAGED_INFRASTRUCTURE_SCOPE','OWNERSHIP_ROOT_CATCHALL','OWNERSHIP_WRITE_CONFLICT'].includes(f.code)).length;
- const skillIssues=findings.filter(f=>['V5_OPERATIONAL_SKILL_MISSING','V5_ROUTING_CRITERIA','V5_DISTINCT_OPERATIONAL_SCENARIOS','V5_REPEATED_SCENARIO_ACTIONS','V5_ACTION_AND_VERIFICATION'].includes(f.code)).length;
- const contractIssues=findings.filter(f=>['V5_SECURITY_REVIEW_INCOMPLETE','SECURITY_RISK_AS_INVARIANT'].includes(f.code)).length;
- const routingTriggersCount=builders.filter(b=>strings(b.triggers).length>0&&(skills.get(b.id)?strings(skills.get(b.id).whenToUse).length>0:false)).length;
- const universalCount=(proposal.universalCore??proposal.knowledgeModel?.universalCore??[]).length;
 
- const clamp10=v=>Math.max(0,Math.min(10,Number(v.toFixed(2))));
- const weightedBreakdown={
-  scopePrecision:{weight:25,score10:clamp10(10-scopeIssues*(10/buildersCount)),anchor:'OwnershipScope explícito sem "." e sem conflitos'},
-  competencyDepth:{weight:25,score10:clamp10(10-skillIssues*(8/buildersCount)),anchor:'Skills 3 camadas e >=2 cenários distintos baseados em evidência'},
-  contractRigor:{weight:20,score10:clamp10(10-contractIssues*5),anchor:'Fronteiras classificadas separando risco/dívida de invariante'},
-  verificationCoverage:{weight:15,score10:clamp10((builders.filter(b=>strings(b.mandatoryCheckers).length>0).length/buildersCount)*10),anchor:'Verificadores canônicos vinculados sem falsa aprovação'},
-  routingClarity:{weight:10,score10:clamp10((routingTriggersCount/buildersCount)*10),anchor:'Gatilhos positivos/negativos claros sem ambiguidade'},
-  roleCompleteness:{weight:5,score10:clamp10(universalCount>=6?10:(universalCount/6)*10),anchor:'Papéis universais operacionais (incluindo Conselho)'}
- };
- const weightedScore=Number(Object.values(weightedBreakdown).reduce((acc,d)=>acc+(d.score10/10)*d.weight,0).toFixed(2));
- const eliminatoryCodes=new Set(['OWNERSHIP_ROOT_CATCHALL','OWNERSHIP_WRITE_CONFLICT','V4_SYSTEM_WITHOUT_OWNER','V5_MANAGED_INFRASTRUCTURE_SCOPE','SECURITY_RISK_AS_INVARIANT','V5_SECURITY_REVIEW_INCOMPLETE']);
- const eliminatoryBlockers=findings.filter(f=>f.blocking&&eliminatoryCodes.has(f.code));
- const rubricPassed=weightedScore>=85&&eliminatoryBlockers.length===0&&findings.filter(x=>x.blocking).length===0;
+function collectGroundingTokens(specialist, sys, dossiers) {
+  const tokens = new Set();
+  const addAll = arr => {
+    for (const item of arr ?? []) {
+      for (const t of normalizeTokens(item)) tokens.add(t);
+    }
+  };
+  addAll(specialist.paths);
+  addAll(specialist.symbols);
+  addAll(specialist.systems);
+  addAll(sys?.files);
+  addAll(sys?.sampleFiles);
+  addAll((sys?.keySymbols ?? []).map(k => k.qualifiedName ?? k.name));
+  addAll((sys?.invariants ?? []).flatMap(i => [i.component, i.property]));
+  for (const d of dossiers) {
+    addAll(d.entryPoints);
+    addAll(d.keySymbols?.map?.(k => k.qualifiedName ?? k.name) ?? d.keySymbols);
+  }
+  return tokens;
+}
 
- return {profile:'v5_operational_entities_v1',builderCount:builders.length,findings,blockingCount:findings.filter(x=>x.blocking).length,warningCount:findings.filter(x=>!x.blocking).length,reviewRecords:targets.size,weightedScore,passingThreshold:85,weightedBreakdown,eliminatoryBlockers,rubricPassed,intellectualQuality:'requires_human_review',runtimeProof:'not_inferred',securityAssessment:'requires_semantic_review'};
+// A limited security review is never a sufficient structural approval.
+// This is a review coverage gate, not a vulnerability detector or runtime test.
+export function securityBoundaryReviewFindings(proposal) {
+  const records = new Map((proposal.semanticReviewRecords ?? []).map(r => [r.entityId, r]));
+  const out = [];
+  for (const c of proposal.knowledgeModel?.boundaryContracts ?? proposal.proposedBoundaryContracts ?? []) {
+    if (c.claimRole !== 'security_risk') continue;
+    const r = records.get('boundary:' + c.id);
+    const paths = [...new Set([c.producer?.path, c.consumer?.path].filter(text))];
+    if (r?.status !== 'reviewed' || !paths.length || paths.some(p => !(/^[a-f0-9]{64}$/.test(r.evidenceHashes?.[p] ?? '')))) {
+      out.push({
+        entityId: c.id,
+        entityKind: 'boundary_contract',
+        code: 'V5_SECURITY_REVIEW_INCOMPLETE',
+        blocking: true,
+        message: 'Risco de segurança exige revisão semântica sem lacuna de compreensão, com evidência atual dos dois endpoints. Runtime e aprovação humana continuam separados.'
+      });
+    }
+  }
+  return out;
+}
+
+export function operationalEntityRubric(proposal) {
+  const findings = securityBoundaryReviewFindings(proposal);
+  const builders = (proposal.proposedSpecialists ?? []).filter(s => ['builder', 'specialist', 'constructor'].includes(s.role) && s.entityKind !== 'skill_only');
+  const skills = new Map((proposal.proposedSkills ?? []).map(s => [s.id, s]));
+  const systems = new Map((proposal.knowledgeModel?.systems ?? []).map(s => [s.id, s]));
+  const dossiersBySys = new Map(((proposal.systemDossiers ?? proposal.knowledgeModel?.dossiers ?? []).map(d => [d.systemId, d])));
+  const issue = (s, code, message, blocking = true, entityKind = 'specialist') =>
+    findings.push({ entityId: s.id, entityKind, code, message, blocking });
+
+  const specScores = [];
+  const depthScores = [];
+  const actionScores = [];
+  const coherenceScores = [];
+
+  for (const s of builders) {
+    const paths = strings(s.paths);
+    if (!paths.length) issue(s, 'V5_SCOPE_REQUIRED', 'Defina escopo explícito do especialista, fundamentado em sistemas observados.');
+    if (paths.some(protectedPath)) issue(s, 'V5_MANAGED_INFRASTRUCTURE_SCOPE', 'Infraestrutura gerenciada do MagicArchive não é responsabilidade autoral de um Artífice do projeto.');
+    if (paths.some(p => p === '.' || p === './')) issue(s, 'V5_BROAD_ROOT_SCOPE', 'Escopo raiz exige revisão humana e exclusões específicas; prefira arquivos/diretórios delimitados.', false);
+    if (!strings(s.responsibilities).length || !strings(s.boundaries).length) issue(s, 'V5_RESPONSIBILITY_BOUNDARIES', 'Declare responsabilidades e limites de atuação.');
+    const owned = (s.systems ?? []).map(id => systems.get(id)).filter(Boolean);
+    const count = owned.reduce((n, x) => n + (x.fileCount ?? 0), 0);
+    if (count >= 200) issue(s, 'V5_LARGE_SPECIALIST_REVIEW', 'Domínio com ' + count + ' arquivos: justifique coesão ou refine subdomínios; quantidade isolada não determina especialização.', false);
+
+    const sk = skills.get(s.id);
+    if (!sk) {
+      issue(s, 'V5_OPERATIONAL_SKILL_MISSING', 'Especialista proposto sem skill operacional correspondente.');
+      specScores.push(0);
+      depthScores.push(0);
+      actionScores.push(0);
+      coherenceScores.push(0);
+      continue;
+    }
+
+    const posTriggers = strings(sk.whenToUse);
+    const negTriggers = strings(sk.whenNotToUse);
+    if (!posTriggers.length || !negTriggers.length) {
+      issue(sk, 'V5_ROUTING_CRITERIA', 'Skill precisa de gatilhos positivos e negativos.', true, 'skill');
+    }
+
+    const cases = (sk.concreteScenarios ?? []).filter(c => text(c.situation) && text(c.validAction) && text(c.invalidAction));
+    if (unique(cases.map(c => c.situation)) < 2) {
+      issue(sk, 'V5_DISTINCT_OPERATIONAL_SCENARIOS', 'Apresente dois cenários distintos com situação, ação válida e ação inválida, vinculados a evidência real. Não duplique exemplos.', true, 'skill');
+    }
+    if (cases.length >= 2 && (unique(cases.map(c => c.validAction)) < 2 || unique(cases.map(c => c.invalidAction)) < 2)) {
+      issue(sk, 'V5_REPEATED_SCENARIO_ACTIONS', 'Ações repetidas entre cenários exigem revisão de especificidade; não confundir texto distinto com competência.', false, 'skill');
+    }
+    const steps = strings(sk.procedure);
+    const verifications = strings(sk.requiredVerifications);
+    const criteria = strings(sk.acceptanceCriteria);
+    if (unique(steps) < 2 || !criteria.length || !verifications.length) {
+      issue(sk, 'V5_ACTION_AND_VERIFICATION', 'Skill precisa de procedimento, critérios de aceite e verificações aplicáveis.', true, 'skill');
+    }
+
+    // --- Intellectual Assessment (non-structural indicators, clearly separated from structural gate) ---
+    const relatedDossiers = owned.map(sys => dossiersBySys.get(sys.id)).filter(Boolean);
+    const grounding = collectGroundingTokens(s, owned[0], relatedDossiers);
+    const skillCorpus = [
+      ...steps,
+      ...cases.flatMap(c => [c.situation, c.validAction, c.invalidAction]),
+      ...posTriggers
+    ].join(' ').toLowerCase();
+
+    const hitsBoilerplate = GENERIC_BOILERPLATE_PHRASES.some(phrase => skillCorpus.includes(phrase));
+    const matchedGrounding = [...grounding].filter(tok => skillCorpus.includes(tok));
+    let spScore = 10;
+    if (hitsBoilerplate || (grounding.size > 0 && matchedGrounding.length < Math.min(2, grounding.size))) {
+      spScore -= hitsBoilerplate ? 5 : 4;
+      issue(
+        sk,
+        'V55_GENERIC_SKILL_BOILERPLATE',
+        'Skill pouco fundamentada nos símbolos, caminhos ou contratos observados do domínio; evitar texto genérico.',
+        false,
+        'skill'
+      );
+    }
+    const posSet = new Set(posTriggers.map(t => t.toLowerCase()));
+    const overlapsNeg = negTriggers.some(t => posSet.has(t.toLowerCase()));
+    if (overlapsNeg || !negTriggers.some(t => t.trim().length >= 18)) {
+      spScore -= 3;
+      issue(
+        sk,
+        'V55_NON_DISCRIMINATING_EXCLUSIONS',
+        'Gatilhos negativos (whenNotToUse) insuficientes para evitar captura indevida de missões fora de escopo.',
+        false,
+        'skill'
+      );
+    }
+    specScores.push(Math.max(0, spScore));
+
+    // Depth: 3-layer grimoire, distinct rich scenarios (>=25 chars valid/invalid actions), limitations & escalation
+    let dScore = 10;
+    const hasLayers = Boolean(sk.grimoireLayers && (sk.skillBindings?.length ?? 0) >= 2);
+    if (!hasLayers) dScore -= 3;
+    const shallowScenarios = cases.length < 2 || cases.some(c => c.validAction.trim().length < 20 || c.invalidAction.trim().length < 20);
+    if (shallowScenarios) dScore -= 3;
+    if (!strings(sk.limitationsAndEscalation).length) dScore -= 2;
+    if (dScore < 7) {
+      issue(
+        sk,
+        'V55_SHALLOW_SKILL_DEPTH',
+        'Profundidade limitada: recomende grimório em 3 camadas, ações detalhadas por cenário e limites de escalonamento.',
+        false,
+        'skill'
+      );
+    }
+    depthScores.push(Math.max(0, dScore));
+
+    // Actionability: concrete detailed steps, verifier references, preconditions, rollbackPlan
+    let aScore = 10;
+    const detailedSteps = steps.filter(st => st.trim().length >= 22);
+    if (detailedSteps.length < 2) aScore -= 4;
+    if (!strings(sk.preconditions).length) aScore -= 2;
+    if (!text(sk.rollbackPlan)) aScore -= 2;
+    if (aScore < 7) {
+      issue(
+        sk,
+        'V55_WEAK_ACTIONABILITY',
+        'Acionabilidade fraca: passos do procedimento muito curtos ou ausentes de pré-condições/plano de reversão.',
+        false,
+        'skill'
+      );
+    }
+    actionScores.push(Math.max(0, aScore));
+
+    // Coherence: specialist vs skill scope, verifiers, and dossier consistency
+    let cScore = 10;
+    const skPaths = new Set(strings(sk.allowedScope?.paths));
+    const pathMismatch = paths.length > 0 && skPaths.size > 0 && !paths.some(p => skPaths.has(p));
+    const checkerSet = new Set(verifications);
+    const spCheckers = strings(s.mandatoryCheckers);
+    const verifierMismatch = spCheckers.length > 0 && !spCheckers.some(c => checkerSet.has(c));
+    if (pathMismatch || verifierMismatch) {
+      cScore -= 5;
+      issue(
+        s,
+        'V55_ENTITY_COHERENCE_MISMATCH',
+        'Divergência entre escopo/verificadores do Artífice e da Skill vinculada.',
+        false,
+        'specialist'
+      );
+    }
+    if (owned.length > 0 && relatedDossiers.length === 0) {
+      cScore -= 3;
+      issue(s, 'V55_SHALLOW_DOSSIER', 'Sistema owned sem dossiê estruturado correspondente.', false, 'dossier');
+    } else if (relatedDossiers.some(d => !strings(d.responsibilities).length && !text(d.summary))) {
+      cScore -= 3;
+      issue(s, 'V55_SHALLOW_DOSSIER', 'Dossiê estruturado sem responsabilidades nem resumo técnico.', false, 'dossier');
+    }
+    coherenceScores.push(Math.max(0, cScore));
+  }
+
+  const robustScore = arr => {
+    if (!arr.length) return 10;
+    const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
+    const min = Math.min(...arr);
+    return Number((mean * 0.4 + min * 0.6).toFixed(2));
+  };
+  const specificityScore10 = robustScore(specScores);
+  const depthScore10 = robustScore(depthScores);
+  const actionabilityScore10 = robustScore(actionScores);
+  const coherenceScore10 = robustScore(coherenceScores);
+  const intellectualComposite10 = Number(((specificityScore10 + depthScore10 + actionabilityScore10 + coherenceScore10) / 4).toFixed(2));
+
+  const targets = new Set((proposal.semanticReviewRecords ?? []).map(r => r.entityId));
+  const buildersCount = Math.max(1, builders.length);
+  const scopeIssues = findings.filter(f => ['V5_SCOPE_REQUIRED', 'V5_MANAGED_INFRASTRUCTURE_SCOPE', 'OWNERSHIP_ROOT_CATCHALL', 'OWNERSHIP_WRITE_CONFLICT'].includes(f.code)).length;
+  const coherenceIssues = findings.filter(f => ['V55_ENTITY_COHERENCE_MISMATCH', 'V55_SHALLOW_DOSSIER'].includes(f.code)).length;
+  const skillStructuralIssues = findings.filter(f => ['V5_OPERATIONAL_SKILL_MISSING', 'V5_ROUTING_CRITERIA', 'V5_DISTINCT_OPERATIONAL_SCENARIOS', 'V5_REPEATED_SCENARIO_ACTIONS', 'V5_ACTION_AND_VERIFICATION'].includes(f.code)).length;
+  const intellectualSkillIssues = findings.filter(f => ['V55_GENERIC_SKILL_BOILERPLATE', 'V55_SHALLOW_SKILL_DEPTH', 'V55_WEAK_ACTIONABILITY'].includes(f.code)).length;
+  const contractIssues = findings.filter(f => ['V5_SECURITY_REVIEW_INCOMPLETE', 'SECURITY_RISK_AS_INVARIANT'].includes(f.code)).length;
+  const routingTriggersCount = builders.filter(b => strings(b.triggers).length > 0 && (skills.get(b.id) ? strings(skills.get(b.id).whenToUse).length > 0 : false)).length;
+  const universalCount = (proposal.universalCore ?? proposal.knowledgeModel?.universalCore ?? []).length;
+
+  const clamp10 = v => Math.max(0, Math.min(10, Number(v.toFixed(2))));
+  const baseCompetency10 = clamp10(10 - skillStructuralIssues * (8 / buildersCount) - intellectualSkillIssues * 2.5);
+  const competencyBlended10 = builders.length ? clamp10(Math.min(baseCompetency10, intellectualComposite10)) : 10;
+  const exclusionPenaltyCount = findings.filter(f => f.code === 'V55_NON_DISCRIMINATING_EXCLUSIONS').length;
+  const routingScore10 = clamp10(((routingTriggersCount / buildersCount) * 10) - (exclusionPenaltyCount * 4));
+
+  const weightedBreakdown = {
+    scopePrecision: { weight: 25, score10: clamp10(10 - scopeIssues * (10 / buildersCount) - coherenceIssues * 2.5), anchor: 'OwnershipScope explícito sem "." e sem conflitos' },
+    competencyDepth: { weight: 25, score10: competencyBlended10, anchor: 'Skills 3 camadas, especificidade em símbolos/caminhos e >=2 cenários acionáveis' },
+    contractRigor: { weight: 20, score10: clamp10(10 - contractIssues * 5), anchor: 'Fronteiras classificadas separando risco/dívida de invariante' },
+    verificationCoverage: { weight: 15, score10: clamp10((builders.filter(b => strings(b.mandatoryCheckers).length > 0).length / buildersCount) * 10), anchor: 'Verificadores canônicos vinculados sem falsa aprovação' },
+    routingClarity: { weight: 10, score10: routingScore10, anchor: 'Gatilhos positivos e negativos discriminantes sem ambiguidade' },
+    roleCompleteness: { weight: 5, score10: clamp10(universalCount >= 6 ? 10 : (universalCount / 6) * 10), anchor: 'Papéis universais operacionais (incluindo Conselho)' }
+  };
+  const weightedScore = Number(Object.values(weightedBreakdown).reduce((acc, d) => acc + (d.score10 / 10) * d.weight, 0).toFixed(2));
+  const eliminatoryCodes = new Set(['OWNERSHIP_ROOT_CATCHALL', 'OWNERSHIP_WRITE_CONFLICT', 'V4_SYSTEM_WITHOUT_OWNER', 'V5_MANAGED_INFRASTRUCTURE_SCOPE', 'SECURITY_RISK_AS_INVARIANT', 'V5_SECURITY_REVIEW_INCOMPLETE']);
+  const eliminatoryBlockers = findings.filter(f => f.blocking && eliminatoryCodes.has(f.code));
+  const rubricPassed = weightedScore >= 85 && eliminatoryBlockers.length === 0 && findings.filter(x => x.blocking).length === 0;
+
+  const intellectualFindingCodes = new Set([
+    'V55_GENERIC_SKILL_BOILERPLATE',
+    'V55_NON_DISCRIMINATING_EXCLUSIONS',
+    'V55_SHALLOW_SKILL_DEPTH',
+    'V55_WEAK_ACTIONABILITY',
+    'V55_ENTITY_COHERENCE_MISMATCH',
+    'V55_SHALLOW_DOSSIER'
+  ]);
+
+  return {
+    profile: 'v5_operational_entities_v1',
+    builderCount: builders.length,
+    findings,
+    blockingCount: findings.filter(x => x.blocking).length,
+    warningCount: findings.filter(x => !x.blocking).length,
+    reviewRecords: targets.size,
+    weightedScore,
+    passingThreshold: 85,
+    weightedBreakdown,
+    eliminatoryBlockers,
+    rubricPassed,
+    structuralQuality: {
+      passed: findings.filter(x => x.blocking).length === 0 && eliminatoryBlockers.length === 0,
+      blockingCount: findings.filter(x => x.blocking).length,
+      eliminatoryCount: eliminatoryBlockers.length
+    },
+    intellectualAssessment: {
+      specificityScore10,
+      depthScore10,
+      actionabilityScore10,
+      coherenceScore10,
+      compositeScore10: intellectualComposite10,
+      automatedIndicatorsOnly: true,
+      certifiesIntellectualQuality: false,
+      requiresHumanReview: true,
+      findings: findings.filter(f => intellectualFindingCodes.has(f.code))
+    },
+    behavioralQuality: {
+      runtimeProof: 'not_inferred',
+      note: 'Indicadores estáticos/intelectuais automatizados não comprovam execução nem comportamento em runtime.'
+    },
+    intellectualQuality: 'requires_human_review',
+    runtimeProof: 'not_inferred',
+    securityAssessment: 'requires_semantic_review'
+  };
 }

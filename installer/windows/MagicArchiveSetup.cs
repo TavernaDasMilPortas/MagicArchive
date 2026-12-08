@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.IO.Compression;
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("MagicArchive Setup")]
@@ -16,35 +19,59 @@ using System.Windows.Forms;
 
 namespace MagicArchive.Setup
 {
+    public sealed class ProcessResult
+    {
+        public int ExitCode;
+        public string Stdout;
+        public string Stderr;
+    }
+
     public static class Program
     {
+        private const string EmbeddedZipName = "MagicArchive.Payload.zip";
+        private const string EmbeddedShaName = "MagicArchive.Payload.sha256";
+
         [STAThread]
         public static int Main(string[] args)
         {
             var opts = ParseArgs(args);
             if (opts.ContainsKey("headless-test"))
             {
-                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"verify-manifest\"]}");
+                bool hasEmb = HasEmbeddedPayload();
+                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"embeddedPayload\":" + (hasEmb ? "true" : "false") + ",\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"verify-manifest\",\"verify-embedded\"]}");
                 return 0;
+            }
+            if (opts.ContainsKey("verify-embedded"))
+            {
+                return VerifyEmbeddedPayloadCommand();
             }
             if (opts.ContainsKey("verify-manifest"))
             {
-                string dir = opts.ContainsKey("verify-manifest") && !string.IsNullOrEmpty(opts["verify-manifest"])
+                string dir = !string.IsNullOrEmpty(opts["verify-manifest"])
                     ? opts["verify-manifest"]
                     : AppDomain.CurrentDomain.BaseDirectory;
                 return VerifyManifest(dir);
             }
             if (opts.ContainsKey("install"))
             {
-                return RunInstallOrUpdate(opts);
+                var r = RunInstallOrUpdate(opts);
+                if (!string.IsNullOrEmpty(r.Stdout)) Console.WriteLine(r.Stdout.TrimEnd());
+                if (!string.IsNullOrEmpty(r.Stderr)) Console.Error.WriteLine(r.Stderr.TrimEnd());
+                return r.ExitCode;
             }
             if (opts.ContainsKey("repair"))
             {
-                return RunRepair(opts);
+                var r = RunRepair(opts);
+                if (!string.IsNullOrEmpty(r.Stdout)) Console.WriteLine(r.Stdout.TrimEnd());
+                if (!string.IsNullOrEmpty(r.Stderr)) Console.Error.WriteLine(r.Stderr.TrimEnd());
+                return r.ExitCode;
             }
             if (opts.ContainsKey("uninstall"))
             {
-                return RunUninstall(opts);
+                var r = RunUninstall(opts);
+                if (!string.IsNullOrEmpty(r.Stdout)) Console.WriteLine(r.Stdout.TrimEnd());
+                if (!string.IsNullOrEmpty(r.Stderr)) Console.Error.WriteLine(r.Stderr.TrimEnd());
+                return r.ExitCode;
             }
             if (opts.ContainsKey("consent"))
             {
@@ -52,12 +79,15 @@ namespace MagicArchive.Setup
             }
             if (opts.ContainsKey("theme"))
             {
-                return RunThemeToggle(opts);
+                var r = RunThemeToggle(opts);
+                if (!string.IsNullOrEmpty(r.Stdout)) Console.WriteLine(r.Stdout.TrimEnd());
+                if (!string.IsNullOrEmpty(r.Stderr)) Console.Error.WriteLine(r.Stderr.TrimEnd());
+                return r.ExitCode;
             }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new SetupMainForm());
+            Application.Run(new SetupMainForm(opts));
             return 0;
         }
 
@@ -80,8 +110,123 @@ namespace MagicArchive.Setup
             return dict;
         }
 
+        public static bool HasEmbeddedPayload()
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            return asm.GetManifestResourceInfo(EmbeddedZipName) != null &&
+                   asm.GetManifestResourceInfo(EmbeddedShaName) != null;
+        }
+
+        public static int VerifyEmbeddedPayloadCommand()
+        {
+            try
+            {
+                var asm = Assembly.GetExecutingAssembly();
+                if (!HasEmbeddedPayload())
+                {
+                    Console.Error.WriteLine("{\"ok\":false,\"error\":\"NO_EMBEDDED_PAYLOAD\"}");
+                    return 2;
+                }
+                string expectedSha;
+                using (var s = asm.GetManifestResourceStream(EmbeddedShaName))
+                using (var sr = new StreamReader(s, Encoding.UTF8))
+                {
+                    expectedSha = sr.ReadToEnd().Trim().ToLowerInvariant();
+                }
+                string actualSha;
+                long bytes;
+                using (var s = asm.GetManifestResourceStream(EmbeddedZipName))
+                using (var sha = SHA256.Create())
+                {
+                    bytes = s.Length;
+                    actualSha = BytesToHex(sha.ComputeHash(s));
+                }
+                if (actualSha != expectedSha)
+                {
+                    Console.Error.WriteLine("{\"ok\":false,\"error\":\"EMBEDDED_PAYLOAD_CHECKSUM_MISMATCH\"}");
+                    return 4;
+                }
+                Console.WriteLine("{\"ok\":true,\"embeddedPayload\":true,\"sha256\":\"" + actualSha + "\",\"bytes\":" + bytes + "}");
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("{\"ok\":false,\"error\":\"" + EscapeJson(ex.Message) + "\"}");
+                return 1;
+            }
+        }
+
+        private static string ExtractEmbeddedPayloadToTemp()
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            if (!HasEmbeddedPayload())
+                throw new InvalidOperationException("No embedded payload present in executable and no --source directory provided.");
+
+            string expectedSha;
+            using (var s = asm.GetManifestResourceStream(EmbeddedShaName))
+            using (var sr = new StreamReader(s, Encoding.UTF8))
+            {
+                expectedSha = sr.ReadToEnd().Trim().ToLowerInvariant();
+            }
+
+            string extractDir = Path.Combine(Path.GetTempPath(), "ma-payload-" + DateTime.UtcNow.Ticks);
+            Directory.CreateDirectory(extractDir);
+            string tempZip = Path.Combine(extractDir, "_payload.zip");
+            try
+            {
+                using (var s = asm.GetManifestResourceStream(EmbeddedZipName))
+                using (var fs = File.Create(tempZip))
+                {
+                    s.CopyTo(fs);
+                }
+                string actualSha = Sha256Hex(tempZip);
+                if (actualSha != expectedSha)
+                    throw new InvalidDataException("Embedded payload SHA-256 verification failed.");
+
+                string fullBase = Path.GetFullPath(extractDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                using (var archive = ZipFile.OpenRead(tempZip))
+                {
+                    foreach (var entry in archive.Entries)
+                    {
+                        if (string.IsNullOrEmpty(entry.Name)) continue;
+                        string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                        if (Path.IsPathRooted(rel) || rel.Contains(".."))
+                            throw new InvalidDataException("Unsafe path inside embedded archive: " + entry.FullName);
+                        string dest = Path.GetFullPath(Path.Combine(extractDir, rel));
+                        if (!dest.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Zip entry escapes target dir: " + entry.FullName);
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                        entry.ExtractToFile(dest, true);
+                    }
+                }
+                File.Delete(tempZip);
+                return extractDir;
+            }
+            catch
+            {
+                try { if (Directory.Exists(extractDir)) Directory.Delete(extractDir, true); } catch { }
+                throw;
+            }
+        }
+
         public static int VerifyManifest(string dir)
         {
+            string err;
+            int code = VerifyManifestDetailed(dir, out err);
+            if (code == 0)
+            {
+                Console.WriteLine("{\"ok\":true,\"verified\":\"" + EscapeJson(Path.GetFullPath(dir)) + "\"}");
+            }
+            else
+            {
+                Console.Error.WriteLine(err);
+            }
+            return code;
+        }
+
+        public static int VerifyManifestDetailed(string dir, out string err)
+        {
+            err = null;
             try
             {
                 string full = Path.GetFullPath(dir);
@@ -89,7 +234,7 @@ namespace MagicArchive.Setup
                 string sums = Path.Combine(full, "SHA256SUMS.txt");
                 if (!File.Exists(pkg))
                 {
-                    Console.Error.WriteLine("Missing package.json in " + full);
+                    err = "Missing package.json in " + full;
                     return 2;
                 }
                 if (File.Exists(sums))
@@ -98,209 +243,485 @@ namespace MagicArchive.Setup
                     {
                         if (string.IsNullOrWhiteSpace(line)) continue;
                         int idx = line.IndexOf("  ", StringComparison.Ordinal);
-                        if (idx != 64) continue;
+                        if (idx != 64)
+                        {
+                            err = "Invalid SHA256SUMS entry format";
+                            return 3;
+                        }
                         string expected = line.Substring(0, 64).Trim().ToLowerInvariant();
                         string rel = line.Substring(66).Trim().Replace('/', Path.DirectorySeparatorChar);
                         if (Path.IsPathRooted(rel) || rel.Contains(".."))
                         {
-                            Console.Error.WriteLine("Unsafe traversal or rooted path in SHA256SUMS: " + rel);
+                            err = "Unsafe traversal or rooted path in SHA256SUMS: " + rel;
                             return 3;
                         }
                         string fullBase = full.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
                         string target = Path.GetFullPath(Path.Combine(full, rel));
                         if (!target.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
                         {
-                            Console.Error.WriteLine("Path escapes manifest directory: " + rel);
+                            err = "Path escapes manifest directory: " + rel;
                             return 3;
                         }
                         if (!File.Exists(target))
                         {
-                            Console.Error.WriteLine("Missing file from SHA256SUMS: " + rel);
+                            err = "Missing file from SHA256SUMS: " + rel;
                             return 3;
                         }
                         string actual = Sha256Hex(target);
                         if (actual != expected)
                         {
-                            Console.Error.WriteLine("Checksum mismatch: " + rel);
+                            err = "Checksum mismatch: " + rel;
                             return 4;
                         }
                     }
                 }
-                Console.WriteLine("{\"ok\":true,\"verified\":\"" + EscapeJson(full) + "\"}");
                 return 0;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine(ex.Message);
+                err = ex.Message;
                 return 1;
             }
         }
 
-        public static int RunInstallOrUpdate(Dictionary<string, string> opts)
+        public static string DefaultRuntimeDir()
         {
-            string source = opts.ContainsKey("source") && !string.IsNullOrEmpty(opts["source"])
-                ? Path.GetFullPath(opts["source"])
-                : AppDomain.CurrentDomain.BaseDirectory;
-            string defaultTarget = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MagicArchive", "runtime");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MagicArchive", "runtime");
+        }
+
+        public static string DefaultDataDir()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MagicArchive", "data");
+        }
+
+        public static ProcessResult RunInstallOrUpdate(Dictionary<string, string> opts)
+        {
             string target = opts.ContainsKey("target") && !string.IsNullOrEmpty(opts["target"])
                 ? Path.GetFullPath(opts["target"])
-                : defaultTarget;
+                : DefaultRuntimeDir();
             string dataDir = opts.ContainsKey("data") && !string.IsNullOrEmpty(opts["data"])
                 ? Path.GetFullPath(opts["data"])
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MagicArchive", "data");
+                : DefaultDataDir();
+            string homeDir = opts.ContainsKey("home") && !string.IsNullOrEmpty(opts["home"])
+                ? Path.GetFullPath(opts["home"])
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string port = opts.ContainsKey("port") && !string.IsNullOrEmpty(opts["port"]) ? opts["port"] : "47831";
+            string shortcutsDir = opts.ContainsKey("shortcuts-dir") && !string.IsNullOrEmpty(opts["shortcuts-dir"])
+                ? Path.GetFullPath(opts["shortcuts-dir"])
+                : "";
+            string agyPath = opts.ContainsKey("agy-path") ? opts["agy-path"] : "";
 
-            Directory.CreateDirectory(target);
-            Directory.CreateDirectory(dataDir);
+            string nodeCheckErr;
+            if (!CheckNodeMinVersion(out nodeCheckErr))
+            {
+                return new ProcessResult { ExitCode = 2, Stdout = "", Stderr = "{\"ok\":false,\"error\":\"" + EscapeJson(nodeCheckErr) + "\"}" };
+            }
+
+            string tempExtracted = null;
+            string source = null;
+            string backupDir = null;
+            bool targetExistedBefore = Directory.Exists(target);
             string journalPath = Path.Combine(dataDir, "setup-journal.json");
-            WriteSetupJournal(journalPath, "staging", source, target);
 
-            string[] copyDirs = new[] { "apps", "packages", "plugins", "scripts", "docs" };
-            int copied = 0;
-            int skippedUnchanged = 0;
-            foreach (string sub in copyDirs)
+            try
             {
-                string srcSub = Path.Combine(source, sub);
-                if (!Directory.Exists(srcSub)) continue;
-                string dstSub = Path.Combine(target, sub);
-                CopyTreeIdempotent(srcSub, dstSub, ref copied, ref skippedUnchanged);
-            }
-            string rootPkgSrc = Path.Combine(source, "package.json");
-            if (File.Exists(rootPkgSrc))
-            {
-                CopyFileWithPreflightRetry(rootPkgSrc, Path.Combine(target, "package.json"), ref copied, ref skippedUnchanged);
-            }
+                if (opts.ContainsKey("source") && !string.IsNullOrEmpty(opts["source"]))
+                {
+                    source = Path.GetFullPath(opts["source"]);
+                }
+                else if (HasEmbeddedPayload())
+                {
+                    tempExtracted = ExtractEmbeddedPayloadToTemp();
+                    source = tempExtracted;
+                }
+                else if (File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "package.json")))
+                {
+                    source = AppDomain.CurrentDomain.BaseDirectory;
+                }
+                else
+                {
+                    return new ProcessResult
+                    {
+                        ExitCode = 2,
+                        Stdout = "",
+                        Stderr = "{\"ok\":false,\"error\":\"SOURCE_UNAVAILABLE: Executable has no embedded payload and --source was not provided.\"}"
+                    };
+                }
 
-            WriteSetupJournal(journalPath, "completed", source, target);
-            Console.WriteLine("{\"ok\":true,\"action\":\"install\",\"copied\":" + copied + ",\"skippedUnchanged\":" + skippedUnchanged + ",\"target\":\"" + EscapeJson(target) + "\"}");
-            return 0;
+                string manifestErr;
+                int verifyCode = VerifyManifestDetailed(source, out manifestErr);
+                if (verifyCode != 0)
+                {
+                    return new ProcessResult
+                    {
+                        ExitCode = verifyCode,
+                        Stdout = "",
+                        Stderr = "{\"ok\":false,\"error\":\"SOURCE_MANIFEST_INVALID\",\"detail\":\"" + EscapeJson(manifestErr) + "\"}"
+                    };
+                }
+
+                Directory.CreateDirectory(dataDir);
+                WriteSetupJournal(journalPath, "staging", source, target);
+
+                // Backup previous runtime only when mutations will occur (keeps pure-unchanged rollback fast)
+                if (targetExistedBefore)
+                {
+                    backupDir = target.TrimEnd(Path.DirectorySeparatorChar) + ".backup-" + DateTime.UtcNow.Ticks;
+                }
+
+                int copied = 0;
+                int skippedUnchanged = 0;
+
+                // Determine if target differs before taking filesystem backup
+                Directory.CreateDirectory(target);
+                string[] copyDirs = new[] { "apps", "packages", "plugins", "scripts", "docs" };
+                var pendingOps = new List<KeyValuePair<string, string>>();
+                foreach (string sub in copyDirs)
+                {
+                    string srcSub = Path.Combine(source, sub);
+                    if (!Directory.Exists(srcSub)) continue;
+                    CollectCopyOps(srcSub, Path.Combine(target, sub), pendingOps, ref skippedUnchanged);
+                }
+                foreach (string rootFile in new[] { "package.json", "SHA256SUMS.txt", "RELEASE_MANIFEST.json", "RELEASE_NOTES.md" })
+                {
+                    string srcFile = Path.Combine(source, rootFile);
+                    if (!File.Exists(srcFile)) continue;
+                    string dstFile = Path.Combine(target, rootFile);
+                    if (File.Exists(dstFile) && Sha256Hex(srcFile) == Sha256Hex(dstFile)) skippedUnchanged++;
+                    else pendingOps.Add(new KeyValuePair<string, string>(srcFile, dstFile));
+                }
+
+                string selfExe = Assembly.GetExecutingAssembly().Location;
+                string targetExe = Path.Combine(target, "MagicArchive-Setup.exe");
+                if (File.Exists(selfExe) && (!File.Exists(targetExe) || Sha256Hex(selfExe) != Sha256Hex(targetExe)))
+                {
+                    pendingOps.Add(new KeyValuePair<string, string>(selfExe, targetExe));
+                }
+
+                if (pendingOps.Count > 0 && targetExistedBefore && backupDir != null)
+                {
+                    CopyTreeRaw(target, backupDir);
+                }
+
+                try
+                {
+                    foreach (var op in pendingOps)
+                    {
+                        CopySingleWithRetry(op.Key, op.Value);
+                        copied++;
+                    }
+
+                    string targetManifestErr;
+                    int targetVerify = VerifyManifestDetailed(target, out targetManifestErr);
+                    if (targetVerify != 0)
+                    {
+                        throw new InvalidDataException("Staged target manifest check failed: " + targetManifestErr);
+                    }
+
+                    // Run real runtime setup & verification (runtime integrity, agy plugin install, global MCP, Core start, shortcuts)
+                    string runtimeScript = Path.Combine(target, "scripts", "setup-runtime.mjs");
+                    if (!File.Exists(runtimeScript))
+                        throw new FileNotFoundException("Missing runtime configurator scripts/setup-runtime.mjs in " + target);
+
+                    var cli = new List<string>
+                    {
+                        QuoteWin32Arg(runtimeScript),
+                        "post-install",
+                        "--target", QuoteWin32Arg(target),
+                        "--data", QuoteWin32Arg(dataDir),
+                        "--home", QuoteWin32Arg(homeDir),
+                        "--port", QuoteWin32Arg(port),
+                        "--setup-exe", QuoteWin32Arg(File.Exists(targetExe) ? targetExe : selfExe)
+                    };
+                    if (!string.IsNullOrEmpty(shortcutsDir))
+                    {
+                        cli.Add("--shortcuts-dir");
+                        cli.Add(QuoteWin32Arg(shortcutsDir));
+                    }
+                    if (!string.IsNullOrEmpty(agyPath))
+                    {
+                        cli.Add("--agy-path");
+                        cli.Add(QuoteWin32Arg(agyPath));
+                    }
+                    if (opts.ContainsKey("skip-host")) cli.Add("--skip-host");
+                    if (opts.ContainsKey("no-plugin")) cli.Add("--no-plugin");
+                    if (opts.ContainsKey("no-start-core")) cli.Add("--no-start-core");
+                    if (opts.ContainsKey("no-shortcuts")) cli.Add("--no-shortcuts");
+
+                    var post = RunNodeCommand(cli);
+                    if (post.ExitCode != 0)
+                    {
+                        throw new InvalidOperationException("post-install verification failed: " + (string.IsNullOrEmpty(post.Stderr) ? post.Stdout : post.Stderr));
+                    }
+
+                    WriteSetupJournal(journalPath, "completed", source, target);
+                    string summaryJson = "{\"ok\":true,\"action\":\"install\",\"copied\":" + copied +
+                        ",\"skippedUnchanged\":" + skippedUnchanged +
+                        ",\"target\":\"" + EscapeJson(target) + "\"" +
+                        ",\"dataDir\":\"" + EscapeJson(dataDir) + "\"" +
+                        ",\"postInstall\":" + (string.IsNullOrWhiteSpace(post.Stdout) ? "null" : post.Stdout.Trim()) + "}";
+                    return new ProcessResult { ExitCode = 0, Stdout = summaryJson, Stderr = "" };
+                }
+                catch (Exception ex)
+                {
+                    // Transactional rollback of runtime directory preserving user dataDir
+                    if (backupDir != null && Directory.Exists(backupDir))
+                    {
+                        try
+                        {
+                            if (Directory.Exists(target)) Directory.Delete(target, true);
+                            CopyTreeRaw(backupDir, target);
+                        }
+                        catch { }
+                    }
+                    else if (!targetExistedBefore && Directory.Exists(target))
+                    {
+                        try { Directory.Delete(target, true); } catch { }
+                    }
+                    WriteSetupJournal(journalPath, "rolled_back", source, target);
+                    return new ProcessResult
+                    {
+                        ExitCode = 1,
+                        Stdout = "",
+                        Stderr = "{\"ok\":false,\"action\":\"install\",\"rolledBack\":true,\"error\":\"" + EscapeJson(ex.Message) + "\"}"
+                    };
+                }
+            }
+            finally
+            {
+                if (backupDir != null && Directory.Exists(backupDir))
+                {
+                    try { Directory.Delete(backupDir, true); } catch { }
+                }
+                if (tempExtracted != null && Directory.Exists(tempExtracted))
+                {
+                    try { Directory.Delete(tempExtracted, true); } catch { }
+                }
+            }
         }
 
-        public static int RunRepair(Dictionary<string, string> opts)
+        public static ProcessResult RunRepair(Dictionary<string, string> opts)
         {
-            string dataDir = opts.ContainsKey("data") && !string.IsNullOrEmpty(opts["data"])
-                ? Path.GetFullPath(opts["data"])
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MagicArchive", "data");
-            Directory.CreateDirectory(dataDir);
-            string lockFile = Path.Combine(dataDir, "service.lock");
-            int archivedLocks = 0;
-            if (File.Exists(lockFile))
-            {
-                string orphanDest = Path.Combine(dataDir, "service.lock.repaired-" + DateTime.UtcNow.Ticks);
-                File.Move(lockFile, orphanDest);
-                archivedLocks++;
-            }
-            Console.WriteLine("{\"ok\":true,\"action\":\"repair\",\"archivedLocks\":" + archivedLocks + ",\"dataPreserved\":true}");
-            return 0;
-        }
-
-        public static int RunUninstall(Dictionary<string, string> opts)
-        {
-            string defaultTarget = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MagicArchive", "runtime");
             string target = opts.ContainsKey("target") && !string.IsNullOrEmpty(opts["target"])
                 ? Path.GetFullPath(opts["target"])
-                : defaultTarget;
+                : DefaultRuntimeDir();
+            string dataDir = opts.ContainsKey("data") && !string.IsNullOrEmpty(opts["data"])
+                ? Path.GetFullPath(opts["data"])
+                : DefaultDataDir();
+            string runtimeScript = LocateRuntimeScript("setup-runtime.mjs", target);
+            if (runtimeScript == null)
+            {
+                return new ProcessResult
+                {
+                    ExitCode = 2,
+                    Stdout = "",
+                    Stderr = "{\"ok\":false,\"error\":\"REPAIR_SCRIPT_NOT_FOUND: install runtime first or pass --target.\"}"
+                };
+            }
+            return RunNodeCommand(new List<string>
+            {
+                QuoteWin32Arg(runtimeScript),
+                "repair",
+                "--data", QuoteWin32Arg(dataDir)
+            });
+        }
+
+        public static ProcessResult RunUninstall(Dictionary<string, string> opts)
+        {
+            string target = opts.ContainsKey("target") && !string.IsNullOrEmpty(opts["target"])
+                ? Path.GetFullPath(opts["target"])
+                : DefaultRuntimeDir();
+            string dataDir = opts.ContainsKey("data") && !string.IsNullOrEmpty(opts["data"])
+                ? Path.GetFullPath(opts["data"])
+                : DefaultDataDir();
             bool purged = false;
             if (Directory.Exists(target))
             {
                 Directory.Delete(target, true);
                 purged = true;
             }
-            Console.WriteLine("{\"ok\":true,\"action\":\"uninstall\",\"runtimeRemoved\":" + (purged ? "true" : "false") + ",\"knowledgePreserved\":true}");
-            return 0;
+            return new ProcessResult
+            {
+                ExitCode = 0,
+                Stdout = "{\"ok\":true,\"action\":\"uninstall\",\"runtimeRemoved\":" + (purged ? "true" : "false") + ",\"knowledgePreserved\":true,\"dataDir\":\"" + EscapeJson(dataDir) + "\"}",
+                Stderr = ""
+            };
         }
 
         public static int RunConsent(Dictionary<string, string> opts)
         {
+            // Never allow declarative headless bypass flags to substitute human interactive confirmation.
+            if (opts.ContainsKey("confirm") || opts.ContainsKey("yes") || opts.ContainsKey("auto-confirm") || opts.ContainsKey("actor") || opts.ContainsKey("non-interactive-test"))
+            {
+                Console.Error.WriteLine("CONSENT_HEADLESS_FORBIDDEN: interactive human GUI confirmation is mandatory; declarative flags are rejected.");
+                return 4;
+            }
+            if (!Environment.UserInteractive)
+            {
+                Console.Error.WriteLine("CONSENT_INTERACTIVE_REQUIRED: desktop interactive session required for project authorization.");
+                return 4;
+            }
+
             string project = opts.ContainsKey("project") ? opts["project"] : "";
             string projectId = opts.ContainsKey("project-id") ? opts["project-id"] : "";
-            string dataDir = opts.ContainsKey("data") ? opts["data"] : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MagicArchive", "data");
-            string nonce = opts.ContainsKey("nonce") ? opts["nonce"] : "";
+            string dataDir = opts.ContainsKey("data") && !string.IsNullOrEmpty(opts["data"]) ? opts["data"] : DefaultDataDir();
+            string action = opts.ContainsKey("action") && !string.IsNullOrEmpty(opts["action"]) ? opts["action"] : "activate_project";
+            string proposalHash = opts.ContainsKey("proposal-hash") ? opts["proposal-hash"] : "";
+            string target = opts.ContainsKey("target") && !string.IsNullOrEmpty(opts["target"]) ? opts["target"] : DefaultRuntimeDir();
+
             if (string.IsNullOrEmpty(project) || string.IsNullOrEmpty(projectId))
             {
                 Console.Error.WriteLine("--project and --project-id are required for --consent");
                 return 2;
             }
-            string broker = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", "local-consent-broker.mjs");
-            if (!File.Exists(broker))
+
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (var dlg = new ConsentConfirmDialog(projectId, project, dataDir, target, action, proposalHash))
             {
-                broker = Path.Combine(Directory.GetCurrentDirectory(), "scripts", "local-consent-broker.mjs");
+                var dr = dlg.ShowDialog();
+                return dr == DialogResult.OK ? 0 : 1;
             }
-            var cliArgs = new List<string>
+        }
+
+        public static ProcessResult RunThemeToggle(Dictionary<string, string> opts)
+        {
+            string target = opts.ContainsKey("target") && !string.IsNullOrEmpty(opts["target"])
+                ? Path.GetFullPath(opts["target"])
+                : DefaultRuntimeDir();
+            string settingsPath = opts.ContainsKey("settings") && !string.IsNullOrEmpty(opts["settings"])
+                ? Path.GetFullPath(opts["settings"])
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Antigravity", "User", "settings.json");
+
+            string themeScript = LocateRuntimeScript("arcane-theme.mjs", target);
+            if (themeScript == null)
             {
-                QuoteWin32Arg(broker),
-                "--confirm",
-                "--data", QuoteWin32Arg(dataDir),
-                "--project-id", QuoteWin32Arg(projectId),
-                "--project", QuoteWin32Arg(project)
+                return new ProcessResult
+                {
+                    ExitCode = 2,
+                    Stdout = "",
+                    Stderr = "{\"ok\":false,\"error\":\"THEME_SCRIPT_NOT_FOUND\"}"
+                };
+            }
+
+            var args = new List<string>
+            {
+                QuoteWin32Arg(themeScript),
+                opts.ContainsKey("disable") ? "--disable" : "--enable",
+                "--settings", QuoteWin32Arg(settingsPath)
             };
-            if (!string.IsNullOrEmpty(nonce))
+            if (opts.ContainsKey("no-font")) args.Add("--no-font");
+            return RunNodeCommand(args);
+        }
+
+        private static string LocateRuntimeScript(string fileName, string preferredRuntime)
+        {
+            var candidates = new[]
             {
-                cliArgs.Add("--nonce");
-                cliArgs.Add(QuoteWin32Arg(nonce));
+                Path.Combine(preferredRuntime ?? "", "scripts", fileName),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", fileName),
+                Path.Combine(Directory.GetCurrentDirectory(), "scripts", fileName)
+            };
+            foreach (string c in candidates)
+            {
+                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
             }
-            var psi = new ProcessStartInfo("node", string.Join(" ", cliArgs.ToArray()))
+            return null;
+        }
+
+        private static bool CheckNodeMinVersion(out string error)
+        {
+            error = null;
+            try
+            {
+                var r = RunNodeCommand(new List<string> { "-p", "process.versions.node" });
+                if (r.ExitCode != 0)
+                {
+                    error = "Node.js >= 22.13.0 not found or failed to start.";
+                    return false;
+                }
+                string[] parts = r.Stdout.Trim().Split('.');
+                int maj = int.Parse(parts[0]);
+                int min = int.Parse(parts[1]);
+                if (maj < 22 || (maj == 22 && min < 13))
+                {
+                    error = "Node.js >= 22.13.0 required, found " + r.Stdout.Trim();
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "Node.js runtime check failed: " + ex.Message;
+                return false;
+            }
+        }
+
+        internal static ProcessResult RunNodeCommand(List<string> rawArgs)
+        {
+            var psi = new ProcessStartInfo("node", string.Join(" ", rawArgs.ToArray()))
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                CreateNoWindow = true
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
             };
             using (var proc = Process.Start(psi))
             {
                 string stdout = proc.StandardOutput.ReadToEnd();
                 string stderr = proc.StandardError.ReadToEnd();
-                proc.WaitForExit(15000);
-                if (proc.ExitCode != 0)
+                if (!proc.WaitForExit(45000))
                 {
-                    Console.Error.WriteLine(stderr);
-                    return proc.ExitCode;
+                    try { proc.Kill(); } catch { }
+                    return new ProcessResult { ExitCode = 124, Stdout = stdout, Stderr = "Process timed out after 45s" };
                 }
-                Console.WriteLine(stdout);
-                return 0;
+                return new ProcessResult { ExitCode = proc.ExitCode, Stdout = stdout, Stderr = stderr };
             }
         }
 
-        public static int RunThemeToggle(Dictionary<string, string> opts)
-        {
-            string settingsPath = opts.ContainsKey("settings") && !string.IsNullOrEmpty(opts["settings"])
-                ? Path.GetFullPath(opts["settings"])
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Antigravity", "User", "settings.json");
-            bool disable = opts.ContainsKey("disable");
-            Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
-            if (File.Exists(settingsPath))
-            {
-                File.Copy(settingsPath, settingsPath + ".magicarchive.bak", true);
-            }
-            string state = disable ? "restored_default" : "arcane_palette_enabled";
-            File.WriteAllText(settingsPath + ".magicarchive-theme.json", "{\"state\":\"" + state + "\",\"reversible\":true,\"updatedAt\":\"" + DateTime.UtcNow.ToString("o") + "\"}\n", Encoding.UTF8);
-            Console.WriteLine("{\"ok\":true,\"theme\":\"" + state + "\",\"reversible\":true}");
-            return 0;
-        }
-
-        private static void CopyTreeIdempotent(string srcDir, string dstDir, ref int copied, ref int skipped)
+        private static void CollectCopyOps(string srcDir, string dstDir, List<KeyValuePair<string, string>> ops, ref int skipped)
         {
             Directory.CreateDirectory(dstDir);
             foreach (string file in Directory.GetFiles(srcDir))
             {
                 string name = Path.GetFileName(file);
-                if (name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".sqlite-wal", StringComparison.OrdinalIgnoreCase)) continue;
-                CopyFileWithPreflightRetry(file, Path.Combine(dstDir, name), ref copied, ref skipped);
+                if (name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith(".sqlite-wal", StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith(".sqlite-shm", StringComparison.OrdinalIgnoreCase)) continue;
+                string dst = Path.Combine(dstDir, name);
+                if (File.Exists(dst) && Sha256Hex(file) == Sha256Hex(dst)) skipped++;
+                else ops.Add(new KeyValuePair<string, string>(file, dst));
             }
             foreach (string dir in Directory.GetDirectories(srcDir))
             {
                 string name = Path.GetFileName(dir);
                 if (name == "node_modules" || name == ".git" || name == "dist-release") continue;
-                CopyTreeIdempotent(dir, Path.Combine(dstDir, name), ref copied, ref skipped);
+                CollectCopyOps(dir, Path.Combine(dstDir, name), ops, ref skipped);
             }
         }
 
-        private static void CopyFileWithPreflightRetry(string src, string dst, ref int copied, ref int skipped)
+        private static void CopyTreeRaw(string srcDir, string dstDir)
         {
-            if (File.Exists(dst) && Sha256Hex(src) == Sha256Hex(dst))
+            Directory.CreateDirectory(dstDir);
+            foreach (string file in Directory.GetFiles(srcDir))
             {
-                skipped++;
-                return;
+                string name = Path.GetFileName(file);
+                if (name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase)) continue;
+                File.Copy(file, Path.Combine(dstDir, name), true);
             }
+            foreach (string dir in Directory.GetDirectories(srcDir))
+            {
+                string name = Path.GetFileName(dir);
+                if (name == "node_modules" || name == ".git") continue;
+                CopyTreeRaw(dir, Path.Combine(dstDir, name));
+            }
+        }
+
+        private static void CopySingleWithRetry(string src, string dst)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(dst));
             for (int attempt = 1; attempt <= 4; attempt++)
             {
                 try
@@ -310,13 +731,12 @@ namespace MagicArchive.Setup
                         using (var fs = File.Open(dst, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
                     }
                     File.Copy(src, dst, true);
-                    copied++;
                     return;
                 }
                 catch (IOException)
                 {
                     if (attempt == 4) throw;
-                    Thread.Sleep(50 * attempt);
+                    Thread.Sleep(60 * attempt);
                 }
             }
         }
@@ -326,11 +746,15 @@ namespace MagicArchive.Setup
             using (var sha = SHA256.Create())
             using (var stream = File.OpenRead(filePath))
             {
-                byte[] hash = sha.ComputeHash(stream);
-                var sb = new StringBuilder(64);
-                foreach (byte b in hash) sb.Append(b.ToString("x2"));
-                return sb.ToString();
+                return BytesToHex(sha.ComputeHash(stream));
             }
+        }
+
+        private static string BytesToHex(byte[] hash)
+        {
+            var sb = new StringBuilder(64);
+            foreach (byte b in hash) sb.Append(b.ToString("x2"));
+            return sb.ToString();
         }
 
         private static void WriteSetupJournal(string path, string state, string source, string target)
@@ -339,12 +763,12 @@ namespace MagicArchive.Setup
             File.WriteAllText(path, body, Encoding.UTF8);
         }
 
-        private static string EscapeJson(string s)
+        internal static string EscapeJson(string s)
         {
-            return (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
+            return (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "\\n");
         }
 
-        private static string QuoteWin32Arg(string arg)
+        internal static string QuoteWin32Arg(string arg)
         {
             string s = arg ?? "";
             var sb = new StringBuilder();
@@ -352,10 +776,7 @@ namespace MagicArchive.Setup
             int backslashes = 0;
             foreach (char c in s)
             {
-                if (c == '\\')
-                {
-                    backslashes++;
-                }
+                if (c == '\\') backslashes++;
                 else if (c == '"')
                 {
                     sb.Append('\\', backslashes * 2 + 1);
@@ -375,57 +796,194 @@ namespace MagicArchive.Setup
         }
     }
 
+    public sealed class ConsentConfirmDialog : Form
+    {
+        private readonly string _challengeCode;
+
+        public ConsentConfirmDialog(string projectId, string rootPath, string dataDir, string runtimeDir, string action, string proposalHash)
+        {
+            _challengeCode = Guid.NewGuid().ToString("N").Substring(0, 6).ToUpperInvariant();
+            Text = "MagicArchive · Confirmação Humana Interativa";
+            Width = 580;
+            Height = 360;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.FromArgb(20, 22, 34);
+            ForeColor = Color.FromArgb(236, 226, 198);
+
+            var info = new Label
+            {
+                Location = new Point(20, 18),
+                Width = 525,
+                Height = 145,
+                Text = "Confirme visualmente a autorização deste projeto local:\r\n\r\n" +
+                       "Projeto ID: " + projectId + "\r\n" +
+                       "Diretório raiz: " + rootPath + "\r\n" +
+                       "Ação: " + action + (string.IsNullOrEmpty(proposalHash) ? "" : ("\r\nProposalHash: " + proposalHash)) + "\r\n\r\n" +
+                       "Para confirmar, digite o código humano: " + _challengeCode
+            };
+            var input = new TextBox { Location = new Point(20, 175), Width = 220, Font = new Font("Consolas", 12, FontStyle.Bold) };
+            var btnOk = new Button { Text = "Autorizar Localmente", Location = new Point(20, 220), Width = 200, Height = 36 };
+            var btnCancel = new Button { Text = "Cancelar", Location = new Point(235, 220), Width = 140, Height = 36 };
+            var status = new Label { Location = new Point(20, 268), Width = 525, Height = 40, ForeColor = Color.FromArgb(242, 184, 87) };
+
+            btnCancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+            btnOk.Click += (s, e) =>
+            {
+                if (!string.Equals((input.Text ?? "").Trim(), _challengeCode, StringComparison.OrdinalIgnoreCase))
+                {
+                    status.Text = "Código de desafio incorreto.";
+                    return;
+                }
+                string bootstrapJs = Path.Combine(runtimeDir, "scripts", "project-bootstrap.mjs");
+                if (!File.Exists(bootstrapJs)) bootstrapJs = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", "project-bootstrap.mjs");
+                string actJs = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(bootstrapJs)), "apps", "local-service", "services", "project-activation.mjs");
+                string migJs = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(bootstrapJs)), "apps", "local-service", "migrations.mjs");
+                string script =
+                    "import { DatabaseSync } from 'node:sqlite'; import { join } from 'node:path'; " +
+                    "import { applyMigrations } from " + ToJsUri(migJs) + "; " +
+                    "import { openProjectActivations } from " + ToJsUri(actJs) + "; " +
+                    "import { confirmActivationFromTrustedLocalUi } from " + ToJsUri(bootstrapJs) + "; " +
+                    "const d = process.env.MA_C_DATA, pid = process.env.MA_C_PID, root = process.env.MA_C_ROOT, prop = process.env.MA_C_PROP || null, act = process.env.MA_C_ACT || 'activate_project'; " +
+                    "const db = new DatabaseSync(join(d, 'events.sqlite')); applyMigrations(db); " +
+                    "const a = openProjectActivations(db, { dataDir: d }); " +
+                    "const req = a.beginConsentRequest(pid, root, { action: act, proposalHash: prop }); db.close(); " +
+                    "const out = confirmActivationFromTrustedLocalUi({ dataDir: d, projectId: pid, workspaceRoot: root, consentNonce: req.consentNonce, expectedProposalHash: prop }); " +
+                    "console.log(JSON.stringify(out));";
+
+                var psi = new ProcessStartInfo("node", "--input-type=module -e " + Program.QuoteWin32Arg(script))
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                psi.EnvironmentVariables["MA_C_DATA"] = dataDir;
+                psi.EnvironmentVariables["MA_C_PID"] = projectId;
+                psi.EnvironmentVariables["MA_C_ROOT"] = rootPath;
+                psi.EnvironmentVariables["MA_C_PROP"] = proposalHash ?? "";
+                psi.EnvironmentVariables["MA_C_ACT"] = action ?? "activate_project";
+                using (var p = Process.Start(psi))
+                {
+                    string stdout = p.StandardOutput.ReadToEnd();
+                    string stderr = p.StandardError.ReadToEnd();
+                    p.WaitForExit(15000);
+                    if (p.ExitCode == 0)
+                    {
+                        Console.WriteLine(stdout);
+                        DialogResult = DialogResult.OK;
+                        Close();
+                    }
+                    else
+                    {
+                        status.Text = "Falha na confirmação: " + (string.IsNullOrEmpty(stderr) ? stdout : stderr);
+                    }
+                }
+            };
+
+            Controls.AddRange(new Control[] { info, input, btnOk, btnCancel, status });
+        }
+
+        private static string ToJsUri(string p)
+        {
+            return "'" + new Uri(Path.GetFullPath(p)).AbsoluteUri + "'";
+        }
+    }
+
     public class SetupMainForm : Form
     {
-        public SetupMainForm()
+        private readonly Dictionary<string, string> _opts;
+        private readonly TextBox _log;
+        private bool _themeEnabled = false;
+
+        public SetupMainForm(Dictionary<string, string> opts)
         {
+            _opts = opts ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Text = "MagicArchive V5.5 · Biblioteca Arcana";
-            Width = 520;
-            Height = 360;
+            Width = 580;
+            Height = 460;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(20, 22, 34);
             ForeColor = Color.FromArgb(236, 226, 198);
 
             var title = new Label
             {
-                Text = "MagicArchive · A Fundação de Precisão",
+                Text = "MagicArchive · A Fundação de Precisão (v0.9.0)",
                 Font = new Font("Segoe UI", 14, FontStyle.Bold),
                 AutoSize = true,
-                Location = new Point(24, 24)
+                Location = new Point(24, 20)
             };
             var desc = new Label
             {
-                Text = "Instalador local, recuperação segura e consentimento de projeto sem PowerShell manual.",
-                Location = new Point(24, 62),
-                Width = 460,
-                Height = 40
+                Text = "Instalador autocontido: verifica runtime, plugin Antigravity, MCP global, Core e atalhos com rollback.",
+                Location = new Point(24, 56),
+                Width = 520,
+                Height = 36
             };
 
-            var btnInstall = new Button { Text = "Instalar / Atualizar Runtime", Location = new Point(24, 120), Width = 215, Height = 38 };
-            btnInstall.Click += (s, e) => {
-                Program.RunInstallOrUpdate(new Dictionary<string, string>());
-                MessageBox.Show("Runtime e plugin atualizados preservando acervo existente.", "MagicArchive");
+            var btnInstall = new Button { Text = "Instalar / Atualizar Runtime", Location = new Point(24, 102), Width = 248, Height = 38 };
+            var btnRepair = new Button { Text = "Reparar Locks / Integridade", Location = new Point(292, 102), Width = 248, Height = 38 };
+            var btnTheme = new Button { Text = "Alternar Tema Arcano (IDE)", Location = new Point(24, 152), Width = 248, Height = 38 };
+            var btnUninstall = new Button { Text = "Desinstalar (Preserva Acervo)", Location = new Point(292, 152), Width = 248, Height = 38 };
+
+            _log = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Vertical,
+                Location = new Point(24, 206),
+                Width = 516,
+                Height = 196,
+                BackColor = Color.FromArgb(14, 15, 24),
+                ForeColor = Color.FromArgb(215, 220, 232),
+                Font = new Font("Consolas", 9),
+                Text = "Pronto para operação verificada."
             };
 
-            var btnRepair = new Button { Text = "Reparar Locks / Ambiente", Location = new Point(260, 120), Width = 215, Height = 38 };
-            btnRepair.Click += (s, e) => {
-                Program.RunRepair(new Dictionary<string, string>());
-                MessageBox.Show("Verificação e recuperação concluídas sem apagar banco de conhecimento.", "MagicArchive");
+            btnInstall.Click += async (s, e) => await RunActionAsync("Instalação / Atualização", () => Program.RunInstallOrUpdate(new Dictionary<string, string>(_opts)));
+            btnRepair.Click += async (s, e) => await RunActionAsync("Reparo Seguro", () => Program.RunRepair(new Dictionary<string, string>(_opts)));
+            btnTheme.Click += async (s, e) =>
+            {
+                var next = new Dictionary<string, string>(_opts);
+                if (_themeEnabled) next["disable"] = "";
+                else next.Remove("disable");
+                var res = await Task.Run(() => Program.RunThemeToggle(next));
+                if (res.ExitCode == 0) _themeEnabled = !_themeEnabled;
+                ReportAction("Tema Arcano", res);
             };
+            btnUninstall.Click += async (s, e) => await RunActionAsync("Desinstalação", () => Program.RunUninstall(new Dictionary<string, string>(_opts)));
 
-            var btnTheme = new Button { Text = "Tema Arcano (Reversível)", Location = new Point(24, 174), Width = 215, Height = 38 };
-            btnTheme.Click += (s, e) => {
-                Program.RunThemeToggle(new Dictionary<string, string>());
-                MessageBox.Show("Aparência opcional registrada com backup reversível.", "MagicArchive");
-            };
+            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, _log });
+        }
 
-            var btnUninstall = new Button { Text = "Desinstalar (Preserva Acervo)", Location = new Point(260, 174), Width = 215, Height = 38 };
-            btnUninstall.Click += (s, e) => {
-                Program.RunUninstall(new Dictionary<string, string>());
-                MessageBox.Show("Runtime removido; banco SQLite e skills customizadas preservados.", "MagicArchive");
-            };
+        private async Task RunActionAsync(string label, Func<ProcessResult> work)
+        {
+            Enabled = false;
+            _log.Text = label + ": executando verificações...";
+            try
+            {
+                var res = await Task.Run(work);
+                ReportAction(label, res);
+            }
+            finally
+            {
+                Enabled = true;
+            }
+        }
 
-            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall });
+        private void ReportAction(string label, ProcessResult res)
+        {
+            string outText = string.IsNullOrEmpty(res.Stdout) ? res.Stderr : res.Stdout;
+            _log.Text = outText;
+            if (res.ExitCode == 0)
+            {
+                MessageBox.Show(label + " concluída e verificada com sucesso.\r\nConfira os detalhes no painel.", "MagicArchive", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else
+            {
+                MessageBox.Show(label + " falhou (código " + res.ExitCode + "). Nenhuma operação incompleta foi dada como concluída.\r\n\r\n" + outText, "MagicArchive · Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
     }
 }

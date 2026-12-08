@@ -5,7 +5,10 @@ description: Ative o MagicArchive no projeto atual, verifique autorização loca
 
 # `/magicarchive` — Ativação e Biblioteca Arcana
 
-1. Chame `get_project_activation` ou `get_foundation_status` para identificar o projeto atual sem ler tokens ou prompts completos.
-2. Se o estado for `unregistered` ou `awaiting_local_consent`, gere solicitação via `request_project_consent` e peça ao usuário confirmar localmente na interface nativa (`open_arcane_library`) ou executando o fluxo visual local do `MagicArchive-Setup.exe --consent`. Nunca aprove em nome do usuário.
-3. Estando autorizado e ativo, chame `open_arcane_library` para abrir o mapa vivo da Biblioteca Arcana diretamente no Antigravity.
-4. Informe em uma frase o próximo passo disponível (ex.: `/magicarchive-foundation`, `/mission` ou `/magicarchive-status`).
+1. Chame `get_project_activation` passando `workspaceRoot` (raiz absoluta do projeto aberto) para identificar o `projectId`, artefatos legados (Colmeia `catalogo.json`, V4/V5 `.agents/skills/` ou `docs/magicarchive/`) e o estado de autorização local sem ler tokens ou prompts completos.
+2. Se o estado for `unregistered`, `awaiting_local_consent` ou `expired`:
+   - Chame `open_arcane_library` com `workspaceRoot` para exibir a tela inicial de orientação na Biblioteca Arcana.
+   - Chame `request_project_consent` com `workspaceRoot` (nunca tente confirmar ou ler tokens).
+   - Peça ao usuário para confirmar localmente de forma interativa pelo dashboard local autenticado (`localDashboardUrl`) ou pela janela gráfica do `MagicArchive-Setup.exe --consent`.
+3. Quando `status` for `consented_active`, chame `open_arcane_library` com `expectedProjectId` e consulte `get_foundation_status` para abrir o mapa vivo e o resumo da Biblioteca Arcana.
+4. Informe em uma frase o próximo passo disponível (`/magicarchive-foundation`, `/mission` ou `/magicarchive-status`).

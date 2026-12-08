@@ -16,8 +16,8 @@ O Celestial Cross não é mais ambiente obrigatório. Caso deseje preservar os r
 
 ## 1. Instalação Simplificada (Zero PowerShell Manual)
 
-1. Execute **`MagicArchive-Setup.exe`** (instalador gráfico por usuário, sem necessidade de administrador).
-2. Siga o assistente para instalar/atualizar o runtime local, validar o plugin do Antigravity e criar os atalhos (**Abrir Biblioteca**, **Reparar**, **Atualizar**, **Desinstalar**).
+1. Execute **`MagicArchive-Setup.exe`** de qualquer diretório (executável autocontido por usuário, sem necessidade de administrador nem comando PowerShell manual).
+2. Siga o assistente para instalar/atualizar o runtime verificado, validar e registrar o plugin do Antigravity, configurar o MCP global, iniciar/verificar o Core (`/api/health/fast`) e criar os atalhos (**Abrir Biblioteca**, **Reparar**, **Atualizar**, **Desinstalar**). O tema opcional Arcano do IDE (`workbench.colorCustomizations` + `editor.fontFamily`) pode ser alternado e revertido sem sobrescrever configurações alheias; o Antigravity 2.0 desktop expõe apenas modo/largura nativos.
 3. Abra o projeto **Fragmentos** no Antigravity.
 4. No chat do Antigravity, execute **`/magicarchive`** (alternativa de recuperação caso o menu não exiba o comando: *"Ative o MagicArchive neste projeto e abra a Biblioteca Arcana."*).
 5. Confirme a janela local de consentimento verificando a raiz canônica do Fragmentos e o ID de projeto isolado.

@@ -107,8 +107,30 @@ jobs:
         run: |
           $version = node -p "require('./package.json').version"
           $zip = "./portable-release/magicarchive-$version-win-portable.zip"
-          $outer = (Get-Content -Raw "./portable-release/SHA256SUMS.txt").Trim().Split(' ')[0]
-          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $outer) { throw 'ZIP checksum mismatch' }
+          $exe = "./portable-release/MagicArchive-Setup.exe"
+          if (!(Test-Path -LiteralPath $exe)) { throw 'Missing self-contained MagicArchive-Setup.exe' }
+          $sumLines = @(Get-Content -LiteralPath "./portable-release/SHA256SUMS.txt" | Where-Object { $_.Trim() })
+          $zipExpected = ($sumLines | Where-Object { $_ -match "  magicarchive-$([regex]::Escape($version))-win-portable\.zip$" }).Split(' ')[0]
+          $exeExpected = ($sumLines | Where-Object { $_ -match '  MagicArchive-Setup\.exe$' }).Split(' ')[0]
+          if (!$zipExpected -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $zipExpected) { throw 'ZIP checksum mismatch' }
+          if (!$exeExpected -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $exeExpected) { throw 'Installer EXE checksum mismatch' }
+          # Test standalone self-contained MagicArchive-Setup.exe isolated from portable ZIP directory
+          $soloDir = Join-Path $env:RUNNER_TEMP 'ma-solo-exe'
+          New-Item -ItemType Directory -Force $soloDir | Out-Null
+          $soloExe = Join-Path $soloDir 'MagicArchive-Setup.exe'
+          Copy-Item -LiteralPath $exe -Destination $soloExe -Force
+          $hl = (& $soloExe --headless-test) | ConvertFrom-Json
+          if (!$hl.ok -or !$hl.embeddedPayload -or $hl.peArch -ne 'x64') { throw 'Standalone Setup EXE headless/embedded check failed' }
+          $emb = (& $soloExe --verify-embedded) | ConvertFrom-Json
+          if (!$emb.ok -or !$emb.embeddedPayload) { throw 'Standalone Setup EXE embedded checksum failed' }
+          $soloRt = Join-Path $soloDir 'runtime'
+          $soloData = Join-Path $soloDir 'data'
+          $soloHome = Join-Path $soloDir 'home'
+          $soloLinks = Join-Path $soloDir 'shortcuts'
+          New-Item -ItemType Directory -Force $soloHome | Out-Null
+          & $soloExe --install --target $soloRt --data $soloData --home $soloHome --shortcuts-dir $soloLinks --no-plugin --no-start-core | Out-Host
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $soloHome '.gemini/config/mcp_config.json')) -or !(Test-Path -LiteralPath (Join-Path $soloLinks 'Abrir Biblioteca Arcana.lnk'))) { throw 'Standalone Setup EXE install verification failed' }
+          Remove-Item -LiteralPath $soloDir -Recurse -Force
           $extract = Join-Path $env:RUNNER_TEMP 'ma-portable-extracted'
           Expand-Archive -LiteralPath $zip -DestinationPath $extract
           $verified = node scripts/release/verify-portable.mjs $extract

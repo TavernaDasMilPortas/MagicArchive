@@ -8,9 +8,15 @@
       "env": {
         "MAGICARCHIVE_PLUGIN_ROOT": "${PLUGIN_ROOT}",
         "MAGICARCHIVE_PLUGIN_DATA": "${PLUGIN_DATA}",
-        "MAGICARCHIVE_PERSISTENT_RECEIPT": "${PLUGIN_DATA}/pilot-receipt.json"
+        "MAGICARCHIVE_DATA": "${PLUGIN_DATA}"
       },
       "tools": {
+        "get_project_activation": {
+          "eager": true
+        },
+        "request_project_consent": {
+          "eager": true
+        },
         "get_companion_capabilities": {
           "eager": true
         },

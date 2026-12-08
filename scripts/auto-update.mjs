@@ -45,7 +45,7 @@ export async function checkUpdates(target,data,channel='stable',opts={}){
 const updateDir=data=>join(data,'updates');
 const statusPath=data=>join(updateDir(data),'status.json');
 const lockPath=data=>join(updateDir(data),'update.lock');
-function writeAtomic(path,value){const tmp=path+'.'+randomUUID()+'.tmp';writeFileSync(tmp,JSON.stringify(value),{mode:0o600});renameSync(tmp,path);}
+function writeAtomic(path,value){const tmp=path+'.'+randomUUID()+'.tmp';writeFileSync(tmp,JSON.stringify(value),{mode:0o600});for(let i=0;i<5;i++){try{renameSync(tmp,path);return;}catch(err){if(i===4||!['EPERM','EBUSY','EACCES'].includes(err?.code)){try{rmSync(tmp,{force:true});}catch{}throw err;}const end=Date.now()+20;while(Date.now()<end){}}}}
 export function updateStatus(data){try{return JSON.parse(readFileSync(statusPath(data),'utf8'));}catch{return null;}}
 export function setUpdateStatus(data,job,phase,extra={}){const next={...job,...extra,phase,updatedAt:new Date().toISOString()};writeAtomic(statusPath(data),next);return next;}
 export async function beginUpdate({target,data,port,channel,expectedTag,activeMissions=()=>false}){

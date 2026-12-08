@@ -183,6 +183,7 @@ export function buildRelease({
       const built = buildWindowsInstaller({
         sourceCs: join(rootDir, 'installer/windows/MagicArchiveSetup.cs'),
         outExe: join(outDir, 'MagicArchive-Setup.exe'),
+        payloadZip: zipPath,
         runHeadlessSmoke: true
       });
       if (built.ok) {

@@ -1,0 +1,548 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { installCompanion } from './companion-install.mjs';
+import { inspectOrphanLock, archiveOrphanLock, readLiveServiceLock } from './service-lock.mjs';
+import { applyArcaneTheme } from './arcane-theme.mjs';
+import { normalizeSafeRelPath, resolveSafeProjectPath, ensureSafeDirectory } from '../packages/project-kit/safe-path.mjs';
+
+const hash = v => createHash('sha256').update(v).digest('hex');
+
+function assertMinNodeVersion() {
+  const [maj, min] = process.versions.node.split('.').map(Number);
+  if (maj < 22 || (maj === 22 && min < 13)) {
+    throw Error(`Node.js >= 22.13.0 required, found ${process.versions.node}`);
+  }
+}
+
+function writeAtomicUtf8(filePath, content, mode = 0o600) {
+  mkdirSync(dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${randomBytes(6).toString('hex')}.tmp`;
+  writeFileSync(tmp, content, { encoding: 'utf8', mode });
+  renameSync(tmp, filePath);
+}
+
+export function verifyInstalledRuntime(runtimeDir) {
+  const target = realpathSync.native(resolve(runtimeDir));
+  const requiredFiles = [
+    'package.json',
+    'apps/local-service/server.mjs',
+    'apps/dashboard/dist/index.html',
+    'packages/mcp-server/pilot-app-bridge.mjs',
+    'plugins/antigravity/plugin.json',
+    'scripts/setup-runtime.mjs'
+  ];
+  for (const rel of requiredFiles) {
+    const full = resolveSafeProjectPath(target, rel, { allowMissingLeaf: false }).fullPath;
+    const st = lstatSync(full);
+    if (!st.isFile() || st.isSymbolicLink()) {
+      throw Error(`RUNTIME_MISSING_REQUIRED_FILE: ${rel}`);
+    }
+  }
+  const sumsPath = join(target, 'SHA256SUMS.txt');
+  let verifiedFiles = 0;
+  if (existsSync(sumsPath)) {
+    const lines = readFileSync(sumsPath, 'utf8').trimEnd().split(/\r?\n/).filter(Boolean);
+    for (const line of lines) {
+      const m = line.match(/^([0-9a-f]{64})  (.+)$/);
+      if (!m) throw Error('RUNTIME_INVALID_SHA256SUMS_LINE');
+      const rel = normalizeSafeRelPath(m[2]);
+      const full = resolveSafeProjectPath(target, rel, { allowMissingLeaf: false }).fullPath;
+      const actual = hash(readFileSync(full));
+      if (actual !== m[1]) {
+        throw Error(`RUNTIME_CHECKSUM_MISMATCH: ${rel}`);
+      }
+      verifiedFiles++;
+    }
+  }
+  const pkg = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
+  return {
+    verified: true,
+    target,
+    version: pkg.version,
+    sha256ManifestPresent: existsSync(sumsPath),
+    verifiedFiles
+  };
+}
+
+export function findAgyCli(explicitPath = null) {
+  if (explicitPath) {
+    const resolved = resolve(explicitPath);
+    if (!existsSync(resolved)) throw Error(`AGY_CLI_NOT_FOUND: ${resolved}`);
+    return realpathSync.native(resolved);
+  }
+  const candidates = [];
+  if (process.env.LOCALAPPDATA) {
+    candidates.push(join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe'));
+  }
+  if (process.platform === 'win32') {
+    const where = spawnSync('where.exe', ['agy.exe'], { encoding: 'utf8', windowsHide: true });
+    if (where.status === 0 && where.stdout.trim()) {
+      for (const line of where.stdout.trim().split(/\r?\n/)) {
+        if (line.trim()) candidates.push(line.trim());
+      }
+    }
+  } else {
+    const which = spawnSync('which', ['agy'], { encoding: 'utf8' });
+    if (which.status === 0 && which.stdout.trim()) candidates.push(which.stdout.trim());
+  }
+  for (const c of candidates) {
+    if (existsSync(c)) {
+      try {
+        return realpathSync.native(c);
+      } catch {
+        return resolve(c);
+      }
+    }
+  }
+  return null;
+}
+
+export function registerGlobalAntigravityMcp({
+  homeDir,
+  runtimeDir,
+  dataDir
+} = {}) {
+  if (!homeDir) throw Error('HOME_DIR_REQUIRED');
+  const home = realpathSync.native(resolve(homeDir));
+  const targetRuntime = realpathSync.native(resolve(runtimeDir));
+  const targetData = resolve(dataDir);
+  mkdirSync(targetData, { recursive: true });
+  ensureSafeDirectory(home, '.gemini/config');
+  const configPath = resolveSafeProjectPath(home, '.gemini/config/mcp_config.json').fullPath;
+  const bridgeScript = join(targetRuntime, 'packages', 'mcp-server', 'pilot-app-bridge.mjs');
+  if (!existsSync(bridgeScript)) throw Error('MISSING_MCP_BRIDGE_SCRIPT');
+
+  let existingRaw = null;
+  let existingObj = {};
+  if (existsSync(configPath)) {
+    const st = lstatSync(configPath);
+    if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || st.size > 512 * 1024) {
+      throw Error('UNSAFE_GLOBAL_MCP_CONFIG');
+    }
+    existingRaw = readFileSync(configPath, 'utf8');
+    existingObj = existingRaw.replace(/^\uFEFF/, '').trim() ? JSON.parse(existingRaw.replace(/^\uFEFF/, '')) : {};
+    if (!existingObj || typeof existingObj !== 'object' || Array.isArray(existingObj)) {
+      throw Error('INVALID_GLOBAL_MCP_CONFIG');
+    }
+  }
+
+  const servers = existingObj.mcpServers && typeof existingObj.mcpServers === 'object' && !Array.isArray(existingObj.mcpServers)
+    ? { ...existingObj.mcpServers }
+    : {};
+
+  const desiredEntry = {
+    command: process.execPath,
+    args: [bridgeScript],
+    env: {
+      MAGICARCHIVE_DATA: targetData,
+      MAGICARCHIVE_PLUGIN_ROOT: targetRuntime,
+      MAGICARCHIVE_PLUGIN_DATA: targetData
+    }
+  };
+
+  if (Object.hasOwn(servers, 'magicarchive')) {
+    const current = servers.magicarchive;
+    const isManaged =
+      current &&
+      Array.isArray(current.args) &&
+      current.args.length === 1 &&
+      String(current.args[0]).replaceAll('\\', '/').endsWith('/packages/mcp-server/pilot-app-bridge.mjs');
+    if (!isManaged) {
+      throw Error('GLOBAL_MCP_CONFLICT: unrecognized existing magicarchive entry; inspect ~/.gemini/config/mcp_config.json before overwriting');
+    }
+  }
+
+  const receiptPath = join(targetData, 'global-mcp-install.json');
+  const backupPath = `${configPath}.magicarchive.bak`;
+  if (existingRaw !== null && !existsSync(backupPath)) {
+    writeAtomicUtf8(backupPath, existingRaw);
+  }
+
+  servers.magicarchive = desiredEntry;
+  const nextObj = { ...existingObj, mcpServers: servers };
+  const nextRaw = JSON.stringify(nextObj, null, 2) + '\n';
+  writeAtomicUtf8(configPath, nextRaw);
+
+  // Re-read & verify parsed output matches expected managed entry with zero secrets
+  const reread = JSON.parse(readFileSync(configPath, 'utf8'));
+  const entry = reread?.mcpServers?.magicarchive;
+  if (!entry || hash(JSON.stringify(entry)) !== hash(JSON.stringify(desiredEntry))) {
+    throw Error('GLOBAL_MCP_VERIFICATION_FAILED');
+  }
+
+  writeAtomicUtf8(receiptPath, JSON.stringify({
+    schemaVersion: 1,
+    configPath,
+    entryHash: hash(JSON.stringify(desiredEntry)),
+    writtenHash: hash(nextRaw),
+    runtimeDir: targetRuntime,
+    dataDir: targetData,
+    updatedAt: new Date().toISOString()
+  }, null, 2) + '\n');
+
+  return {
+    verified: true,
+    configPath,
+    entryHash: hash(JSON.stringify(desiredEntry)),
+    serverKey: 'magicarchive'
+  };
+}
+
+export async function ensureCoreStartedAndVerified({
+  runtimeDir,
+  dataDir,
+  port = 47831
+} = {}) {
+  const target = realpathSync.native(resolve(runtimeDir));
+  const data = resolve(dataDir);
+  mkdirSync(data, { recursive: true });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const checkHealth = async () => {
+    try {
+      const res = await fetch(`${baseUrl}/api/health/fast`, { signal: AbortSignal.timeout(1500) });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  };
+
+  const lockProof = inspectOrphanLock(data);
+  if (lockProof.present && !lockProof.canArchive) {
+    const liveHealth = await checkHealth();
+    if (liveHealth?.ok) {
+      return { verified: true, alreadyRunning: true, pid: lockProof.pid, port, health: liveHealth };
+    }
+    throw Error(`CORE_LOCK_ACTIVE_UNREACHABLE: service.lock owned by PID ${lockProof.pid} (${lockProof.reason ?? lockProof.status}) but port ${port} did not respond`);
+  }
+
+  if (lockProof.present && lockProof.canArchive) {
+    archiveOrphanLock(data, { expectedHash: lockProof.hash, confirm: true });
+  }
+
+  const stderrLog = join(data, 'core-boot-stderr.log');
+  const { openSync, closeSync } = await import('node:fs');
+  const errFd = openSync(stderrLog, 'w');
+  const child = spawn(process.execPath, [join(target, 'apps/local-service/server.mjs')], {
+    cwd: target,
+    detached: true,
+    stdio: ['ignore', 'ignore', errFd],
+    windowsHide: true,
+    env: {
+      ...process.env,
+      MAGICARCHIVE_DATA: data,
+      MAGICARCHIVE_PORT: String(port)
+    }
+  });
+  closeSync(errFd);
+  let spawnErr = null;
+  child.on('error', err => { spawnErr = err; });
+  child.unref();
+
+  const deadline = Date.now() + 15000;
+  let statusJson = null;
+  let healthJson = null;
+  while (Date.now() < deadline) {
+    if (spawnErr) throw Error(`CORE_SPAWN_FAILED: ${spawnErr.message}`);
+    if (child.exitCode !== null) {
+      let detail = '';
+      try { detail = readFileSync(stderrLog, 'utf8').trim().slice(-400); } catch {}
+      throw Error(`CORE_EXITED_EARLY: code ${child.exitCode}${detail ? ' — ' + detail : ''}`);
+    }
+    healthJson = await checkHealth();
+    const tokenPath = join(data, 'token');
+    if (healthJson?.ok && existsSync(tokenPath)) {
+      const token = readFileSync(tokenPath, 'utf8').trim();
+      try {
+        const res = await fetch(`${baseUrl}/api/status`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(1500)
+        });
+        if (res.ok) {
+          statusJson = await res.json();
+          const lock = readLiveServiceLock(data);
+          if (lock && lock.pid === child.pid && (lock.status === 'live' || lock.status === 'live_identity_unverified')) {
+            return {
+              verified: true,
+              alreadyRunning: false,
+              pid: child.pid,
+              port,
+              version: statusJson.version,
+              bootId: healthJson.bootId ?? null
+            };
+          }
+        }
+      } catch {
+        // retry until deadline
+      }
+    }
+    await new Promise(r => setTimeout(r, 200));
+  }
+  try {
+    if (child.pid) process.kill(child.pid);
+  } catch {}
+  throw Error(`CORE_STARTUP_TIMEOUT: Core did not reach healthy /api/status on port ${port}`);
+}
+
+export function createWindowsShortcuts({
+  shortcutsDir,
+  runtimeDir,
+  dataDir,
+  setupExePath,
+  port = 47831
+} = {}) {
+  if (process.platform !== 'win32') {
+    return { verified: false, skipped: true, reason: 'Windows shortcuts require win32' };
+  }
+  if (!shortcutsDir) throw Error('SHORTCUTS_DIR_REQUIRED');
+  const dir = resolve(shortcutsDir);
+  mkdirSync(dir, { recursive: true });
+  const exe = setupExePath && existsSync(setupExePath)
+    ? resolve(setupExePath)
+    : join(resolve(runtimeDir), 'MagicArchive-Setup.exe');
+
+  const specs = [
+    {
+      name: 'Abrir Biblioteca Arcana.lnk',
+      target: join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'),
+      args: `http://127.0.0.1:${port}/`,
+      workdir: resolve(runtimeDir)
+    },
+    {
+      name: 'MagicArchive Setup (Atualizar).lnk',
+      target: exe,
+      args: `--target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
+      workdir: resolve(runtimeDir)
+    },
+    {
+      name: 'Reparar MagicArchive.lnk',
+      target: exe,
+      args: `--repair --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
+      workdir: resolve(runtimeDir)
+    },
+    {
+      name: 'Desinstalar MagicArchive.lnk',
+      target: exe,
+      args: `--uninstall --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
+      workdir: resolve(runtimeDir)
+    }
+  ];
+
+  const q = s => `'${String(s).replaceAll("'", "''")}'`;
+  const lines = [
+    "$ErrorActionPreference = 'Stop'",
+    "$ws = New-Object -ComObject WScript.Shell"
+  ];
+  for (const s of specs) {
+    const lnkPath = join(dir, s.name);
+    lines.push(`$sc = $ws.CreateShortcut(${q(lnkPath)})`);
+    lines.push(`$sc.TargetPath = ${q(s.target)}`);
+    lines.push(`$sc.Arguments = ${q(s.args)}`);
+    lines.push(`$sc.WorkingDirectory = ${q(s.workdir)}`);
+    lines.push('$sc.Save()');
+  }
+  const encoded = Buffer.from(lines.join('\n'), 'utf16le').toString('base64');
+  const res = spawnSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+    encoding: 'utf8',
+    timeout: 20000,
+    windowsHide: true
+  });
+  if (res.status !== 0) {
+    throw Error(`SHORTCUT_CREATION_FAILED: ${res.stderr || res.stdout}`);
+  }
+  const created = specs.map(s => join(dir, s.name));
+  for (const p of created) {
+    if (!existsSync(p)) throw Error(`SHORTCUT_VERIFICATION_FAILED: missing ${p}`);
+  }
+  return { verified: true, shortcutsDir: dir, files: created };
+}
+
+export function runSafeRepair(dataDir) {
+  if (!dataDir) throw Error('DATA_DIR_REQUIRED');
+  const data = resolve(dataDir);
+  mkdirSync(data, { recursive: true });
+  const proof = inspectOrphanLock(data);
+  let archivedLocks = 0;
+  let archivedPath = null;
+  let reason = null;
+  if (proof.present) {
+    if (!proof.canArchive) {
+      const err = Error(`LOCK_OWNER_ACTIVE_OR_UNVERIFIED: service.lock owned by PID ${proof.pid} (${proof.reason ?? proof.status}); refusing unsafe repair move`);
+      err.code = 'LOCK_OWNER_ACTIVE_OR_UNVERIFIED';
+      err.lockProof = proof;
+      throw err;
+    }
+    const archived = archiveOrphanLock(data, { expectedHash: proof.hash, confirm: true });
+    archivedLocks = 1;
+    archivedPath = archived.archivePath;
+    reason = archived.reason;
+  }
+
+  let dbIntegrity = 'not_present';
+  const dbPath = join(data, 'events.sqlite');
+  if (existsSync(dbPath)) {
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const row = db.prepare('PRAGMA quick_check').get();
+      dbIntegrity = row?.quick_check ?? 'unknown';
+      if (dbIntegrity !== 'ok') {
+        throw Error(`SQLITE_INTEGRITY_FAILED: ${dbIntegrity}`);
+      }
+    } finally {
+      db.close();
+    }
+  }
+
+  return {
+    ok: true,
+    action: 'repair',
+    archivedLocks,
+    archivedPath,
+    reason,
+    dbIntegrity,
+    dataPreserved: true
+  };
+}
+
+export async function runPostInstall({
+  runtimeDir,
+  dataDir,
+  homeDir = process.env.USERPROFILE || process.env.HOME,
+  port = 47831,
+  shortcutsDir = process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'MagicArchive') : null,
+  setupExePath = null,
+  agyPath = null,
+  skipHost = false,
+  noPlugin = false,
+  noStartCore = false,
+  noShortcuts = false
+} = {}) {
+  assertMinNodeVersion();
+  const runtime = verifyInstalledRuntime(runtimeDir);
+  const steps = { runtime };
+
+  if (skipHost) {
+    steps.plugin = { verified: false, skipped: true, status: 'skipped_by_flag' };
+    steps.mcp = { verified: false, skipped: true, status: 'skipped_by_flag' };
+  } else {
+    if (noPlugin) {
+      steps.plugin = { verified: false, skipped: true, status: 'skipped_by_flag' };
+    } else {
+      const cliPath = findAgyCli(agyPath);
+      if (!cliPath) {
+        steps.plugin = {
+          verified: false,
+          installed: false,
+          status: 'host_cli_not_found',
+          diagnostic: 'Antigravity CLI (agy) não encontrada no PATH nem em %LOCALAPPDATA%\\agy\\bin\\agy.exe.'
+        };
+      } else {
+        const res = installCompanion({
+          dataDir,
+          installRoot: runtime.target,
+          cliPath,
+          confirm: true,
+          allowUpgrade: true
+        });
+        steps.plugin = { verified: true, installed: true, cliPath, ...res };
+      }
+    }
+    steps.mcp = registerGlobalAntigravityMcp({
+      homeDir,
+      runtimeDir: runtime.target,
+      dataDir
+    });
+  }
+
+  if (noStartCore) {
+    steps.core = { verified: false, skipped: true, status: 'skipped_by_flag' };
+  } else {
+    steps.core = await ensureCoreStartedAndVerified({
+      runtimeDir: runtime.target,
+      dataDir,
+      port
+    });
+  }
+
+  if (noShortcuts || !shortcutsDir) {
+    steps.shortcuts = { verified: false, skipped: true, status: 'skipped_by_flag' };
+  } else {
+    steps.shortcuts = createWindowsShortcuts({
+      shortcutsDir,
+      runtimeDir: runtime.target,
+      dataDir,
+      setupExePath,
+      port
+    });
+  }
+
+  return {
+    ok: true,
+    action: 'post-install',
+    version: runtime.version,
+    target: runtime.target,
+    dataDir: resolve(dataDir),
+    steps
+  };
+}
+
+if (process.argv[1] && isAbsolute(process.argv[1]) && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+  const args = process.argv.slice(2);
+  const sub = args[0];
+  const flag = name => {
+    const idx = args.indexOf(name);
+    return idx >= 0 ? args[idx + 1] : null;
+  };
+  try {
+    if (sub === 'repair') {
+      const res = runSafeRepair(flag('--data'));
+      console.log(JSON.stringify(res, null, 2));
+    } else if (sub === 'post-install') {
+      const res = await runPostInstall({
+        runtimeDir: flag('--target'),
+        dataDir: flag('--data'),
+        homeDir: flag('--home') || process.env.USERPROFILE || process.env.HOME,
+        port: Number(flag('--port') || 47831),
+        shortcutsDir: flag('--shortcuts-dir') || (process.env.APPDATA ? join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'MagicArchive') : null),
+        setupExePath: flag('--setup-exe'),
+        agyPath: flag('--agy-path'),
+        skipHost: args.includes('--skip-host'),
+        noPlugin: args.includes('--no-plugin'),
+        noStartCore: args.includes('--no-start-core'),
+        noShortcuts: args.includes('--no-shortcuts')
+      });
+      console.log(JSON.stringify(res, null, 2));
+    } else if (sub === 'theme') {
+      const settingsPath =
+        flag('--settings') ||
+        (process.env.APPDATA
+          ? resolve(process.env.APPDATA, 'Antigravity', 'User', 'settings.json')
+          : resolve(process.env.HOME || '.', '.config', 'Antigravity', 'User', 'settings.json'));
+      const res = applyArcaneTheme({
+        settingsPath,
+        enable: !args.includes('--disable'),
+        includeFont: !args.includes('--no-font')
+      });
+      console.log(JSON.stringify(res, null, 2));
+    } else {
+      console.error('Usage: setup-runtime.mjs <repair|post-install|theme> ...');
+      process.exit(2);
+    }
+  } catch (err) {
+    console.error(JSON.stringify({ ok: false, error: err.message, code: err.code ?? 'SETUP_RUNTIME_FAILED' }));
+    process.exit(err.code === 'LOCK_OWNER_ACTIVE_OR_UNIFIED' ? 3 : 1);
+  }
+}

@@ -9,12 +9,14 @@ import {
   existsSync,
   statSync,
   readdirSync,
-  openSync,
-  closeSync
+  copyFileSync
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations, LATEST_SCHEMA_VERSION } from '../apps/local-service/migrations.mjs';
 import { openProjectActivations } from '../apps/local-service/services/project-activation.mjs';
@@ -24,46 +26,112 @@ import {
   preflightWritableTarget,
   withBoundedFileRetry
 } from '../scripts/file-ops-hardening.mjs';
-import { inspectOrphanLock, archiveOrphanLock } from '../scripts/service-lock.mjs';
+import { inspectOrphanLock, archiveOrphanLock, processFingerprint } from '../scripts/service-lock.mjs';
+import { installCompanion } from '../scripts/companion-install.mjs';
 import { buildWindowsInstaller, verifyWindowsPe64 } from '../scripts/release/build-installer.mjs';
-import { createHash } from 'node:crypto';
+import { createZipArchive } from '../scripts/release/build-release.mjs';
 
-test('M6: schema v38 project_activations and local consent broker block agent self-approval', () => {
-  assert.ok(LATEST_SCHEMA_VERSION >= 38);
+async function freePort() {
+  const s = createServer();
+  s.listen(0, '127.0.0.1');
+  await once(s, 'listening');
+  const p = s.address().port;
+  await new Promise(r => s.close(r));
+  return p;
+}
+
+test('M6: schema v39 HMAC project_activations and consent broker reject headless CLI bypass, replay, and stale proposals', () => {
+  assert.ok(LATEST_SCHEMA_VERSION >= 39);
   const root = mkdtempSync(join(tmpdir(), 'v55-m6-consent-root-'));
   const dataDir = mkdtempSync(join(tmpdir(), 'v55-m6-consent-data-'));
   let db;
   try {
+    mkdirSync(dataDir, { recursive: true });
+    const adminSecret = randomBytes(32).toString('hex');
+    writeFileSync(join(dataDir, 'token'), adminSecret, { mode: 0o600 });
+
     db = new DatabaseSync(join(dataDir, 'events.sqlite'));
     const ver = applyMigrations(db);
-    assert.ok(ver >= 38);
+    assert.ok(ver >= 39);
     const activations = openProjectActivations(db, { dataDir });
 
-    const unregistered = activations.getActivation('project-aaaabbbbccccdddd', root);
+    const pid = 'project-aaaabbbbccccdddd';
+    const unregistered = activations.getActivation(pid, root);
     assert.equal(unregistered.status, 'unregistered');
 
-    const req = activations.beginConsentRequest('project-aaaabbbbccccdddd', root, { ttlSeconds: 600 });
+    const req = activations.beginConsentRequest(pid, root, {
+      ttlSeconds: 600,
+      action: 'approve_foundation',
+      proposalHash: 'a'.repeat(64)
+    });
     assert.equal(req.status, 'awaiting_local_consent');
-    assert.ok(req.consentNonce && req.consentNonce.length >= 16);
+    assert.ok(req.consentNonce && req.consentNonce.length >= 32);
 
-    // Agent cannot self-approve
+    // Agent self-approval and wrong admin secret rejected
     assert.throws(
-      () => activations.confirmConsentLocal('project-aaaabbbbccccdddd', root, { consentNonce: req.consentNonce, actor: 'agent' }),
+      () => activations.confirmConsentLocal(pid, root, { consentNonce: req.consentNonce, actor: 'agent', adminSecret }),
       err => err.code === 'CONSENT_ACTOR_FORBIDDEN'
     );
-    // Invalid nonce rejected
     assert.throws(
-      () => activations.confirmConsentLocal('project-aaaabbbbccccdddd', root, { consentNonce: 'bad-nonce', actor: 'local_user' }),
+      () => activations.confirmConsentLocal(pid, root, { consentNonce: req.consentNonce, actor: 'local_user', adminSecret: 'wrong' }),
+      err => err.code === 'CONSENT_ADMIN_SECRET_INVALID'
+    );
+    assert.throws(
+      () => activations.confirmConsentLocal(pid, root, { consentNonce: 'bad-nonce', actor: 'local_user', adminSecret }),
       err => err.code === 'CONSENT_NONCE_INVALID'
     );
     db.close();
     db = null;
 
-    // CLI broker confirm works for local_user using pending nonce
-    const requested = requestLocalConsent({ dataDir, projectId: 'project-1111222233334444', rootPath: root });
+    // CLI broker --confirm MUST be rejected (CONSENT_HEADLESS_FORBIDDEN)
+    for (const bypassFlag of ['--confirm', '--yes', '--auto-confirm', '--actor']) {
+      const bypass = spawnSync(process.execPath, [
+        'scripts/local-consent-broker.mjs',
+        bypassFlag,
+        '--data', dataDir,
+        '--project-id', 'project-1111222233334444',
+        '--project', root
+      ], { encoding: 'utf8', windowsHide: true });
+      assert.equal(bypass.status, 4);
+      assert.ok((bypass.stderr || '').includes('CONSENT_HEADLESS_FORBIDDEN'));
+    }
+
+    // Request via broker never stores raw consentNonce inside .pending.json
+    const requested = requestLocalConsent({
+      dataDir,
+      projectId: 'project-1111222233334444',
+      rootPath: root,
+      action: 'activate_project'
+    });
     assert.equal(requested.status, 'awaiting_local_consent');
-    const confirmed = confirmLocalConsent({ dataDir, projectId: 'project-1111222233334444', rootPath: root, actor: 'local_user' });
+    const pendingDisk = JSON.parse(readFileSync(requested.pendingPath, 'utf8'));
+    assert.equal(pendingDisk.consentNonce, undefined);
+
+    // Confirm programmatically requires interactiveProof + matching adminSecret + valid nonce
+    assert.throws(
+      () => confirmLocalConsent({
+        dataDir,
+        projectId: 'project-1111222233334444',
+        rootPath: root,
+        consentNonce: requested.consentNonce,
+        adminSecret,
+        actor: 'local_user'
+      }),
+      err => err.code === 'CONSENT_INTERACTIVE_REQUIRED'
+    );
+
+    const confirmed = confirmLocalConsent({
+      dataDir,
+      projectId: 'project-1111222233334444',
+      rootPath: root,
+      consentNonce: requested.consentNonce,
+      adminSecret,
+      interactiveProof: true,
+      actor: 'local_user'
+    });
     assert.equal(confirmed.status, 'consented_active');
+    assert.ok(confirmed.receiptHmac);
+    assert.equal(existsSync(requested.pendingPath), false);
     assert.ok(existsSync(join(dataDir, 'activations', 'project-1111222233334444.json')));
   } finally {
     db?.close?.();
@@ -83,7 +151,6 @@ test('M6: PowerShell 5.1 stderr classification, PID-reuse lock recovery, and bou
 
   const lockDir = mkdtempSync(join(tmpdir(), 'v55-m6-lock-'));
   try {
-    // Use current process PID with mismatched start-time fingerprint to simulate PID reuse (P02/P03)
     const lockPath = join(lockDir, 'service.lock');
     writeFileSync(lockPath, JSON.stringify({
       pid: process.pid,
@@ -102,7 +169,6 @@ test('M6: PowerShell 5.1 stderr classification, PID-reuse lock recovery, and bou
       assert.equal(existsSync(lockPath), false);
     }
 
-    // Preflight and bounded EBUSY retry
     const file = join(lockDir, 'busy.txt');
     writeFileSync(file, 'ok');
     const pre = preflightWritableTarget(file);
@@ -148,82 +214,254 @@ test('M6: Antigravity plugin ships all 6 compact V5.5 slash skills (<24 KiB) and
     encoding: 'utf8',
     windowsHide: true
   });
-  if (agyCheck.error?.code === 'ENOENT') return; // gracefully skip if CI Linux has no agy CLI
+  if (agyCheck.error?.code === 'ENOENT') return;
   assert.equal(agyCheck.status, 0, agyCheck.stderr || agyCheck.stdout);
   const parsed = JSON.parse(agyCheck.stdout);
   assert.equal(parsed.components.skills, 7);
   assert.deepEqual(parsed.findings, []);
 });
 
-test('M6: MagicArchive-Setup.exe compiles to x64 WinForms GUI PE and supports idempotent install, verify-manifest, repair, theme, and uninstall preserving knowledge', { skip: process.platform !== 'win32' }, () => {
+test('M6: self-contained MagicArchive-Setup.exe supports verified install, shortcuts, Core start, safe repair, real reversible theme, and rollback', { skip: process.platform !== 'win32' }, async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'v55-m6-exe-'));
+  let startedCorePid = null;
   try {
-    const outExe = join(tmp, 'MagicArchive-Setup.exe');
-    const build = buildWindowsInstaller({ outExe, runHeadlessSmoke: true });
+    // 1. Prepare minimal runnable runtime payload and zip it to embed into Setup.exe
+    const src = join(tmp, 'src');
+    const runtimeDst = join(tmp, 'installed-runtime');
+    const dataDir = join(tmp, 'user-data');
+    const homeDir = join(tmp, 'fake-home');
+    const shortcutsDir = join(tmp, 'start-menu-shortcuts');
+    const soloDir = join(tmp, 'standalone-exe-dir');
+    mkdirSync(homeDir, { recursive: true });
+    mkdirSync(soloDir, { recursive: true });
+
+    for (const rel of [
+      'package.json',
+      'apps/local-service',
+      'apps/dashboard/dist',
+      'packages',
+      'plugins/antigravity',
+      'scripts'
+    ]) {
+      const s = join(process.cwd(), rel);
+      const t = join(src, rel);
+      const st = statSync(s);
+      if (st.isDirectory()) {
+        // Copy without node_modules or heavy extracted source assets
+        const cp = (a, b) => {
+          mkdirSync(b, { recursive: true });
+          for (const d of readdirSync(a, { withFileTypes: true })) {
+            const p = join(a, d.name).replaceAll('\\', '/');
+            if (d.name === 'node_modules' || d.name === '.git' || d.name.endsWith('.sqlite') ||
+                p.endsWith('packages/pixel-assets/source/extracted') ||
+                /\/roslyn\/(?:bin|obj)$/.test(p)) continue;
+            if (d.isDirectory()) cp(join(a, d.name), join(b, d.name));
+            else if (d.isFile()) copyFileSync(join(a, d.name), join(b, d.name));
+          }
+        };
+        cp(s, t);
+      } else {
+        mkdirSync(join(t, '..'), { recursive: true });
+        copyFileSync(s, t);
+      }
+    }
+
+    // Write SHA256SUMS.txt covering critical staged files
+    const sumLines = [];
+    for (const rel of ['package.json', 'apps/local-service/server.mjs', 'scripts/setup-runtime.mjs']) {
+      const h = createHash('sha256').update(readFileSync(join(src, rel))).digest('hex');
+      sumLines.push(`${h}  ${rel}`);
+    }
+    writeFileSync(join(src, 'SHA256SUMS.txt'), sumLines.join('\n') + '\n');
+
+    const payloadZip = join(tmp, 'payload.zip');
+    createZipArchive(src, payloadZip);
+
+    const outExe = join(soloDir, 'MagicArchive-Setup.exe');
+    const build = buildWindowsInstaller({ outExe, payloadZip, runHeadlessSmoke: true });
     assert.equal(build.ok, true);
     assert.equal(build.pe.arch, 'x64');
-    assert.equal(build.pe.subsystem, 2); // WinForms GUI subsystem
-    assert.equal(build.headless.ok, true);
-    const peCheck = verifyWindowsPe64(outExe);
-    assert.equal(peCheck.valid, true);
+    assert.equal(build.pe.subsystem, 2);
+    assert.equal(build.headless.embeddedPayload, true);
+    assert.equal(build.embedded.ok, true);
+    assert.equal(build.embedded.sha256, build.embeddedPayloadSha256);
+    assert.equal(verifyWindowsPe64(outExe).valid, true);
 
-    // Prepare mock portable source
-    const src = join(tmp, 'src');
-    const dst = join(tmp, 'installed-runtime');
-    const dataDir = join(tmp, 'user-data');
-    mkdirSync(join(src, 'apps/local-service'), { recursive: true });
-    mkdirSync(join(src, 'plugins/antigravity/skills/magicarchive'), { recursive: true });
-    const pkgBytes = JSON.stringify({ name: 'magicarchive', version: '0.8.2' });
-    writeFileSync(join(src, 'package.json'), pkgBytes);
-    writeFileSync(join(src, 'apps/local-service/server.mjs'), '// server\n');
-    writeFileSync(join(src, 'plugins/antigravity/skills/magicarchive/SKILL.md'), '# /magicarchive\n');
-    const pkgHash = createHash('sha256').update(pkgBytes).digest('hex');
-    writeFileSync(join(src, 'SHA256SUMS.txt'), `${pkgHash}  package.json\n`);
+    // Delete source folder so standalone Setup.exe MUST install purely from embedded payload!
+    rmSync(src, { recursive: true, force: true });
 
-    const vRes = spawnSync(outExe, ['--verify-manifest', src], { encoding: 'utf8', windowsHide: true });
-    assert.equal(vRes.status, 0, vRes.stderr || vRes.stdout);
-
-    // First install
-    const i1 = spawnSync(outExe, ['--install', '--source', src, '--target', dst, '--data', dataDir], { encoding: 'utf8', windowsHide: true });
+    const port = await freePort();
+    // Run standalone exe WITHOUT --source! Must extract embedded payload, verify SHA-256, register global MCP, create .lnk shortcuts, start & verify live Core!
+    const i1 = spawnSync(outExe, [
+      '--install',
+      '--target', runtimeDst,
+      '--data', dataDir,
+      '--home', homeDir,
+      '--shortcuts-dir', shortcutsDir,
+      '--port', String(port),
+      '--no-plugin'
+    ], { cwd: soloDir, encoding: 'utf8', timeout: 60000, windowsHide: true });
     assert.equal(i1.status, 0, i1.stderr || i1.stdout);
     const j1 = JSON.parse(i1.stdout.trim());
     assert.equal(j1.ok, true);
-    assert.ok(j1.copied >= 3);
+    assert.ok(j1.copied >= 50);
+    assert.equal(j1.postInstall.steps.runtime.verified, true);
+    assert.equal(j1.postInstall.steps.mcp.verified, true);
+    assert.equal(j1.postInstall.steps.core.verified, true);
+    assert.equal(j1.postInstall.steps.shortcuts.verified, true);
+    startedCorePid = j1.postInstall.steps.core.pid;
 
-    // Second install (idempotent update - P11)
-    const i2 = spawnSync(outExe, ['--install', '--source', src, '--target', dst, '--data', dataDir], { encoding: 'utf8', windowsHide: true });
+    // Verify real global mcp_config.json written without tokens
+    const globalMcp = JSON.parse(readFileSync(join(homeDir, '.gemini/config/mcp_config.json'), 'utf8'));
+    assert.ok(globalMcp.mcpServers.magicarchive.args[0].endsWith('pilot-app-bridge.mjs'));
+    assert.equal(globalMcp.mcpServers.magicarchive.env.MAGICARCHIVE_DATA, dataDir);
+    assert.ok(existsSync(join(shortcutsDir, 'Abrir Biblioteca Arcana.lnk')));
+    assert.ok(existsSync(join(shortcutsDir, 'Reparar MagicArchive.lnk')));
+
+    // Verify idempotent second run reuses verified files without overwriting custom config
+    const i2 = spawnSync(outExe, [
+      '--install',
+      '--target', runtimeDst,
+      '--data', dataDir,
+      '--home', homeDir,
+      '--shortcuts-dir', shortcutsDir,
+      '--port', String(port),
+      '--no-plugin',
+      '--no-shortcuts'
+    ], { cwd: soloDir, encoding: 'utf8', timeout: 60000, windowsHide: true });
     assert.equal(i2.status, 0, i2.stderr || i2.stdout);
     const j2 = JSON.parse(i2.stdout.trim());
     assert.equal(j2.copied, 0);
-    assert.ok(j2.skippedUnchanged >= 3);
+    assert.ok(j2.skippedUnchanged >= 50);
 
-    // Repair preserves user knowledge DB while archiving orphan lock
-    writeFileSync(join(dataDir, 'events.sqlite'), 'db-bytes');
-    writeFileSync(join(dataDir, 'service.lock'), '{"pid":999999}');
-    const rep = spawnSync(outExe, ['--repair', '--target', dst, '--data', dataDir], { encoding: 'utf8', windowsHide: true });
-    assert.equal(rep.status, 0);
-    assert.equal(JSON.parse(rep.stdout.trim()).archivedLocks, 1);
+    // Stop started Core before testing repair lock cases & uninstall
+    if (startedCorePid) {
+      try { process.kill(startedCorePid); } catch {}
+      startedCorePid = null;
+      await new Promise(r => setTimeout(r, 300));
+    }
+
+    // Repair MUST REFUSE to move a lock owned by a live process with matching fingerprint!
+    const lockPath = join(dataDir, 'service.lock');
+    const liveFp = processFingerprint(process.pid);
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, port, bootId: 'live-test', processFingerprint: liveFp }));
+    const repRefused = spawnSync(outExe, ['--repair', '--target', runtimeDst, '--data', dataDir], { encoding: 'utf8', windowsHide: true });
+    assert.notEqual(repRefused.status, 0, 'Repair must refuse moving an active verified service.lock');
+    assert.equal(existsSync(lockPath), true, 'Live service.lock must NOT be moved');
+
+    // Repair archives ONLY provably dead / mismatched orphan lock while preserving SQLite DB!
+    writeFileSync(lockPath, JSON.stringify({ pid: 999999, port, bootId: 'dead-test' }));
+    const repOk = spawnSync(outExe, ['--repair', '--target', runtimeDst, '--data', dataDir], { encoding: 'utf8', windowsHide: true });
+    assert.equal(repOk.status, 0, repOk.stderr || repOk.stdout);
+    assert.equal(JSON.parse(repOk.stdout.trim()).archivedLocks, 1);
+    assert.equal(existsSync(lockPath), false);
     assert.equal(existsSync(join(dataDir, 'events.sqlite')), true);
-    assert.equal(existsSync(join(dataDir, 'service.lock')), false);
 
-    // Theme reversible toggle
+    // Consent EXE bypass flags rejected
+    const consentBypass = spawnSync(outExe, ['--consent', '--confirm', '--project', tmp, '--project-id', 'project-0123456789abcdef'], { encoding: 'utf8', windowsHide: true });
+    assert.equal(consentBypass.status, 4);
+
+    // Rollback check: failing source manifest leaves previous valid runtime intact!
+    const badSrc = join(tmp, 'bad-src');
+    mkdirSync(badSrc, { recursive: true });
+    writeFileSync(join(badSrc, 'package.json'), '{"name":"bad"}');
+    writeFileSync(join(badSrc, 'SHA256SUMS.txt'), `${'f'.repeat(64)}  missing-file.mjs\n`);
+    const badInstall = spawnSync(outExe, [
+      '--install',
+      '--source', badSrc,
+      '--target', runtimeDst,
+      '--data', dataDir,
+      '--home', homeDir,
+      '--shortcuts-dir', shortcutsDir,
+      '--no-plugin',
+      '--no-start-core'
+    ], { encoding: 'utf8', windowsHide: true });
+    assert.notEqual(badInstall.status, 0);
+    assert.equal(existsSync(join(runtimeDst, 'apps/local-service/server.mjs')), true, 'Rollback must preserve prior runtime');
+
+    // Real reversible Arcane Theme on JSONC settings.json
     const fakeSettings = join(tmp, 'settings.json');
-    writeFileSync(fakeSettings, '{"workbench.colorTheme":"Default Dark+"}');
-    const thOn = spawnSync(outExe, ['--theme', '--enable', '--settings', fakeSettings], { encoding: 'utf8', windowsHide: true });
-    assert.equal(thOn.status, 0);
-    assert.equal(existsSync(fakeSettings + '.magicarchive.bak'), true);
-    const thOff = spawnSync(outExe, ['--theme', '--disable', '--settings', fakeSettings], { encoding: 'utf8', windowsHide: true });
-    assert.equal(thOff.status, 0);
-    assert.equal(JSON.parse(thOff.stdout.trim()).theme, 'restored_default');
+    writeFileSync(fakeSettings, '// User comment\n{"workbench.colorTheme":"Default Dark+","editor.tabSize":2,"workbench.colorCustomizations":{"editor.background":"#111111"},}\n');
+    const thOn = spawnSync(outExe, ['--theme', '--enable', '--target', runtimeDst, '--settings', fakeSettings], { encoding: 'utf8', windowsHide: true });
+    assert.equal(thOn.status, 0, thOn.stderr || thOn.stdout);
+    const enabledJson = JSON.parse(readFileSync(fakeSettings, 'utf8'));
+    assert.equal(enabledJson['editor.tabSize'], 2);
+    assert.equal(enabledJson['workbench.colorCustomizations']['editor.background'], '#111111');
+    assert.equal(enabledJson['workbench.colorCustomizations']['titleBar.activeBackground'], '#141622');
+    assert.ok(enabledJson['editor.fontFamily'].includes('Cascadia Code'));
+
+    // Simulate user editing another setting AFTER enabling theme
+    enabledJson['files.autoSave'] = 'afterDelay';
+    writeFileSync(fakeSettings, JSON.stringify(enabledJson, null, 2));
+
+    const thOff = spawnSync(outExe, ['--theme', '--disable', '--target', runtimeDst, '--settings', fakeSettings], { encoding: 'utf8', windowsHide: true });
+    assert.equal(thOff.status, 0, thOff.stderr || thOff.stdout);
+    const disabledJson = JSON.parse(readFileSync(fakeSettings, 'utf8'));
+    assert.equal(disabledJson['files.autoSave'], 'afterDelay', 'Unrelated user edits after theme enable must be preserved');
+    assert.equal(disabledJson['editor.tabSize'], 2);
+    assert.equal(disabledJson['workbench.colorCustomizations']['editor.background'], '#111111');
+    assert.equal(disabledJson['workbench.colorCustomizations']['titleBar.activeBackground'], undefined);
+    assert.equal(disabledJson['editor.fontFamily'], undefined);
 
     // Uninstall removes runtime while preserving knowledge DB
-    const un = spawnSync(outExe, ['--uninstall', '--target', dst, '--data', dataDir], { encoding: 'utf8', windowsHide: true });
+    const un = spawnSync(outExe, ['--uninstall', '--target', runtimeDst, '--data', dataDir], { encoding: 'utf8', windowsHide: true });
     assert.equal(un.status, 0);
     const uj = JSON.parse(un.stdout.trim());
     assert.equal(uj.runtimeRemoved, true);
     assert.equal(uj.knowledgePreserved, true);
     assert.equal(existsSync(join(dataDir, 'events.sqlite')), true);
   } finally {
-    rmSync(tmp, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
+    if (startedCorePid) {
+      try { process.kill(startedCorePid); } catch {}
+    }
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 });
+  }
+});
+
+test('M6: companion-install upgrades global plugin receipt when allowUpgrade=true and blocks silent mismatch otherwise', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'v55-m6-comp-up-'));
+  try {
+    const installRoot = join(tmp, 'rt');
+    const dataDir = join(tmp, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    const fakeCliDir = join(tmp, 'cli');
+    mkdirSync(join(installRoot, 'plugins/antigravity/skills/magicarchive'), { recursive: true });
+    mkdirSync(join(installRoot, 'packages/mcp-server'), { recursive: true });
+    mkdirSync(fakeCliDir, { recursive: true });
+    const cliExe = join(fakeCliDir, process.platform === 'win32' ? 'agy.exe' : 'agy');
+    writeFileSync(cliExe, 'mock-cli');
+    const cpPlugin = (a, b) => {
+      mkdirSync(b, { recursive: true });
+      for (const d of readdirSync(a, { withFileTypes: true })) {
+        if (d.isDirectory()) cpPlugin(join(a, d.name), join(b, d.name));
+        else if (d.isFile()) copyFileSync(join(a, d.name), join(b, d.name));
+      }
+    };
+    cpPlugin(join(process.cwd(), 'plugins/antigravity'), join(installRoot, 'plugins/antigravity'));
+    copyFileSync(join(process.cwd(), 'packages/mcp-server/index.mjs'), join(installRoot, 'packages/mcp-server/index.mjs'));
+
+    const seenCmds = [];
+    const runner = (_cli, args) => {
+      seenCmds.push(args.join(' '));
+      if (args[0] === '--version') return { status: 0, stdout: '1.2.0\n', stderr: '' };
+      if (args[0] === 'plugin' && args[1] === 'list') return { status: 0, stdout: 'magicarchive\n', stderr: '' };
+      return { status: 0, stdout: '{"findings":[]}', stderr: '' };
+    };
+
+    const first = installCompanion({ dataDir, installRoot, cliPath: cliExe, runner, confirm: true });
+    assert.equal(first.state, 'installation_recorded');
+
+    // Mutate plugin asset to simulate upgrade
+    writeFileSync(join(installRoot, 'plugins/antigravity/skills/magicarchive/SKILL.md'), '# /magicarchive v2\n');
+    assert.throws(
+      () => installCompanion({ dataDir, installRoot, cliPath: cliExe, runner, confirm: true }),
+      /Companion receipt changed/
+    );
+
+    const upgraded = installCompanion({ dataDir, installRoot, cliPath: cliExe, runner, confirm: true, allowUpgrade: true });
+    assert.equal(upgraded.state, 'installation_recorded');
+    assert.ok(seenCmds.filter(c => c.startsWith('plugin install')).length === 2);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

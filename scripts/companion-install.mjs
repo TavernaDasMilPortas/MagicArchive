@@ -41,7 +41,7 @@ function safeEnv(){
  const allow=new Set(['path','pathext','systemroot','windir','comspec','home','userprofile','localappdata','appdata','temp','tmp','tmpdir','lang','lc_all','programfiles','programfiles(x86)','programdata','systemdrive','xdg_config_home','xdg_data_home','xdg_cache_home']);
  return Object.fromEntries(Object.entries(process.env).filter(([k])=>allow.has(k.toLowerCase())));
 }
-export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnSync,confirm=false,now=()=>new Date().toISOString()}={}){
+export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnSync,confirm=false,allowUpgrade=false,now=()=>new Date().toISOString()}={}){
  if(confirm!==true)throw Error('Explicit native Companion installation required');
  if(!dataDir||!cliPath||!isAbsolute(cliPath))throw Error('Explicit local data and CLI executable required');
  const cli=realpathSync.native(cliPath),st=lstatSync(cli);
@@ -64,9 +64,14 @@ export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnS
   if(!cliVersion)throw Error('CLI version not observed; no install performed');
   const path=resolveSafeProjectPath(dataDir,'companion/'+key+'.json').fullPath,prior=inspectReceipt(dataDir,key);
   if(prior){
-   if(prior.state!=='installed'||prior.packageHash!==pkg.digest||prior.cliVersion!==cliVersion)throw Error('Companion receipt changed or ambiguous; review host manually before repair/update');
-   const list=run(['plugin','list']);
-   return {state:'already_recorded',cliVersion,packageHash:pkg.digest,listStatus:list.ok?'observed':'unavailable',listHash:list.hash,hostDiscovery:'not_tested',invocation:'not_tested'};
+   const matchesCurrent=prior.state==='installed'&&prior.packageHash===pkg.digest&&prior.cliVersion===cliVersion;
+   if(matchesCurrent){
+    const list=run(['plugin','list']);
+    return {state:'already_recorded',cliVersion,packageHash:pkg.digest,listStatus:list.ok?'observed':'unavailable',listHash:list.hash,hostDiscovery:'not_tested',invocation:'not_tested'};
+   }
+   if(!allowUpgrade||prior.state!=='installed'){
+    throw Error('Companion receipt changed or ambiguous; review host manually before repair/update');
+   }
   }
   const validation=run(['plugin','validate','--strict',pkg.plugin],30000);
   if(!validation.ok)throw Error('Native plugin validation failed; no install attempted');

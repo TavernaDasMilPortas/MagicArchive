@@ -20,7 +20,7 @@ export function processFingerprint(pid) {
   if(process.platform==='win32'){
     try{
       const system=process.env.SystemRoot??process.env.SYSTEMROOT;if(!system)return null;
-      const r=spawnSync(join(system,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-Command',`$p=Get-Process -Id ${pid} -ErrorAction Stop; [Console]::Write($p.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture))`],{encoding:'utf8',timeout:2500,maxBuffer:8192,windowsHide:true,shell:false});
+      const r=spawnSync(join(system,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-Command',`$p=Get-Process -Id ${pid} -ErrorAction Stop; [Console]::Write($p.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture))`],{encoding:'utf8',timeout:8000,maxBuffer:8192,windowsHide:true,shell:false});
       return r.status===0&&/^\d{15,20}$/.test(r.stdout.trim())?'win-start:'+r.stdout.trim():null;
     }catch{return null;}
   }

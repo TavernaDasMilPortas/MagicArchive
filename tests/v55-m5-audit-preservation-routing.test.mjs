@@ -219,6 +219,43 @@ test('M5: weighted 0-10 operational rubric (>=85/100) and >=90% routing simulato
     assert.ok(sim.unambiguousAccuracy >= 0.9, `Accuracy ${sim.unambiguousAccuracy} < 0.9`);
     assert.equal(sim.passed, true);
     assert.equal(sim.escalationCount, 1);
+
+    // Independent natural-language (path-free) + escalation routing cases
+    const autoSim = simulateFoundationRouting(proposal);
+    assert.ok(autoSim.byCategory.natural_domain_request?.total >= 2);
+    assert.ok(autoSim.byCategory.cross_domain_collaboration?.matched >= 1);
+    assert.ok(autoSim.byCategory.ambiguous_generic?.matched >= 1);
+    assert.ok(autoSim.byCategory.out_of_scope?.matched >= 1);
+    assert.equal(autoSim.passed, true);
+    assert.ok(autoSim.escalationAccuracy >= 0.9);
+
+    // Missing Council -> escalation fails -> routing MUST fail even if unambiguous cases match 100%
+    const noCouncilProp = structuredClone(proposal);
+    noCouncilProp.universalCore = [];
+    if (noCouncilProp.knowledgeModel) noCouncilProp.knowledgeModel.universalCore = [];
+    const failedEsc = simulateFoundationRouting(noCouncilProp, [
+      { id: 'u1', prompt: 'Modify damage logic in Assets/Scripts/Combat/CombatController.cs', expectedOwnerId: combatSpec.id, ambiguous: false },
+      { id: 'e1', prompt: 'Coordinate CombatController and InventoryService shared contract', expectedEscalation: 'guild.council', ambiguous: true }
+    ]);
+    assert.equal(failedEsc.unambiguousAccuracy, 1);
+    assert.equal(failedEsc.escalationAccuracy, 0);
+    assert.equal(failedEsc.passed, false);
+
+    // Generic boilerplate skill & incoherent dossier drop intellectual scores below 85/100 while separating behavioral/human review
+    const shallowProp = structuredClone(proposal);
+    const firstSk = shallowProp.proposedSkills.find(sk => sk.id === combatSpec.id);
+    firstSk.procedure = ['Seguir boas praticas gerais', 'Verificar tudo'];
+    firstSk.concreteScenarios = [
+      { situation: 'Editar geral', validAction: 'Manter codigo limpo', invalidAction: 'Alterar sem ver' },
+      { situation: 'Outro ajuste', validAction: 'Seguir boas praticas', invalidAction: 'Quebrar fluxo' }
+    ];
+    firstSk.whenNotToUse = ['Geral'];
+    const intRubric = operationalEntityRubric(shallowProp);
+    assert.equal(intRubric.intellectualAssessment.certifiesIntellectualQuality, false);
+    assert.equal(intRubric.behavioralQuality.runtimeProof, 'not_inferred');
+    assert.ok(intRubric.intellectualAssessment.findings.some(f => f.code === 'V55_GENERIC_SKILL_BOILERPLATE'));
+    assert.ok(intRubric.weightedScore < 85, `Expected generic boilerplate proposal < 85, got ${intRubric.weightedScore}`);
+    assert.equal(intRubric.rubricPassed, false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

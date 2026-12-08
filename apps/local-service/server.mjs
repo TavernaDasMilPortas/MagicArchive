@@ -81,6 +81,7 @@ import { readFoundationTelemetrySummary } from '../../packages/project-kit/found
 import { openRiskRegistry } from '../../packages/project-kit/foundation/risk-registry.mjs';
 import { simulateFoundationRouting } from '../../packages/project-kit/foundation/routing-simulator.mjs';
 import { openProjectActivations } from './services/project-activation.mjs';
+import { computeProjectId, provisionActivatedProjectConfig } from '../../scripts/project-bootstrap.mjs';
 import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
 import { semanticReviewCoverage } from '../../packages/project-kit/foundation/semantic-review.mjs';
 import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan, readRegenerationLearning, reviewRegenerationLearning } from '../../packages/project-kit/foundation/regeneration.mjs';
@@ -1132,13 +1133,27 @@ const server = createServer(async (req, res) => {
       return json(res, 405, { error: 'Method not allowed' });
     }
     if (u.pathname === '/api/activation/status') {
-      if (demo || !conf) return json(res, 200, { projectId: project, status: 'unregistered', resumeHint: 'Registre ou autorize o projeto localmente para iniciar.' });
-      return json(res, 200, projectActivations.getActivation(project, conf.root));
+      if (demo) return json(res, 200, { projectId: project, status: 'unregistered', resumeHint: 'Modo demonstração não ativa projetos reais.' });
+      const reqRoot = conf?.root ?? u.searchParams.get('workspaceRoot') ?? null;
+      const pid = reqRoot && !conf ? computeProjectId(reqRoot) : project;
+      if (!conf && !reqRoot) return json(res, 200, { projectId: project, status: 'unregistered', resumeHint: 'Registre ou autorize o projeto localmente para iniciar.' });
+      return json(res, 200, projectActivations.getActivation(pid, reqRoot));
     }
     if (req.method === 'POST' && u.pathname === '/api/activation/request') {
-      if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
+      if (demo) return json(res, 403, { error: 'Modo demonstração não ativa projetos reais' });
       const a = await body(req);
-      const reqRes = projectActivations.beginConsentRequest(project, conf.root, { ttlSeconds: a.ttlSeconds ?? 900, pluginVersion: a.pluginVersion ?? null, corePort: port });
+      const targetRoot = conf?.root ?? a.workspaceRoot;
+      if (!targetRoot) return json(res, 403, { error: 'Registered project or explicit workspaceRoot required' });
+      const pid = conf ? project : computeProjectId(targetRoot);
+      if (!actor.admin && conf && pid !== actor.project) return json(res, 403, { error: 'Project mismatch' });
+      const reqRes = projectActivations.beginConsentRequest(pid, targetRoot, {
+        ttlSeconds: a.ttlSeconds ?? 900,
+        action: a.action ?? null,
+        proposalHash: a.proposalHash ?? null,
+        previewHash: a.previewHash ?? null,
+        pluginVersion: a.pluginVersion ?? null,
+        corePort: port
+      });
       // Never return raw consentNonce over non-admin channels if requested by agent; local admin UI receives nonce to bind approval.
       if (!actor.admin) {
         const { consentNonce: _hidden, ...publicView } = reqRes;
@@ -1147,9 +1162,32 @@ const server = createServer(async (req, res) => {
       return json(res, 200, reqRes);
     }
     if (req.method === 'POST' && u.pathname === '/api/activation/confirm') {
-      if (demo || !conf || !actor.admin) return json(res, 403, { error: 'Local user authority required to confirm consent' });
+      if (demo || !actor.admin) return json(res, 403, { error: 'Local user authority required to confirm consent' });
       const a = await body(req);
-      return json(res, 200, projectActivations.confirmConsentLocal(project, conf.root, { consentNonce: a.consentNonce, actor: 'local_user', pluginVersion: a.pluginVersion ?? null, corePort: port }));
+      const targetRoot = conf?.root ?? a.workspaceRoot;
+      if (!targetRoot) return json(res, 400, { error: 'Registered project or explicit workspaceRoot required' });
+      const pid = conf ? project : computeProjectId(targetRoot);
+      try {
+        const confirmed = projectActivations.confirmConsentLocal(pid, targetRoot, {
+          consentNonce: a.consentNonce,
+          actor: 'local_user',
+          adminSecret: token,
+          expectedProposalHash: a.expectedProposalHash ?? null,
+          expectedPreviewHash: a.expectedPreviewHash ?? null,
+          pluginVersion: a.pluginVersion ?? null,
+          corePort: port
+        });
+        if (!conf) {
+          provisionActivatedProjectConfig({ dataDir: data, projectId: pid, rootPath: targetRoot, port });
+        }
+        return json(res, 200, confirmed);
+      } catch (err) {
+        const statusCode =
+          err.code === 'CONSENT_NONCE_REPLAYED' || err.code === 'CONSENT_PROPOSAL_STALE' ? 409
+            : err.code === 'CONSENT_ACTOR_FORBIDDEN' || err.code === 'CONSENT_ADMIN_SECRET_INVALID' ? 403
+            : 400;
+        return json(res, statusCode, { error: err.message, code: err.code ?? 'CONSENT_FAILED' });
+      }
     }
     if (u.pathname === '/api/foundation/jobs' || u.pathname === '/api/foundation/jobs/cancel') {
       if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });

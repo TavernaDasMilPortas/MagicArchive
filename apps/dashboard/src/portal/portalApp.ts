@@ -309,9 +309,15 @@ export function mountNativeArcanePortal(
   }
 
   let lastDrawnWorldRef: PortalPayload['world'] | null = null;
+  let lastRenderedTick: number | null = null;
+  let lastRenderedWorldRef: PortalPayload['world'] | null = null;
 
-  function renderWorldCanvasFrame(w: NonNullable<PortalPayload['world']>) {
+  function renderWorldCanvasFrame(w: NonNullable<PortalPayload['world']>, force = true) {
     if (!w?.tiles?.length) return;
+    const tick = reducedMotion ? 0 : Math.floor(Date.now() / 400) % 2;
+    if (!force && lastRenderedWorldRef === w && lastRenderedTick === tick) return;
+    lastRenderedWorldRef = w;
+    lastRenderedTick = tick;
     const minX = Math.min(...w.tiles.map(t => t.x)) - 2;
     const minY = Math.min(...w.tiles.map(t => t.y)) - 2;
     const maxX = Math.max(...w.tiles.map(t => t.x)) + 2;
@@ -348,7 +354,6 @@ export function mountNativeArcanePortal(
     for (const o of [...(w.objects ?? [])].sort((a, b) => a.y - b.y || a.x - b.x)) {
       drawSprite(o.sprite, toPxX(o.x), toPxY(o.y), '#a18a66', true);
     }
-    const tick = reducedMotion ? 0 : Math.floor(Date.now() / 400) % 2;
     for (const a of w.avatars ?? []) {
       const dyOffset = a.state === 'working' && !reducedMotion ? -tick : 0;
       drawSprite(a.sprite, toPxX(a.x), toPxY(a.y) + dyOffset, '#8562b8', true);
@@ -575,10 +580,29 @@ export function mountNativeArcanePortal(
       if (bag && !bag.available) {
         roomStatus.textContent = 'Consulta indisponível no momento; tente Atualizar.';
       } else if (bag?.items) {
-        roomItems.replaceChildren(...bag.items.map(r => makeCard(String(r.title ?? r.id ?? 'Registro'), String(r.state ?? 'ativo'))));
+        roomItems.replaceChildren(...bag.items.map(r => {
+          const card = makeCard(String(r.title ?? r.id ?? 'Registro'), String(r.state ?? 'ativo'));
+          if (activeSurface === 'open_arcane_missions' && typeof r.id === 'string' && r.id) {
+            const btn = makeEl('button', { text: 'Inspecionar missão' });
+            btn.addEventListener('click', () => { void openSurface('open_arcane_missions', String(r.id)); });
+            card.append(btn);
+          }
+          return card;
+        }));
         roomStatus.textContent = `${bag.items.length} registro(s) nesta sala.`;
       } else {
         roomStatus.textContent = 'Use a lista de artefatos e seções no painel lateral para inspeção detalhada.';
+      }
+      if (activeSurface === 'open_arcane_missions' && d.selectedMission?.available) {
+        const sm = d.selectedMission;
+        const criteriaLines = (sm.tasks ?? []).flatMap(t => (t.criteria ?? []).map(c => c.description ?? c.id)).filter(Boolean);
+        roomItems.append(makeCard('Missão selecionada', `${sm.title ?? ''} · ${sm.state ?? 'ativa'} · plano v${sm.planVersion ?? 1}${criteriaLines.length ? ' · ' + criteriaLines.join(' | ') : ''}`));
+        for (const cr of criteriaLines) {
+          roomItems.append(makeCard(String(cr), 'Critério fixo do plano'));
+        }
+        for (const q of sm.questions?.items ?? []) {
+          roomItems.append(makeCard(`Conselho · ${q.title ?? q.id}`, String(q.state ?? 'aberta')));
+        }
       }
       if (d.genealogy?.nodes?.length) {
         roomItems.append(makeCard('Genealogia', `${d.genealogy.nodes.length} versões · ${d.genealogy.edgeCount ?? 0} relações`));
@@ -714,7 +738,7 @@ export function mountNativeArcanePortal(
     }
     try {
       await transport.openLink(localDashboardUrl);
-      statusDashboard.textContent = 'Dashboard local aberto em janela autenticada.';
+      statusDashboard.textContent = 'Solicitação enviada · dashboard local aberto em janela autenticada.';
     } catch {
       statusDashboard.textContent = 'Use Start-MagicArchive-Pilot.cmd para abrir o dashboard local.';
     }
@@ -767,7 +791,7 @@ export function mountNativeArcanePortal(
   if (!reducedMotion && typeof requestAnimationFrame !== 'undefined') {
     const loop = () => {
       if (currentWorld && activeSurface === 'open_arcane_library') {
-        renderWorldCanvasFrame(currentWorld);
+        renderWorldCanvasFrame(currentWorld, false);
       }
       animFrameId = requestAnimationFrame(loop);
     };
