@@ -119,16 +119,17 @@ jobs:
           New-Item -ItemType Directory -Force $soloDir | Out-Null
           $soloExe = Join-Path $soloDir 'MagicArchive-Setup.exe'
           Copy-Item -LiteralPath $exe -Destination $soloExe -Force
-          $hl = (& $soloExe --headless-test) | ConvertFrom-Json
+          $hl = & $soloExe --headless-test | Out-String | ConvertFrom-Json
           if (!$hl.ok -or !$hl.embeddedPayload -or $hl.peArch -ne 'x64') { throw 'Standalone Setup EXE headless/embedded check failed' }
-          $emb = (& $soloExe --verify-embedded) | ConvertFrom-Json
+          $emb = & $soloExe --verify-embedded | Out-String | ConvertFrom-Json
           if (!$emb.ok -or !$emb.embeddedPayload) { throw 'Standalone Setup EXE embedded checksum failed' }
           $soloRt = Join-Path $soloDir 'runtime'
           $soloData = Join-Path $soloDir 'data'
           $soloHome = Join-Path $soloDir 'home'
           $soloLinks = Join-Path $soloDir 'shortcuts'
           New-Item -ItemType Directory -Force $soloHome | Out-Null
-          & $soloExe --install --target $soloRt --data $soloData --home $soloHome --shortcuts-dir $soloLinks --no-plugin --no-start-core | Out-Host
+          $installJson = & $soloExe --install --target $soloRt --data $soloData --home $soloHome --shortcuts-dir $soloLinks --no-plugin --no-start-core | Out-String
+          Write-Host $installJson
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $soloHome '.gemini/config/mcp_config.json')) -or !(Test-Path -LiteralPath (Join-Path $soloLinks 'Abrir Biblioteca Arcana.lnk'))) { throw 'Standalone Setup EXE install verification failed' }
           Remove-Item -LiteralPath $soloDir -Recurse -Force
           $extract = Join-Path $env:RUNNER_TEMP 'ma-portable-extracted'

@@ -372,24 +372,10 @@ namespace MagicArchive.Setup
                 int copied = 0;
                 int skippedUnchanged = 0;
 
-                // Determine if target differs before taking filesystem backup
+                // Determine if target differs before taking filesystem backup; stage entire verified payload tree
                 Directory.CreateDirectory(target);
-                string[] copyDirs = new[] { "apps", "packages", "plugins", "scripts", "docs" };
                 var pendingOps = new List<KeyValuePair<string, string>>();
-                foreach (string sub in copyDirs)
-                {
-                    string srcSub = Path.Combine(source, sub);
-                    if (!Directory.Exists(srcSub)) continue;
-                    CollectCopyOps(srcSub, Path.Combine(target, sub), pendingOps, ref skippedUnchanged);
-                }
-                foreach (string rootFile in new[] { "package.json", "SHA256SUMS.txt", "RELEASE_MANIFEST.json", "RELEASE_NOTES.md" })
-                {
-                    string srcFile = Path.Combine(source, rootFile);
-                    if (!File.Exists(srcFile)) continue;
-                    string dstFile = Path.Combine(target, rootFile);
-                    if (File.Exists(dstFile) && Sha256Hex(srcFile) == Sha256Hex(dstFile)) skippedUnchanged++;
-                    else pendingOps.Add(new KeyValuePair<string, string>(srcFile, dstFile));
-                }
+                CollectCopyOps(source, target, pendingOps, ref skippedUnchanged);
 
                 string selfExe = Assembly.GetExecutingAssembly().Location;
                 string targetExe = Path.Combine(target, "MagicArchive-Setup.exe");
@@ -743,7 +729,9 @@ namespace MagicArchive.Setup
             foreach (string file in Directory.GetFiles(srcDir))
             {
                 string name = Path.GetFileName(file);
-                if (name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase) ||
+                if (name.Equals("_payload.zip", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("MagicArchive-Setup.exe", StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase) ||
                     name.EndsWith(".sqlite-wal", StringComparison.OrdinalIgnoreCase) ||
                     name.EndsWith(".sqlite-shm", StringComparison.OrdinalIgnoreCase)) continue;
                 string dst = Path.Combine(dstDir, name);
