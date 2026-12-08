@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -220,7 +220,7 @@ test('confirmActivationFromTrustedLocalUi seals config and HMAC receipt determin
     });
     assert.equal(out.status, 'consented_active');
     assert.ok(existsSync(out.configPath));
-    assert.equal(createHash('sha256').update(workspace.toLowerCase()).digest('hex').slice(0, 16), pid.replace('project-', ''));
+    assert.equal(createHash('sha256').update(realpathSync.native(workspace).toLowerCase()).digest('hex').slice(0, 16), pid.replace('project-', ''));
   } finally {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
