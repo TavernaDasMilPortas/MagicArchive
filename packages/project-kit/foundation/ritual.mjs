@@ -19,8 +19,9 @@ import { normalizeSafeRelPath, resolveSafeProjectPath, writeAtomicSafe } from '.
 import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
 import {assertGuildPlanFresh} from './guild-plan.mjs';
-import { applyModelRevision, projectProposalFromModel, hasReusedOwner } from './knowledge-model.mjs';
+import { applyModelRevision, projectProposalFromModel, hasReusedOwner, reconcileKnowledgeModelIntegrity } from './knowledge-model.mjs';
 import { evaluateFoundationQuality } from './quality-gates.mjs';
+import { openRiskRegistry } from './risk-registry.mjs';
 import {archiveLearning,learningInventory} from './learning-continuity.mjs';
 import {initializePreviousProposalReview,inspectPreviousProposalReview,reconcilePreviousProposal,assertPreviousProposalReview} from './previous-proposal-review.mjs';
 import { validateSemanticReviews, retainSemanticReviews } from './semantic-review.mjs';
@@ -708,6 +709,14 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
     }catch(error){db.exec('ROLLBACK TO migrated_foundation_archive; RELEASE migrated_foundation_archive');throw error;}
   }
   const saved = saveSession(db, session);
+  try {
+    const reg = openRiskRegistry(db);
+    reg.seedFromProposal(projectId, saved.proposal);
+    reg.syncDeterministicFindings(projectId, saved.qualityReport, {
+      proposalVersion: saved.proposal?.proposalVersion ?? 1,
+      proposalHash: saved.proposal?.proposalHash ?? null
+    });
+  } catch { /* ignore if legacy DB lacks foundation_risks table */ }
   return { resumed: false, recovery, session: saved };
 }
 
@@ -894,7 +903,132 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
   const persist=()=>{const saved=db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=? AND body=?').run(revisedSession.stage,JSON.stringify(revisedSession),revisedSession.updatedAt,projectId,JSON.stringify(session));
     if(saved.changes!==1){const error=new Error('Foundation changed concurrently; reload proposal');error.code='PROPOSAL_CAS_CONFLICT';throw error;}};
   if(execution.commitRevision)execution.commitRevision(revisedSession,persist);else persist();
+  try {
+    openRiskRegistry(db).syncDeterministicFindings(projectId, revisedSession.qualityReport, {
+      proposalVersion: revisedSession.proposal?.proposalVersion ?? null,
+      proposalHash: revisedSession.proposal?.proposalHash ?? null
+    });
+  } catch { /* ignore if legacy DB lacks foundation_risks table */ }
   return revisedSession;
+}
+
+export function recoverFoundationSession(db, projectId, root, opts = {}) {
+  const session = loadSession(db, projectId);
+  if (!session) throw new Error('Foundation session not found; nothing to recover');
+  if (!session.proposal?.knowledgeModel) {
+    const err = new Error('Legacy proposal without knowledgeModel requires safe regeneration');
+    err.code = 'LEGACY_REGENERATION_REQUIRED';
+    throw err;
+  }
+  const absRoot = root ? realpathSync(resolve(root)) : session.projectRoot;
+  const currentVersion = Number(session.proposal.proposalVersion ?? 1);
+  const currentHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
+  if (opts.expectedProposalHash && opts.expectedProposalHash !== currentHash) {
+    const err = new Error('Foundation proposal hash mismatch; reload latest proposal before recovery');
+    err.code = 'PROPOSAL_HASH_MISMATCH';
+    throw err;
+  }
+
+  const prevModel = session.proposal.knowledgeModel;
+  const activeOwnerIds = new Set([
+    ...(prevModel.specialists ?? []).map(s => s.id),
+    ...(prevModel.reusedDefinitions ?? []).map(r => r.id)
+  ]);
+  const removedGhostOwners = [...new Set(
+    (prevModel.ownershipScopes ?? [])
+      .filter(sc => sc.scopeKind !== 'workspace_hygiene' && sc.primaryOwner && !activeOwnerIds.has(sc.primaryOwner))
+      .map(sc => sc.primaryOwner)
+  )];
+
+  const nextModel = structuredClone(prevModel);
+  reconcileKnowledgeModelIntegrity(nextModel, prevModel, { projectRoot: absRoot });
+  const projected = projectProposalFromModel(nextModel);
+
+  const summary = String(opts.summary ?? 'Recuperação e recomposição transacional da Fundação após atualização do Core (sem reinício nem perda de histórico).').trim();
+  const nextProposal = {
+    ...session.proposal,
+    ...projected,
+    proposalVersion: currentVersion + 1,
+    revisions: [
+      ...(session.proposal.revisions ?? []),
+      {
+        version: currentVersion + 1,
+        baseProposalVersion: currentVersion,
+        baseProposalHash: currentHash,
+        author: 'core.recovery',
+        summary,
+        evidenceRefs: ['core:recovery'],
+        at: new Date().toISOString()
+      }
+    ]
+  };
+
+  const reviewImpact = retainSemanticReviews(session.proposal, nextProposal);
+  nextProposal.semanticReviewRecords = reviewImpact.retained;
+  nextProposal.proposalHash = computeProposalHash(nextProposal);
+
+  const qualityReport = evaluateFoundationQuality(absRoot, { ...session, approval: null, proposal: nextProposal });
+  const preview = buildFoundationPreview(absRoot, { ...session, proposal: nextProposal });
+
+  const migrationReceipt = {
+    schemaVersion: 1,
+    migrationId: `mig-${randomUUID()}`,
+    kind: 'core_foundation_recovery',
+    fromProposalVersion: currentVersion,
+    toProposalVersion: nextProposal.proposalVersion,
+    fromProposalHash: currentHash,
+    toProposalHash: nextProposal.proposalHash,
+    previewHash: preview.previewHash,
+    removedGhostOwners,
+    reconciledScopesCount: (nextModel.ownershipScopes ?? []).length,
+    beforeBlockingCount: session.qualityReport?.deterministicValidation?.blockingCount ?? null,
+    afterBlockingCount: qualityReport.deterministicValidation.blockingCount,
+    preservedGuidanceId: session.guidance?.guidanceId ?? null,
+    preservedGuidanceHash: session.guidance?.guidanceHash ?? null,
+    preservedDiscoveryFilesRead: session.discovery?.metrics?.filesRead ?? null,
+    preservedSemanticReviewsCount: nextProposal.semanticReviewRecords.length,
+    invalidatedSemanticReviews: reviewImpact.invalidated,
+    humanApprovalRequired: true,
+    dryRun: Boolean(opts.dryRun),
+    at: new Date().toISOString()
+  };
+
+  if (opts.dryRun) {
+    return { dryRun: true, migrationReceipt, proposal: nextProposal, qualityReport, preview };
+  }
+
+  const recoveredSession = {
+    ...session,
+    projectRoot: absRoot,
+    stage: 'composition',
+    proposal: nextProposal,
+    qualityReport,
+    approval: null,
+    coreMigrations: [...(session.coreMigrations ?? []), migrationReceipt],
+    stagesHistory: [
+      ...(session.stagesHistory ?? []),
+      { stage: 'core_recovery', at: migrationReceipt.at, migrationId: migrationReceipt.migrationId, proposalVersion: nextProposal.proposalVersion }
+    ],
+    updatedAt: migrationReceipt.at
+  };
+
+  const saved = db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=? AND body=?')
+    .run(recoveredSession.stage, JSON.stringify(recoveredSession), recoveredSession.updatedAt, projectId, JSON.stringify(session));
+  if (saved.changes !== 1) {
+    const err = new Error('Foundation changed concurrently during recovery; reload session');
+    err.code = 'PROPOSAL_CAS_CONFLICT';
+    throw err;
+  }
+
+  let riskSync = null;
+  try {
+    riskSync = openRiskRegistry(db).syncDeterministicFindings(projectId, qualityReport, {
+      proposalVersion: nextProposal.proposalVersion,
+      proposalHash: nextProposal.proposalHash
+    });
+  } catch { /* ignore if legacy DB lacks foundation_risks table */ }
+
+  return { dryRun: false, migrationReceipt, riskSync, session: recoveredSession, qualityReport, preview };
 }
 
 // Local-human decision is deliberately distinct from the proposal hash and

@@ -15,6 +15,7 @@ import {
   deduplicateSkillContent,
   sanitizeEntityForCrossProjectLeaks
 } from './model/entity-composition.mjs';
+import { normalizeOwnershipScope, validateOwnershipScopes } from './model/ownership-scope.mjs';
 
 export {
   buildSemanticGraph,
@@ -123,9 +124,52 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     ...(incomingRels.length ? [`Mudanças de API/contrato em ${sysName} que impactam consumidores (${[...new Set(incomingRels.map(r => r.from))].join(', ')}).`] : [])
   ];
 
+  const adjacentSysNames = [...new Set([...incomingNames, ...outgoingNames])].slice(0, 4);
+  const observedInterfaces = [...new Set(allSymbols.flatMap(k => k.interfaces ?? []))].slice(0, 6);
+  const observedBaseTypes = [...new Set(allSymbols.flatMap(k => k.baseTypes ?? []))].slice(0, 6);
+  const observedHooks = [...new Set(systems.flatMap(s => s.lifecycleHooks ?? []))].slice(0, 8);
+  const observedSerialized = systems.flatMap(s => s.serializedFields ?? []).slice(0, 6);
+
   const whenNotToUse = [
-    `Tarefas restritas a sistemas alheios fora de ${sysRoot} sem impacto em ${sysName}.`,
-    'Coordenação global da Guilda ou aprovação de políticas (papel do coordenador/usuário).'
+    `Tarefas restritas a sistemas alheios fora de ${sysRoot} sem impacto em ${sysName}${adjacentSysNames.length ? ` (ex.: lógica interna de ${adjacentSysNames.join(', ')})` : ''}.`,
+    'Coordenação global da Guilda, mudanças transversais multi-domínio sem contrato definido ou aprovação de políticas (escalar ao Conselho/usuário).'
+  ];
+
+  const architecturalContext = [
+    `Domínio ${sysName} (${sysRoot}): ${relevantSymbols.length} símbolo(s) principal(is) observado(s), ${outgoingRels.length} dependência(s) de saída e ${incomingRels.length} consumidor(es) de entrada.`,
+    ...(observedInterfaces.length || observedBaseTypes.length
+      ? [`Hierarquia e contratos de tipo observados: ${[...observedBaseTypes, ...observedInterfaces].slice(0, 6).join(', ')}.`]
+      : []),
+    ...(observedHooks.length
+      ? [`Ciclo de vida observado em código: ${observedHooks.join(', ')}.`]
+      : []),
+    ...(adjacentSysNames.length
+      ? [`Fronteiras imediatas com: ${adjacentSysNames.join(', ')} (leitura permitida; escrita exige coordenação/Conselho).`]
+      : [])
+  ];
+
+  const extensionStrategy = [
+    ...(observedInterfaces.length
+      ? [`Estender comportamentos implementando as interfaces observadas (${observedInterfaces.slice(0, 3).join(', ')}) em vez de acoplar diretamente a classes concretas.`]
+      : [`Estender ${sysName} por módulos coesos dentro de ${sysRoot}, preservando assinaturas públicas consumidas por ${incomingNames.join(', ') || 'módulos adjacentes'}.`]),
+    ...(observedTests.length
+      ? [`Adicionar casos de teste junto à suíte observada (${observedTests.slice(0, 2).join(', ')}) para cada novo ramo ou invariante.`]
+      : ['Como não há suíte local confirmada na amostra, introduzir verificação reproduzível e contrato verificável antes de expandir novas funcionalidades.'])
+  ];
+
+  const knownPitfalls = [
+    ...(observedSerialized.length
+      ? [`Campos serializados (${observedSerialized.slice(0, 3).map(f => `${f.component}.${f.name}`).join(', ')}) podem perder vínculo em prefabs/cenas se renomeados sem migração ou [FormerlySerializedAs].`]
+      : []),
+    ...(observedHooks.length
+      ? [`Ordem de execução de hooks (${observedHooks.slice(0, 4).join(', ')}) e inicialização em runtime exigem cuidado contra referências nulas antes de Awake/Start.`]
+      : []),
+    ...(scopedUnity
+      ? ['Mover ou renomear scripts em Assets/ sem acompanhar o arquivo .meta correspondente quebra GUIDs em cenas e prefabs.']
+      : ['Alterar exports públicos ou contratos sem auditar consumidores estáticos causa regressões silenciosas.']),
+    ...(unresolved.length
+      ? [`Existem ${unresolved.length} referência(s) não confirmada(s); não assumir ausência de impacto sem inspeção direta.`]
+      : [])
   ];
 
   const preconditions = [
@@ -238,6 +282,9 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     ...(spec.grimoireLayers ? { grimoireLayers: spec.grimoireLayers } : {}),
     ...(spec.skillBindings ? { skillBindings: spec.skillBindings } : {}),
     knowledgeToConsult: relatedDocs,
+    architecturalContext,
+    extensionStrategy,
+    knownPitfalls,
     preconditions,
     procedure,
     concreteScenarios,
@@ -425,6 +472,10 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     persistentId: `sys:${s.id}`,
     name: s.name,
     rootPath: s.rootPath,
+    scopeKind: s.scopeKind ?? 'runtime',
+    ...(s.ownershipMode ? { ownershipMode: s.ownershipMode } : {}),
+    ...(s.looseParentContainer ? { looseParentContainer: true } : {}),
+    ...(Array.isArray(s.explicitFiles) && s.explicitFiles.length ? { explicitFiles: s.explicitFiles } : {}),
     fileCount: s.fileCount,
     classification: s.classification ?? 'unknown',
     classificationEvidence: s.classificationEvidence ?? [],
@@ -743,15 +794,34 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
   const proposedSkills = [];
   const omittedSystems = [];
 
+  const runtimeDiscoveredRoots = systems.filter(s => s.scopeKind !== 'editor_tooling' && s.rootPath && s.rootPath !== '.').map(s => s.rootPath);
+  const isAncestorSystemRoot = rp => Boolean(rp && rp !== '.' && runtimeDiscoveredRoots.some(other => other !== rp && other.startsWith(rp + '/')));
+  const pathsForSystem = s => {
+    if (s.ownershipMode === 'explicit_files' || s.looseParentContainer || isAncestorSystemRoot(s.rootPath)) {
+      return [...(s.files ?? [])];
+    }
+    return [...new Set([s.rootPath, ...(s.explicitFiles ?? [])].filter(Boolean))];
+  };
+
   const entries=opts.guildPlan?opts.guildPlan.groups.map(group=>({group,members:group.systemIds.map(id=>systemsById.get(id))})):significantSystems.map(sys=>({group:null,members:[sys]}));
   for (const {group,members} of entries) {
     if(members.some(s=>!s))throw Error('Guild plan references an unknown system');
-    const sys=members[0], memberIds=new Set(members.map(s=>s.id)), paths=[...new Set(members.map(s=>s.rootPath))];
+    const sys=members[0], memberIds=new Set(members.map(s=>s.id)), paths=[...new Set(members.flatMap(pathsForSystem))];
     const groupName=group?.name??sys.name;
     const slug = slugifyId(sys.id ?? sys.name);
     const candidateId = group?.id??`artifice-${slug}`;
-    if(group?.reuseExisting===true){const owner=reusedDefinitions.find(a=>a.id===group.id);if(!owner||!opts.guildPlan.reuseProofs?.[group.id]||members.some(sys=>!existingOwnerCovers(owner,sys)))throw Error('Existing guild owner changed: '+group.id);continue;}
-    if(group&&[...reusedDefinitions,...universalCore,...proposedSpecialists].some(s=>s.id===candidateId))throw Error('Guild plan conflicts with an existing definition; preserve it and use a distinct reviewed group ID');
+    if(group?.reuseExisting===true){
+      const mode=group.reuseMode??'adopt';
+      const proof=opts.guildPlan.reuseProofs?.[group.id];
+      const owner=reusedDefinitions.find(a=>a.id===group.id);
+      if(mode==='adopt'){
+        if(!owner||!proof||members.some(sys=>!existingOwnerCovers(owner,sys)))throw Error('Existing guild owner changed: '+group.id);
+        continue;
+      }
+      if(!proof)throw Error('Existing guild owner lacks verified reuse proof: '+group.id);
+      // upgrade / merge / replace: allow composing a modernized specialist preserving legacy ID & rollback provenance
+    }
+    if(group&&group.reuseExisting!==true&&[...reusedDefinitions,...universalCore,...proposedSpecialists].some(s=>s.id===candidateId))throw Error('Guild plan conflicts with an existing definition; preserve it and use a distinct reviewed group ID');
     const coverage=group?null:existingSystemCoverage(reusedDefinitions,sys,candidateId);
     if(coverage){
       omittedSystems.push({id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:coverage.reason,definitionId:coverage.definition.id,requiresReview:true});
@@ -995,7 +1065,40 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     competencyPlan = { schemaVersion: 1, profiles: [], ownershipScopes: [], ownershipValidation: { valid: false, resolved: [], conflicts: [{ code: err.code || 'COMPETENCY_PLAN_ERROR', message: err.message, owners: [] }] }, reusedSkillsCount: 0 };
   }
 
-  return {
+  // M6: Bind reusedDefinitions operationally to active specialists & workflows (not passive file preservation)
+  const activeBuilderSpecs = proposedSpecialists.filter(s => ['builder', 'specialist', 'constructor'].includes(s.role));
+  for (const reused of reusedDefinitions) {
+    const idLower = String(reused.id ?? '').toLowerCase();
+    const isSentinel = /sentinela|sentinel|reviewer/i.test(idLower) || reused.role === 'reviewer';
+    const isGuardian = /guardiao|guardian|checker/i.test(idLower) || reused.role === 'checker';
+    const matchedSpecs = activeBuilderSpecs.filter(sp => {
+      if (isSentinel || isGuardian) return true;
+      const spPaths = sp.paths ?? [];
+      const rPaths = reused.paths ?? [];
+      return rPaths.some(rp => spPaths.some(p => p === rp || p.startsWith(rp + '/') || rp.startsWith(p + '/')));
+    });
+    reused.operationalBinding = {
+      workflowStage: isGuardian ? 'post_edit_verification' : isSentinel ? 'pre_or_post_semantic_review' : 'domain_execution',
+      boundSpecialistIds: matchedSpecs.map(s => s.id),
+      activeInGuildWorkflow: matchedSpecs.length > 0
+    };
+    for (const sp of matchedSpecs) {
+      sp.relatedReusedDefinitions = [...new Set([...(sp.relatedReusedDefinitions ?? []), reused.id])];
+    }
+  }
+
+  // M6: Propose non-destructive refresh for stale knowledge on disk without modifying project files before approval
+  const staleKnowledgeRefreshProposals = (discovery.staleInfo?.dossiers ?? [])
+    .filter(sd => sd.needsReview)
+    .map(sd => ({
+      id: sd.stableId ?? sd.id ?? sd.path,
+      path: sd.path,
+      reason: sd.reviewReason ?? 'stale_on_disk',
+      proposedAction: 'refresh_on_approved_materialization',
+      diskModifiedBeforeApproval: false
+    }));
+
+  const builtModel = {
     schemaVersion: 2,
     generatedAt: new Date().toISOString(),
     reviewedCommit,
@@ -1013,6 +1116,8 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     verifiers: selectedGuardians,
     universalCore,
     reusedDefinitions,
+    staleKnowledgeRefreshProposals,
+    legacyMigrations: opts.guildPlan?.legacyMigrations ?? [],
     specialists: proposedSpecialists,
     skills: proposedSkills,
     dossiers: systemDossiers,
@@ -1026,6 +1131,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     gaps: (discovery.risksAndGaps ?? []).filter(g => String(g.id).startsWith('gap:')),
     designDecisions: []
   };
+  return reconcileKnowledgeModelIntegrity(builtModel, null, { projectRoot: discovery.rootPath ?? null });
 }
 
 export function projectArchitectureMap(model) {
@@ -1077,10 +1183,15 @@ export function projectSystemDossiers(model) {
 // Derived omission view: a guardian or a name collision is not a builder owner.
 export function hasReusedOwner(model,sys){return (model.guildPlan?.groups??[]).some(g=>g.reuseExisting===true&&g.systemIds.includes(sys.id)&&model.guildPlan.reuseProofs?.[g.id]&&existingOwnerCovers((model.reusedDefinitions??[]).find(a=>a.id===g.id),sys));}
 export function deriveOmittedSystems(model){
- const covers=(s,sys)=>['builder','specialist','constructor'].includes(s.role)&&s.entityKind!=='skill_only'&&(s.systems??[]).includes(sys.id)&&(s.paths??[]).some(p=>{
-   let safe;try{safe=normalizeSafeRelPath(p)}catch{return false;}
-   return sys.rootPath===safe||sys.rootPath.startsWith(safe+'/');
- });
+ const covers=(s,sys)=>{
+   if(!['builder','specialist','constructor'].includes(s.role)||s.entityKind==='skill_only'||!(s.systems??[]).includes(sys.id))return false;
+   const safePaths=(s.paths??[]).map(p=>{try{return normalizeSafeRelPath(p);}catch{return null;}}).filter(Boolean);
+   if(safePaths.some(safe=>sys.rootPath===safe||sys.rootPath.startsWith(safe+'/')))return true;
+   if((sys.ownershipMode==='explicit_files'||sys.looseParentContainer)&&(sys.files??[]).length){
+     return sys.files.every(f=>safePaths.some(safe=>f===safe||f.startsWith(safe+'/')));
+   }
+   return false;
+ };
  const historical=new Map((model.omittedSystems??[]).map(s=>[s.id,s]));
  return (model.systems??[]).filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&s.rootPath!=='.'&&s.scopeKind!=='workspace_hygiene'&&(s.scopeKind==='editor_tooling'||s.fileCount>=2||Boolean(s.asmdef))).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
    const prior=historical.get(sys.id);
@@ -1096,6 +1207,8 @@ export function projectProposalFromModel(model) {
     libraryProfile: model.libraryProfile,
     universalCore: model.universalCore,
     reusedDefinitions: model.reusedDefinitions,
+    staleKnowledgeRefreshProposals: model.staleKnowledgeRefreshProposals ?? [],
+    legacyMigrations: model.legacyMigrations ?? [],
     proposedSpecialists: model.specialists,
     proposedSkills: model.skills,
     selectedGuardians: model.verifiers,
@@ -1110,6 +1223,192 @@ export function projectProposalFromModel(model) {
     designDecisions: model.designDecisions ?? [],
     knowledgeModel: model
   };
+}
+
+export function reconcileKnowledgeModelIntegrity(next, priorModel = null, { projectRoot = null } = {}) {
+  const activeSpecs = Array.isArray(next.specialists) ? next.specialists : [];
+  const activeSpecIds = new Set(activeSpecs.map(s => s.id));
+  const activeBuilders = activeSpecs.filter(s => ['builder', 'specialist', 'constructor'].includes(s.role) && s.entityKind !== 'skill_only');
+  const activeBuilderIds = new Set(activeBuilders.map(s => s.id));
+  const reusedIds = new Set((next.reusedDefinitions ?? []).map(r => r.id));
+  const activeReusedGroupIds = new Set(
+    (next.guildPlan?.groups ?? [])
+      .filter(g => g.reuseExisting === true && reusedIds.has(g.id))
+      .map(g => g.id)
+  );
+  const validOwnerIds = new Set([...activeBuilderIds, ...activeReusedGroupIds]);
+
+  // 1. Purge ghost skills belonging to removed specialists
+  if (Array.isArray(next.skills)) {
+    next.skills = next.skills.filter(sk => activeSpecIds.has(sk.id));
+  }
+
+  // 2. Clean guildPlan groups & reuseProofs for removed specialists
+  if (next.guildPlan && Array.isArray(next.guildPlan.groups)) {
+    next.guildPlan.groups = next.guildPlan.groups.filter(g => validOwnerIds.has(g.id));
+    if (next.guildPlan.reuseProofs && typeof next.guildPlan.reuseProofs === 'object') {
+      for (const k of Object.keys(next.guildPlan.reuseProofs)) {
+        if (!activeReusedGroupIds.has(k)) delete next.guildPlan.reuseProofs[k];
+      }
+    }
+  }
+
+  // 3. Reconcile ownershipScopes atomically & selectively (preserving untouched scopes)
+  const systemsById = new Map((next.systems ?? []).map(s => [s.id, s]));
+  const priorSpecsById = new Map((priorModel?.specialists ?? []).map(s => [s.id, s]));
+  const existingScopes = Array.isArray(next.ownershipScopes) ? next.ownershipScopes : [];
+  const retainedByOwner = new Map();
+  const hygieneScopes = [];
+
+  for (const sc of existingScopes) {
+    if (!sc || typeof sc !== 'object') continue;
+    if (sc.scopeKind === 'workspace_hygiene') {
+      hygieneScopes.push(sc);
+      continue;
+    }
+    if (!validOwnerIds.has(sc.primaryOwner)) continue;
+    retainedByOwner.set(sc.primaryOwner, {
+      ...sc,
+      collaborators: (sc.collaborators ?? []).filter(id => validOwnerIds.has(id) && id !== sc.primaryOwner),
+      dependsOn: (sc.dependsOn ?? []).filter(id => validOwnerIds.has(id) && id !== sc.primaryOwner)
+    });
+  }
+
+  const ownerBySystem = new Map();
+  for (const spec of activeBuilders) {
+    for (const sid of spec.systems ?? []) ownerBySystem.set(sid, spec.id);
+  }
+
+  const reconciledScopes = [...hygieneScopes];
+  const seenOwners = new Set();
+
+  for (const spec of activeBuilders) {
+    seenOwners.add(spec.id);
+    const prevScope = retainedByOwner.get(spec.id);
+    const priorSpec = priorSpecsById.get(spec.id);
+    const specPaths = (spec.paths ?? []).filter(Boolean);
+    const unchanged = Boolean(
+      prevScope &&
+      priorSpec &&
+      JSON.stringify([...(priorSpec.paths ?? [])].sort()) === JSON.stringify([...specPaths].sort()) &&
+      JSON.stringify([...(priorSpec.systems ?? [])].sort()) === JSON.stringify([...(spec.systems ?? [])].sort()) &&
+      priorSpec.role === spec.role
+    );
+    if (unchanged) {
+      reconciledScopes.push(prevScope);
+      continue;
+    }
+    const ownedSystems = (spec.systems ?? []).map(id => systemsById.get(id)).filter(Boolean);
+    const inferredKind = prevScope?.scopeKind ??
+      (ownedSystems.some(s => s.scopeKind === 'editor_tooling') || (specPaths.length > 0 && specPaths.every(p => /(?:^|\/)Editor(?:\/|$)|^ProjectSettings(?:\/|$)/i.test(p)))
+        ? 'editor_tooling'
+        : 'runtime');
+    const dependsOn = [...new Set(
+      (next.dependencies ?? [])
+        .filter(e => (spec.systems ?? []).includes(e.from) && e.kind !== 'inferred_unconfirmed')
+        .map(e => ownerBySystem.get(e.to))
+        .filter(target => target && target !== spec.id)
+    )];
+    const exclude = [...new Set([
+      ...(prevScope?.exclude ?? []),
+      ...(next.systems ?? [])
+        .filter(s => s.scopeKind === 'editor_tooling' && inferredKind !== 'editor_tooling' && specPaths.some(inc => s.rootPath && s.rootPath.startsWith(inc + '/')))
+        .map(s => s.rootPath)
+    ])];
+
+    if (!specPaths.length) continue;
+    const rawScope = {
+      schemaVersion: 1,
+      systemId: spec.systems?.[0] ?? prevScope?.systemId ?? null,
+      primaryOwner: spec.id,
+      collaborators: prevScope?.collaborators ?? [],
+      dependsOn,
+      include: [...new Set(specPaths)],
+      exclude,
+      writableAuthority: prevScope?.writableAuthority ?? 'primary_exclusive',
+      scopeKind: inferredKind
+    };
+    try {
+      reconciledScopes.push(normalizeOwnershipScope(rawScope, { projectRoot }));
+    } catch {
+      // Do not silence invalid scopes (e.g. root "." or traversal); preserve so QualityGates catches them.
+      reconciledScopes.push(rawScope);
+    }
+  }
+
+  // Keep verified reused-owner scopes that are still active
+  for (const [ownerId, sc] of retainedByOwner.entries()) {
+    if (!seenOwners.has(ownerId) && activeReusedGroupIds.has(ownerId)) {
+      reconciledScopes.push(sc);
+    }
+  }
+
+  next.ownershipScopes = reconciledScopes;
+
+  // 4. Reconcile competencyPlan profiles & ownershipValidation
+  const scopeByOwner = new Map(reconciledScopes.filter(s => s.primaryOwner).map(s => [s.primaryOwner, s]));
+  const filesUniverse = [...new Set([
+    ...(next.systems ?? []).flatMap(s => s.files ?? []),
+    ...reconciledScopes.flatMap(sc => (sc.include ?? []).filter(p => /\.[a-z0-9]+$/i.test(p)))
+  ])];
+  let ownershipValidation;
+  try {
+    ownershipValidation = reconciledScopes.length
+      ? validateOwnershipScopes(reconciledScopes, { filesUniverse, projectRoot })
+      : { valid: true, resolved: [], conflicts: [] };
+  } catch (err) {
+    ownershipValidation = {
+      valid: false,
+      resolved: [],
+      conflicts: [{ code: err.code || 'OWNERSHIP_SCOPE_INVALID', message: err.message, owners: [] }]
+    };
+  }
+
+  if (next.competencyPlan || reconciledScopes.length) {
+    const prevProfiles = new Map((next.competencyPlan?.profiles ?? []).map(p => [p.specialistId, p]));
+    const nextProfiles = [];
+    for (const spec of activeBuilders) {
+      const prev = prevProfiles.get(spec.id);
+      const sc = scopeByOwner.get(spec.id) ?? null;
+      const ownedSystems = (spec.systems ?? []).map(id => systemsById.get(id)).filter(Boolean);
+      const technologies = prev?.technologies?.length
+        ? prev.technologies
+        : [...new Set(ownedSystems.map(s => s.language || (s.asmdef ? 'unity-csharp' : 'generic')).filter(Boolean))];
+      nextProfiles.push({
+        ...(prev ?? {}),
+        specialistId: spec.id,
+        title: spec.title || prev?.title || spec.id,
+        scopeKind: sc?.scopeKind ?? prev?.scopeKind ?? 'runtime',
+        systemIds: [...(spec.systems ?? [])],
+        technologies,
+        dependsOn: sc?.dependsOn ?? (prev?.dependsOn ?? []).filter(id => validOwnerIds.has(id)),
+        collaborators: sc?.collaborators ?? (prev?.collaborators ?? []).filter(id => validOwnerIds.has(id)),
+        reusedSkills: prev?.reusedSkills ?? [],
+        proposedLayers: prev?.proposedLayers ?? ['universal', ...technologies, ...(spec.systems ?? []).slice(0, 3)],
+        ownershipScope: sc,
+        justification: spec.revisionJustification || spec.objective || prev?.justification || `Scoped boundary for ${spec.id}`
+      });
+    }
+    for (const [ownerId, prev] of prevProfiles.entries()) {
+      if (!activeBuilderIds.has(ownerId) && activeReusedGroupIds.has(ownerId)) {
+        nextProfiles.push({
+          ...prev,
+          dependsOn: (prev.dependsOn ?? []).filter(id => validOwnerIds.has(id)),
+          collaborators: (prev.collaborators ?? []).filter(id => validOwnerIds.has(id)),
+          ownershipScope: scopeByOwner.get(ownerId) ?? prev.ownershipScope ?? null
+        });
+      }
+    }
+    next.competencyPlan = {
+      ...(next.competencyPlan ?? { schemaVersion: 1, createdAt: new Date().toISOString() }),
+      profiles: nextProfiles,
+      ownershipScopes: reconciledScopes,
+      ownershipValidation,
+      reusedSkillsCount: nextProfiles.reduce((n, p) => n + (p.reusedSkills?.length ?? 0), 0)
+    };
+  }
+
+  return next;
 }
 
 export function applyModelRevision(model, input = {}) {
@@ -1251,12 +1550,24 @@ export function applyModelRevision(model, input = {}) {
     const specId = String(ov.id ?? '').trim();
     const action = String(ov.action ?? 'update');
     if (!specId) throw new Error('specialistOverrides.id is required');
-    if(!['add','update','remove','reuse'].includes(action)) throw new Error('Unsupported specialist action: '+action);
+    if(!['add','update','remove','reuse','rename','replace','split','merge'].includes(action)) throw new Error('Unsupported specialist action: '+action);
     if(action==='add' && next.specialists.some(s=>s.id===specId)) throw new Error('Duplicate specialist: '+specId);
     if(action!=='add') requireTarget(next.specialists.find(s=>s.id===specId),specId);
     if(action==='reuse') requireTarget(next.reusedDefinitions.find(s=>s.id===ov.reuseExistingId),ov.reuseExistingId);
 
     if (action === 'remove' || action === 'reuse') {
+      const removedSpec = next.specialists.find(s => s.id === specId);
+      if (removedSpec) {
+        next.specialistHistory = next.specialistHistory ?? [];
+        next.specialistHistory.push({
+          action,
+          specialistId: specId,
+          specialist: structuredClone(removedSpec),
+          reuseExistingId: ov.reuseExistingId ?? null,
+          evidenceRefs: input.evidenceRefs ?? [],
+          at: new Date().toISOString()
+        });
+      }
       next.specialists = next.specialists.filter(s => s.id !== specId);
       next.skills = (next.skills ?? []).filter(sk => sk.id !== specId);
       if (action === 'reuse' && ov.reuseExistingId) {
@@ -1272,6 +1583,142 @@ export function applyModelRevision(model, input = {}) {
     const ev = Array.isArray(ov.evidence) ? ov.evidence.map(String).filter(Boolean) : [];
     if (!justification || !ev.length) {
       throw new Error(`Specialist revision for "${specId}" requires justification and evidence`);
+    }
+
+    if (action === 'rename') {
+      const newId = String(ov.newId ?? '').trim();
+      if (!newId) throw new Error('Specialist rename requires newId');
+      if (next.specialists.some(s => s.id === newId)) throw new Error('Duplicate specialist target ID: ' + newId);
+      const target = next.specialists.find(s => s.id === specId);
+      next.specialistHistory = next.specialistHistory ?? [];
+      next.specialistHistory.push({ action: 'rename', fromId: specId, toId: newId, justification, evidence: ev, at: new Date().toISOString() });
+      target.id = newId;
+      if (ov.title) target.title = String(ov.title);
+      target.skillPath = `.agents/skills/${newId}/SKILL.md`;
+      target.relatedSkills = [...new Set((target.relatedSkills ?? []).map(id => id === specId ? newId : id))];
+      target.evidence = [...new Set([...(target.evidence ?? []), ...ev])];
+      target.revisionJustification = justification;
+      const targetSkill = (next.skills ?? []).find(sk => sk.id === specId);
+      if (targetSkill) {
+        targetSkill.id = newId;
+        targetSkill.skillPath = target.skillPath;
+        if (ov.title) targetSkill.title = target.title;
+      }
+      if (Array.isArray(next.ownershipScopes)) {
+        next.ownershipScopes = next.ownershipScopes.map(sc => ({
+          ...sc,
+          primaryOwner: sc.primaryOwner === specId ? newId : sc.primaryOwner,
+          collaborators: (sc.collaborators ?? []).map(c => c === specId ? newId : c),
+          dependsOn: (sc.dependsOn ?? []).map(d => d === specId ? newId : d)
+        }));
+      }
+      continue;
+    }
+
+    if (action === 'replace') {
+      const newId = String(ov.newId ?? '').trim();
+      if (!newId) throw new Error('Specialist replace requires newId');
+      if (newId !== specId && next.specialists.some(s => s.id === newId)) throw new Error('Duplicate specialist target ID: ' + newId);
+      const prevSpec = next.specialists.find(s => s.id === specId);
+      next.specialistHistory = next.specialistHistory ?? [];
+      next.specialistHistory.push({ action: 'replace', replacedId: specId, replacementId: newId, specialist: structuredClone(prevSpec), justification, evidence: ev, at: new Date().toISOString() });
+      next.specialists = next.specialists.filter(s => s.id !== specId);
+      next.skills = (next.skills ?? []).filter(sk => sk.id !== specId);
+      const replacement = {
+        ...structuredClone(prevSpec),
+        id: newId,
+        title: String(ov.title ?? prevSpec.title ?? `Artífice · ${newId}`),
+        objective: ov.objective ? String(ov.objective) : justification,
+        skillPath: `.agents/skills/${newId}/SKILL.md`,
+        systems: Array.isArray(ov.systems) ? ov.systems.map(String) : [...(prevSpec.systems ?? [])],
+        paths: Array.isArray(ov.paths) ? ov.paths.map(String) : [...(prevSpec.paths ?? [])],
+        responsibilities: Array.isArray(ov.responsibilities) ? ov.responsibilities.map(String) : [...(prevSpec.responsibilities ?? [])],
+        boundaries: Array.isArray(ov.boundaries) ? ov.boundaries.map(String) : [...(prevSpec.boundaries ?? [])],
+        competencies: Array.isArray(ov.competencies) ? ov.competencies.map(String) : [...(prevSpec.competencies ?? [])],
+        triggers: Array.isArray(ov.triggers) ? ov.triggers.map(String) : [...(prevSpec.triggers ?? [])],
+        symbols: Array.isArray(ov.symbols) ? ov.symbols.map(String) : [...(prevSpec.symbols ?? [])],
+        mandatoryCheckers: Array.isArray(ov.mandatoryCheckers) ? ov.mandatoryCheckers.map(String) : [...(prevSpec.mandatoryCheckers ?? ['knowledge-integrity'])],
+        acceptanceCriteria: Array.isArray(ov.acceptanceCriteria) ? ov.acceptanceCriteria.map(String) : [...(prevSpec.acceptanceCriteria ?? [])],
+        relatedSkills: [newId],
+        evidence: [...new Set([...(prevSpec.evidence ?? []), ...ev])],
+        revisionJustification: justification
+      };
+      next.specialists.push(replacement);
+      next.skills.push(buildContextualSkillContract(replacement, next.systems.find(s => replacement.systems.includes(s.id)) ?? null, {
+        systemsById: new Map(next.systems.map(s => [s.id, s])),
+        dossiersBySystem: new Map(next.dossiers.map(d => [d.systemId, d])),
+        typedRelations: next.dependencies,
+        contractsBySys: new Map(),
+        boundaryContracts: next.boundaryContracts ?? [],
+        docs: [],
+        isUnity: next.stack?.engines?.some(e => e.name === 'unity')
+      }));
+      continue;
+    }
+
+    if (action === 'split') {
+      const parts = Array.isArray(ov.parts) ? ov.parts : [];
+      if (parts.length < 2) throw new Error('Specialist split requires at least 2 parts');
+      const prevSpec = next.specialists.find(s => s.id === specId);
+      const partIds = parts.map(p => String(p.id ?? '').trim());
+      if (new Set(partIds).size !== partIds.length || partIds.some(id => !id || (id !== specId && next.specialists.some(s => s.id === id)))) {
+        throw new Error('Specialist split part IDs must be unique and not collide with existing specialists');
+      }
+      next.specialistHistory = next.specialistHistory ?? [];
+      next.specialistHistory.push({ action: 'split', sourceId: specId, partIds, specialist: structuredClone(prevSpec), justification, evidence: ev, at: new Date().toISOString() });
+      next.specialists = next.specialists.filter(s => s.id !== specId);
+      next.skills = (next.skills ?? []).filter(sk => sk.id !== specId);
+      for (const part of parts) {
+        const pid = String(part.id).trim();
+        const child = {
+          ...structuredClone(prevSpec),
+          id: pid,
+          title: String(part.title ?? `Artífice · ${pid}`),
+          objective: String(part.objective ?? justification),
+          skillPath: `.agents/skills/${pid}/SKILL.md`,
+          systems: Array.isArray(part.systems) ? part.systems.map(String) : [],
+          paths: Array.isArray(part.paths) ? part.paths.map(String) : [],
+          responsibilities: Array.isArray(part.responsibilities) ? part.responsibilities.map(String) : [String(part.objective ?? justification)],
+          boundaries: Array.isArray(part.boundaries) ? part.boundaries.map(String) : [...(prevSpec.boundaries ?? ['Atuar exclusivamente nos caminhos aprovados.'])],
+          triggers: Array.isArray(part.triggers) ? part.triggers.map(String) : [`Tarefa envolve ${(part.paths ?? [pid]).join(', ')}`],
+          symbols: Array.isArray(part.symbols) ? part.symbols.map(String) : [],
+          competencies: Array.isArray(part.competencies) ? part.competencies.map(String) : [...(prevSpec.competencies ?? [pid])],
+          relatedSkills: [pid],
+          evidence: [...new Set([...(prevSpec.evidence ?? []), ...ev])],
+          revisionJustification: justification
+        };
+        next.specialists.push(child);
+        next.skills.push(buildContextualSkillContract(child, next.systems.find(s => child.systems.includes(s.id)) ?? null, {
+          systemsById: new Map(next.systems.map(s => [s.id, s])),
+          dossiersBySystem: new Map(next.dossiers.map(d => [d.systemId, d])),
+          typedRelations: next.dependencies,
+          contractsBySys: new Map(),
+          boundaryContracts: next.boundaryContracts ?? [],
+          docs: [],
+          isUnity: next.stack?.engines?.some(e => e.name === 'unity')
+        }));
+      }
+      continue;
+    }
+
+    if (action === 'merge') {
+      const targetId = String(ov.targetSpecialistId ?? '').trim();
+      if (!targetId || targetId === specId) throw new Error('Specialist merge requires distinct targetSpecialistId');
+      const sourceSpec = next.specialists.find(s => s.id === specId);
+      const targetSpec = requireTarget(next.specialists.find(s => s.id === targetId), targetId);
+      next.specialistHistory = next.specialistHistory ?? [];
+      next.specialistHistory.push({ action: 'merge', sourceId: specId, targetId, specialist: structuredClone(sourceSpec), justification, evidence: ev, at: new Date().toISOString() });
+      targetSpec.systems = [...new Set([...(targetSpec.systems ?? []), ...(sourceSpec.systems ?? [])])];
+      targetSpec.paths = [...new Set([...(targetSpec.paths ?? []), ...(sourceSpec.paths ?? [])])];
+      targetSpec.symbols = [...new Set([...(targetSpec.symbols ?? []), ...(sourceSpec.symbols ?? [])])].slice(0, 25);
+      targetSpec.triggers = [...new Set([...(targetSpec.triggers ?? []), ...(sourceSpec.triggers ?? [])])];
+      targetSpec.competencies = [...new Set([...(targetSpec.competencies ?? []), ...(sourceSpec.competencies ?? [])])];
+      targetSpec.responsibilities = [...new Set([...(targetSpec.responsibilities ?? []), ...(sourceSpec.responsibilities ?? [])])];
+      targetSpec.evidence = [...new Set([...(targetSpec.evidence ?? []), ...(sourceSpec.evidence ?? []), ...ev])];
+      targetSpec.revisionJustification = justification;
+      next.specialists = next.specialists.filter(s => s.id !== specId);
+      next.skills = (next.skills ?? []).filter(sk => sk.id !== specId);
+      continue;
     }
 
     if (action === 'add') {
@@ -1380,7 +1827,10 @@ export function applyModelRevision(model, input = {}) {
   for (const dr of Array.isArray(input.dossierRefinements) ? input.dossierRefinements : []) {
     const dos = next.dossiers.find(d => d.systemId === dr.systemId);
     requireTarget(dos,dr.systemId);
+    if (dr.title) dos.title = String(dr.title);
+    if (Array.isArray(dr.paths)) dos.paths = dr.paths.map(String);
     if (Array.isArray(dr.responsibilities)) dos.responsibilities = dr.responsibilities.map(String);
+    if (Array.isArray(dr.flowsAndLifecycle)) dos.flowsAndLifecycle = dr.flowsAndLifecycle.map(String);
     if (Array.isArray(dr.observedFacts)) dos.observedFacts = dr.observedFacts.map(String);
     if (Array.isArray(dr.documentedIntentions)) dos.documentedIntentions = dr.documentedIntentions.map(String);
     if (Array.isArray(dr.designDecisions)) dos.designDecisions = dr.designDecisions.map(String);
@@ -1388,9 +1838,21 @@ export function applyModelRevision(model, input = {}) {
     if (Array.isArray(dr.hypotheses)) dos.hypotheses = dr.hypotheses.map(String);
     if (Array.isArray(dr.openQuestions)) dos.openQuestions = dr.openQuestions.map(String);
     if (dr.dependencies && typeof dr.dependencies === 'object') {
+      if (Array.isArray(dr.dependencies.removeOutgoing) && dr.dependencies.removeOutgoing.length) {
+        const toRemove = new Set(dr.dependencies.removeOutgoing.map(String));
+        next.dependencies = (next.dependencies ?? []).filter(
+          e => !(e.from === dr.systemId && toRemove.has(e.to))
+        );
+      }
       if (Array.isArray(dr.dependencies.outgoing)) {
-        for (const depTarget of dr.dependencies.outgoing.map(String)) {
-          if (!next.dependencies.some(e => e.from === dr.systemId && e.to === depTarget)) {
+        const desiredOutgoing = [...new Set(dr.dependencies.outgoing.map(String).filter(Boolean))];
+        const desiredSet = new Set(desiredOutgoing);
+        // Remove confirmed outgoing edges omitted from the explicit target list
+        next.dependencies = (next.dependencies ?? []).filter(
+          e => !(e.from === dr.systemId && e.kind !== 'inferred_unconfirmed' && !desiredSet.has(e.to))
+        );
+        for (const depTarget of desiredOutgoing) {
+          if (!next.dependencies.some(e => e.from === dr.systemId && e.to === depTarget && e.kind !== 'inferred_unconfirmed')) {
             next.dependencies.push({
               id: makeRelationId(dr.systemId, depTarget, 'static_code_dependency'),
               from: dr.systemId,
@@ -1644,6 +2106,9 @@ export function applyModelRevision(model, input = {}) {
       return result;
     });
   }
+
+  // Reconcile transactional referential integrity across ownershipScopes, competencyPlan, skills & guildPlan
+  reconcileKnowledgeModelIntegrity(next, model);
 
   const previousOmissions=next.omittedSystems??[];
   next.omittedSystems=deriveOmittedSystems(next);

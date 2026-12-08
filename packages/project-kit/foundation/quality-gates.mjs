@@ -10,6 +10,7 @@ import {staleRevisionSystems} from './revision-evidence.mjs';
 import {operationalEntityRubric} from './operational-rubric.mjs';
 import {previousProposalSummary} from './previous-proposal-review.mjs';
 import {validateOwnershipScopes} from './model/ownership-scope.mjs';
+import {simulateFoundationRouting} from './routing-simulator.mjs';
 
 const GENERIC_BOILERPLATE_PATTERNS = [
   /Contrato completo com evidências independentes\./i,
@@ -418,7 +419,24 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     for(const owner of staleReusedOwners(root,model))addFinding(findings,byEntity,owner,'specialist',{code:'V4_REUSED_OWNER_CHANGED',classification:'blocking',message:'Definição reutilizada ou skill mudou desde o planejamento: '+owner});
     if(model.guildPlan)for(const omitted of proposal.omittedSystems??[])addFinding(findings,byEntity,omitted.id,'system',{code:'V4_SYSTEM_WITHOUT_OWNER',classification:'blocking',message:'Sistema relevante sem responsável Artífice com escopo explícito: '+omitted.name});
     if(Array.isArray(model.ownershipScopes)&&model.ownershipScopes.length){
-      const filesUniverse=[...new Set((model.systems??[]).flatMap(s=>s.files??[]))];
+      const activeOwnerIds=new Set([
+        ...(model.specialists??[]).map(s=>s.id),
+        ...(model.reusedDefinitions??[]).map(r=>r.id)
+      ]);
+      for(const sc of model.ownershipScopes){
+        if(sc.scopeKind==='workspace_hygiene'||!sc.primaryOwner)continue;
+        if(!activeOwnerIds.has(sc.primaryOwner)){
+          addFinding(findings,byEntity,sc.primaryOwner,'specialist',{
+            code:'GHOST_OWNER_REFERENCE',
+            classification:'blocking',
+            message:`Referência fantasma em knowledgeModel.ownershipScopes para especialista inexistente ou removido: "${sc.primaryOwner}".`
+          });
+        }
+      }
+      const filesUniverse=[...new Set([
+        ...(model.systems??[]).flatMap(s=>s.files??[]),
+        ...model.ownershipScopes.flatMap(sc=>(sc.include??[]).filter(p=>/\.[a-z0-9]+$/i.test(p)))
+      ])];
       try{
         const scopeCheck=validateOwnershipScopes(model.ownershipScopes,{filesUniverse,projectRoot:root});
         for(const conflict of scopeCheck.conflicts){
@@ -452,8 +470,95 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   const revisions = proposal.revisions ?? [];
   const coverage=semanticReviewCoverage(proposal);
 
+  // M4: Separate 6 quality dimensions unequivocally so structural completeness never masks blocking invalidity
+  const referentialCodes = new Set([
+    'OWNERSHIP_WRITE_CONFLICT', 'GHOST_OWNER_REFERENCE', 'OWNERSHIP_ROOT_CATCHALL',
+    'OWNERSHIP_PATH_TRAVERSAL', 'OWNERSHIP_SYMLINK_REJECTED', 'OWNERSHIP_SCOPE_INVALID',
+    'UNKNOWN_SYSTEM_REF', 'ORPHAN_RELATION', 'INCONSISTENT_DEPENDENCIES',
+    'MISSING_SKILL_REF', 'MISSING_DOSSIER_REF', 'INVALID_CHECKER_REFERENCE', 'UNREGISTERED_CHECKER',
+    'NONEXISTENT_PATH', 'V4_SYSTEM_WITHOUT_OWNER'
+  ]);
+  const referentialFindings = findings.filter(f => referentialCodes.has(f.code));
+  const referentialBlockers = referentialFindings.filter(f => f.classification === 'blocking');
+
+  let routingEval = null;
+  const hasBuilders = specialists.some(s => ['builder', 'specialist', 'constructor'].includes(s.role));
+  if (hasBuilders) {
+    try {
+      routingEval = simulateFoundationRouting(proposal);
+    } catch {
+      routingEval = null;
+    }
+  }
+
+  const eligibleForApproval = blockingCount === 0 && coverage.complete;
+  const qualityState = blockingCount > 0
+    ? 'invalid_proposal'
+    : !coverage.complete
+      ? 'semantic_review_incomplete'
+      : session.approval
+        ? 'approved_for_materialization'
+        : 'ready_for_approval';
+
+  const qualityDimensions = {
+    structuralCompleteness: {
+      passed: rubric.structuralQuality?.passed ?? (rubric.blockingCount === 0),
+      weightedScore: rubric.weightedScore,
+      passingThreshold: rubric.passingThreshold,
+      blockingCount: rubric.blockingCount,
+      warningCount: rubric.warningCount,
+      note: 'Mede apenas completude estrutural das entidades; uma proposta estruturalmente completa pode continuar inválida.'
+    },
+    intellectualDepth: {
+      compositeScore10: rubric.intellectualAssessment?.compositeScore10 ?? 0,
+      specificityScore10: rubric.intellectualAssessment?.specificityScore10 ?? 0,
+      depthScore10: rubric.intellectualAssessment?.depthScore10 ?? 0,
+      actionabilityScore10: rubric.intellectualAssessment?.actionabilityScore10 ?? 0,
+      coherenceScore10: rubric.intellectualAssessment?.coherenceScore10 ?? 0,
+      findingsCount: rubric.intellectualAssessment?.findings?.length ?? 0,
+      automatedIndicatorsOnly: true,
+      certifiesIntellectualQuality: false,
+      requiresHumanReview: true
+    },
+    referentialIntegrity: {
+      passed: referentialBlockers.length === 0,
+      blockingCount: referentialBlockers.length,
+      warningCount: referentialFindings.filter(f => f.classification === 'warning').length,
+      ghostOwnerCount: findings.filter(f => f.code === 'GHOST_OWNER_REFERENCE').length,
+      ownershipConflictCount: findings.filter(f => f.code === 'OWNERSHIP_WRITE_CONFLICT').length
+    },
+    behavioralPrecision: {
+      evaluated: Boolean(routingEval),
+      passed: routingEval ? routingEval.passed : null,
+      unambiguousAccuracy: routingEval?.unambiguousAccuracy ?? null,
+      escalationAccuracy: routingEval?.escalationAccuracy ?? null,
+      ambiguityRate: routingEval?.ambiguityRate ?? null,
+      runtimeProof: 'not_inferred',
+      note: 'Simulação estática de roteamento; não comprova compilação nem execução em runtime.'
+    },
+    semanticCoverage: {
+      complete: coverage.complete,
+      requiredCount: coverage.requiredCount,
+      reviewedCount: coverage.reviewedCount,
+      pendingCount: coverage.pendingIds?.length ?? 0,
+      limitedCount: coverage.limited?.length ?? 0,
+      staleCount: findings.filter(f => f.code === 'STALE_SEMANTIC_EVIDENCE').length
+    },
+    approvalEligibility: {
+      eligible: eligibleForApproval,
+      readyToMaterialize: eligibleForApproval && Boolean(session.approval),
+      state: qualityState,
+      totalBlockers: blockingCount,
+      headline: blockingCount > 0
+        ? `Proposta INVÁLIDA para aprovação (${blockingCount} bloqueio(s) determinístico(s)), independente da pontuação estrutural (${rubric.weightedScore}/100).`
+        : !coverage.complete
+          ? `Revisão semântica pendente (${coverage.pendingIds?.length ?? 0} entidade(s)); ainda não elegível para aprovação.`
+          : 'Elegível para decisão humana local.'
+    }
+  };
+
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     evaluatedAt: new Date().toISOString(),
     deterministicValidation: {
       passed: blockingCount === 0,
@@ -472,14 +577,23 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     },
     byEntity,
     previousProposalReview,
-    operationalRubric:{...rubric,enforced:proposal.qualityProfile==='v5_operational_entities_v1'},
+    qualityDimensions,
+    operationalRubric:{
+      ...rubric,
+      rubricPassed: rubric.rubricPassed && blockingCount === 0,
+      approvalBlockedByDeterministicGates: blockingCount > 0,
+      deterministicBlockersCount: blockingCount,
+      overallStatus: qualityState,
+      enforced:proposal.qualityProfile==='v5_operational_entities_v1'
+    },
     foundationSummary: {
-      eligibleForApproval: blockingCount === 0 && coverage.complete,
-      readyToMaterialize: blockingCount === 0 && coverage.complete && Boolean(session.approval),
-      state: blockingCount ? 'invalid_proposal' : !coverage.complete ? 'semantic_review_incomplete' : session.approval ? 'approved_for_materialization' : 'ready_for_approval',
+      eligibleForApproval,
+      readyToMaterialize: eligibleForApproval && Boolean(session.approval),
+      state: qualityState,
       blockingCount,
       warningCount,
       acceptableGapCount,
+      headline: qualityDimensions.approvalEligibility.headline,
       gaps: findings.filter(f => f.classification === 'acceptable_gap')
     }
   };

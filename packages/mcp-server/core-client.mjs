@@ -264,6 +264,7 @@ export function createCoreToolCaller(config, {
       case 'get_architecture_map': return api('/api/foundation/architecture-map' + projectQuery);
       case 'run_reconnaissance': return api('/api/foundation/reconnaissance' + projectQuery, a);
       case 'simulate_foundation_routing': return api('/api/foundation/simulate-routing' + projectQuery, a ?? {});
+      case 'recover_foundation_session': return api('/api/foundation/recover-session' + projectQuery, a ?? {});
       case 'list_foundation_risks': return api('/api/foundation/risks' + projectQuery + (a.report === true ? '&report=true' : '') + (a.state ? '&state=' + encodeURIComponent(a.state) : '') + (a.severity ? '&severity=' + encodeURIComponent(a.severity) : '') + '&limit=' + encodeURIComponent(a.limit ?? 50) + '&offset=' + encodeURIComponent(a.offset ?? 0));
       case 'record_foundation_risk': return api('/api/foundation/risks' + projectQuery, a ?? {});
       case 'get_project_activation': return api('/api/activation/status' + projectQuery);

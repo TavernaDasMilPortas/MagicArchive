@@ -257,7 +257,16 @@ function inspectGit(root) {
 function detectSystemFromPath(relPath) {
   const norm = relPath.replaceAll('\\', '/');
   const parts = norm.split('/');
-  // Separate nested Editor/ folders inside runtime systems (P39)
+  // Separate top-level Assets/Editor/ and nested Editor/ folders (P39 / M2)
+  if (parts[0] === 'Assets' && parts[1] === 'Editor' && parts.length >= 3) {
+    return {
+      baseId: 'assets-editor',
+      name: 'Assets Editor',
+      rootPath: 'Assets/Editor',
+      scopeKind: 'editor_tooling',
+      runtimeTargetRoot: null
+    };
+  }
   const editorIdx = parts.findIndex((seg, idx) => idx >= 2 && seg === 'Editor');
   if (editorIdx >= 2) {
     const editorRoot = parts.slice(0, editorIdx + 1).join('/');
@@ -272,6 +281,22 @@ function detectSystemFromPath(relPath) {
     };
   }
   if (parts[0] === 'Assets' && parts.length >= 3) {
+    if (['Plugins', 'ThirdParty', 'External', 'Vendor'].includes(parts[1])) {
+      return {
+        baseId: parts[1].toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
+        name: parts[1],
+        rootPath: `Assets/${parts[1]}`,
+        scopeKind: 'shared_infra'
+      };
+    }
+    if (['Tests', 'EditorTests', 'PlayModeTests'].includes(parts[1])) {
+      return {
+        baseId: parts[1].toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
+        name: parts[1],
+        rootPath: `Assets/${parts[1]}`,
+        scopeKind: 'shared_infra'
+      };
+    }
     if (['Scripts', 'Game', 'Piaaria', 'Core', 'Modules', 'Systems', 'Source'].includes(parts[1]) && parts.length >= 4) {
       return {
         baseId: parts[2].toLowerCase().replace(/[^a-z0-9_-]/g, '-'),
@@ -738,6 +763,130 @@ export function discoverProject(root, opts = {}) {
     }
   }
 
+  // M2: Detect loose-file parent containers (e.g. Assets/*.cs when Assets/Scripts/* exist, or src/*.ts when src/auth/* exist)
+  // and classify loose files by observed dependencies, symbols & responsibilities instead of emitting broad catch-all directory scopes.
+  const looseFileReassignments = [];
+  const runtimeSystemRoots = sysList.filter(s => s.scopeKind !== 'editor_tooling' && s.rootPath && s.rootPath !== '.').map(s => s.rootPath);
+  const isStrictAncestorRoot = rp => rp && rp !== '.' && runtimeSystemRoots.some(other => other !== rp && other.startsWith(rp + '/'));
+  const childConcreteSystems = sysList.filter(s =>
+    s.rootPath !== '.' &&
+    !isStrictAncestorRoot(s.rootPath) &&
+    !['external_dependency', 'example', 'generated'].includes(s.classification) &&
+    s.scopeKind !== 'workspace_hygiene' &&
+    s.scopeKind !== 'editor_tooling'
+  );
+  const tokenSplit = raw => String(raw ?? '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, ' ')
+    .split(/\s+/)
+    .filter(t => t.length >= 3 && !['script', 'scripts', 'assets', 'component', 'components', 'manager', 'controller', 'system', 'core', 'base', 'util', 'utils', 'helper', 'data', 'src'].includes(t));
+
+  const sysTokensById = new Map(childConcreteSystems.map(cs => {
+    const toks = new Set([
+      ...tokenSplit(cs.id),
+      ...tokenSplit(cs.name),
+      ...tokenSplit(cs.rootPath.split('/').pop()),
+      ...(evidenceIndex.symbols ?? []).filter(sym => sym.systemId === cs.id).flatMap(sym => tokenSplit(sym.name))
+    ]);
+    return [cs.id, toks];
+  }));
+
+  const emptyContainersToRemove = new Set();
+  for (const parentSys of sysList) {
+    if (!isStrictAncestorRoot(parentSys.rootPath)) continue;
+    parentSys.looseParentContainer = true;
+    parentSys.ownershipMode = 'explicit_files';
+    const remainingFiles = [];
+
+    for (const f of parentSys.files) {
+      const candidateScores = new Map();
+      const candidateReasons = new Map();
+      const addScore = (targetId, pts, reason) => {
+        if (!targetId || targetId === parentSys.id) return;
+        if (!childConcreteSystems.some(c => c.id === targetId)) return;
+        candidateScores.set(targetId, (candidateScores.get(targetId) ?? 0) + pts);
+        const r = candidateReasons.get(targetId) ?? [];
+        r.push(reason);
+        candidateReasons.set(targetId, r);
+      };
+
+      // 1. Observed dependency references originating from this file
+      for (const ev of evidenceIndex.evidences ?? []) {
+        if (ev.type === 'dependency_reference' && ev.path === f && ev.details?.to) {
+          addScore(ev.details.to, 30, `dependency_ref:${ev.details.to}`);
+        }
+      }
+      // 2. Symbols declared in this file referenced by other concrete systems
+      const fileSymbols = (evidenceIndex.symbols ?? []).filter(sym => sym.path === f);
+      const fileSymNames = new Set(fileSymbols.flatMap(sym => [sym.name, sym.qualifiedName].filter(Boolean)));
+      for (const ev of evidenceIndex.evidences ?? []) {
+        if (ev.type === 'dependency_reference' && ev.details?.from && ev.details.from !== parentSys.id && ev.details?.symbolTo && fileSymNames.has(ev.details.symbolTo)) {
+          addScore(ev.details.from, 25, `consumer_ref:${ev.details.from}`);
+        }
+      }
+      // 3. Semantic token affinity between filename/symbols and concrete child systems
+      const fileTokens = new Set([
+        ...tokenSplit(f.split('/').pop().replace(/\.[^.]+$/, '')),
+        ...fileSymbols.flatMap(sym => [
+          ...tokenSplit(sym.name),
+          ...(sym.baseTypes ?? []).flatMap(tokenSplit),
+          ...(sym.interfaces ?? []).flatMap(tokenSplit)
+        ])
+      ]);
+      for (const cs of childConcreteSystems) {
+        const csToks = sysTokensById.get(cs.id);
+        const hits = [...fileTokens].filter(t => csToks?.has(t));
+        if (hits.length) {
+          addScore(cs.id, Math.min(24, hits.length * 12), `semantic_tokens:${hits.slice(0, 3).join(',')}`);
+        }
+      }
+
+      const ranked = [...candidateScores.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const best = ranked[0];
+      const runnerUp = ranked[1];
+      const clearWinner = best && best[1] >= 24 && (!runnerUp || best[1] >= runnerUp[1] * 1.5);
+
+      if (clearWinner) {
+        const targetSys = childConcreteSystems.find(c => c.id === best[0]);
+        targetSys.files.push(f);
+        targetSys.explicitFiles = [...new Set([...(targetSys.explicitFiles ?? []), f])];
+        fileToSystemId.set(f, targetSys.id);
+        for (const sym of fileSymbols) sym.systemId = targetSys.id;
+        for (const c of evidenceIndex.contractCandidates ?? []) {
+          if (c.path === f && c.systemId === parentSys.id) c.systemId = targetSys.id;
+        }
+        looseFileReassignments.push({
+          file: f,
+          fromSystemId: parentSys.id,
+          toSystemId: targetSys.id,
+          score: best[1],
+          reasons: [...new Set(candidateReasons.get(targetSys.id) ?? [])]
+        });
+      } else {
+        remainingFiles.push(f);
+      }
+    }
+
+    parentSys.files = remainingFiles;
+    parentSys.explicitFiles = [...remainingFiles];
+    if (remainingFiles.length === 0) {
+      emptyContainersToRemove.add(parentSys.id);
+    }
+  }
+
+  if (emptyContainersToRemove.size > 0) {
+    for (let i = sysList.length - 1; i >= 0; i--) {
+      if (emptyContainersToRemove.has(sysList[i].id)) {
+        const removedId = sysList[i].id;
+        sysList.splice(i, 1);
+        for (let j = edges.length - 1; j >= 0; j--) {
+          if (edges[j].from === removedId || edges[j].to === removedId) edges.splice(j, 1);
+        }
+      }
+    }
+  }
+
   // Link nested Editor tooling subsystems explicitly to their runtime domain (P39)
   for (const sys of sysList) {
     if (sys.scopeKind === 'editor_tooling' && sys.runtimeTargetRoot && systemsByRoot.has(sys.runtimeTargetRoot)) {
@@ -1049,6 +1198,7 @@ export function discoverProject(root, opts = {}) {
       edges
     },
     evidenceIndex,
+    looseFileReassignments,
     inventory:{schemaVersion:1,coverage:'bounded_read_samples',files:Object.entries(state.longestReads).map(([path,v])=>({path,...v,classification:classifications[path]??classify(path)})),exclusions:state.exclusions,complete:!completeness.truncated},
     risksAndGaps,
     metrics: {

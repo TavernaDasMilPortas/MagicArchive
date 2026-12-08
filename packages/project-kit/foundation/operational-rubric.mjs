@@ -90,6 +90,9 @@ export function operationalEntityRubric(proposal) {
   const depthScores = [];
   const actionScores = [];
   const coherenceScores = [];
+  const superficialEntities = [];
+
+  const OPERATIONAL_ACTION_VERBS_RE = /\b(inspecionar|verificar|validar|conferir|mapear|preservar|testar|executar|registrar|estender|implementar|isolar|escalar|reverter|checar|inspect|verify|validate|check|map|preserve|test|run|extend|implement|isolate|escalate|rollback|refactor)\b/i;
 
   for (const s of builders) {
     const paths = strings(s.paths);
@@ -167,13 +170,18 @@ export function operationalEntityRubric(proposal) {
     }
     specScores.push(Math.max(0, spScore));
 
-    // Depth: 3-layer grimoire, distinct rich scenarios (>=25 chars valid/invalid actions), limitations & escalation
+    // Depth: 3-layer grimoire, distinct rich scenarios (>=25 chars valid/invalid actions), limitations & escalation,
+    // plus M5 architectural awareness, extension strategy & pitfalls
     let dScore = 10;
     const hasLayers = Boolean(sk.grimoireLayers && (sk.skillBindings?.length ?? 0) >= 2);
     if (!hasLayers) dScore -= 3;
     const shallowScenarios = cases.length < 2 || cases.some(c => c.validAction.trim().length < 20 || c.invalidAction.trim().length < 20);
     if (shallowScenarios) dScore -= 3;
     if (!strings(sk.limitationsAndEscalation).length) dScore -= 2;
+    const hasPitfallsOrExtension = strings(sk.knownPitfalls).length > 0 || strings(sk.extensionStrategy).length > 0 || strings(sk.architecturalContext).length > 0;
+    if (!hasPitfallsOrExtension && owned.some(sys => (sys.keySymbols?.length ?? 0) > 0 || (sys.lifecycleHooks?.length ?? 0) > 0)) {
+      dScore -= 1;
+    }
     if (dScore < 7) {
       issue(
         sk,
@@ -184,6 +192,30 @@ export function operationalEntityRubric(proposal) {
       );
     }
     depthScores.push(Math.max(0, dScore));
+
+    // M5: Detect superficially complete but operationally useless entities (file/keyword enumeration without actionable reasoning)
+    const stepsWithOperationalReasoning = steps.filter(st => OPERATIONAL_ACTION_VERBS_RE.test(st) && st.trim().length >= 24);
+    const isSuperficialEnumeration =
+      (steps.length >= 2 && stepsWithOperationalReasoning.length === 0) ||
+      (hitsBoilerplate && matchedGrounding.length < 2) ||
+      (cases.length >= 2 && cases.every(c => c.validAction.trim().length < 22 && c.invalidAction.trim().length < 22));
+    if (isSuperficialEnumeration) {
+      superficialEntities.push({
+        entityId: s.id,
+        reasons: [
+          ...(stepsWithOperationalReasoning.length === 0 ? ['procedure_lacks_operational_verbs'] : []),
+          ...(hitsBoilerplate ? ['contains_generic_boilerplate'] : []),
+          ...(matchedGrounding.length < 2 ? ['weak_domain_grounding'] : [])
+        ]
+      });
+      issue(
+        sk,
+        'V55_SUPERFICIAL_ENTITY_ENUMERATION',
+        'Entidade superficialmente preenchida: procedimento/cenários enumeram arquivos ou texto genérico sem orientação arquitetural acionável.',
+        false,
+        'skill'
+      );
+    }
 
     // Actionability: concrete detailed steps, verifier references, preconditions, rollbackPlan
     let aScore = 10;
@@ -276,7 +308,8 @@ export function operationalEntityRubric(proposal) {
     'V55_SHALLOW_SKILL_DEPTH',
     'V55_WEAK_ACTIONABILITY',
     'V55_ENTITY_COHERENCE_MISMATCH',
-    'V55_SHALLOW_DOSSIER'
+    'V55_SHALLOW_DOSSIER',
+    'V55_SUPERFICIAL_ENTITY_ENUMERATION'
   ]);
 
   return {
@@ -305,6 +338,7 @@ export function operationalEntityRubric(proposal) {
       automatedIndicatorsOnly: true,
       certifiesIntellectualQuality: false,
       requiresHumanReview: true,
+      superficialEntities,
       findings: findings.filter(f => intellectualFindingCodes.has(f.code))
     },
     behavioralQuality: {

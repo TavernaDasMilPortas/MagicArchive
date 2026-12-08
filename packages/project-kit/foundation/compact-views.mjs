@@ -72,6 +72,7 @@ export function getFoundationSummary(db, projectId, opts = {}) {
       json_extract(body, '$.materialization.proposalHash') AS materializedProposalHash,
       json_extract(body, '$.materialization.at') AS materializedAt,
       json_extract(body, '$.qualityReport.foundationSummary') AS qualitySummaryJson,
+      json_extract(body, '$.qualityReport.qualityDimensions') AS qualityDimensionsJson,
       json_extract(body, '$.qualityReport.deterministicValidation.blockingCount') AS blockingCount,
       json_extract(body, '$.qualityReport.semanticReview.reviewedCount') AS reviewedCount,
       json_extract(body, '$.qualityReport.semanticReview.requiredCount') AS requiredCount,
@@ -119,6 +120,7 @@ export function getFoundationSummary(db, projectId, opts = {}) {
 
   const versionHash = versionHashForRow(row);
   const qualitySummary = safeJsonParse(row.qualitySummaryJson, {});
+  const qualityDimensions = safeJsonParse(row.qualityDimensionsJson, null);
   const coverage = safeJsonParse(row.coverageJson, {});
   const discoveryMetrics = safeJsonParse(row.discoveryMetricsJson, {});
   const humanDecision = safeJsonParse(row.humanDecisionJson, null);
@@ -167,6 +169,8 @@ export function getFoundationSummary(db, projectId, opts = {}) {
     foundation: {
       eligibleForApproval: typeof qualitySummary?.eligibleForApproval === 'boolean' ? qualitySummary.eligibleForApproval : null,
       readyToMaterialize: typeof qualitySummary?.readyToMaterialize === 'boolean' ? qualitySummary.readyToMaterialize : null,
+      state: qualitySummary?.state ?? null,
+      headline: qualitySummary?.headline ?? null,
       blockingCount: row.blockingCount ?? 0,
       reviewedCount: row.reviewedCount ?? 0,
       requiredCount: row.requiredCount ?? 0,
@@ -176,6 +180,7 @@ export function getFoundationSummary(db, projectId, opts = {}) {
       approvedProposalHash: row.approvedProposalHash ?? null,
       materializedProposalHash: row.materializedProposalHash ?? null
     },
+    ...(qualityDimensions ? { qualityDimensions } : {}),
     investigation: {
       eligibleFiles: row.eligibleFiles ?? null,
       uniqueFilesRead: coverage?.uniqueFilesRead ?? null,

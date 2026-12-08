@@ -164,5 +164,122 @@ export function openRiskRegistry(db) {
     };
   }
 
-  return { upsertRisk, transitionRisk, listRisks, seedFromProposal, sanitizedReport };
+  const CRITICAL_GATE_CODES = new Set([
+    'OWNERSHIP_WRITE_CONFLICT',
+    'GHOST_OWNER_REFERENCE',
+    'OWNERSHIP_ROOT_CATCHALL',
+    'OWNERSHIP_PATH_TRAVERSAL',
+    'OWNERSHIP_SYMLINK_REJECTED',
+    'V5_SECURITY_REVIEW_INCOMPLETE',
+    'SECURITY_RISK_AS_INVARIANT'
+  ]);
+
+  function syncDeterministicFindings(projectId, qualityReport, { proposalVersion = null, proposalHash = null } = {}) {
+    assertId(projectId, 'projectId');
+    const blockingFindings = (qualityReport?.deterministicValidation?.findings ?? [])
+      .filter(f => f.classification === 'blocking');
+
+    // Deduplicate findings by (code, entityId) so 140 conflicts on the same owner don't flood 140 duplicate rows
+    const grouped = new Map();
+    for (const f of blockingFindings) {
+      const code = String(f.code ?? 'BLOCKING_FINDING');
+      const entityId = String(f.entityId ?? 'foundation');
+      const key = `${code}:${entityId}`;
+      const bucket = grouped.get(key) ?? {
+        code,
+        entityId,
+        entityKind: String(f.entityKind ?? 'foundation'),
+        messages: [],
+        count: 0
+      };
+      bucket.count += 1;
+      if (bucket.messages.length < 5 && f.message && !bucket.messages.includes(f.message)) {
+        bucket.messages.push(String(f.message));
+      }
+      grouped.set(key, bucket);
+    }
+
+    const activeRiskIds = new Set();
+    const opened = [];
+    const reopened = [];
+    const resolved = [];
+    const tag = [
+      proposalVersion != null ? `v${proposalVersion}` : null,
+      proposalHash ? String(proposalHash).slice(0, 12) : null
+    ].filter(Boolean).join('@');
+
+    for (const [, bucket] of grouped.entries()) {
+      const riskId = `risk-gate-${hash(`${projectId}:${bucket.code}:${bucket.entityId}`).slice(0, 12)}`;
+      activeRiskIds.add(riskId);
+      const existing = getStmt.get(projectId, riskId);
+      const severity = CRITICAL_GATE_CODES.has(bucket.code) ? 'critical' : 'high';
+      const title = `[${bucket.code}] ${bucket.entityId}${bucket.count > 1 ? ` (${bucket.count}x)` : ''}`;
+      const summary = bucket.messages.join(' | ');
+      const evidenceRefs = [
+        `gate:${bucket.code}`,
+        `entity:${bucket.entityId}`,
+        ...(tag ? [`proposal:${tag}`] : [])
+      ];
+
+      let rationale = existing?.rationale ?? null;
+      if (existing && existing.state === 'mitigated') {
+        const prevCountMatch = String(existing.rationale ?? '').match(/recurrences=(\d+)/);
+        const recurrences = (prevCountMatch ? Number(prevCountMatch[1]) : 0) + 1;
+        rationale = `Recorrente após mitigação anterior (recurrences=${recurrences}${tag ? `, proposal=${tag}` : ''}).`;
+        const row = upsertRisk(projectId, {
+          riskId,
+          severity,
+          category: bucket.code.toLowerCase(),
+          state: 'open',
+          ownerId: bucket.entityKind === 'specialist' ? bucket.entityId : null,
+          systemId: bucket.entityKind === 'system' ? bucket.entityId : null,
+          title,
+          summary,
+          rationale,
+          evidenceRefs,
+          source: 'deterministic_gate'
+        });
+        reopened.push(row);
+      } else {
+        const row = upsertRisk(projectId, {
+          riskId,
+          severity,
+          category: bucket.code.toLowerCase(),
+          state: existing?.state === 'accepted_with_rationale' ? 'accepted_with_rationale' : 'open',
+          ownerId: bucket.entityKind === 'specialist' ? bucket.entityId : null,
+          systemId: bucket.entityKind === 'system' ? bucket.entityId : null,
+          title,
+          summary,
+          rationale: existing?.state === 'accepted_with_rationale' ? existing.rationale : rationale,
+          evidenceRefs,
+          source: 'deterministic_gate'
+        });
+        opened.push(row);
+      }
+    }
+
+    // Automatically mark previously open deterministic_gate risks as mitigated when blocking finding disappears
+    const existingAll = listStmt.all(projectId);
+    for (const row of existingAll) {
+      if (row.source === 'deterministic_gate' && row.state === 'open' && !activeRiskIds.has(row.risk_id)) {
+        const updated = transitionRisk(projectId, row.risk_id, {
+          state: 'mitigated',
+          rationale: `Achado bloqueante resolvido na validação determinística${tag ? ` (${tag})` : ''}.`
+        });
+        resolved.push(updated);
+      }
+    }
+
+    return {
+      syncedCount: activeRiskIds.size,
+      openedCount: opened.length,
+      reopenedCount: reopened.length,
+      resolvedCount: resolved.length,
+      opened,
+      reopened,
+      resolved
+    };
+  }
+
+  return { upsertRisk, transitionRisk, listRisks, seedFromProposal, syncDeterministicFindings, sanitizedReport };
 }

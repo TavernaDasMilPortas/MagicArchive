@@ -20,6 +20,26 @@ import { normalizeSafeRelPath, resolveSafeProjectPath, ensureSafeDirectory } fro
 
 const hash = v => createHash('sha256').update(v).digest('hex');
 
+export function computeRuntimeFingerprint(runtimeDir) {
+  const target = realpathSync.native(resolve(runtimeDir));
+  const trackedFiles = [
+    'package.json',
+    'apps/local-service/server.mjs',
+    'packages/project-kit/foundation/knowledge-model.mjs',
+    'packages/project-kit/foundation/routing-simulator.mjs',
+    'packages/project-kit/foundation/quality-gates.mjs',
+    'packages/project-kit/foundation/ritual.mjs'
+  ];
+  const parts = [];
+  for (const rel of trackedFiles) {
+    const full = join(target, rel);
+    if (existsSync(full)) {
+      parts.push(`${rel}:${hash(readFileSync(full))}`);
+    }
+  }
+  return hash(parts.join('\n')).slice(0, 24);
+}
+
 function assertMinNodeVersion() {
   const [maj, min] = process.versions.node.split('.').map(Number);
   if (maj < 22 || (maj === 22 && min < 13)) {
@@ -209,11 +229,19 @@ export async function ensureCoreStartedAndVerified({
   const target = realpathSync.native(resolve(runtimeDir));
   const data = resolve(dataDir);
   mkdirSync(data, { recursive: true });
+  const expectedVersion = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8')).version;
+  const expectedFingerprint = computeRuntimeFingerprint(target);
 
   const baseUrl = `http://127.0.0.1:${port}`;
+  const readToken = () => {
+    const tokenPath = join(data, 'token');
+    return existsSync(tokenPath) ? readFileSync(tokenPath, 'utf8').trim() : '';
+  };
   const checkHealth = async () => {
     try {
-      const res = await fetch(`${baseUrl}/api/health/fast`, { signal: AbortSignal.timeout(1500) });
+      const token = readToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(`${baseUrl}/api/health/fast`, { headers, signal: AbortSignal.timeout(1500) });
       if (!res.ok) return null;
       return await res.json();
     } catch {
@@ -225,7 +253,31 @@ export async function ensureCoreStartedAndVerified({
   if (lockProof.present && !lockProof.canArchive) {
     const liveHealth = await checkHealth();
     if (liveHealth?.ok) {
-      return { verified: true, alreadyRunning: true, pid: lockProof.pid, port, health: liveHealth };
+      if (liveHealth.identityVerified !== true) {
+        throw Error(`CORE_IDENTITY_UNVERIFIED: service on port ${port} responded with identityVerified:false; cannot confirm updated MagicArchive Core`);
+      }
+      const runningRoot = liveHealth.installRoot ? realpathSync.native(resolve(liveHealth.installRoot)) : null;
+      const versionOk = liveHealth.version === expectedVersion;
+      const rootOk = !runningRoot || runningRoot === target;
+      const fingerprintOk = Boolean(liveHealth.runtimeFingerprint && liveHealth.runtimeFingerprint === expectedFingerprint);
+      if (!versionOk || !rootOk || !fingerprintOk) {
+        throw Error(
+          `CORE_STALE_VERSION_RUNNING: outdated Core is still running on port ${port} ` +
+          `(running version=${liveHealth.version ?? 'unknown'}, fingerprint=${liveHealth.runtimeFingerprint ?? 'legacy_unfingerprinted'}, ` +
+          `expected version=${expectedVersion}, fingerprint=${expectedFingerprint}); stop the old Core and restart`
+        );
+      }
+      return {
+        verified: true,
+        alreadyRunning: true,
+        identityVerified: true,
+        pid: lockProof.pid,
+        port,
+        version: liveHealth.version,
+        bootId: liveHealth.bootId ?? null,
+        runtimeFingerprint: liveHealth.runtimeFingerprint,
+        health: liveHealth
+      };
     }
     throw Error(`CORE_LOCK_ACTIVE_UNREACHABLE: service.lock owned by PID ${lockProof.pid} (${lockProof.reason ?? lockProof.status}) but port ${port} did not respond`);
   }
@@ -296,7 +348,7 @@ export async function ensureCoreStartedAndVerified({
     }
     healthJson = await checkHealth();
     const tokenPath = join(data, 'token');
-    if (healthJson?.ok && existsSync(tokenPath)) {
+    if (healthJson?.ok && healthJson?.identityVerified === true && healthJson?.runtimeFingerprint === expectedFingerprint && existsSync(tokenPath)) {
       const token = readFileSync(tokenPath, 'utf8').trim();
       try {
         const res = await fetch(`${baseUrl}/api/status`, {
@@ -310,10 +362,12 @@ export async function ensureCoreStartedAndVerified({
             return {
               verified: true,
               alreadyRunning: false,
+              identityVerified: true,
               pid: childPid,
               port,
               version: statusJson.version,
-              bootId: healthJson.bootId ?? null
+              bootId: healthJson.bootId ?? null,
+              runtimeFingerprint: healthJson.runtimeFingerprint
             };
           }
         }

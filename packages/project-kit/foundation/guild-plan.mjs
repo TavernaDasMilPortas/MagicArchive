@@ -1,3 +1,5 @@
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {hash} from '../../domain/index.mjs';
 import {bindRevisionFiles} from './revision-evidence.mjs';
 import {normalizeSafeRelPath} from '../safe-path.mjs';
@@ -37,8 +39,60 @@ export function existingOwnerCovers(owner,system){
  if(!owner||owner.scope!=='project'||!['builder','specialist','constructor'].includes(owner.role)||owner.entityKind==='skill_only'||(owner.state&&owner.state!=='active'))return false;
  return (owner.paths??[]).some(p=>{try{p=normalizeSafeRelPath(p);return p===system.rootPath||((owner.systems??[]).includes(system.id)&&system.rootPath.startsWith(p+'/'));}catch{return false;}});
 }
+export function discoverLegacySkillCandidates(root, summary) {
+  const skillsDir = join(root, '.agents', 'skills');
+  if (!existsSync(skillsDir)) return [];
+  const candidates = [];
+  let entries = [];
+  try {
+    entries = readdirSync(skillsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  for (const d of entries) {
+    if (!d.isDirectory() || d.isSymbolicLink()) continue;
+    const skillRel = `.agents/skills/${d.name}/SKILL.md`;
+    const skillFull = join(root, skillRel);
+    if (!existsSync(skillFull)) continue;
+    try {
+      const st = lstatSync(skillFull);
+      if (!st.isFile() || st.isSymbolicLink() || st.size > 256 * 1024) continue;
+      const content = readFileSync(skillFull, 'utf8');
+      const nameMatch = content.match(/^name:\s*(.+)$/m);
+      const descMatch = content.match(/^description:\s*(.+)$/m);
+      const id = d.name;
+      const title = (nameMatch?.[1] ?? id).trim().replace(/^['"]|['"]$/g, '');
+      const declaredPaths = [];
+      for (const sys of summary.systems ?? []) {
+        if (sys.rootPath && content.includes(sys.rootPath)) {
+          declaredPaths.push(sys.rootPath);
+        }
+      }
+      const systemIds = (summary.systems ?? [])
+        .filter(sys => declaredPaths.includes(sys.rootPath))
+        .map(sys => sys.id);
+      const sourceHashes = bindRevisionFiles(root, [skillRel]);
+      candidates.push({
+        id,
+        title,
+        description: (descMatch?.[1] ?? '').trim().replace(/^['"]|['"]$/g, ''),
+        skillPath: skillRel,
+        provenance: 'legacy_agents_skill_md',
+        paths: [...new Set(declaredPaths)],
+        systemIds,
+        sourceHashes,
+        requiresMigrationUpgrade: true
+      });
+    } catch {
+      // Skip unreadable or unsafe legacy skill files
+    }
+  }
+  return candidates;
+}
+
 export function existingGuildCandidates(root,summary){
  const candidates=[];
+ const seenIds=new Set();
  for(const a of loadCatalog(root).agents??[]){
    const systemIds=summary.systems.filter(sys=>existingOwnerCovers(a,sys)).map(sys=>sys.id);
    if(!systemIds.length||!a.origin||!a.skillPath)continue;
@@ -46,7 +100,13 @@ export function existingGuildCandidates(root,summary){
    // Bind the normalized existing entry, not unrelated additions to its catalog.
    // The catalog file itself was also safely read above.
    sourceHashes[a.origin]=hash(JSON.stringify(a));
-   candidates.push({id:a.id,title:a.title,systemIds,paths:a.paths,sourceHashes});}catch{/* No readable, bounded definition + skill: not a reusable owner. */}
+   seenIds.add(a.id);
+   candidates.push({id:a.id,title:a.title,provenance:'catalog_definition',systemIds,paths:a.paths,sourceHashes});}catch{/* No readable, bounded definition + skill: not a reusable owner. */}
+ }
+ for(const legacy of discoverLegacySkillCandidates(root,summary)){
+   if(seenIds.has(legacy.id))continue;
+   seenIds.add(legacy.id);
+   candidates.push(legacy);
  }
  return candidates;
 }
@@ -55,9 +115,11 @@ export function validateGuildPlan(root,summary,groups){
  const systems=new Map(summary.systems.map(s=>[s.id,s])),assigned=new Set(),groupIds=new Set(),refs=new Set();
  const candidates=new Map(existingGuildCandidates(root,summary).map(c=>[c.id,c]));
  const reuseProofs=Object.create(null);
+ const legacyMigrations=[];
  const result=groups.map(g=>{
-   if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['id','name','systemIds','justification','evidenceRefs','reuseExisting'].includes(k)))throw Error('Invalid guild group');
+   if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!['id','name','systemIds','justification','evidenceRefs','reuseExisting','reuseMode'].includes(k)))throw Error('Invalid guild group');
    if(g.reuseExisting!==undefined&&typeof g.reuseExisting!=='boolean')throw Error('Invalid guild group reuseExisting: expected boolean');
+   if(g.reuseMode!==undefined&&!['adopt','upgrade','merge','replace'].includes(g.reuseMode))throw Error('Invalid guild group reuseMode: expected adopt|upgrade|merge|replace');
    if(typeof g.id!=='string'||!(g.reuseExisting===true?/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/:/^artifice-[a-z0-9][a-z0-9-]{0,47}$/).test(g.id))throw Error('Invalid guild group ID '+JSON.stringify(String(g.id).slice(0,128))+': '+(g.reuseExisting===true?'use exact existingCandidates ID':'new IDs must match ^artifice-[a-z0-9][a-z0-9-]{0,47}$ (example artifice-combat)'));
    if(groupIds.has(g.id))throw Error('Duplicate guild group ID: '+g.id);
    if(/narrat/i.test(g.id))throw Error('Narrative guild group ID prohibited: '+g.id);
@@ -65,18 +127,39 @@ export function validateGuildPlan(root,summary,groups){
    if(typeof g.name!=='string'||!g.name.trim()||g.name.length>100||typeof g.justification!=='string'||!g.justification.trim()||g.justification.length>2000)throw Error('Guild group requires name and evidence-backed justification');
    if(!Array.isArray(g.systemIds)||!g.systemIds.length||!Array.isArray(g.evidenceRefs)||!g.evidenceRefs.length)throw Error('Guild group requires systems and observed evidence paths');
    const members=g.systemIds.map(id=>{const s=systems.get(id);if(!s||assigned.has(id))throw Error('Unknown or duplicate guild system: '+id);assigned.add(id);return s;});
-   if(g.reuseExisting===true){const candidate=candidates.get(g.id);if(!candidate||members.some(s=>!candidate.systemIds.includes(s.id)))throw Error('Existing owner has no verified declared scope or readable skill: '+g.id);reuseProofs[g.id]=candidate.sourceHashes;}
+   if(g.reuseExisting===true){
+     const candidate=candidates.get(g.id);
+     const mode=g.reuseMode??'adopt';
+     if(!candidate)throw Error('Existing owner has no verified declared scope or readable skill: '+g.id);
+     if(mode==='adopt'&&members.some(s=>!candidate.systemIds.includes(s.id))){
+       throw Error('Existing owner has no verified declared scope or readable skill: '+g.id);
+     }
+     reuseProofs[g.id]=candidate.sourceHashes;
+     if(mode!=='adopt'||candidate.provenance==='legacy_agents_skill_md'){
+       legacyMigrations.push({
+         id:g.id,
+         mode,
+         provenance:candidate.provenance??'catalog_definition',
+         priorPaths:candidate.paths??[],
+         nextPaths:[...new Set(members.map(m=>m.rootPath))],
+         priorSystems:candidate.systemIds??[],
+         nextSystems:[...g.systemIds],
+         sourceHashes:candidate.sourceHashes,
+         justification:g.justification.trim()
+       });
+     }
+   }
    const allowed=new Set(members.flatMap(s=>s.observedPaths));
    const evidenceRefs=[...new Set(g.evidenceRefs.map(p=>normalizeSafeRelPath(p)))];
    if(evidenceRefs.some(p=>!allowed.has(p)))throw Error('Guild evidence must be an observed source path in the group '+g.id+': '+evidenceRefs.filter(p=>!allowed.has(p)).slice(0,8).join(', '));
    for(const s of members)if(!evidenceRefs.some(p=>s.observedPaths.includes(p)))throw Error('Guild system lacks observed evidence: '+s.id);
    evidenceRefs.forEach(p=>refs.add(p));
-   return {id:g.id,name:g.name.trim(),systemIds:[...g.systemIds],justification:g.justification.trim(),evidenceRefs,...(g.reuseExisting===true?{reuseExisting:true}:{})};
+   return {id:g.id,name:g.name.trim(),systemIds:[...g.systemIds],justification:g.justification.trim(),evidenceRefs,...(g.reuseExisting===true?{reuseExisting:true}:{}),...(g.reuseMode?{reuseMode:g.reuseMode}:{})};
  });
  const missing=[...systems.keys()].filter(id=>!assigned.has(id));
  if(missing.length)throw Error('Guild plan has unassigned significant systems: '+missing.join(', '));
  const evidenceHashes=refs.size?bindRevisionFiles(root,[...refs].sort()):{};
- return {schemaVersion:1,groups:result,evidenceHashes,...(Object.keys(reuseProofs).length?{reuseProofs}:{}),discoveryDigest:summary.discoveryDigest,authority:'archmage_declared_not_verified'};
+ return {schemaVersion:1,groups:result,evidenceHashes,...(Object.keys(reuseProofs).length?{reuseProofs}:{}),...(legacyMigrations.length?{legacyMigrations}:{}),discoveryDigest:summary.discoveryDigest,authority:'archmage_declared_not_verified'};
 }
 export function assertGuildPlanFresh(root,report,plan){
  const summary=guildPlanningSummary(report);
@@ -88,7 +171,7 @@ export function assertGuildPlanFresh(root,report,plan){
 
 export function staleReusedOwners(root,model){
  const groups=(model.guildPlan?.groups??[]).filter(g=>g.reuseExisting===true);if(!groups.length)return [];
- try{const candidates=new Map(existingGuildCandidates(root,{systems:model.systems}).map(c=>[c.id,c]));return groups.filter(g=>{const c=candidates.get(g.id);return !c||g.systemIds.some(id=>!c.systemIds.includes(id))||JSON.stringify(c.sourceHashes)!==JSON.stringify(model.guildPlan?.reuseProofs?.[g.id]);}).map(g=>g.id);}catch{return groups.map(g=>g.id);}
+ try{const candidates=new Map(existingGuildCandidates(root,{systems:model.systems}).map(c=>[c.id,c]));return groups.filter(g=>{const c=candidates.get(g.id);const strictAdopt=(g.reuseMode??'adopt')==='adopt';return !c||(strictAdopt&&g.systemIds.some(id=>!c.systemIds.includes(id)))||JSON.stringify(c.sourceHashes)!==JSON.stringify(model.guildPlan?.reuseProofs?.[g.id]);}).map(g=>g.id);}catch{return groups.map(g=>g.id);}
 }
 
 export function buildCompetencyPlan(discovery = {}, guildPlan = null, { existingCatalog = null, projectRoot = null } = {}) {
@@ -113,16 +196,30 @@ export function buildCompetencyPlan(discovery = {}, guildPlan = null, { existing
     for (const sid of (g.systemIds ?? [])) groupBySystem.set(sid, g.id);
   }
 
+  const runtimeRootPaths = systems.filter(s => s.scopeKind !== 'editor_tooling' && s.rootPath && s.rootPath !== '.').map(s => s.rootPath);
+  const isAncestorOfOtherSystem = rp => Boolean(rp && rp !== '.' && runtimeRootPaths.some(other => other !== rp && other.startsWith(rp + '/')));
+
   const profiles = [];
   const ownershipScopes = [];
 
   for (const g of groups) {
     const ownedSystems = (g.systemIds ?? []).map(id => sysById.get(id)).filter(Boolean);
     const scopeKind = g.scopeKind ?? (ownedSystems.some(s => s.scopeKind === 'editor_tooling') ? 'editor_tooling' : 'runtime');
+    const derivedSystemIncludes = [];
+    for (const s of ownedSystems) {
+      if (s.ownershipMode === 'explicit_files' || s.looseParentContainer || isAncestorOfOtherSystem(s.rootPath)) {
+        derivedSystemIncludes.push(...(s.files ?? []));
+      } else {
+        if (s.rootPath && s.rootPath !== '.') derivedSystemIncludes.push(s.rootPath);
+        if (Array.isArray(s.explicitFiles) && s.explicitFiles.length) {
+          derivedSystemIncludes.push(...s.explicitFiles);
+        }
+      }
+    }
     const includeRaw = [
       ...(g.include ?? []),
-      ...(g.rootPaths ?? []),
-      ...ownedSystems.map(s => s.rootPath)
+      ...(g.rootPaths ?? []).filter(rp => !isAncestorOfOtherSystem(rp)),
+      ...derivedSystemIncludes
     ].filter(p => p && p !== '.');
     const include = [...new Set(includeRaw)];
     const exclude = [...new Set([
@@ -175,15 +272,58 @@ export function buildCompetencyPlan(discovery = {}, guildPlan = null, { existing
     });
   }
 
-  const ownershipValidation = ownershipScopes.length
+  let ownershipValidation = ownershipScopes.length
     ? validateOwnershipScopes(ownershipScopes, { filesUniverse, projectRoot })
     : { valid: true, resolved: [], conflicts: [] };
+
+  // M2: Bounded, auditable self-correction for ancestor-directory prefix overlaps before proposal delivery.
+  // Never silences true file-level conflicts where two owners explicitly claim the same file.
+  const autoCorrections = [];
+  if (!ownershipValidation.valid && ownershipValidation.conflicts.length > 0) {
+    const scopeByOwner = new Map(ownershipScopes.map(sc => [sc.primaryOwner, sc]));
+    const conflictOwners = new Set(ownershipValidation.conflicts.flatMap(c => c.owners ?? []));
+    let correctedAny = false;
+    for (const ownerId of conflictOwners) {
+      const sc = scopeByOwner.get(ownerId);
+      if (!sc) continue;
+      const otherIncludes = ownershipScopes
+        .filter(other => other.primaryOwner !== ownerId && other.writableAuthority !== 'read_only')
+        .flatMap(other => other.include ?? []);
+      const nextExclude = new Set(sc.exclude ?? []);
+      const addedExcludes = [];
+      for (const inc of sc.include ?? []) {
+        for (const otherInc of otherIncludes) {
+          if (otherInc !== inc && otherInc.startsWith(inc + '/')) {
+            if (!nextExclude.has(otherInc)) {
+              nextExclude.add(otherInc);
+              addedExcludes.push(otherInc);
+            }
+          }
+        }
+      }
+      if (addedExcludes.length) {
+        sc.exclude = [...nextExclude];
+        correctedAny = true;
+        autoCorrections.push({
+          ownerId,
+          action: 'exclude_child_scopes_from_ancestor',
+          addedExcludes,
+          reason: 'Prevented ancestor directory prefix from overlapping child specialist OwnershipScopes',
+          boundedPass: 1
+        });
+      }
+    }
+    if (correctedAny) {
+      ownershipValidation = validateOwnershipScopes(ownershipScopes, { filesUniverse, projectRoot });
+    }
+  }
 
   return {
     schemaVersion: 1,
     profiles,
     ownershipScopes,
     ownershipValidation,
+    autoCorrections,
     reusedSkillsCount: profiles.reduce((n, p) => n + p.reusedSkills.length, 0),
     createdAt: new Date().toISOString()
   };

@@ -1,18 +1,29 @@
 /**
- * Pre-materialization routing simulator (P34):
+ * Pre-materialization routing simulator (P34 / M3):
  * Evaluates prompt routing against proposed specialists, OwnershipScopes, triggers,
- * symbols, competencies and Council escalation rules using stratified independent cases.
+ * symbols, competencies and Council escalation rules using relative margin,
+ * confidence, read-vs-write intent, and semantic grounding.
  */
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'into', 'that', 'this', 'inside', 'update',
   'modify', 'change', 'logic', 'code', 'file', 'files', 'system', 'module', 'domain',
-  'project', 'para', 'com', 'sem', 'uma', 'dos', 'das', 'em', 'de', 'do', 'da',
-  'manter', 'evoluir', 'alterar', 'preservar', 'arquivos', 'modulos', 'módulos', 'adjacentes'
+  'project', 'projeto', 'geral', 'final', 'antes', 'entrega', 'avaliar', 'uso',
+  'para', 'com', 'sem', 'uma', 'dos', 'das', 'em', 'de', 'do', 'da', 'que',
+  'por', 'nos', 'nas', 'como', 'quando', 'onde', 'mais', 'menos', 'sobre', 'apos',
+  'manter', 'evoluir', 'alterar', 'preservar', 'arquivos', 'modulos', 'adjacentes',
+  'corrigir', 'ajustar', 'implementar', 'criar', 'novo', 'nova', 'bug', 'erro', 'problema'
 ]);
 
+const CROSS_DOMAIN_INTENT_RE = /\b(coordinate|shared boundary|cross[- ]domain|between\b.+\band\b|coordenar|fronteira compartilhada|transversal|entre\s+os?\s+sistemas?|entre\s+dom[ií]nios?|migrar\s+contrato|unificar\s+contratos?|quebra\s+de\s+contrato|arquitetura\s+global|audit\s+overall)\b/i;
+const READ_CONSULT_CUE_RE = /\b(lendo|consultando|usando\s+interface|sem\s+alterar|sem\s+modificar|reading|consulting|read[- ]only|without\s+modifying|via\s+interface|apenas\s+consumindo)\b/i;
+
+function stripDiacritics(text) {
+  return String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
 function tokenize(text) {
-  const expanded = String(text ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+  const expanded = stripDiacritics(text).replace(/([a-z0-9])([A-Z])/g, '$1 $2');
   return [...new Set(
     expanded
       .toLowerCase()
@@ -22,77 +33,121 @@ function tokenize(text) {
   )];
 }
 
-function scoreSpecialist(prompt, promptTokens, specialist, skill, scope) {
-  const lower = String(prompt ?? '').toLowerCase();
+function stripInflection(word) {
+  if (word.length < 5) return word;
+  return word.replace(/(?:coes|sao|oes|aes|is|es|s|ing|ed)$/, '');
+}
+
+function tokenMatches(candidate, promptTokens) {
+  if (promptTokens.includes(candidate)) return true;
+  if (candidate.length >= 5) {
+    const cStem = stripInflection(candidate);
+    if (cStem.length >= 4) {
+      return promptTokens.some(pt => pt.length >= 5 && stripInflection(pt) === cStem);
+    }
+  }
+  return false;
+}
+
+function scoreSpecialist(prompt, promptTokens, specialist, skill, scope, dossierBySys) {
+  const lower = stripDiacritics(prompt).toLowerCase();
   const reasons = [];
   let score = 0;
+  let directWriteSignals = 0;
 
-  // Path & path leaf matching (when explicit path mentioned)
-  for (const path of [...(specialist.paths ?? []), ...(scope?.include ?? [])]) {
+  // 1. Path & path leaf matching (direct write-ownership signal)
+  for (const path of [...new Set([...(specialist.paths ?? []), ...(scope?.include ?? [])])]) {
     if (!path || path === '.') continue;
-    const norm = path.toLowerCase().replace(/\/+$/, '');
+    const norm = stripDiacritics(path).toLowerCase().replace(/\/+$/, '');
     const leaf = norm.split('/').pop();
+    const leafBase = leaf ? leaf.replace(/\.[^.]+$/, '') : '';
     if (lower.includes(norm)) {
       score += 45;
+      directWriteSignals += 2;
       reasons.push(`path:${path}`);
-    } else if (leaf && leaf.length >= 3 && promptTokens.includes(leaf)) {
+    } else if (leafBase && leafBase.length >= 3 && (promptTokens.includes(leafBase) || lower.includes(leaf))) {
       score += 24;
+      directWriteSignals += 1;
       reasons.push(`path_leaf:${leaf}`);
+    } else if (leafBase && leafBase.length >= 4) {
+      const leafParts = tokenize(leafBase).filter(t => t.length >= 4);
+      const leafHits = leafParts.filter(t => tokenMatches(t, promptTokens));
+      if (leafHits.length) {
+        score += Math.min(18, leafHits.length * 10);
+        reasons.push(`path_token:${leafHits.slice(0, 2).join(',')}`);
+      }
     }
   }
 
-  // Exact or CamelCase-expanded symbol matching
+  // 2. Exact or CamelCase-expanded symbol matching (direct write-ownership signal)
   for (const sym of specialist.symbols ?? []) {
-    const clean = String(sym).toLowerCase();
+    const clean = stripDiacritics(sym).toLowerCase();
     const shortName = clean.split('.').pop();
     if (lower.includes(clean) || (shortName && shortName.length >= 3 && promptTokens.includes(shortName))) {
       score += 36;
+      directWriteSignals += 2;
       reasons.push(`symbol:${sym}`);
     } else {
       const symParts = tokenize(sym).filter(t => t.length >= 3);
-      const partHits = symParts.filter(t => promptTokens.includes(t));
+      const partHits = symParts.filter(t => tokenMatches(t, promptTokens));
       if (partHits.length) {
-        score += Math.min(24, partHits.length * 14);
+        score += Math.min(24, partHits.length * 12);
+        if (partHits.length >= 2) directWriteSignals += 1;
         reasons.push(`symbol_part:${partHits.join(',')}`);
       }
     }
   }
 
-  // System ID & human title matching (supports natural-language requests without raw paths)
+  // 3. System ID, human title & competencies matching (natural-language domain requests)
   for (const sysId of specialist.systems ?? []) {
-    const parts = tokenize(sysId).filter(t => t.length >= 3);
-    if (parts.some(p => promptTokens.includes(p))) {
-      score += 22;
+    const parts = tokenize(sysId).filter(t => t.length >= 3 && !['assets', 'scripts', 'componentes'].includes(t));
+    const hits = parts.filter(p => tokenMatches(p, promptTokens));
+    if (hits.length) {
+      score += Math.min(28, hits.length * 16);
+      directWriteSignals += 1;
       reasons.push(`system:${sysId}`);
     }
   }
-  const titleTokens = tokenize(specialist.title ?? '').filter(t => !['artifice', 'artífice', 'editor', 'service', 'core', 'controller'].includes(t) && t.length >= 3);
-  const titleHits = titleTokens.filter(t => promptTokens.includes(t));
+  const titleTokens = tokenize(specialist.title ?? '').filter(t => !['artifice', 'service', 'core', 'controller'].includes(t) && t.length >= 3);
+  const titleHits = titleTokens.filter(t => tokenMatches(t, promptTokens));
   if (titleHits.length) {
-    score += Math.min(20, titleHits.length * 12);
+    score += Math.min(24, titleHits.length * 12);
+    directWriteSignals += 1;
     reasons.push(`title:${titleHits.join(',')}`);
   }
 
-  // Objective & responsibility matching
-  const respCorpus = [...(specialist.responsibilities ?? []), specialist.objective ?? ''].join(' ');
+  const compTokens = tokenize((specialist.competencies ?? []).join(' ')).filter(t => t.length >= 4 && !['csharp', 'unity', 'javascript', 'typescript'].includes(t));
+  const compHits = compTokens.filter(t => tokenMatches(t, promptTokens));
+  if (compHits.length) {
+    score += Math.min(20, compHits.length * 10);
+    reasons.push(`competency:${compHits.slice(0, 3).join(',')}`);
+  }
+
+  // 4. Objective, responsibilities & linked dossier responsibilities (natural-language semantic grounding)
+  const dossierCorpus = (specialist.systems ?? [])
+    .map(id => dossierBySys?.get(id))
+    .filter(Boolean)
+    .flatMap(d => [...(d.responsibilities ?? []), ...(d.flowsAndLifecycle ?? []).slice(0, 2)])
+    .join(' ');
+  const respCorpus = [...(specialist.responsibilities ?? []), specialist.objective ?? '', dossierCorpus].join(' ');
   const respTokens = tokenize(respCorpus).filter(t => t.length >= 4);
-  const respHits = respTokens.filter(t => promptTokens.includes(t));
+  const respHits = respTokens.filter(t => tokenMatches(t, promptTokens));
   if (respHits.length) {
     score += Math.min(18, respHits.length * 6);
     reasons.push(`responsibility:${respHits.slice(0, 3).join(',')}`);
   }
 
-  // Trigger matching
+  // 5. Trigger matching
   for (const trig of [...(specialist.triggers ?? []), ...(skill?.whenToUse ?? [])]) {
     const tTokens = tokenize(trig).filter(t => t.length >= 4);
-    const matches = tTokens.filter(t => promptTokens.includes(t));
+    const matches = tTokens.filter(t => tokenMatches(t, promptTokens));
     if (matches.length) {
       score += Math.min(18, matches.length * 6);
       reasons.push(`trigger:${matches.slice(0, 3).join(',')}`);
     }
   }
 
-  // Exclusions penalty
+  // 6. Exclusions penalty
   for (const ex of skill?.whenNotToUse ?? []) {
     const exTokens = tokenize(ex).filter(t => t.length >= 5);
     const hits = exTokens.filter(t => promptTokens.includes(t));
@@ -102,12 +157,18 @@ function scoreSpecialist(prompt, promptTokens, specialist, skill, scope) {
     }
   }
 
-  return { specialistId: specialist.id, score: Math.max(0, score), reasons: [...new Set(reasons)] };
+  return {
+    specialistId: specialist.id,
+    score: Math.max(0, score),
+    directWriteSignals,
+    dependsOn: new Set([...(scope?.dependsOn ?? []), ...(specialist.dependencies ?? [])]),
+    reasons: [...new Set(reasons)]
+  };
 }
 
 function domainConceptPhrase(sp) {
   const sysPart = (sp.systems ?? [])[0] ?? sp.id.replace(/^artifice-/, '');
-  const parts = tokenize(sysPart);
+  const parts = tokenize(sysPart).filter(t => !['assets', 'scripts', 'componentes'].includes(t));
   if (parts.length) return parts.join(' ');
   return sp.title.replace(/^Artífice\s*·\s*/i, '').trim();
 }
@@ -178,6 +239,7 @@ export function simulateFoundationRouting(proposal, inputCases = null) {
   const specs = (proposal?.proposedSpecialists ?? []).filter(s => ['builder', 'specialist', 'constructor'].includes(s.role));
   const skillsById = new Map((proposal?.proposedSkills ?? []).map(s => [s.id, s]));
   const scopesByOwner = new Map((proposal?.knowledgeModel?.ownershipScopes ?? proposal?.ownershipScopes ?? []).map(s => [s.primaryOwner, s]));
+  const dossierBySys = new Map((proposal?.systemDossiers ?? proposal?.knowledgeModel?.dossiers ?? []).map(d => [d.systemId, d]));
   const hasCouncil = (proposal?.universalCore ?? []).some(u => u.id === 'guild.council' || u.role === 'council') ||
     (proposal?.knowledgeModel?.universalCore ?? []).some(u => u.id === 'guild.council' || u.role === 'council');
 
@@ -193,22 +255,66 @@ export function simulateFoundationRouting(proposal, inputCases = null) {
   for (const testCase of cases) {
     const prompt = String(testCase.prompt ?? '');
     const category = testCase.category ?? 'custom';
+    const isAmbiguousCase = Boolean(testCase.ambiguous ?? testCase.ambiguousCase);
     const promptTokens = tokenize(prompt);
     const ranked = specs
-      .map(sp => scoreSpecialist(prompt, promptTokens, sp, skillsById.get(sp.id), scopesByOwner.get(sp.id)))
-      .sort((a, b) => b.score - a.score || a.specialistId.localeCompare(b.specialistId));
+      .map(sp => scoreSpecialist(prompt, promptTokens, sp, skillsById.get(sp.id), scopesByOwner.get(sp.id), dossierBySys))
+      .sort((a, b) => b.score - a.score || b.directWriteSignals - a.directWriteSignals || a.specialistId.localeCompare(b.specialistId));
 
-    const top = ranked[0] ?? { specialistId: null, score: 0, reasons: [] };
-    const second = ranked[1] ?? { specialistId: null, score: 0, reasons: [] };
+    const top = ranked[0] ?? { specialistId: null, score: 0, directWriteSignals: 0, dependsOn: new Set(), reasons: [] };
+    const second = ranked[1] ?? { specialistId: null, score: 0, directWriteSignals: 0, dependsOn: new Set(), reasons: [] };
+
+    const absMargin = top.score - second.score;
+    const secondToTopRatio = top.score > 0 ? Number((second.score / top.score).toFixed(4)) : 0;
+    const crossDomainIntent = CROSS_DOMAIN_INTENT_RE.test(prompt);
+    const readOnlyConsultIntent = READ_CONSULT_CUE_RE.test(prompt);
+    const isDeclaredReadDep = Boolean(
+      second.specialistId &&
+      (top.dependsOn.has(second.specialistId) ||
+        (specs.find(s => s.id === top.specialistId)?.dependencies ?? []).some(depSys =>
+          (specs.find(s => s.id === second.specialistId)?.systems ?? []).includes(depSys)
+        ))
+    );
+
     const lowConfidence = top.score < 16;
-    const multiDomainHit = second.score >= 16 && (top.score - second.score <= 22 || (top.score >= 28 && second.score >= 28));
-    const ambiguousDetected = lowConfidence || multiDomainHit;
-    const escalatedTo = ambiguousDetected && hasCouncil ? 'guild.council' : null;
+    let routingMode = 'single_specialist';
+    let escalatedTo = null;
+    let consultedSpecialists = [];
+    let escalationReason = null;
+    let justification = '';
+
+    if (lowConfidence) {
+      routingMode = 'council_escalation';
+      escalatedTo = hasCouncil ? 'guild.council' : null;
+      escalationReason = 'low_confidence_or_out_of_scope';
+      justification = `Confiança insuficiente (topScore=${top.score} < 16); missão genérica ou fora de escopo escalada ao Conselho.`;
+    } else if (second.specialistId && second.score >= 16) {
+      // Distinguish genuine multi-domain contention vs clear primary owner with secondary read/consultation
+      const bothStrongWrite = top.directWriteSignals >= 1 && second.directWriteSignals >= 1;
+      const explicitCrossDomainWrite = crossDomainIntent && !readOnlyConsultIntent && second.score >= 22 && secondToTopRatio >= 0.35;
+      const tightContention = secondToTopRatio >= 0.72 || (secondToTopRatio >= 0.55 && absMargin <= 24 && bothStrongWrite);
+      const clearDominance = secondToTopRatio < 0.45 && absMargin >= 30;
+
+      if ((explicitCrossDomainWrite || (tightContention && !clearDominance)) && !(readOnlyConsultIntent && !crossDomainIntent && secondToTopRatio < 0.75)) {
+        routingMode = 'council_escalation';
+        escalatedTo = hasCouncil ? 'guild.council' : null;
+        escalationReason = explicitCrossDomainWrite ? 'cross_domain_coordination' : 'competitive_multi_domain_overlap';
+        justification = `Escalonado ao Conselho (${escalationReason}): ${top.specialistId} (${top.score}) vs ${second.specialistId} (${second.score}, razão=${secondToTopRatio}, margem=${absMargin}).`;
+      } else {
+        routingMode = 'lead_with_consultation';
+        consultedSpecialists = [second.specialistId];
+        justification = `Especialista líder ${top.specialistId} (${top.score}) com consulta de leitura a ${second.specialistId} (${second.score}, razão=${secondToTopRatio}${isDeclaredReadDep ? ', dependência declarada' : ''}).`;
+      }
+    } else {
+      routingMode = 'single_specialist';
+      justification = `Especialista único ${top.specialistId} com domínio claro (score=${top.score}, segundo=${second.score}).`;
+    }
+
     if (escalatedTo) escalationCount += 1;
 
     const routedOwnerId = escalatedTo ?? (top.score >= 16 ? top.specialistId : null);
     let matched = false;
-    if (testCase.ambiguous) {
+    if (isAmbiguousCase) {
       escalationTotal += 1;
       matched = testCase.expectedEscalation ? escalatedTo === testCase.expectedEscalation : Boolean(escalatedTo);
       if (matched) escalationCorrect += 1;
@@ -226,14 +332,21 @@ export function simulateFoundationRouting(proposal, inputCases = null) {
       id: testCase.id ?? `case-${perCaseTrace.length + 1}`,
       category,
       prompt,
-      ambiguousCase: Boolean(testCase.ambiguous),
+      ambiguousCase: isAmbiguousCase,
       expectedOwnerId: testCase.expectedOwnerId ?? null,
       expectedEscalation: testCase.expectedEscalation ?? null,
       routedOwnerId,
+      routingMode,
+      consultedSpecialists,
       escalatedTo,
+      escalationReason,
+      justification,
       matched,
       topScore: top.score,
       secondScore: second.score,
+      relativeMargin: absMargin,
+      secondToTopRatio,
+      confidence: lowConfidence ? 'low' : (secondToTopRatio < 0.45 && top.score >= 30 ? 'high' : 'medium'),
       reasons: top.reasons
     });
   }
@@ -244,7 +357,7 @@ export function simulateFoundationRouting(proposal, inputCases = null) {
   const passed = cases.length > 0 && unambiguousAccuracy >= 0.9 && (escalationTotal === 0 || escalationAccuracy >= 0.9);
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     totalCases: cases.length,
     unambiguousTotal,
     unambiguousCorrect,

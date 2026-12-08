@@ -69,6 +69,7 @@ import {
   buildFoundationPreview,
   readFoundationPreviewArtifact,
   reviseFoundationProposal,
+  recoverFoundationSession,
   readPreviousFoundationReview,
   submitPreviousFoundationReview,
   approveFoundationProposal,
@@ -98,7 +99,9 @@ const data = process.env.MAGICARCHIVE_DATA ?? join(process.env.LOCALAPPDATA ?? h
 mkdirSync(data, { recursive: true });
 const port = Number(process.env.MAGICARCHIVE_PORT ?? (demo ? 47832 : 47831));
 const installRoot=fileURLToPath(new URL('../..',import.meta.url));
+import { computeRuntimeFingerprint } from '../../scripts/setup-runtime.mjs';
 const currentVersion=installedVersion(installRoot);
+const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const bootJob=updateStatus(data);
 const bootMaintenance=maintenanceState(data);
 if(existsSync(join(data,'restore-recovery.json')))throw Error('Restore recovery is pending; do not open the active database until reconciled');
@@ -321,7 +324,7 @@ const server = createServer(async (req, res) => {
       if(!actorFast){
         return json(res,200,{ok:true,status:workerBusy?'busy':'ready',coreBusy:workerBusy,identityVerified:false,state:'identity_unverified'});
       }
-      return json(res,200,{ok:true,status:workerBusy?'busy':'ready',coreBusy:workerBusy,operationWorkerBusy,foundationWorkerBusy:foundationJobs.isWorkerBusy(),identityVerified:true,bootId:lockHandle.owner.bootId,version:currentVersion,schemaVersion:store.schemaVersion(),activeRequests});
+      return json(res,200,{ok:true,status:workerBusy?'busy':'ready',coreBusy:workerBusy,operationWorkerBusy,foundationWorkerBusy:foundationJobs.isWorkerBusy(),identityVerified:true,bootId:lockHandle.owner.bootId,version:currentVersion,installRoot,runtimeFingerprint,schemaVersion:store.schemaVersion(),activeRequests});
     }
     const actor = auth(req);
     if (!actor) return json(res, 401, { error: 'Unauthorized' });
@@ -1097,6 +1100,12 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/foundation/telemetry') {
       return json(res, 200, readFoundationTelemetrySummary(store.db, project, { limit: Number(u.searchParams.get('limit') ?? 50) }));
     }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/recover-session') {
+      const a = await body(req);
+      const result = recoverFoundationSession(store.db, project, conf.root, a);
+      return json(res, 200, result);
+    }
+
     if (req.method === 'POST' && u.pathname === '/api/foundation/simulate-routing') {
       if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
       const st = getFoundationStatus(store.db, project);
