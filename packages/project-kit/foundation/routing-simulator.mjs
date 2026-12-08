@@ -147,13 +147,25 @@ function scoreSpecialist(prompt, promptTokens, specialist, skill, scope, dossier
     }
   }
 
-  // 6. Exclusions penalty
+  // 6. Exclusions penalty & Editor-vs-Runtime scope alignment
   for (const ex of skill?.whenNotToUse ?? []) {
     const exTokens = tokenize(ex).filter(t => t.length >= 5);
     const hits = exTokens.filter(t => promptTokens.includes(t));
     if (hits.length >= 3) {
       score -= 14;
       reasons.push(`exclusion_penalty:${hits.slice(0, 2).join(',')}`);
+    }
+  }
+  const isEditorSpec = scope?.scopeKind === 'editor_tooling' || /(?:^|-)editor$/i.test(specialist.id) || (specialist.paths ?? []).every(p => /(?:^|\/)Editor(?:\/|$)|^ProjectSettings(?:\/|$)/i.test(p));
+  const promptMentionsEditor = /\b(editor|unityeditor|inspector|menuitem|ferramenta|tooling|validador|validator|projectsettings)\b/i.test(lower);
+  if (isEditorSpec) {
+    if (promptMentionsEditor) {
+      score += 22;
+      directWriteSignals += 1;
+      reasons.push('scope_kind:editor_tooling');
+    } else if (score > 0) {
+      score = Math.round(score * 0.45);
+      reasons.push('runtime_vs_editor_dampening');
     }
   }
 

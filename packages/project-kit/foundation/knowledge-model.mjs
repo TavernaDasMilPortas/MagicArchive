@@ -238,6 +238,19 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     if(other){
       const symbol=other.qualifiedName??other.name;
       concreteScenarios.push({situation:'Alteração de '+symbol+' em '+other.path,validAction:'Ler a declaração e usos de '+symbol+'; identificar entradas, saídas e consumidores observáveis. Criar casos reproduzíveis para entrada válida, inválida e regressão do consumidor; executar o teste adequado quando autorizado e registrar lacunas.',invalidAction:'Alterar '+symbol+' por semelhança de nome sem verificar chamadores, ou declarar comportamento aprovado apenas por sinais estáticos.'});
+    } else {
+      const isEditorScope = systems.some(s => s.scopeKind === 'editor_tooling') || /(?:^|\/)Editor(?:\/|$)/i.test(sysRoot);
+      concreteScenarios.push(isEditorScope
+        ? {
+            situation: `Evolução de ferramenta de Editor em ${sysRoot} que interage com contratos de runtime`,
+            validAction: `Manter dependências UnityEditor isoladas em ${sysRoot}, validar contratos afetados com ${(spec.mandatoryCheckers ?? ['knowledge-integrity']).join(', ')} e escalar alterações no código runtime ao especialista dono ou ao Conselho.`,
+            invalidAction: `Importar UnityEditor em scripts de runtime ou editar diretamente módulos fora de ${sysRoot} sem coordenação.`
+          }
+        : {
+            situation: `Solicitação transversal envolvendo ${sysName} (${sysRoot}) e módulo externo`,
+            validAction: `Restringir escrita a ${sysRoot}, registrar contrato de fronteira quando houver dependência compartilhada e escalar coordenação multi-domínio ao Conselho.`,
+            invalidAction: `Editar arquivos fora de ${sysRoot} por conveniência ou encerrar a tarefa sem executar ${(spec.mandatoryCheckers ?? ['knowledge-integrity'])[0]}.`
+          });
     }
   }
   const contractsToPreserve = [...sysContracts.map(c => `${c.component}.${c.property} [${c.kind}, ${c.bindingMode}]: ${c.reason}`),...boundaries.filter(c=>!['security_risk','technical_debt','obsolete_behavior','hypothesis'].includes(c.claimRole)).map(c=>'Candidato a contrato; verificar intenção, risco e cobertura antes de tratar como invariante: '+boundaryDescription(c))];
