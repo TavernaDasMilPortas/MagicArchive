@@ -1254,7 +1254,12 @@ export function deriveOmittedSystems(model){
    return false;
  };
  const historical=new Map((model.omittedSystems??[]).map(s=>[s.id,s]));
- return (model.systems??[]).filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&s.rootPath!=='.'&&s.scopeKind!=='workspace_hygiene'&&(s.scopeKind==='editor_tooling'||s.fileCount>=2||Boolean(s.asmdef))).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
+ const justifiedBySys=new Map((model.guildPlan?.justifiedOmissions??[]).map(om=>[om.systemId,om]));
+ return (model.systems??[]).filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&s.rootPath!=='.'&&s.scopeKind!=='workspace_hygiene'&&(s.scopeKind==='editor_tooling'||s.scopeKind==='shaders_assets'||s.fileCount>=1||Boolean(s.asmdef))).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
+   const justified=justifiedBySys.get(sys.id);
+   if(justified){
+     return {id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:justified.reason,evidenceRefs:justified.evidenceRefs??[],justifiedOmission:true,requiresReview:false};
+   }
    const prior=historical.get(sys.id);
    return prior??{id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:'No explicitly scoped proposed builder; review existing definitions or assign responsibility',requiresReview:true};
  });

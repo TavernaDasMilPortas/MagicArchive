@@ -220,12 +220,12 @@ function inspectGit(root) {
   if (!existsSync(join(root, '.git'))) {
     return { available: false, branch: null, headCommit: null, recentCommitCount: 0, hotDirectories: [] };
   }
-  const head = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 3000 });
+  const head = spawnSync('git', ['-c', 'core.quotepath=false', '-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 3000, windowsHide: true });
   if (head.status !== 0) {
     return { available: false, branch: null, headCommit: null, recentCommitCount: 0, hotDirectories: [] };
   }
-  const branch = spawnSync('git', ['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', timeout: 3000 });
-  const log = spawnSync('git', ['-C', root, 'log', '-n', '20', '--name-only', '--pretty=format:%H'], { encoding: 'utf8', timeout: 4000, maxBuffer:512*1024 });
+  const branch = spawnSync('git', ['-c', 'core.quotepath=false', '-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', timeout: 3000, windowsHide: true });
+  const log = spawnSync('git', ['-c', 'core.quotepath=false', '-C', root, 'log', '-n', '20', '--name-only', '--pretty=format:%H'], { encoding: 'utf8', timeout: 4000, maxBuffer:512*1024, windowsHide: true });
   const dirCounts = new Map();
   let commits = 0;
   if (log.status === 0 && log.stdout) {

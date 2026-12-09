@@ -7,7 +7,7 @@ export function inspectGitHistory(root,{allowedPaths=new Set(),maxCommits=20,run
  const limit=Math.max(1,Math.min(50,Number.isSafeInteger(maxCommits)?maxCommits:20));
  const unknown=reason=>({status:'unknown',reason,commits:[],complete:false});
  const deadline=Date.now()+5000;
- const run=args=>{if(Date.now()>=deadline)throw Error('History time budget');return runner('git',['-c','core.fsmonitor=false','-C',root,...args],{encoding:'utf8',timeout:Math.max(1,Math.min(3000,deadline-Date.now())),maxBuffer:512*1024,windowsHide:true,shell:false,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'}})};
+ const run=args=>{if(Date.now()>=deadline)throw Error('History time budget');return runner('git',['-c','core.fsmonitor=false','-c','core.quotepath=false','-C',root,...args],{encoding:'utf8',timeout:Math.max(1,Math.min(3000,deadline-Date.now())),maxBuffer:512*1024,windowsHide:true,shell:false,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'}})};
  try{
   const head=run(['rev-parse','--show-toplevel']);if(head.status!==0)return unknown('git_root_unavailable');
   const a=realpathSync.native(root),b=realpathSync.native(head.stdout.trim());if(relative(a,b)!==''){const x=statSync(a,{bigint:true}),y=statSync(b,{bigint:true});if(x.ino===0n||x.ino!==y.ino||x.dev!==y.dev)return unknown('git_root_unavailable');}

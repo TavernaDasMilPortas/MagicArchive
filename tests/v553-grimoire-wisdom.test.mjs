@@ -17,7 +17,8 @@ import { getFoundationSummary, getFoundationSection, buildCompactQualityProjecti
 import { evaluateFoundationQuality } from '../packages/project-kit/foundation/quality-gates.mjs';
 import { verifyOperationalCompetencyDelivery } from '../packages/project-kit/foundation/operational-rubric.mjs';
 import { semanticReviewCoverage, validateSemanticReviews, reuseProvenHistoricalReviews } from '../packages/project-kit/foundation/semantic-review.mjs';
-import { startOrResumeFoundation, recoverFoundationSession } from '../packages/project-kit/foundation/ritual.mjs';
+import { startOrResumeFoundation, recoverFoundationSession, buildFoundationPreview, readFoundationPreviewArtifact } from '../packages/project-kit/foundation/ritual.mjs';
+import { auditProposalContextPacksReadOnly } from '../scripts/audit-context-pack.mjs';
 import { installOfficialAgyCli, runPostInstall } from '../scripts/setup-runtime.mjs';
 
 const write = (root, rel, content) => {
@@ -379,6 +380,91 @@ test('M7: Historical review reuse proves exact V2 fingerprint + disk evidence ma
     assert.equal(rejectedDisk.rejected[0].reason, 'evidence_file_changed_on_disk');
   } finally {
     db.close();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('Audit Addendum (Items 3, 4, 6, 7, 8, 10): ancestral ownership, omittedSystems, commit provenance, Unicode UTF-8 paths, paginated full preview recovery, and read-only pack audit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'v553-audit-root-'));
+  const data = mkdtempSync(join(tmpdir(), 'v553-audit-data-'));
+  const db = new DatabaseSync(join(data, 'events.sqlite'));
+  try {
+    applyMigrations(db);
+    write(root, 'ProjectSettings/ProjectVersion.txt', 'm_EditorVersion: 2022.3.41f1\n');
+    write(root, 'Assets/Scripts/Hub/ControleRelogio.cs', 'public class ControleRelogio {}\n');
+    write(root, 'Assets/Scripts/Hub/Inventario/Inventory.cs', 'public class Inventory {}\n');
+    write(root, 'Assets/Scripts/Controles/Missão/GerenciadorDeMissoes.cs', 'public class GerenciadorDeMissoes {}\n');
+    write(root, 'Assets/Scripts/Objetos/Obstáculos/EspelhoQuebrado.cs', 'public class EspelhoQuebrado {}\n');
+    write(root, 'Assets/Scripts/Efeitos/Flash.cs', 'public class Flash {}\n');
+    write(root, 'Assets/Editor/Validator.cs', 'public class Validator {}\n');
+
+    // Item 3: Ancestral Assets & Assets/Scripts/Hub MUST NOT claim Assets/Scripts/Hub/Inventario/Inventory.cs
+    const impactReport = {
+      systems: [
+        { id: 'assets', rootPath: 'Assets', looseParentContainer: true, ownershipMode: 'explicit_files', files: ['Assets/Loose.cs'] },
+        { id: 'assets-scripts-hub', rootPath: 'Assets/Scripts/Hub', files: ['Assets/Scripts/Hub/ControleRelogio.cs'] },
+        { id: 'assets-scripts-hub-inventario', rootPath: 'Assets/Scripts/Hub/Inventario', files: ['Assets/Scripts/Hub/Inventario/Inventory.cs'] }
+      ],
+      dependencyGraph: { edges: [] },
+      evidenceIndex: { investigationState: 'complete', evidences: [], contractCandidates: [] },
+      risksAndGaps: []
+    };
+    const imp = analyzeImpact(impactReport, ['Assets/Scripts/Hub/Inventario/Inventory.cs']);
+    assert.deepEqual(imp.direct, ['assets-scripts-hub-inventario']);
+
+    // Item 7: Unicode Portuguese paths preserved cleanly with zero mojibake
+    const { session } = startOrResumeFoundation(db, data, 'proj-audit-v553', root);
+    const prop = session.proposal;
+    const allPaths = (prop.knowledgeModel?.systems ?? []).flatMap(s => s.files ?? []);
+    assert.ok(allPaths.some(p => p.includes('Missão/GerenciadorDeMissoes.cs')), 'Unicode path Missão must be preserved without mojibake');
+    assert.ok(allPaths.some(p => p.includes('Obstáculos/EspelhoQuebrado.cs')), 'Unicode path Obstáculos must be preserved without mojibake');
+    assert.ok(!JSON.stringify(prop).includes('ArtÃ'), 'Must not contain UTF-8 mojibake');
+
+    // Item 6: Commit provenance detects divergence between proposal reviewedCommit and discovery headCommit
+    const divergentSession = structuredClone(session);
+    divergentSession.discovery.git = { available: true, headCommit: 'c'.repeat(40), branch: 'main' };
+    divergentSession.proposal.knowledgeModel.reviewedCommit = '0'.repeat(40);
+    divergentSession.proposal.architectureMap.reviewedCommit = '0'.repeat(40);
+    const qDiv = evaluateFoundationQuality(root, divergentSession);
+    assert.equal(qDiv.commitProvenance.matchesDiscovery, false);
+    assert.ok(qDiv.deterministicValidation.findings.some(f => f.code === 'PROPOSAL_DISCOVERY_COMMIT_MISMATCH'));
+
+    // Item 8: Official paginated full preview recovery preserves exact artifactHash without materialization
+    const preview = buildFoundationPreview(root, session, {}, null, { db });
+    assert.equal(preview.paginatedFullRead.tool, 'read_foundation_preview_artifact');
+    assert.equal(preview.paginatedFullRead.requiresMaterialization, false);
+    const firstSkillFile = preview.files.find(f => f.kind === 'academy_skill');
+    assert.ok(firstSkillFile, 'Preview should contain at least one skill artifact');
+    let assembled = '';
+    let offset = 0;
+    let artifactHash = null;
+    while (offset !== null) {
+      const page = readFoundationPreviewArtifact(root, session, {
+        path: firstSkillFile.relativePath,
+        expectedProposalHash: preview.proposalHash,
+        expectedPreviewHash: preview.previewHash,
+        offset,
+        limit: 2000,
+        db
+      });
+      assembled += page.content;
+      artifactHash = page.artifactHash;
+      offset = page.nextOffset;
+    }
+    assert.equal(artifactHash, firstSkillFile.nextHash);
+    assert.ok(assembled.length > 0 && !assembled.includes('ArtÃ'));
+
+    // Item 10: Read-only deterministic context pack audit works without service.lock or running Core
+    db.close();
+    const auditRes = auditProposalContextPacksReadOnly({ dataDir: data, projectId: 'proj-audit-v553', maxBytes: 24000 });
+    assert.equal(auditRes.readOnly, true);
+    assert.equal(auditRes.coreLockTouched, false);
+    assert.equal(auditRes.proposalHash, prop.proposalHash);
+    assert.ok(auditRes.operationalDelivery.simulatedCount > 0);
+    assert.equal(auditRes.operationalDelivery.passed, true);
+  } finally {
+    try { db.close(); } catch {}
     rmSync(root, { recursive: true, force: true });
     rmSync(data, { recursive: true, force: true });
   }

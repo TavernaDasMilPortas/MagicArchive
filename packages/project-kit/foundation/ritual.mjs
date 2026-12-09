@@ -782,6 +782,9 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
   ];
 
   const previewHash = hash(JSON.stringify({ proposalVersion, proposalHash, files: files.map(f => [f.relativePath, f.baseHash, f.nextHash, f.action]) }));
+  const truncatedFiles = files
+    .filter(f => typeof f.afterText === 'string' && /truncated/i.test(f.afterText))
+    .map(f => ({ relativePath: f.relativePath, nextHash: f.nextHash }));
 
   const preview = {
     schemaVersion: 1,
@@ -793,6 +796,13 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     files,
     conflicts,
     hasConflicts: conflicts.length > 0,
+    paginatedFullRead: {
+      tool: 'read_foundation_preview_artifact',
+      readOnly: true,
+      requiresMaterialization: false,
+      truncatedCount: truncatedFiles.length,
+      truncatedFiles
+    },
     reconciliation: {
       advisories: [agentsEntry],
       preservedHumanCustomizations,

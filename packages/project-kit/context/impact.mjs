@@ -18,9 +18,16 @@ export function analyzeImpact(report,requestedPaths){
   if(explicitFileMatches.length){
    matches=explicitFileMatches;
   }else{
-   const containing=systems.filter(s=>inside(p,s.rootPath));
-   const contained=systems.filter(s=>p!==s.rootPath&&inside(s.rootPath,p));
-   // Filter out broad ancestral catch-all roots (e.g. Assets, src, .) when a more specific descendant system owns p
+   // Distinguish physical containment from architectural responsibility:
+   // looseParentContainer / explicit_files systems only own their explicitly assigned files, never prefix-contained descendants.
+   const containing=systems.filter(s=>{
+    if(s.looseParentContainer===true||s.ownershipMode==='explicit_files'){
+     return p===s.rootPath&&(s.files??[]).length>0;
+    }
+    return inside(p,s.rootPath);
+   });
+   const contained=systems.filter(s=>p!==s.rootPath&&inside(s.rootPath,p)&&!(s.looseParentContainer===true||s.ownershipMode==='explicit_files'));
+   // Filter out broad ancestral catch-all roots (e.g. Assets, Assets/Scripts/Hub, src, .) when a more specific descendant system owns p
    const specificContaining=containing.filter(s=>{
     const rootNorm=String(s.rootPath??'').replace(/\/$/,'');
     if(p===rootNorm)return true;

@@ -2,6 +2,7 @@ import {boundaryStale,BOUNDARY_CHECKER} from './boundary-contracts.mjs';
 import { hash } from '../../domain/index.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { listCheckers } from '../checkers/registry.mjs';
 import { stale } from '../knowledge.mjs';
 import { semanticReviewCoverage,staleSemanticReviews } from './semantic-review.mjs';
@@ -347,7 +348,43 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     }
   }
 
-  // 6. Stale knowledge & proposal vs materialized divergence
+  // 6. Commit provenance/freshness, stale knowledge & proposal vs materialized divergence
+  const reviewedCommit = proposal.knowledgeModel?.reviewedCommit ?? proposal.architectureMap?.reviewedCommit ?? null;
+  const discoveryHeadCommit = discovery?.git?.headCommit ?? null;
+  let liveHeadCommit = null;
+  if (root && existsSync(join(root, '.git'))) {
+    try {
+      const rev = spawnSync('git', ['-c', 'core.quotepath=false', '-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 2500, windowsHide: true });
+      if (rev.status === 0 && /^[a-f0-9]{40,64}$/i.test(rev.stdout.trim())) {
+        liveHeadCommit = rev.stdout.trim();
+      }
+    } catch {
+      // ignore if git unavailable
+    }
+  }
+  const matchesDiscovery = !reviewedCommit || !discoveryHeadCommit || reviewedCommit === 'nogit' || reviewedCommit === discoveryHeadCommit;
+  const matchesLiveHead = !reviewedCommit || !liveHeadCommit || reviewedCommit === 'nogit' || reviewedCommit === liveHeadCommit;
+  if (!matchesDiscovery) {
+    addFinding(findings, byEntity, 'foundation', 'foundation', {
+      code: 'PROPOSAL_DISCOVERY_COMMIT_MISMATCH',
+      classification: 'warning',
+      message: `Commit revisado na proposta (${reviewedCommit}) diverge do commit registrado na descoberta (${discoveryHeadCommit}); verificar proveniência antes de aprovar.`
+    });
+  }
+  if (!matchesLiveHead) {
+    addFinding(findings, byEntity, 'foundation', 'foundation', {
+      code: 'REVIEWED_COMMIT_STALE_VS_HEAD',
+      classification: 'warning',
+      message: `Commit revisado na proposta (${reviewedCommit}) difere do HEAD atual do repositório (${liveHeadCommit}); reavalie freshness das evidências.`
+    });
+  }
+  const commitProvenance = {
+    reviewedCommit,
+    discoveryHeadCommit,
+    liveHeadCommit,
+    matchesDiscovery,
+    matchesLiveHead
+  };
   if (root) {
     try {
       const staleRes = stale(root);
@@ -418,7 +455,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   const model=proposal.knowledgeModel;
   if(model){
     for(const owner of staleReusedOwners(root,model))addFinding(findings,byEntity,owner,'specialist',{code:'V4_REUSED_OWNER_CHANGED',classification:'blocking',message:'Definição reutilizada ou skill mudou desde o planejamento: '+owner});
-    if(model.guildPlan)for(const omitted of proposal.omittedSystems??[])addFinding(findings,byEntity,omitted.id,'system',{code:'V4_SYSTEM_WITHOUT_OWNER',classification:'blocking',message:'Sistema relevante sem responsável Artífice com escopo explícito: '+omitted.name});
+    if(model.guildPlan)for(const omitted of proposal.omittedSystems??[]){if(omitted.justifiedOmission===true)continue;addFinding(findings,byEntity,omitted.id,'system',{code:'V4_SYSTEM_WITHOUT_OWNER',classification:'blocking',message:'Sistema relevante sem responsável Artífice com escopo explícito: '+omitted.name});}
     if(Array.isArray(model.ownershipScopes)&&model.ownershipScopes.length){
       const activeOwnerIds=new Set([
         ...(model.specialists??[]).map(s=>s.id),
@@ -601,6 +638,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
       lastAuthor: revisions.at(-1)?.author ?? null
     },
     byEntity,
+    commitProvenance,
     previousProposalReview,
     qualityDimensions,
     operationalRubric:{

@@ -392,16 +392,27 @@ export async function ensureCoreStartedAndVerified({
     const tokenPath = join(data, 'token');
     return existsSync(tokenPath) ? readFileSync(tokenPath, 'utf8').trim() : '';
   };
-  const checkHealth = async () => {
+  const checkHealthOnPort = async targetPort => {
     try {
       const token = readToken();
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch(`${baseUrl}/api/health/fast`, { headers, signal: AbortSignal.timeout(1500) });
+      const res = await fetch(`http://127.0.0.1:${targetPort}/api/health/fast`, { headers, signal: AbortSignal.timeout(1500) });
       if (!res.ok) return null;
       return await res.json();
     } catch {
       return null;
     }
+  };
+  const checkHealth = async (preferredPort = port) => {
+    const candidatePorts = [...new Set([preferredPort, port].filter(p => Number.isSafeInteger(Number(p)) && Number(p) > 0))];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      for (const p of candidatePorts) {
+        const h = await checkHealthOnPort(p);
+        if (h?.ok) return { health: h, port: p };
+      }
+      if (attempt < 2) await new Promise(r => setTimeout(r, 250));
+    }
+    return null;
   };
 
   let restartedPreviousCore = false;
@@ -409,10 +420,13 @@ export async function ensureCoreStartedAndVerified({
 
   let lockProof = inspectOrphanLock(data);
   if (lockProof.present && !lockProof.canArchive) {
-    const liveHealth = await checkHealth();
+    const lockPort = Number(lockProof.lock?.port ?? port);
+    const probed = await checkHealth(lockPort);
+    const liveHealth = probed?.health ?? null;
+    const activePort = probed?.port ?? lockPort;
     if (liveHealth?.ok) {
       if (liveHealth.identityVerified !== true) {
-        throw Error(`CORE_IDENTITY_UNVERIFIED: service on port ${port} responded with identityVerified:false; cannot confirm updated MagicArchive Core`);
+        throw Error(`CORE_IDENTITY_UNVERIFIED: service on port ${activePort} responded with identityVerified:false; cannot confirm updated MagicArchive Core`);
       }
       const runningRoot = liveHealth.installRoot ? realpathSync.native(resolve(liveHealth.installRoot)) : null;
       const versionOk = liveHealth.version === expectedVersion;
@@ -422,7 +436,7 @@ export async function ensureCoreStartedAndVerified({
         if (allowCooperativeRestart && liveHealth.bootId) {
           const stopRes = await requestCooperativeCoreStop({
             dataDir: data,
-            port,
+            port: activePort,
             expectedBootId: liveHealth.bootId,
             token: readToken()
           });
@@ -437,7 +451,7 @@ export async function ensureCoreStartedAndVerified({
           }
         } else {
           throw Error(
-            `CORE_STALE_VERSION_RUNNING: outdated Core is still running on port ${port} ` +
+            `CORE_STALE_VERSION_RUNNING: outdated Core is still running on port ${activePort} ` +
             `(running version=${liveHealth.version ?? 'unknown'}, fingerprint=${liveHealth.runtimeFingerprint ?? 'legacy_unfingerprinted'}, ` +
             `expected version=${expectedVersion}, fingerprint=${expectedFingerprint}); stop the old Core and restart`
           );
@@ -448,7 +462,7 @@ export async function ensureCoreStartedAndVerified({
           alreadyRunning: true,
           identityVerified: true,
           pid: lockProof.pid,
-          port,
+          port: activePort,
           version: liveHealth.version,
           bootId: liveHealth.bootId ?? null,
           runtimeFingerprint: liveHealth.runtimeFingerprint,
@@ -456,7 +470,7 @@ export async function ensureCoreStartedAndVerified({
         };
       }
     } else {
-      throw Error(`CORE_LOCK_ACTIVE_UNREACHABLE: service.lock owned by PID ${lockProof.pid} (${lockProof.reason ?? lockProof.status}) but port ${port} did not respond`);
+      throw Error(`CORE_LOCK_ACTIVE_UNREACHABLE: service.lock owned by PID ${lockProof.pid} (${lockProof.reason ?? lockProof.status}, lockPort=${lockPort}, requestedPort=${port}) did not respond after retries`);
     }
   }
 
@@ -524,7 +538,7 @@ export async function ensureCoreStartedAndVerified({
     if (!childRef && Date.now() - startedAt > 500 && !isProcessAlive(childPid)) {
       throw Error(`CORE_EXITED_EARLY: PID ${childPid} is no longer alive`);
     }
-    healthJson = await checkHealth();
+    healthJson = await checkHealthOnPort(port);
     const tokenPath = join(data, 'token');
     if (healthJson?.ok && healthJson?.identityVerified === true && healthJson?.runtimeFingerprint === expectedFingerprint && existsSync(tokenPath)) {
       const token = readFileSync(tokenPath, 'utf8').trim();
