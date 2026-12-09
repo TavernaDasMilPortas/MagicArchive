@@ -7,6 +7,7 @@ import { listCheckers } from '../checkers/registry.mjs';
 import { stale } from '../knowledge.mjs';
 import { semanticReviewCoverage,staleSemanticReviews } from './semantic-review.mjs';
 import {staleReusedOwners} from './guild-plan.mjs';
+import {deriveOmittedSystems} from './knowledge-model.mjs';
 import {staleRevisionSystems} from './revision-evidence.mjs';
 import {operationalEntityRubric} from './operational-rubric.mjs';
 import {previousProposalSummary} from './previous-proposal-review.mjs';
@@ -455,7 +456,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   const model=proposal.knowledgeModel;
   if(model){
     for(const owner of staleReusedOwners(root,model))addFinding(findings,byEntity,owner,'specialist',{code:'V4_REUSED_OWNER_CHANGED',classification:'blocking',message:'Definição reutilizada ou skill mudou desde o planejamento: '+owner});
-    if(model.guildPlan)for(const omitted of proposal.omittedSystems??[]){if(omitted.justifiedOmission===true)continue;addFinding(findings,byEntity,omitted.id,'system',{code:'V4_SYSTEM_WITHOUT_OWNER',classification:'blocking',message:'Sistema relevante sem responsável Artífice com escopo explícito: '+omitted.name});}
+    if(model.guildPlan){const omittedById=new Map();for(const omitted of [...deriveOmittedSystems(model),...(proposal.omittedSystems??[])])if(!omittedById.has(omitted.id))omittedById.set(omitted.id,omitted);for(const omitted of omittedById.values()){if(omitted.justifiedOmission===true)continue;addFinding(findings,byEntity,omitted.id,'system',{code:'V4_SYSTEM_WITHOUT_OWNER',classification:'blocking',message:'Sistema relevante sem responsável Artífice com escopo explícito: '+omitted.name});}}
     if(Array.isArray(model.ownershipScopes)&&model.ownershipScopes.length){
       const activeOwnerIds=new Set([
         ...(model.specialists??[]).map(s=>s.id),

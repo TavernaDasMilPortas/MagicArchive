@@ -19,7 +19,7 @@ import { normalizeSafeRelPath, resolveSafeProjectPath, writeAtomicSafe } from '.
 import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
 import {assertGuildPlanFresh} from './guild-plan.mjs';
-import { applyModelRevision, projectProposalFromModel, hasReusedOwner, reconcileKnowledgeModelIntegrity, resolveLegacySupersession } from './knowledge-model.mjs';
+import { applyModelRevision, projectProposalFromModel, validateGuildCoverageSelection, reconcileKnowledgeModelIntegrity, resolveLegacySupersession } from './knowledge-model.mjs';
 import { evaluateFoundationQuality } from './quality-gates.mjs';
 import { openRiskRegistry } from './risk-registry.mjs';
 import {archiveLearning,learningInventory} from './learning-continuity.mjs';
@@ -1541,13 +1541,13 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     : allDecreeIds;
 
   if(session.proposal.knowledgeModel?.guildPlan){
-    const m=session.proposal.knowledgeModel;
     // Approval selection is part of coverage, not merely the original proposal.
-    const selected=new Set(approvedSpecialists),dossiers=new Set(approvedDossiers);
-    for(const system of m.systems??[]){
-      if(['external_dependency','example','generated'].includes(system.classification)||system.rootPath==='.'||system.scopeKind==='workspace_hygiene'||!(system.scopeKind==='editor_tooling'||system.fileCount>=2||system.asmdef))continue;
-      const owners=(m.specialists??[]).filter(s=>selected.has(s.id)&&['builder','specialist','constructor'].includes(s.role)&&(s.systems??[]).includes(system.id)&&(s.paths??[]).some(p=>system.rootPath===p||system.rootPath.startsWith(p+'/')));
-      if((!owners.length&&!hasReusedOwner(m,system))||!dossiers.has(system.id))throw Error('V4 approval would omit a significant system owner or dossier: '+system.id);
+    const coverage=validateGuildCoverageSelection(session.proposal.knowledgeModel,{
+      approvedSpecialistIds:approvedSpecialists,
+      approvedDossierIds:approvedDossiers
+    });
+    if(coverage.blockingSystemIds.length){
+      throw Error('V4 approval would omit a significant system owner or dossier: '+coverage.blockingSystemIds[0]);
     }
   }
   const targetRoot = opts.projectRoot ?? session.projectRoot;
@@ -1672,6 +1672,15 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     err.code = 'QUALITY_GATE_BLOCKED';
     err.qualityReport = qualityReport;
     throw err;
+  }
+  if(session.proposal.knowledgeModel?.guildPlan){
+    const coverage=validateGuildCoverageSelection(session.proposal.knowledgeModel,{
+      approvedSpecialistIds:session.approval.approvedSpecialists,
+      approvedDossierIds:session.approval.approvedDossiers
+    });
+    if(coverage.blockingSystemIds.length){
+      throw Error('V4 approval would omit a significant system owner or dossier: '+coverage.blockingSystemIds[0]);
+    }
   }
 
   // Filter out docs explicitly marked preserve_existing and append approved AGENTS.md & legacy archive/deactivation ops

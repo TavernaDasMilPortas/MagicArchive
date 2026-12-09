@@ -37,7 +37,12 @@ export function guildPlanningSummary(report){
 // permission from a similar title, a guardian, or a standalone skill.
 export function existingOwnerCovers(owner,system){
  if(!owner||owner.scope!=='project'||!['builder','specialist','constructor'].includes(owner.role)||owner.entityKind==='skill_only'||(owner.state&&owner.state!=='active'))return false;
- return (owner.paths??[]).some(p=>{try{p=normalizeSafeRelPath(p);return p===system.rootPath||((owner.systems??[]).includes(system.id)&&system.rootPath.startsWith(p+'/'));}catch{return false;}});
+ const safePaths=(owner.paths??[]).map(p=>{try{return normalizeSafeRelPath(p);}catch{return null;}}).filter(Boolean);
+ if(safePaths.some(p=>p===system.rootPath||((owner.systems??[]).includes(system.id)&&system.rootPath.startsWith(p+'/'))))return true;
+ if((system.ownershipMode==='explicit_files'||system.looseParentContainer)&&(system.files??[]).length&&(owner.systems??[]).includes(system.id)){
+   return system.files.every(f=>{let sf=f;try{sf=normalizeSafeRelPath(f);}catch{}return safePaths.some(p=>sf===p||sf.startsWith(p+'/'));});
+ }
+ return false;
 }
 export function discoverLegacySkillCandidates(root, summary) {
   const skillsDir = join(root, '.agents', 'skills');

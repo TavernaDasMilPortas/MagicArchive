@@ -1243,19 +1243,25 @@ export function projectSystemDossiers(model) {
 
 // Derived omission view: a guardian or a name collision is not a builder owner.
 export function hasReusedOwner(model,sys){return (model.guildPlan?.groups??[]).some(g=>g.reuseExisting===true&&g.systemIds.includes(sys.id)&&model.guildPlan.reuseProofs?.[g.id]&&existingOwnerCovers((model.reusedDefinitions??[]).find(a=>a.id===g.id),sys));}
-export function deriveOmittedSystems(model){
- const covers=(s,sys)=>{
-   if(!['builder','specialist','constructor'].includes(s.role)||s.entityKind==='skill_only'||!(s.systems??[]).includes(sys.id))return false;
-   const safePaths=(s.paths??[]).map(p=>{try{return normalizeSafeRelPath(p);}catch{return null;}}).filter(Boolean);
-   if(safePaths.some(safe=>sys.rootPath===safe||sys.rootPath.startsWith(safe+'/')))return true;
-   if((sys.ownershipMode==='explicit_files'||sys.looseParentContainer)&&(sys.files??[]).length){
-     return sys.files.every(f=>safePaths.some(safe=>f===safe||f.startsWith(safe+'/')));
-   }
-   return false;
- };
+export function specialistCoversSystem(specialist,sys){
+  if(!specialist||!['builder','specialist','constructor'].includes(specialist.role)||specialist.entityKind==='skill_only'||!(specialist.systems??[]).includes(sys.id))return false;
+  const safePaths=(specialist.paths??[]).map(p=>{try{return normalizeSafeRelPath(p);}catch{return null;}}).filter(Boolean);
+  if(safePaths.some(safe=>sys.rootPath===safe||sys.rootPath.startsWith(safe+'/')))return true;
+  if((sys.ownershipMode==='explicit_files'||sys.looseParentContainer)&&(sys.files??[]).length){
+    return sys.files.every(f=>{
+      let safeFile=f;
+      try{safeFile=normalizeSafeRelPath(f);}catch{/* keep raw */}
+      return safePaths.some(safe=>safeFile===safe||safeFile.startsWith(safe+'/'));
+    });
+  }
+  return false;
+}
+export function deriveOmittedSystems(model,opts={}){
+ const selectedIds=opts.selectedSpecialistIds?new Set(opts.selectedSpecialistIds):null;
+ const specialists=selectedIds?(model.specialists??[]).filter(s=>selectedIds.has(s.id)):(model.specialists??[]);
  const historical=new Map((model.omittedSystems??[]).map(s=>[s.id,s]));
  const justifiedBySys=new Map((model.guildPlan?.justifiedOmissions??[]).map(om=>[om.systemId,om]));
- return significantGuildSystems(model.systems??[]).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
+ return significantGuildSystems(model.systems??[]).filter(sys=>!specialists.some(s=>specialistCoversSystem(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
    const justified=justifiedBySys.get(sys.id);
    if(justified){
      return {id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:justified.reason,evidenceRefs:justified.evidenceRefs??[],justifiedOmission:true,requiresReview:false};
@@ -1263,6 +1269,21 @@ export function deriveOmittedSystems(model){
    const prior=historical.get(sys.id);
    return prior??{id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:'No explicitly scoped proposed builder; review existing definitions or assign responsibility',requiresReview:true};
  });
+}
+export function validateGuildCoverageSelection(model,{approvedSpecialistIds=null,approvedDossierIds=null}={}){
+  const omittedSystems=deriveOmittedSystems(model,approvedSpecialistIds?{selectedSpecialistIds:approvedSpecialistIds}:{});
+  const justifiedIds=new Set((model.guildPlan?.justifiedOmissions??[]).map(om=>om.systemId));
+  const uncoveredOwnerSystemIds=omittedSystems.filter(om=>om.justifiedOmission!==true).map(om=>om.id);
+  const missingDossierSystemIds=[];
+  if(approvedDossierIds){
+    const dossiers=new Set(approvedDossierIds);
+    for(const sys of significantGuildSystems(model.systems??[])){
+      if(justifiedIds.has(sys.id))continue;
+      if(!dossiers.has(sys.id))missingDossierSystemIds.push(sys.id);
+    }
+  }
+  const blockingSystemIds=[...new Set([...uncoveredOwnerSystemIds,...missingDossierSystemIds])];
+  return {omittedSystems,uncoveredOwnerSystemIds,missingDossierSystemIds,blockingSystemIds};
 }
 
 export function projectProposalFromModel(model) {
