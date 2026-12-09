@@ -24,7 +24,7 @@ const context={sessionId:str,runId:str,agentDefinitionId:str,taskId:str};export 
  read_entity_version:[object({entityId:str,version:num},['entityId','version']),'Read hash-bound historical version metadata; no source or inherited competence'],
  inspect_unity_assets:[object({maxFiles:num,maxBytes:num},[]),'Bounded static Unity scene/prefab script-reference inspection; no Editor verification'],
  analyze_impact:[object({paths:{type:'array',items:str},missionId:str},['paths']),'Oracle: bounded observed change impact, uncertainty and specialist relevance; no write authorization'],
- build_context_pack:[object({paths:{type:'array',items:str},missionId:str,maxBytes:num},['paths']),'Tear Arcano: selected evidence and mandatory mission plan within byte budget'],
+ build_context_pack:[object({paths:{type:'array',items:str},missionId:str,maxBytes:num,specialistId:str,prompt:str,competencyIds:{type:'array',items:str}},['paths']),'Tear Arcano: selected evidence, mission-scoped competencies and mandatory mission plan within byte budget'],
  verify_context_pack:[object({paths:{type:'array',items:str},missionId:str,maxBytes:num,expectedPackHash:str},['paths','expectedPackHash']),'Recompute bounded context and reject stale pack hashes; not execution permission'],
  list_missions:[object({cursor:str,limit:num}),'List durable project missions, independent of chat runs'],
  create_mission:[object({objective:str,scope:object({included:{type:'array',items:str},excluded:{type:'array',items:str}},['included','excluded']),idempotencyKey:str},['objective','scope','idempotencyKey']),'Create durable mission; server observes Git baseline; not permission to edit'],

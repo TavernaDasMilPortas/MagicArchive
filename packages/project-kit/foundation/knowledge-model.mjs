@@ -16,6 +16,8 @@ import {
   sanitizeEntityForCrossProjectLeaks
 } from './model/entity-composition.mjs';
 import { normalizeOwnershipScope, validateOwnershipScopes } from './model/ownership-scope.mjs';
+import { buildUniversalRoleProtocols } from './universal-protocols.mjs';
+import { getCompetency, verifyCompetencyBinding } from '../grimoires/registry.mjs';
 
 export {
   buildSemanticGraph,
@@ -277,12 +279,69 @@ function buildContextualSkillContract(spec, sys, modelContext) {
   ];
   const allowedCorpus = corpusParts.join(' ');
 
+  const isEditorScope = systems.some(s => s.scopeKind === 'editor_tooling') || /(?:^|\/)Editor(?:\/|$)/i.test(sysRoot);
+  const stackSummary = [
+    ...(modelContext?.stack?.engines ?? []).map(e => `${e.name}${e.version ? ' ' + e.version : ''}`),
+    ...(modelContext?.stack?.languages ?? [])
+  ].filter(Boolean);
+  const boundTechIds = (spec.skillBindings ?? []).filter(b => b.layer === 'technology').map(b => b.skillId);
+  const boundDomainIds = (spec.skillBindings ?? []).filter(b => b.layer === 'domain').map(b => b.skillId);
+  const techNotes = boundTechIds
+    .map(id => getCompetency(id))
+    .filter(Boolean)
+    .map(c => `${c.id} (${c.versionCompatibility[0] ?? c.version}): ${c.summary}`);
+
+  // Ensure constructive/extension capability scenario exists when domain is thin (e.g. 1-file editor tooling)
+  if (spec.role === 'builder' && concreteScenarios.length < 3 && !concreteScenarios.some(c => /nova ferramenta|novo recurso|extens[aã]o|evolu[cç][aã]o|build/i.test(c.situation ?? ''))) {
+    concreteScenarios.push(isEditorScope
+      ? {
+          situation: `Construção de nova ferramenta de validação ou janela EditMode em ${sysRoot}`,
+          validAction: `Isolar lógica pura testável de análise e leitura AssetDatabase/ProjectSettings em ${sysRoot}, expor MenuItem/EditorWindow somente leitura por padrão e validar regras com ${(spec.mandatoryCheckers ?? ['knowledge-integrity']).join(', ')}.`,
+          invalidAction: `Importar UnityEditor em scripts de runtime, salvar alterações em prefabs/cenas sem Undo ou misturar lógica de ferramenta em scripts de gameplay.`
+        }
+      : {
+          situation: `Construção de nova capacidade ou variante modular em ${sysName} (${sysRoot}) respeitando contratos existentes`,
+          validAction: `Projetar a nova capacidade sobre ${observedInterfaces.length ? observedInterfaces.slice(0, 2).join(', ') : `módulo coeso em ${sysRoot}`}, preservar decisões explícitas de design/GDD sem inventar mecânicas não aprovadas e adicionar teste reproduzível.`,
+          invalidAction: `Acoplar lógica transversal diretamente em classes centrais ou alterar contratos consumidos por ${incomingNames.join(', ') || 'outros domínios'} sem coordenação.`
+        }
+    );
+  }
+
+  const intellectualProfile = {
+    existingCodeKnowledge: [
+      `Arquivos amostrados em ${sysRoot}: ${sampleFiles.slice(0, 6).join(', ') || sysRoot}.`,
+      ...(keySymbols.length ? [`Símbolos observados: ${keySymbols.slice(0, 8).join(', ')}.`] : []),
+      ...(sysContracts.length ? [`Contratos locais observados: ${sysContracts.slice(0, 4).map(c => `${c.component}.${c.property} (${c.bindingMode})`).join(', ')}.`] : [])
+    ],
+    technologyKnowledge: techNotes.length
+      ? techNotes
+      : (stackSummary.length ? [`Stack detectada: ${stackSummary.join(', ')}.`] : ['Competência tecnológica associada sob demanda via skillBindings.']),
+    architecturalKnowledge: [
+      ...architecturalContext,
+      'Respeitar integralmente decisões de game design e produto documentadas (GDD/Creator Codex); nunca preencher lacunas abertas por suposição.'
+    ],
+    constructiveCapability: [
+      ...extensionStrategy,
+      ...(boundDomainIds.length ? [`Aplicar repertório construtivo de ${boundDomainIds.join(', ')} (recuperável via ler_conhecimento) ao criar novos fluxos, componentes ou ferramentas.`] : [])
+    ],
+    diagnosticCapability: [
+      ...knownPitfalls,
+      'Isolar falhas na menor fronteira observável (entrada -> contrato -> estado/lifecycle) separando causa comprovada de hipótese.'
+    ],
+    verificationCapability: [
+      `Verificadores obrigatórios: ${(spec.mandatoryCheckers ?? ['knowledge-integrity']).join(', ')}.`,
+      ...(scopedUnity ? ['Análise estática não comprova Unity Editor/PlayMode; registrar lacunas honestamente.'] : ['Validar fronteiras e regressões com testes automatizados reproduzíveis.'])
+    ],
+    gameDesignRespect: true
+  };
+
   const rawSkill = {
     id: spec.id,
     skillPath: spec.skillPath ?? `.agents/skills/${spec.id}/SKILL.md`,
     role: spec.role,
     title: spec.title,
     scope: spec.scope ?? 'project',
+    lifecycleState: spec.lifecycleState ?? 'active',
     systemId: sys?.id ?? null,
     whenToUse,
     whenNotToUse,
@@ -294,6 +353,7 @@ function buildContextualSkillContract(spec, sys, modelContext) {
     },
     ...(spec.grimoireLayers ? { grimoireLayers: spec.grimoireLayers } : {}),
     ...(spec.skillBindings ? { skillBindings: spec.skillBindings } : {}),
+    intellectualProfile,
     knowledgeToConsult: relatedDocs,
     architecturalContext,
     extensionStrategy,
@@ -551,6 +611,8 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     docs: discovery.docs ?? [],
     reviewedCommit,
     isUnity,
+    stack: discovery.stack ?? { languages: [], engines: [], frameworks: [], dependencies: [] },
+    projectRoot: discovery.rootPath ?? null,
     testFiles: discovery.testsAndTools?.sampleTests ?? []
   };
 
@@ -559,9 +621,16 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
   const reusedDefinitions = [];
   for (const a of projectAgents) {
     if (
+      a.origin === 'docs/magicarchive/guild-catalog.json' &&
+      String(a.id).startsWith('guild.')
+    ) {
+      // Universal guild.* definitions are always projected/upgraded into universalCore with canonical active protocols.
+      continue;
+    }
+    if (
       isRegeneration &&
       a.origin === 'docs/magicarchive/guild-catalog.json' &&
-      (String(a.id).startsWith('artifice-') || a.id === 'guardiao-unity-contratos' || String(a.id).startsWith('guild.'))
+      (String(a.id).startsWith('artifice-') || a.id === 'guardiao-unity-contratos')
     ) {
       continue;
     }
@@ -572,6 +641,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       title: a.title,
       scope: a.scope,
       origin: a.origin,
+      lifecycleState: a.lifecycleState ?? 'reused',
       entityKind: a.entityKind ?? 'agent_definition',
       executionMode: a.executionMode ?? (a.role === 'coordinator' ? 'colmeia_coordinator' : 'specialist_definition'),
       skillPath: a.skillPath ?? null,
@@ -632,133 +702,20 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       dossier: null,
       evidence: [`Descoberto em ${skillPath}`],
       evidenceIds: [],
+      lifecycleState: 'reused',
       reusedFromExisting: true
     });
   }
 
-  // Universal core roles
+  // Universal core roles (active primary-agent / local-service protocols, never inactive without subagents)
   const hasCoordinator = colmeiaPresent || reusedDefinitions.some(d => d.role === 'coordinator' || d.id === 'abelha-rainha' || d.id === 'guild.archmage');
-  const universalSpecs = [
-    {
-      id: 'guild.archmage',
-      role: 'coordinator',
-      family: 'arquimago',
-      title: 'Arquimago',
-      executionMode: 'primary_agent_role',
-      hostAvailability: 'primary_agent_role',
-      skipIf: hasCoordinator,
-      objective: 'Atuar como papel do agente principal no Antigravity coordenando a Biblioteca Arcana, análise semântica e delegação cooperativa sem sobreposição.',
-      responsibilities: ['Consultar inventário e contexto mínimo', 'Registrar revisão semântica da fundação', 'Decompor planos e delegar apenas quando justificável'],
-      boundaries: ['Papel do agente principal no host (ou definição instalada se explícita); nunca criar 2º coordenador quando houver Colmeia'],
-      competencies: ['planejamento', 'arquitetura', 'delegacao'],
-      triggers: ['Início de missão arquitetônica, revisão da fundação ou coordenação multi-sistema'],
-      convocationCriteria: ['new_foundation', 'multi_domain_orchestration', 'scope_refinement'],
-      expectedOutputs: ['plano_particionamento', 'escopos_nomeados', 'revisao_semantica'],
-      escalationPolicy: 'Nunca aprova ou materializa Fundação; escala ao usuário humano.',
-      mandatoryCheckers: ['knowledge-integrity'],
-      evidence: ['Papel universal obrigatório de coordenação']
-    },
-    {
-      id: 'guild.herald',
-      role: 'reporter',
-      family: 'arauto',
-      title: 'Relatora',
-      skipIf: reusedDefinitions.some(d => d.role === 'reporter' || d.id === 'abelha-relatora'),
-      objective: 'Consolidar pareceres, riscos residuais e critérios de aceite ao encerrar missões.',
-      responsibilities: ['Verificar evidências independentes', 'Emitir parecer proporcional'],
-      boundaries: ['Não validar código sem execução real do guardião'],
-      competencies: ['parecer', 'evidencia', 'fechamento'],
-      triggers: ['Fechamento de missão ou consolidação de critérios pendentes'],
-      convocationCriteria: ['mission_closeout', 'pending_acceptance_criteria', 'residual_risk_report'],
-      expectedOutputs: ['parecer_final', 'resumo_criterios', 'riscos_residuais'],
-      escalationPolicy: 'Bloqueia fechamento e escala ao Arquimago/usuário se houver critério sem evidência.',
-      mandatoryCheckers: ['regression-incidents'],
-      evidence: ['Papel universal de fechamento']
-    },
-    {
-      id: 'guild.chronicler',
-      role: 'walkthrough',
-      family: 'escriva',
-      title: 'Cronista',
-      skipIf: reusedDefinitions.some(d => d.role === 'walkthrough' || d.id === 'escriva-cronista'),
-      objective: 'Manter walkthroughs e registro histórico coerentes com alterações observadas.',
-      responsibilities: ['Atualizar dossiês após mudanças verificadas'],
-      boundaries: ['Não inventar comportamento não observado'],
-      competencies: ['documentacao', 'changelog', 'walkthrough'],
-      triggers: ['Conclusão de tarefa verificada com necessidade de atualizar crônica/dossiê'],
-      convocationCriteria: ['verified_mission_complete', 'dossier_update_needed', 'incident_chronicle'],
-      expectedOutputs: ['cronica_missao', 'atualizacao_dossie', 'changelog_verificado'],
-      escalationPolicy: 'Escala ao Arquimago quando divergências documentais contradizerem evidências do código.',
-      mandatoryCheckers: ['knowledge-integrity'],
-      evidence: ['Papel universal de crônica']
-    },
-    {
-      id: 'guild.cartographer',
-      role: 'gdd',
-      family: 'escriva',
-      title: 'Cartógrafa',
-      skipIf: reusedDefinitions.some(d => d.role === 'gdd' || d.id === 'escriva-cartografa'),
-      objective: 'Manter o mapa de fronteiras entre sistemas, dependências e documentos de design.',
-      responsibilities: ['Atualizar mapa arquitetônico e impactos entre sistemas'],
-      boundaries: ['Não alterar mecânicas ou design sem decisão explícita'],
-      competencies: ['cartografia', 'dependencias', 'dossies'],
-      triggers: ['Mudança de fronteiras entre sistemas, novas dependências ou atualização de GDD'],
-      convocationCriteria: ['boundary_change', 'new_system_dependency', 'gdd_reconciliation'],
-      expectedOutputs: ['mapa_arquitetonico', 'grafo_dependencias', 'contrato_fronteira'],
-      escalationPolicy: 'Escala ao Conselho quando fronteira nova criar conflito de OwnershipScope.',
-      mandatoryCheckers: ['knowledge-integrity'],
-      evidence: ['Papel universal de cartografia']
-    },
-    {
-      id: 'guild.guardian',
-      role: 'checker',
-      family: 'guardiao',
-      title: 'Guardião',
-      skipIf: reusedDefinitions.some(d => d.role === 'checker' || d.id === 'guardiao-referencias'),
-      objective: 'Executar verificadores determinísticos e registrar limitações honestas de ambiente.',
-      responsibilities: ['Rodar guardiões allowlisted', 'Reportar falhas com arquivo e evidência'],
-      boundaries: ['Nunca forjar status passed quando o ambiente estiver indisponível'],
-      competencies: ['verificacao', 'contratos', 'regressao'],
-      triggers: ['Validação antes de encerrar tarefa ou após alteração em ativos/contratos'],
-      convocationCriteria: ['pre_close_verification', 'cs_or_asset_edit', 'contract_validation'],
-      expectedOutputs: ['recibo_verificador', 'relatorio_falhas', 'limites_ambiente'],
-      escalationPolicy: 'Registra limitação honesta e escala ao Arquimago quando checker falhar ou ambiente faltar.',
-      mandatoryCheckers: selectedGuardians.slice(0, 3).map(g => g.checkerId),
-      evidence: ['Papel universal de verificação determinística']
-    },
-    {
-      id: 'guild.council',
-      role: 'council',
-      family: 'conselho',
-      title: 'Conselho',
-      skipIf: reusedDefinitions.some(d => d.role === 'council' || d.id === 'conselho'),
-      objective: 'Arbitrar missões transversais, conflitos de escopo, ambiguidade arquitetônica e alterações críticas de contratos.',
-      responsibilities: [
-        'Convocar especialistas pertinentes quando uma missão cruza múltiplas fronteiras',
-        'Decidir particionamento, desambiguação de roteamento e promoção ou mitigação de riscos críticos'
-      ],
-      boundaries: [
-        'Não executa edições rotineiras de domínio no lugar do Artífice responsável',
-        'Não aprova Fundação ou substitui autoridade humana em decisões irreversíveis'
-      ],
-      competencies: ['arbitragem', 'arquitetura', 'roteamento', 'riscos'],
-      triggers: [
-        'Missão transversal envolvendo >=2 domínios ou autoridade explicit_shared',
-        'Roteamento ambíguo sem especialista dominante claro',
-        'Conflito de OwnershipScope ou risco de segurança/serialização bloqueante'
-      ],
-      convocationCriteria: [
-        'cross_domain_dependency',
-        'ambiguous_routing',
-        'shared_write_authority',
-        'critical_contract_change'
-      ],
-      expectedOutputs: ['decisao_arbitragem', 'plano_convocacao', 'mitigacao_risco'],
-      escalationPolicy: 'Escalar ao usuário humano sempre que exigir aprovação de Fundação, mudança irreversível ou acesso privilegiado.',
-      mandatoryCheckers: ['knowledge-integrity'],
-      evidence: ['Papel universal de arbitragem e governança transversal']
-    }
-  ];
+  const universalSpecs = buildUniversalRoleProtocols({
+    discoverySystems: discovery.systems,
+    selectedGuardians
+  }).map(u => ({
+    ...u,
+    skipIf: u.id === 'guild.archmage' ? hasCoordinator : false
+  }));
 
   const universalCore = [];
   for (const u of universalSpecs) {
@@ -770,23 +727,28 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       title: u.title,
       scope: 'general',
       origin: 'universal-foundation',
+      lifecycleState: u.lifecycleState ?? 'active',
+      state: u.state ?? 'active',
       entityKind: 'agent_definition',
-      executionMode: u.executionMode ?? 'specialist_definition',
+      executionMode: u.executionMode ?? 'primary_agent_role',
       skillPath: null,
-      hostAvailability: u.hostAvailability ?? 'registered_not_confirmed_in_host',
+      hostAvailability: u.hostAvailability ?? 'primary_agent_role',
       objective: u.objective,
+      inputs: u.inputs ?? [],
       responsibilities: u.responsibilities,
+      outputs: u.outputs ?? [],
+      executionEvidence: u.executionEvidence ?? [],
       boundaries: u.boundaries,
       competencies: u.competencies,
       triggers: u.triggers,
       systems: [],
       symbols: [],
-      paths: discovery.systems.slice(0, 3).map(s => s.rootPath),
+      paths: u.paths ?? discovery.systems.slice(0, 3).map(s => s.rootPath),
       dependencies: [],
       relatedSkills: [],
       relatedDecrees: [],
       risks: [],
-      delegationCriteria: 'Papel universal de apoio da Guilda.',
+      delegationCriteria: 'Papel universal operacional da Guilda (sem subagente independente obrigatório).',
       mandatoryCheckers: u.mandatoryCheckers,
       ...(u.convocationCriteria ? { convocationCriteria: u.convocationCriteria } : {}),
       ...(u.expectedOutputs ? { expectedOutputs: u.expectedOutputs } : {}),
@@ -916,6 +878,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
         ...(sys.entryPoints.length ? [`Pontos de entrada: ${sys.entryPoints.slice(0, 3).join(', ')}`] : [])
       ],
       evidenceIds: sysEvIds,
+      lifecycleState: 'active',
       reusedFromExisting: false
     };
     const bindingInfo = resolveSkillBindings(spec, sys, existingCatalog, modelContext);
@@ -981,17 +944,24 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       dossier: 'docs/magicarchive/architecture-map.json',
       evidence: [`Projeto Unity detectado (versão ${discovery.stack.engines.find(e => e.name === 'unity')?.version ?? 'desconhecida'}) com ${significantSystems.length} sistemas`],
       evidenceIds: contracts.flatMap(c => c.evidenceIds).slice(0, 20),
+      lifecycleState: 'active',
       reusedFromExisting: false
     };
+    const guardianBindings = resolveSkillBindings(guardianSpec, { id: 'unity-contracts', rootPath: 'Assets', files: [] }, existingCatalog, modelContext);
+    guardianSpec.grimoireLayers = guardianBindings.grimoireLayers;
+    guardianSpec.skillBindings = guardianBindings.skillBindings;
     proposedSpecialists.push(guardianSpec);
-    proposedSkills.push(buildContextualSkillContract(guardianSpec, {
+    const guardianSkill = buildContextualSkillContract(guardianSpec, {
       id: 'unity-contracts',
       name: 'Contratos Unity',
       rootPath: 'Assets',
       sampleFiles: [...significantSystems.flatMap(s => s.sampleFiles).slice(0, 5)],
       keySymbols: contracts.map(c => ({ qualifiedName: `${c.component}.${c.property}` })),
       investigationState: discovery.evidenceIndex?.investigationState ?? 'partial'
-    }, modelContext));
+    }, modelContext);
+    guardianSkill.grimoireLayers = guardianBindings.grimoireLayers;
+    guardianSkill.skillBindings = guardianBindings.skillBindings;
+    proposedSkills.push(guardianSkill);
   }
 
   // Rich decrees
@@ -1057,8 +1027,12 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     rollbackPlan: 'Reverter arquivo de regra via journal da Academia.'
   });
 
-  // Rich system dossiers
-  const systemDossiers = significantSystems.map(sys => buildRichDossier(sys, modelContext));
+  // Rich system dossiers (include all significant systems AND any system owned by an active builder, including 1-file systems)
+  const ownedSystemIds = new Set(proposedSpecialists.filter(s => ['builder', 'specialist', 'constructor'].includes(s.role)).flatMap(s => s.systems ?? []));
+  const dossierSystems = [...new Map(
+    [...significantSystems, ...systems.filter(s => ownedSystemIds.has(s.id))].map(s => [s.id, s])
+  ).values()];
+  const systemDossiers = dossierSystems.map(sys => buildRichDossier(sys, modelContext));
 
   // Total visible agents & library profile
   const totalVisibleAgents = reusedDefinitions.length + universalCore.length + proposedSpecialists.length;
@@ -1243,6 +1217,180 @@ export function reconcileKnowledgeModelIntegrity(next, priorModel = null, { proj
   const activeSpecIds = new Set(activeSpecs.map(s => s.id));
   const activeBuilders = activeSpecs.filter(s => ['builder', 'specialist', 'constructor'].includes(s.role) && s.entityKind !== 'skill_only');
   const activeBuilderIds = new Set(activeBuilders.map(s => s.id));
+
+  // 0. Upgrade universalCore to canonical active operational protocols (preserving Colmeia coordinator rule)
+  const hasColmeiaCoordinator = Boolean(next.colmeiaPreserved) ||
+    (next.reusedDefinitions ?? []).some(d => d.id === 'abelha-rainha' || (d.role === 'coordinator' && !String(d.id).startsWith('guild.')));
+  const canonicalProtocols = buildUniversalRoleProtocols({
+    discoverySystems: next.systems ?? [],
+    selectedGuardians: next.verifiers ?? []
+  });
+  const existingUniversalById = new Map((next.universalCore ?? []).map(u => [u.id, u]));
+  next.universalCore = canonicalProtocols
+    .filter(p => !(p.id === 'guild.archmage' && hasColmeiaCoordinator))
+    .map(p => {
+      const prev = existingUniversalById.get(p.id) ?? {};
+      return {
+        ...prev,
+        ...p,
+        scope: 'general',
+        origin: 'universal-foundation',
+        entityKind: 'agent_definition',
+        skillPath: null,
+        systems: [],
+        symbols: [],
+        paths: prev.paths?.length ? prev.paths : p.paths,
+        dependencies: [],
+        relatedSkills: [],
+        relatedDecrees: [],
+        risks: [],
+        delegationCriteria: prev.delegationCriteria ?? 'Papel universal operacional da Guilda (sem subagente independente obrigatório).',
+        acceptanceCriteria: prev.acceptanceCriteria ?? ['Evidência independente registrada.'],
+        dossier: null,
+        evidenceIds: prev.evidenceIds ?? [],
+        reusedFromExisting: false
+      };
+    });
+  // Drop redundant legacy guild.* entries from reusedDefinitions when universalCore carries them
+  if (Array.isArray(next.reusedDefinitions)) {
+    next.reusedDefinitions = next.reusedDefinitions.filter(r => !String(r.id).startsWith('guild.'));
+  }
+
+  // 0b. Ensure explicit lifecycleState & real 3-layer skillBindings on every specialist, skill, and reusedDefinition
+  const sysMap = new Map((next.systems ?? []).map(s => [s.id, s]));
+  const skillsById = new Map((next.skills ?? []).map(sk => [sk.id, sk]));
+  const isUnityModel = Boolean(next.stack?.engines?.some(e => e.name === 'unity')) ||
+    (next.systems ?? []).some(s => Boolean(s.asmdef) || /^(Assets|ProjectSettings)(\/|$)/.test(String(s.rootPath ?? '')));
+  const bindingModelContext = {
+    systemsById: sysMap,
+    stack: next.stack ?? { languages: [], engines: [], frameworks: [], dependencies: [] },
+    projectRoot
+  };
+  const existingCatalogProxy = {
+    skills: (next.reusedDefinitions ?? [])
+      .filter(r => r.entityKind === 'skill_only' || String(r.skillPath ?? '').includes('.agents/skills/'))
+      .map(r => ({
+        id: r.id,
+        path: r.skillPath ?? `.agents/skills/${r.id}/SKILL.md`,
+        systems: r.systems ?? [],
+        paths: r.paths ?? [],
+        objective: r.objective ?? ''
+      }))
+  };
+
+  for (const spec of activeSpecs) {
+    spec.lifecycleState = 'active';
+    const sys = (spec.systems ?? []).map(id => sysMap.get(id)).find(Boolean) ?? null;
+    const currentBindings = Array.isArray(spec.skillBindings) ? spec.skillBindings : [];
+    const hasUnverifiedBindings =
+      currentBindings.length < 2 ||
+      !spec.grimoireLayers ||
+      currentBindings.some(b => {
+        if (b.layer === 'project') return false;
+        const v = verifyCompetencyBinding(b, { projectRoot, proposedSkills: next.skills ?? [], reusedDefinitions: next.reusedDefinitions ?? [] });
+        return !v.valid;
+      });
+    if (hasUnverifiedBindings) {
+      const resolved = resolveSkillBindings(spec, sys, existingCatalogProxy, bindingModelContext);
+      spec.grimoireLayers = resolved.grimoireLayers;
+      spec.skillBindings = resolved.skillBindings;
+    }
+    const sk = skillsById.get(spec.id);
+    if (sk) {
+      sk.lifecycleState = 'active';
+      sk.grimoireLayers = spec.grimoireLayers;
+      sk.skillBindings = spec.skillBindings;
+      if (!sk.intellectualProfile || !Array.isArray(sk.architecturalContext) || !Array.isArray(sk.extensionStrategy) || !Array.isArray(sk.knownPitfalls)) {
+        const contractsBySys = new Map();
+        for (const c of next.contracts ?? []) {
+          if (c.status === 'rejected') continue;
+          if (!contractsBySys.has(c.systemId)) contractsBySys.set(c.systemId, []);
+          contractsBySys.get(c.systemId).push(c);
+        }
+        const regenerated = buildContextualSkillContract(spec, sys, {
+          systemsById: sysMap,
+          dossiersBySystem: new Map((next.dossiers ?? []).map(d => [d.systemId, d])),
+          typedRelations: next.dependencies ?? [],
+          contractsBySys,
+          boundaryContracts: next.boundaryContracts ?? [],
+          docs: [],
+          isUnity: isUnityModel,
+          stack: bindingModelContext.stack,
+          projectRoot
+        });
+        if (!Array.isArray(sk.architecturalContext) || !sk.architecturalContext.length) sk.architecturalContext = regenerated.architecturalContext;
+        if (!Array.isArray(sk.extensionStrategy) || !sk.extensionStrategy.length) sk.extensionStrategy = regenerated.extensionStrategy;
+        if (!Array.isArray(sk.knownPitfalls) || !sk.knownPitfalls.length) sk.knownPitfalls = regenerated.knownPitfalls;
+        if (!sk.intellectualProfile) sk.intellectualProfile = regenerated.intellectualProfile;
+        if ((!sk.concreteScenarios || sk.concreteScenarios.length < 2) && regenerated.concreteScenarios?.length) {
+          sk.concreteScenarios = regenerated.concreteScenarios;
+        }
+      }
+    }
+  }
+
+  // 0c. Reconcile lifecycleState on reusedDefinitions so superseded legacy domain specialists cannot compete
+  const replacedIds = new Set(
+    (next.specialistHistory ?? [])
+      .filter(h => h.action === 'replace' || h.action === 'remove')
+      .map(h => h.replacedId ?? h.specialistId)
+      .filter(Boolean)
+  );
+  const activeOwnedPaths = activeBuilders.flatMap(b => b.paths ?? []);
+  for (const reused of next.reusedDefinitions ?? []) {
+    const isSentinelOrGuardian = /sentinela|sentinel|guardiao|guardian/i.test(String(reused.id ?? '')) || ['reviewer', 'checker', 'council'].includes(reused.role);
+    let supersedingOwner = null;
+    if (replacedIds.has(reused.id)) {
+      supersedingOwner = activeBuilders.find(b => (b.reuseCandidates ?? []).some(rc => rc.id === reused.id))?.id ?? activeBuilders[0]?.id ?? null;
+    } else if (!isSentinelOrGuardian && ['builder', 'specialist', 'constructor', 'skill'].includes(reused.role)) {
+      const candidateOwner = activeBuilders.find(b =>
+        (b.reuseCandidates ?? []).some(rc => rc.id === reused.id) ||
+        (b.relatedSkills ?? []).includes(reused.id) ||
+        (reused.paths ?? []).some(rp =>
+          activeOwnedPaths.some(ap => ap === rp || rp.startsWith(ap + '/') || ap.startsWith(rp + '/')) &&
+          (b.paths ?? []).some(bp => bp === rp || rp.startsWith(bp + '/') || bp.startsWith(rp + '/'))
+        )
+      );
+      if (candidateOwner && candidateOwner.id !== reused.id) {
+        supersedingOwner = candidateOwner.id;
+      }
+    }
+    if (supersedingOwner) {
+      reused.lifecycleState = 'superseded';
+      reused.supersededBy = supersedingOwner;
+      reused.routingEligible = false;
+    } else {
+      reused.lifecycleState = reused.lifecycleState === 'historical' ? 'historical' : (reused.lifecycleState === 'active' ? 'active' : 'reused');
+    }
+  }
+
+  // 0d. Ensure every system owned by an active builder has a rich dossier (including 1-file systems like assets-editor)
+  next.dossiers = Array.isArray(next.dossiers) ? next.dossiers : [];
+  const existingDossierSysIds = new Set(next.dossiers.map(d => d.systemId));
+  const contractsBySysForDossier = new Map();
+  for (const c of next.contracts ?? []) {
+    if (c.status === 'rejected') continue;
+    if (!contractsBySysForDossier.has(c.systemId)) contractsBySysForDossier.set(c.systemId, []);
+    contractsBySysForDossier.get(c.systemId).push(c);
+  }
+  const dossierCtx = {
+    typedRelations: next.dependencies ?? [],
+    contractsBySys: contractsBySysForDossier,
+    evidencesByPath: new Map(),
+    docs: [],
+    reviewedCommit: next.reviewedCommit ?? 'nogit',
+    testFiles: []
+  };
+  for (const spec of activeBuilders) {
+    for (const sid of spec.systems ?? []) {
+      if (existingDossierSysIds.has(sid)) continue;
+      const sysObj = sysMap.get(sid);
+      if (!sysObj) continue;
+      next.dossiers.push(buildRichDossier(sysObj, dossierCtx));
+      existingDossierSysIds.add(sid);
+    }
+  }
+
   const reusedIds = new Set((next.reusedDefinitions ?? []).map(r => r.id));
   const activeReusedGroupIds = new Set(
     (next.guildPlan?.groups ?? [])
@@ -1654,17 +1802,23 @@ export function applyModelRevision(model, input = {}) {
         acceptanceCriteria: Array.isArray(ov.acceptanceCriteria) ? ov.acceptanceCriteria.map(String) : [...(prevSpec.acceptanceCriteria ?? [])],
         relatedSkills: [newId],
         evidence: [...new Set([...(prevSpec.evidence ?? []), ...ev])],
-        revisionJustification: justification
+        revisionJustification: justification,
+        lifecycleState: 'active'
       };
+      const repSys = next.systems.find(s => replacement.systems.includes(s.id)) ?? null;
+      const repBindings = resolveSkillBindings(replacement, repSys, {}, { systemsById: new Map(next.systems.map(s => [s.id, s])), stack: next.stack ?? {} });
+      replacement.grimoireLayers = repBindings.grimoireLayers;
+      replacement.skillBindings = repBindings.skillBindings;
       next.specialists.push(replacement);
-      next.skills.push(buildContextualSkillContract(replacement, next.systems.find(s => replacement.systems.includes(s.id)) ?? null, {
+      next.skills.push(buildContextualSkillContract(replacement, repSys, {
         systemsById: new Map(next.systems.map(s => [s.id, s])),
         dossiersBySystem: new Map(next.dossiers.map(d => [d.systemId, d])),
         typedRelations: next.dependencies,
         contractsBySys: new Map(),
         boundaryContracts: next.boundaryContracts ?? [],
         docs: [],
-        isUnity: next.stack?.engines?.some(e => e.name === 'unity')
+        isUnity: next.stack?.engines?.some(e => e.name === 'unity'),
+        stack: next.stack ?? {}
       }));
       continue;
     }
@@ -1698,17 +1852,23 @@ export function applyModelRevision(model, input = {}) {
           competencies: Array.isArray(part.competencies) ? part.competencies.map(String) : [...(prevSpec.competencies ?? [pid])],
           relatedSkills: [pid],
           evidence: [...new Set([...(prevSpec.evidence ?? []), ...ev])],
-          revisionJustification: justification
+          revisionJustification: justification,
+          lifecycleState: 'active'
         };
+        const childSys = next.systems.find(s => child.systems.includes(s.id)) ?? null;
+        const childBindings = resolveSkillBindings(child, childSys, {}, { systemsById: new Map(next.systems.map(s => [s.id, s])), stack: next.stack ?? {} });
+        child.grimoireLayers = childBindings.grimoireLayers;
+        child.skillBindings = childBindings.skillBindings;
         next.specialists.push(child);
-        next.skills.push(buildContextualSkillContract(child, next.systems.find(s => child.systems.includes(s.id)) ?? null, {
+        next.skills.push(buildContextualSkillContract(child, childSys, {
           systemsById: new Map(next.systems.map(s => [s.id, s])),
           dossiersBySystem: new Map(next.dossiers.map(d => [d.systemId, d])),
           typedRelations: next.dependencies,
           contractsBySys: new Map(),
           boundaryContracts: next.boundaryContracts ?? [],
           docs: [],
-          isUnity: next.stack?.engines?.some(e => e.name === 'unity')
+          isUnity: next.stack?.engines?.some(e => e.name === 'unity'),
+          stack: next.stack ?? {}
         }));
       }
       continue;
@@ -1775,16 +1935,23 @@ export function applyModelRevision(model, input = {}) {
           evidence: ev,
           evidenceIds: Array.isArray(ov.evidenceIds) ? ov.evidenceIds.map(String) : [],
           hostAvailability: 'registered_not_confirmed_in_host',
+          lifecycleState: 'active',
           reusedFromExisting: false
         };
+        const addSys = next.systems.find(s => newSpec.systems.includes(s.id)) ?? null;
+        const addBindings = resolveSkillBindings(newSpec, addSys, {}, { systemsById: new Map(next.systems.map(s => [s.id, s])), stack: next.stack ?? {} });
+        newSpec.grimoireLayers = addBindings.grimoireLayers;
+        newSpec.skillBindings = addBindings.skillBindings;
         next.specialists.push(newSpec);
         next.skills = next.skills ?? [];
-        next.skills.push(buildContextualSkillContract(newSpec, next.systems.find(s => newSpec.systems.includes(s.id)) ?? null, {
+        next.skills.push(buildContextualSkillContract(newSpec, addSys, {
           systemsById: new Map(next.systems.map(s => [s.id, s])),
+          dossiersBySystem: new Map(next.dossiers.map(d => [d.systemId, d])),
           typedRelations: next.dependencies,
           contractsBySys: new Map(),
           docs: [],
-          isUnity: next.stack?.engines?.some(e => e.name === 'unity')
+          isUnity: next.stack?.engines?.some(e => e.name === 'unity'),
+          stack: next.stack ?? {}
         }));
       }
     } else if (action === 'update') {
@@ -1836,10 +2003,17 @@ export function applyModelRevision(model, input = {}) {
     }
   }
 
-  // 3. Dossier refinements
+  // 3. Dossier refinements (materialize rich dossier on demand if system exists in model without dossier yet)
   for (const dr of Array.isArray(input.dossierRefinements) ? input.dossierRefinements : []) {
-    const dos = next.dossiers.find(d => d.systemId === dr.systemId);
-    requireTarget(dos,dr.systemId);
+    let dos = next.dossiers.find(d => d.systemId === dr.systemId);
+    if (!dos) {
+      const sysObj = next.systems.find(s => s.id === dr.systemId);
+      if (sysObj) {
+        dos = buildRichDossier(sysObj, context());
+        next.dossiers.push(dos);
+      }
+    }
+    requireTarget(dos, dr.systemId);
     if (dr.title) dos.title = String(dr.title);
     if (Array.isArray(dr.paths)) dos.paths = dr.paths.map(String);
     if (Array.isArray(dr.responsibilities)) dos.responsibilities = dr.responsibilities.map(String);
@@ -2101,7 +2275,10 @@ export function applyModelRevision(model, input = {}) {
     next.skills=next.skills.map(previous=>{
       const spec=next.specialists.find(s=>s.id===previous.id);if(!spec)return previous;
       const sys=next.systems.find(s=>(spec.systems??[]).includes(s.id));
-      const generated=buildContextualSkillContract(spec,sys,{systemsById:new Map(next.systems.map(s=>[s.id,s])),dossiersBySystem:new Map(next.dossiers.map(d=>[d.systemId,d])),typedRelations:next.dependencies,contractsBySys,boundaryContracts:next.boundaryContracts??[],docs:[],isUnity:next.stack?.engines?.some(e=>e.name==='unity')});
+      const bindingInfo=resolveSkillBindings(spec,sys,{},{systemsById:new Map(next.systems.map(s=>[s.id,s])),stack:next.stack??{}});
+      spec.grimoireLayers=bindingInfo.grimoireLayers;
+      spec.skillBindings=bindingInfo.skillBindings;
+      const generated=buildContextualSkillContract(spec,sys,{systemsById:new Map(next.systems.map(s=>[s.id,s])),dossiersBySystem:new Map(next.dossiers.map(d=>[d.systemId,d])),typedRelations:next.dependencies,contractsBySys,boundaryContracts:next.boundaryContracts??[],docs:[],isUnity:next.stack?.engines?.some(e=>e.name==='unity'),stack:next.stack??{}});
       let overrides=previous.semanticOverrides;
       if(changedScopes.has(spec.id)){
         const oldSkill=(model.skills??[]).find(s=>s.id===spec.id);
@@ -2113,7 +2290,7 @@ export function applyModelRevision(model, input = {}) {
         if(overrides&&!Object.keys(overrides).length)overrides=undefined;
       }
       const priorDocs=(previous.knowledgeToConsult??[]).filter(d=>!String(d.path).startsWith('docs/magicarchive/dossiers/')&&d.path!==BOUNDARY_FILE);
-      const result={...generated,knowledgeToConsult:[...new Map([...priorDocs,...generated.knowledgeToConsult].map(d=>[d.path,d])).values()],...(overrides??{}),...(overrides?{semanticOverrides:overrides}:{})};
+      const result={...generated,grimoireLayers:spec.grimoireLayers,skillBindings:spec.skillBindings,knowledgeToConsult:[...new Map([...priorDocs,...generated.knowledgeToConsult].map(d=>[d.path,d])).values()],...(overrides??{}),...(overrides?{semanticOverrides:overrides}:{})};
       // A semantic override cannot silently erase a mandatory checker.
       result.requiredVerifications=[...new Set([...(generated.requiredVerifications??[]),...(result.requiredVerifications??[])])];
       return result;

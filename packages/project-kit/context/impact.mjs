@@ -38,7 +38,7 @@ export function analyzeImpact(report,requestedPaths){
 }
 export function rankSpecialists(catalog,impact){
  const distances=new Map(impact.affected.map(a=>[a.systemId,a.distance]));
- const candidates=(catalog.agents??[]).filter(a=>a.entityKind!=='skill_only'&&a.executionMode!=='skill_reference_only'&&(a.role==='specialist'||a.family==='artifice'||a.role==='constructor'||a.role==='builder')).map(a=>{
+ const candidates=(catalog.agents??[]).filter(a=>a.entityKind!=='skill_only'&&a.executionMode!=='skill_reference_only'&&!['superseded','historical'].includes(a.lifecycleState)&&a.routingEligible!==false&&(a.role==='specialist'||a.family==='artifice'||a.role==='constructor'||a.role==='builder')).map(a=>{
   const pathMatches=impact.paths.filter(p=>(a.paths??[]).some(root=>inside(p,root)||inside(root,p)));
   const sysMatches=(a.systems??[]).filter(s=>distances.has(s));
   const score=pathMatches.length*5+sysMatches.reduce((n,s)=>n+4/(1+distances.get(s)),0)-(a.needsReview===true?4:0);

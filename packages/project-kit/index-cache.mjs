@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { index, readKnowledge, stale, searchIncidents } from './knowledge.mjs';
+import { searchCompetencies, readCompetency } from './grimoires/registry.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -101,55 +102,66 @@ export function openKnowledge(file, { ttl = 3000 } = {}) {
       // ignore if git fails
     }
 
-    return rows.all(project)
-      .map(r => JSON.parse(r.body))
-      .filter(x =>
-        (!types.length || types.includes(x.type)) &&
-        (!systemFilter || String(x.system ?? '').toLowerCase() === systemFilter) &&
-        (!statusFilter || String(x.status ?? '').toLowerCase() === statusFilter) &&
-        (!scopeFilter || String(x.scope ?? '').toLowerCase() === scopeFilter) &&
-        (filters.includeRetired || !['retired', 'superseded'].includes(x.status))
-      )
-      .map(x => {
-        const pathMatches = paths.filter(p => [x.path, ...(x.paths ?? [])].some(a => a === p || p.startsWith(a.replace(/\/$/, '') + '/') || a.startsWith(p.replace(/\/$/, '') + '/')));
-        const pathScore = pathMatches.length * 8;
-        const sysScore = systemFilter && String(x.system ?? '').toLowerCase() === systemFilter ? 6 : 0;
-        const titleTagHay = (x.title + ' ' + (x.tags ?? []).join(' ')).toLowerCase();
-        const bodyHay = (x.path + ' ' + x.description + ' ' + x.content).toLowerCase();
-        const titleScore = words.reduce((n, w) => n + (titleTagHay.includes(w) ? 4 : 0), 0);
-        const bodyScore = words.reduce((n, w) => n + (bodyHay.includes(w) ? 1 : 0), 0);
-        const needsReview = staleMap.get(x.id);
-        const stalePenalty = needsReview === true ? -2 : 0;
-        const rawScore = pathScore + sysScore + titleScore + bodyScore;
-        const score = rawScore > 0 ? Math.max(1, rawScore + stalePenalty) : 0;
-        const matchReason = pathScore ? 'associated path' : titleScore ? 'title/tags match' : 'text match';
-        const snippet = words.length
-          ? (() => {
-              const idx = x.content.toLowerCase().indexOf(words[0]);
-              if (idx < 0) return x.description;
-              return x.content.slice(Math.max(0, idx - 60), Math.min(x.content.length, idx + 180)).replace(/\s+/g, ' ').trim();
-            })()
-          : x.description;
+    const localFormatted = rowsResult => rowsResult.map(({ content, ...x }) => ({
+      ...x,
+      description: String(x.description).slice(0, 300),
+      nextAction: x.needsReview === true ? 'Review dossier against recent Git changes' : 'Read bounded sections via ler_conhecimento'
+    }));
 
-        return {
-          ...x,
-          needsReview: needsReview ?? null,
-          score,
-          matchReason,
-          snippet: String(snippet).slice(0, 300)
-        };
-      })
-      .filter(x => (!words.length && !paths.length) || x.score > 0)
-      .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
-      .slice(0, cappedLimit)
-      .map(({ content, ...x }) => ({
-        ...x,
-        description: String(x.description).slice(0, 300),
-        nextAction: x.needsReview === true ? 'Review dossier against recent Git changes' : 'Read bounded sections via ler_conhecimento'
-      }));
+    const wantsGrimoire =
+      types.includes('grimoire_competency') ||
+      types.includes('competency') ||
+      filters.includeGrimoire === true ||
+      /(?:^|\s)(?:universal|tech|domain):/i.test(String(q ?? '')) ||
+      /\b(?:grimoire|grimorio|csharp|unity-lifecycle|unity-editor-tooling|competencia)\b/i.test(String(q ?? ''));
+    const includeGrimoire = wantsGrimoire && !paths.length && !systemFilter && (!statusFilter || statusFilter === 'active');
+    const grimoireMatches = includeGrimoire
+      ? searchCompetencies(q, cappedLimit, { types, scope: scopeFilter }).map(g => ({ ...g, needsReview: null }))
+      : [];
+
+    const localItems = localFormatted(
+      rows.all(project)
+        .map(r => JSON.parse(r.body))
+        .filter(x =>
+          (!types.length || types.includes(x.type)) &&
+          (!systemFilter || String(x.system ?? '').toLowerCase() === systemFilter) &&
+          (!statusFilter || String(x.status ?? '').toLowerCase() === statusFilter) &&
+          (!scopeFilter || String(x.scope ?? '').toLowerCase() === scopeFilter) &&
+          (filters.includeRetired || !['retired', 'superseded'].includes(x.status))
+        )
+        .map(x => {
+          const pathMatches = paths.filter(p => [x.path, ...(x.paths ?? [])].some(a => a === p || p.startsWith(a.replace(/\/$/, '') + '/') || a.startsWith(p.replace(/\/$/, '') + '/')));
+          const pathScore = pathMatches.length * 8;
+          const sysScore = systemFilter && String(x.system ?? '').toLowerCase() === systemFilter ? 6 : 0;
+          const titleTagHay = (x.title + ' ' + (x.tags ?? []).join(' ') + ' ' + (x.aliases ?? []).join(' ')).toLowerCase();
+          const bodyHay = (x.path + ' ' + x.description + ' ' + x.content).toLowerCase();
+          const titleScore = words.reduce((n, w) => n + (titleTagHay.includes(w) ? 4 : 0), 0);
+          const bodyScore = words.reduce((n, w) => n + (bodyHay.includes(w) ? 1 : 0), 0);
+          const needsReview = staleMap.get(x.id);
+          const stalePenalty = needsReview === true ? -2 : 0;
+          const rawScore = pathScore + sysScore + titleScore + bodyScore;
+          const score = rawScore > 0 ? Math.max(1, rawScore + stalePenalty) : 0;
+          const matchReason = pathScore ? 'associated path' : titleScore ? 'title/tags match' : 'text match';
+          const snippet = words.length
+            ? (() => {
+                const idx = x.content.toLowerCase().indexOf(words[0]);
+                if (idx < 0) return x.description;
+                return x.content.slice(Math.max(0, idx - 60), Math.min(x.content.length, idx + 180)).replace(/\s+/g, ' ').trim();
+              })()
+            : x.description;
+          return { ...x, needsReview: needsReview ?? null, score, matchReason, snippet: String(snippet).slice(0, 300) };
+        })
+        .filter(x => (!words.length && !paths.length) || x.score > 0)
+    );
+
+    return [...localItems, ...grimoireMatches]
+      .sort((a, b) => b.score - a.score || String(a.path).localeCompare(String(b.path)))
+      .slice(0, cappedLimit);
   }
 
   function read(project, root, key, version, opts = {}) {
+    const grimoireDoc = readCompetency(key, { version, ...opts });
+    if (grimoireDoc) return grimoireDoc;
     refresh(project, root, true);
     const x = readKnowledge(root, key, opts);
     if (version && String(version) !== String(x.version)) {

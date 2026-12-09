@@ -27,7 +27,7 @@ function reviewTargets(proposal){
    if(!m){for(const id of targets.keys())out.set(id,digest({id,proposal:{...proposal,semanticReviewRecords:undefined,proposalHash:undefined,revisions:undefined,proposalVersion:undefined}}));return out;}
    const systems=m.systems??[], relations=m.dependencies??[], dossiers=proposal.systemDossiers??[], specialists=proposal.proposedSpecialists??[],skills=proposal.proposedSkills??[], contracts=proposal.proposedContracts??[], boundaries=proposal.proposedBoundaryContracts??[], decrees=proposal.proposedDecrees??[], verifiers=proposal.selectedGuardians??[];
    // Include all unrecognized/global model fields, so a future schema change cannot silently retain reviews.
-   const scopedKeys=new Set(['systems','symbols','dependencies','evidences','contracts','boundaryContracts','specialists','skills','dossiers','decrees','verifiers','designDecisions','omittedSystems','competencyPlan','ownershipScopes','skillScopeHistory','systemHistory','omissionHistory']);
+   const scopedKeys=new Set(['systems','symbols','dependencies','evidences','contracts','boundaryContracts','specialists','skills','dossiers','decrees','verifiers','designDecisions','omittedSystems','competencyPlan','ownershipScopes','skillScopeHistory','systemHistory','omissionHistory','universalCore','reusedDefinitions']);
    const global=Object.fromEntries(Object.entries(m).filter(([k])=>!scopedKeys.has(k)));
    const decisions=m.designDecisions??[];
    const allPolicy={global,policy:proposal.semanticReviewPolicy,globalDecisions:decisions.filter(d=>!d.systemId)};

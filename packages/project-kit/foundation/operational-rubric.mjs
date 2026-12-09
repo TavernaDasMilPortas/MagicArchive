@@ -1,4 +1,7 @@
 // Structural + automated intellectual heuristics (never equivalent to human review or runtime proof).
+import { verifyCompetencyBinding } from '../grimoires/registry.mjs';
+import { renderTemplate, validateRenderedSkillArtifact } from '../academy/templates.mjs';
+
 const text = v => typeof v === 'string' && v.trim().length > 0;
 const strings = v => Array.isArray(v) ? v.filter(text) : [];
 const unique = v => new Set(strings(v).map(x => x.trim().toLowerCase())).size;
@@ -90,9 +93,19 @@ export function operationalEntityRubric(proposal) {
   const depthScores = [];
   const actionScores = [];
   const coherenceScores = [];
+  const dimBuckets = {
+    contextualGrounding: [],
+    technologicalDepth: [],
+    constructiveRepertoire: [],
+    diagnosticCapability: [],
+    verificationRigor: [],
+    knowledgeAvailability: [],
+    artifactOperationalUtility: []
+  };
   const superficialEntities = [];
 
-  const OPERATIONAL_ACTION_VERBS_RE = /\b(inspecionar|verificar|validar|conferir|mapear|preservar|testar|executar|registrar|estender|implementar|isolar|escalar|reverter|checar|inspect|verify|validate|check|map|preserve|test|run|extend|implement|isolate|escalate|rollback|refactor)\b/i;
+  const OPERATIONAL_ACTION_VERBS_RE = /\b(inspecionar|verificar|validar|conferir|mapear|preservar|testar|executar|registrar|estender|implementar|isolar|escalar|reverter|checar|projetar|construir|criar|inspect|verify|validate|check|map|preserve|test|run|extend|implement|isolate|escalate|rollback|refactor|design|build|create)\b/i;
+  const CONSTRUCTIVE_CUE_RE = /\b(nova ferramenta|novo recurso|nova capacidade|extens[aã]o|constru[cç][aã]o|evolu[cç][aã]o|projetar|build|create|new tool|new feature|extend|extension)\b/i;
 
   for (const s of builders) {
     const paths = strings(s.paths);
@@ -111,6 +124,7 @@ export function operationalEntityRubric(proposal) {
       depthScores.push(0);
       actionScores.push(0);
       coherenceScores.push(0);
+      for (const k of Object.keys(dimBuckets)) dimBuckets[k].push(0);
       continue;
     }
 
@@ -259,6 +273,169 @@ export function operationalEntityRubric(proposal) {
       issue(s, 'V55_SHALLOW_DOSSIER', 'Dossiê estruturado sem responsabilidades nem resumo técnico.', false, 'dossier');
     }
     coherenceScores.push(Math.max(0, cScore));
+
+    // --- V5.5.2 Independent 7-Dimension Intellectual Evaluation (never using word count) ---
+    const bindings = Array.isArray(sk.skillBindings) ? sk.skillBindings : (Array.isArray(s.skillBindings) ? s.skillBindings : []);
+    let availScore = 10;
+    let unresolvableCount = 0;
+    let hashWithoutContentCount = 0;
+    if (!bindings.length) {
+      availScore = 0;
+      issue(sk, 'V552_UNRESOLVABLE_COMPETENCY_BINDING', 'Especialista/skill não possui skillBindings verificáveis.', false, 'skill');
+    } else {
+      for (const b of bindings) {
+        const res = verifyCompetencyBinding(b, {
+          proposedSkills: proposal.proposedSkills ?? [],
+          reusedDefinitions: proposal.reusedDefinitions ?? []
+        });
+        if (!res.valid) {
+          if (res.reason === 'hash_without_content') hashWithoutContentCount += 1;
+          else unresolvableCount += 1;
+        }
+      }
+      if (hashWithoutContentCount > 0) {
+        availScore -= Math.min(8, hashWithoutContentCount * 4);
+        issue(
+          sk,
+          'V552_HASH_WITHOUT_CONTENT',
+          `${hashWithoutContentCount} competência(s) possuem apenas identificador+hash sem conteúdo recuperável.`,
+          false,
+          'skill'
+        );
+      }
+      if (unresolvableCount > 0) {
+        availScore -= Math.min(8, unresolvableCount * 3);
+        issue(
+          sk,
+          'V552_UNRESOLVABLE_COMPETENCY_BINDING',
+          `${unresolvableCount} competência(s) vinculada(s) em skillBindings não são recuperáveis nem verificáveis.`,
+          false,
+          'skill'
+        );
+      }
+    }
+    availScore = Math.max(0, availScore);
+
+    // Technological depth: verified technology bindings matching domain/stack
+    const techBindings = bindings.filter(b => b.layer === 'technology');
+    const validTechBindings = techBindings.filter(b =>
+      verifyCompetencyBinding(b, { proposedSkills: proposal.proposedSkills ?? [], reusedDefinitions: proposal.reusedDefinitions ?? [] }).valid
+    );
+    let techScore = 10;
+    if (techBindings.length === 0) {
+      techScore -= 5;
+      issue(sk, 'V552_MISSING_TECHNOLOGY_COMPETENCY', 'Nenhuma competência tecnológica (layer: technology) vinculada.', false, 'skill');
+    } else if (validTechBindings.length < techBindings.length) {
+      techScore -= 5;
+    }
+    if (!(sk.intellectualProfile?.technologyKnowledge?.length)) techScore -= 1;
+    techScore = Math.max(0, techScore);
+
+    // Constructive repertoire: ability to build NEW tools/features/systems, not only maintain existing files
+    const extItems = strings(sk.extensionStrategy);
+    const hasConstructiveScenario = cases.some(c => CONSTRUCTIVE_CUE_RE.test(`${c.situation} ${c.validAction}`));
+    const hasConstructiveProfile = Boolean(sk.intellectualProfile?.constructiveCapability?.length);
+    let constrScore = 10;
+    if (!extItems.length) constrScore -= 4;
+    if (!hasConstructiveScenario) constrScore -= 3;
+    if (!hasConstructiveProfile) constrScore -= 2;
+    if (constrScore < 7) {
+      issue(
+        sk,
+        'V552_WEAK_CONSTRUCTIVE_REPERTOIRE',
+        'Repertório construtivo insuficiente: falta estratégia de extensão ou cenário de criação de novas ferramentas/sistemas.',
+        false,
+        'skill'
+      );
+    }
+    constrScore = Math.max(0, constrScore);
+
+    // Diagnostic capability
+    let diagScore = 10;
+    if (!strings(sk.knownPitfalls).length) diagScore -= 4;
+    if (!strings(sk.intellectualProfile?.diagnosticCapability).length) diagScore -= 2;
+    if (cases.every(c => c.invalidAction.trim().length < 20)) diagScore -= 2;
+    diagScore = Math.max(0, diagScore);
+
+    // Verification rigor
+    let verifScore = 10;
+    if (!verifications.length) verifScore -= 4;
+    if (!criteria.length) verifScore -= 3;
+    if (!text(sk.rollbackPlan)) verifScore -= 2;
+    if (!strings(sk.limitationsAndEscalation).length) verifScore -= 1;
+    verifScore = Math.max(0, verifScore);
+
+    // Artifact operational utility: validate actual rendered SKILL.md delivered to host
+    let artifactScore = 10;
+    try {
+      const rendered = renderTemplate({
+        candidateId: s.id,
+        role: s.role,
+        targetKind: 'skill',
+        title: s.title,
+        description: sk.objective ?? s.objective,
+        competencies: s.competencies ?? [],
+        grimoireLayers: sk.grimoireLayers ?? s.grimoireLayers ?? null,
+        skillBindings: bindings,
+        intellectualProfile: sk.intellectualProfile ?? null,
+        architecturalContext: sk.architecturalContext ?? [],
+        extensionStrategy: sk.extensionStrategy ?? [],
+        knownPitfalls: sk.knownPitfalls ?? [],
+        relatedReusedDefinitions: s.relatedReusedDefinitions ?? [],
+        triggers: s.triggers ?? [],
+        whenToUse: sk.whenToUse ?? s.triggers ?? [],
+        whenNotToUse: sk.whenNotToUse ?? [],
+        exclusions: s.boundaries ?? [],
+        systems: s.systems ?? [],
+        keySymbols: sk.allowedScope?.keySymbols ?? s.symbols ?? [],
+        knowledgeToConsult: sk.knowledgeToConsult ?? [],
+        preconditions: sk.preconditions ?? [],
+        procedure: sk.procedure ?? [],
+        concreteScenarios: sk.concreteScenarios ?? [],
+        contractsToPreserve: sk.contractsToPreserve ?? [],
+        requiredVerifications: sk.requiredVerifications ?? s.mandatoryCheckers ?? [],
+        limitationsAndEscalation: sk.limitationsAndEscalation ?? [],
+        evidenceIds: sk.evidenceIds ?? s.evidenceIds ?? [],
+        dossier: s.dossier,
+        paths: s.paths ?? [],
+        acceptanceCriteria: sk.acceptanceCriteria ?? s.acceptanceCriteria ?? [],
+        rollbackPlan: sk.rollbackPlan
+      });
+      const md = rendered.files?.[0]?.content ?? '';
+      const fidelity = validateRenderedSkillArtifact(sk, md);
+      if (fidelity.missingSections.length || fidelity.missingBindings.length) {
+        artifactScore -= 4;
+        issue(
+          sk,
+          'V552_ARTIFACT_FIDELITY_GAP',
+          `SKILL.md entregue ao host omitiu informações presentes na definição (${[...fidelity.missingSections, ...fidelity.missingBindings].slice(0, 4).join(', ')}).`,
+          false,
+          'skill'
+        );
+      }
+      if (fidelity.duplicatedCompetencyBodies.length) {
+        artifactScore -= 3;
+        issue(
+          sk,
+          'V552_COMPETENCY_DUPLICATION',
+          'SKILL.md duplicou conteúdo integral universal/tecnológico em vez de referenciar por ID e recuperar sob demanda.',
+          false,
+          'skill'
+        );
+      }
+    } catch {
+      artifactScore = 4;
+    }
+    artifactScore = Math.max(0, artifactScore);
+
+    const groundingScore = Math.max(0, spScore - (isSuperficialEnumeration ? 3 : 0));
+    dimBuckets.contextualGrounding.push(groundingScore);
+    dimBuckets.technologicalDepth.push(techScore);
+    dimBuckets.constructiveRepertoire.push(constrScore);
+    dimBuckets.diagnosticCapability.push(diagScore);
+    dimBuckets.verificationRigor.push(verifScore);
+    dimBuckets.knowledgeAvailability.push(availScore);
+    dimBuckets.artifactOperationalUtility.push(artifactScore);
   }
 
   const robustScore = arr => {
@@ -271,17 +448,39 @@ export function operationalEntityRubric(proposal) {
   const depthScore10 = robustScore(depthScores);
   const actionabilityScore10 = robustScore(actionScores);
   const coherenceScore10 = robustScore(coherenceScores);
-  const intellectualComposite10 = Number(((specificityScore10 + depthScore10 + actionabilityScore10 + coherenceScore10) / 4).toFixed(2));
+  const dimensions = {
+    contextualGrounding: robustScore(dimBuckets.contextualGrounding),
+    technologicalDepth: robustScore(dimBuckets.technologicalDepth),
+    constructiveRepertoire: robustScore(dimBuckets.constructiveRepertoire),
+    diagnosticCapability: robustScore(dimBuckets.diagnosticCapability),
+    verificationRigor: robustScore(dimBuckets.verificationRigor),
+    knowledgeAvailability: robustScore(dimBuckets.knowledgeAvailability),
+    artifactOperationalUtility: robustScore(dimBuckets.artifactOperationalUtility)
+  };
+  const dimValues = Object.values(dimensions);
+  const intellectualComposite10 = Number((dimValues.reduce((a, b) => a + b, 0) / dimValues.length).toFixed(2));
 
   const targets = new Set((proposal.semanticReviewRecords ?? []).map(r => r.entityId));
   const buildersCount = Math.max(1, builders.length);
   const scopeIssues = findings.filter(f => ['V5_SCOPE_REQUIRED', 'V5_MANAGED_INFRASTRUCTURE_SCOPE', 'OWNERSHIP_ROOT_CATCHALL', 'OWNERSHIP_WRITE_CONFLICT'].includes(f.code)).length;
   const coherenceIssues = findings.filter(f => ['V55_ENTITY_COHERENCE_MISMATCH', 'V55_SHALLOW_DOSSIER'].includes(f.code)).length;
   const skillStructuralIssues = findings.filter(f => ['V5_OPERATIONAL_SKILL_MISSING', 'V5_ROUTING_CRITERIA', 'V5_DISTINCT_OPERATIONAL_SCENARIOS', 'V5_REPEATED_SCENARIO_ACTIONS', 'V5_ACTION_AND_VERIFICATION'].includes(f.code)).length;
-  const intellectualSkillIssues = findings.filter(f => ['V55_GENERIC_SKILL_BOILERPLATE', 'V55_SHALLOW_SKILL_DEPTH', 'V55_WEAK_ACTIONABILITY'].includes(f.code)).length;
+  const intellectualSkillIssues = findings.filter(f => [
+    'V55_GENERIC_SKILL_BOILERPLATE',
+    'V55_SHALLOW_SKILL_DEPTH',
+    'V55_WEAK_ACTIONABILITY',
+    'V552_HASH_WITHOUT_CONTENT',
+    'V552_UNRESOLVABLE_COMPETENCY_BINDING',
+    'V552_ARTIFACT_FIDELITY_GAP',
+    'V552_WEAK_CONSTRUCTIVE_REPERTOIRE'
+  ].includes(f.code)).length;
   const contractIssues = findings.filter(f => ['V5_SECURITY_REVIEW_INCOMPLETE', 'SECURITY_RISK_AS_INVARIANT'].includes(f.code)).length;
   const routingTriggersCount = builders.filter(b => strings(b.triggers).length > 0 && (skills.get(b.id) ? strings(skills.get(b.id).whenToUse).length > 0 : false)).length;
-  const universalCount = (proposal.universalCore ?? proposal.knowledgeModel?.universalCore ?? []).length;
+  const universalRolesPresent = new Set([
+    ...(proposal.universalCore ?? proposal.knowledgeModel?.universalCore ?? []).map(u => u.role ?? u.id),
+    ...(proposal.reusedDefinitions ?? []).filter(r => ['coordinator', 'reporter', 'walkthrough', 'gdd', 'checker', 'council'].includes(r.role)).map(r => r.role)
+  ]);
+  const universalCount = universalRolesPresent.size;
 
   const clamp10 = v => Math.max(0, Math.min(10, Number(v.toFixed(2))));
   const baseCompetency10 = clamp10(10 - skillStructuralIssues * (8 / buildersCount) - intellectualSkillIssues * 2.5);
@@ -309,7 +508,13 @@ export function operationalEntityRubric(proposal) {
     'V55_WEAK_ACTIONABILITY',
     'V55_ENTITY_COHERENCE_MISMATCH',
     'V55_SHALLOW_DOSSIER',
-    'V55_SUPERFICIAL_ENTITY_ENUMERATION'
+    'V55_SUPERFICIAL_ENTITY_ENUMERATION',
+    'V552_HASH_WITHOUT_CONTENT',
+    'V552_UNRESOLVABLE_COMPETENCY_BINDING',
+    'V552_MISSING_TECHNOLOGY_COMPETENCY',
+    'V552_WEAK_CONSTRUCTIVE_REPERTOIRE',
+    'V552_ARTIFACT_FIDELITY_GAP',
+    'V552_COMPETENCY_DUPLICATION'
   ]);
 
   return {
@@ -334,7 +539,9 @@ export function operationalEntityRubric(proposal) {
       depthScore10,
       actionabilityScore10,
       coherenceScore10,
+      dimensions,
       compositeScore10: intellectualComposite10,
+      usesWordCountAsPrimaryMetric: false,
       automatedIndicatorsOnly: true,
       certifiesIntellectualQuality: false,
       requiresHumanReview: true,

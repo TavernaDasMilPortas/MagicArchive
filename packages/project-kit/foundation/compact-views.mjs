@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { hash, id } from '../../domain/index.mjs';
 import { resolveSafeProjectPath } from '../safe-path.mjs';
 import { FOUNDATION_GENERATOR_VERSION, recordFoundationTelemetry } from './cache-telemetry.mjs';
+import { getCompetency } from '../grimoires/registry.mjs';
 
 export const SUMMARY_MAX_BYTES = 32 * 1024;
 export const SECTION_DEFAULT_MAX_BYTES = 24 * 1024;
@@ -495,6 +496,24 @@ export function getFoundationEntityDetail(db, projectId, { entityId, entityKind 
         entityId,
         truncated,
         entity
+      };
+    }
+  }
+  if (!entityKind || entityKind === 'competency') {
+    const comp = getCompetency(entityId);
+    if (comp) {
+      const boundInSession = (p.proposedSpecialists ?? []).some(s =>
+        (s.skillBindings ?? []).some(b => b.skillId === entityId)
+      );
+      const { markdown: _md, ...rest } = comp;
+      return {
+        projectId,
+        versionHash,
+        entityKind: 'competency',
+        entityId,
+        boundInSession,
+        truncated: false,
+        entity: rest
       };
     }
   }

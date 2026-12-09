@@ -194,6 +194,10 @@ function serializeAgentForCatalog(d) {
     role: d.role,
     title: d.title,
     scope: d.scope,
+    lifecycleState: d.lifecycleState ?? (d.reusedFromExisting ? 'reused' : 'active'),
+    ...(d.state ? { state: d.state } : {}),
+    ...(d.supersededBy ? { supersededBy: d.supersededBy } : {}),
+    ...(d.routingEligible !== undefined ? { routingEligible: d.routingEligible } : {}),
     entityKind: d.entityKind ?? 'agent_definition',
     executionMode: d.executionMode ?? (d.id === 'guild.archmage' ? 'primary_agent_role' : 'specialist_definition'),
     skillPath: d.skillPath ?? (d.scope === 'general' ? null : `.agents/skills/${d.id}/SKILL.md`),
@@ -210,6 +214,11 @@ function serializeAgentForCatalog(d) {
     relatedSkills: d.relatedSkills ?? [],
     relatedDecrees: d.relatedDecrees ?? [],
     relatedKnowledge: d.relatedKnowledge ?? [],
+    ...(d.grimoireLayers ? { grimoireLayers: d.grimoireLayers } : {}),
+    ...(d.skillBindings ? { skillBindings: d.skillBindings } : {}),
+    ...(d.inputs ? { inputs: d.inputs } : {}),
+    ...(d.outputs ? { outputs: d.outputs } : {}),
+    ...(d.executionEvidence ? { executionEvidence: d.executionEvidence } : {}),
     delegationCriteria: d.delegationCriteria ?? null,
     tests: d.mandatoryCheckers ?? [],
     dossier: d.dossier ?? null,
@@ -218,14 +227,59 @@ function serializeAgentForCatalog(d) {
   };
 }
 
-function mergeExistingCatalog(absRoot,rel,generated){
- const {fullPath}=resolveSafeProjectPath(absRoot,rel,{allowedPrefixes:ALLOWED_WRITE_PREFIXES});
- if(!existsSync(fullPath))return generated;
- const old=JSON.parse(readFileSync(fullPath,'utf8'));
- if(!Array.isArray(old.agents))throw Error('Existing catalog cannot be safely merged: '+rel);
- const incoming=new Map(generated.agents.map(a=>[a.id,a]));
- const agents=old.agents.map(a=>{const next=incoming.get(a.id);incoming.delete(a.id);return next?{...a,...next}:a;});
- return {...old,...generated,agents:[...agents,...incoming.values()]};
+function pathsOverlapForSupersede(aPaths = [], bPaths = []) {
+  return aPaths.some(ap =>
+    bPaths.some(bp => ap === bp || ap.startsWith(bp + '/') || bp.startsWith(ap + '/'))
+  );
+}
+
+function mergeExistingCatalog(absRoot, rel, generated) {
+  const { fullPath } = resolveSafeProjectPath(absRoot, rel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+  if (!existsSync(fullPath)) return generated;
+  const old = JSON.parse(readFileSync(fullPath, 'utf8'));
+  if (!Array.isArray(old.agents)) throw Error('Existing catalog cannot be safely merged: ' + rel);
+  const incoming = new Map(generated.agents.map(a => [a.id, a]));
+  const activeBuilders = generated.agents.filter(
+    a => ['builder', 'specialist', 'constructor'].includes(a.role) && a.lifecycleState === 'active'
+  );
+  const agents = [];
+  for (const a of old.agents) {
+    const next = incoming.get(a.id);
+    if (next) {
+      incoming.delete(a.id);
+      const preservedHuman = {};
+      for (const hk of ['customNotes', 'humanNotes', 'manualOverrides', 'humanApproved']) {
+        if (Object.hasOwn(a, hk)) preservedHuman[hk] = a[hk];
+      }
+      agents.push({ ...a, ...next, ...preservedHuman });
+      continue;
+    }
+    const isSentinelOrGuardian =
+      /sentinela|sentinel|guardiao|guardian/i.test(String(a.id ?? '')) ||
+      ['reviewer', 'checker', 'council'].includes(a.role);
+    if (!isSentinelOrGuardian && ['builder', 'specialist', 'constructor'].includes(a.role)) {
+      const superseder = activeBuilders.find(
+        b =>
+          (b.relatedSkills ?? []).includes(a.id) ||
+          pathsOverlapForSupersede(a.paths ?? [], b.paths ?? [])
+      );
+      if (superseder) {
+        agents.push({
+          ...a,
+          lifecycleState: 'superseded',
+          supersededBy: superseder.id,
+          routingEligible: false
+        });
+        continue;
+      }
+    }
+    agents.push({
+      ...a,
+      ...(a.lifecycleState ? { lifecycleState: a.lifecycleState } : {}),
+      ...(a.routingEligible === false ? { routingEligible: false } : {})
+    });
+  }
+  return { ...old, ...generated, agents: [...agents, ...incoming.values()] };
 }
 function computePlannedDocWrites(absRoot, session, selection = {}) {
   const { proposal } = session;
@@ -258,7 +312,7 @@ function computePlannedDocWrites(absRoot, session, selection = {}) {
 
   if (!proposal.colmeiaPreserved) {
     const rawAgents = [
-      ...proposal.reusedDefinitions.filter(d => !d.origin.startsWith('.agents/')&&!proposal.knowledgeModel?.guildPlan?.reuseProofs?.[d.id]),
+      ...proposal.reusedDefinitions.filter(d => !String(d.origin ?? '').startsWith('.agents/') && !proposal.knowledgeModel?.guildPlan?.reuseProofs?.[d.id]),
       ...proposal.universalCore,
       ...selectedSpecialists
     ];
@@ -350,6 +404,13 @@ function skillTemplateSpec(spec, proposal) {
             title: spec.title,
             description: skillContract?.objective ?? spec.objective,
             competencies: spec.competencies,
+            grimoireLayers: skillContract?.grimoireLayers ?? spec.grimoireLayers ?? null,
+            skillBindings: skillContract?.skillBindings ?? spec.skillBindings ?? [],
+            intellectualProfile: skillContract?.intellectualProfile ?? null,
+            architecturalContext: skillContract?.architecturalContext ?? [],
+            extensionStrategy: skillContract?.extensionStrategy ?? [],
+            knownPitfalls: skillContract?.knownPitfalls ?? [],
+            relatedReusedDefinitions: spec.relatedReusedDefinitions ?? [],
             triggers: spec.triggers,
             whenToUse: skillContract?.whenToUse ?? spec.triggers,
             whenNotToUse: skillContract?.whenNotToUse ?? [],
@@ -526,6 +587,66 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
 
   const proposalVersion = Number(session.proposal.proposalVersion ?? 1);
   const proposalHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
+
+  // M7: Non-destructive AGENTS.md reconciliation advisory (never overwrites human rules silently)
+  const agentsMdPath = join(absRoot, 'AGENTS.md');
+  const agentsMdExists = existsSync(agentsMdPath);
+  const currentAgentsMd = agentsMdExists ? readFileSync(agentsMdPath, 'utf8') : null;
+  const activeSpecialistLines = selectedSpecialists.map(s => `- \`${s.id}\`: ${s.title} (${(s.paths ?? []).join(', ')})`);
+  const proposedAgentsSnippet = [
+    '# MagicArchive — Guia Operacional da Guilda',
+    '',
+    '## Papéis Universais (Agente Principal / Serviço Local)',
+    ...(session.proposal.universalCore ?? []).map(u => `- \`${u.id}\` (${u.executionMode}): ${u.title}`),
+    '',
+    '## Especialistas Ativos',
+    ...(activeSpecialistLines.length ? activeSpecialistLines : ['- (nenhum especialista ativo proposto)']),
+    '',
+    '## Decretos e Verificação',
+    ...selectedDecrees.map(d => `- \`.agents/rules/${d.id}.md\`: ${d.title}`),
+    '- Recuperar competências sob demanda via `ler_conhecimento(id)` sem duplicar regras globais.',
+    ''
+  ].join('\n');
+  const mergedAgentsAdvisory = currentAgentsMd
+    ? (currentAgentsMd.includes('## Especialistas Ativos')
+        ? currentAgentsMd
+        : `${currentAgentsMd.trimEnd()}\n\n${proposedAgentsSnippet}`)
+    : proposedAgentsSnippet;
+  if (artifactReader?.path === 'AGENTS.md') artifactReader.capture(mergedAgentsAdvisory);
+  if (artifactsByPath) artifactsByPath['AGENTS.md'] = mergedAgentsAdvisory;
+  const agentsEntry = {
+    relativePath: 'AGENTS.md',
+    kind: 'reconciliation_advisory',
+    action: agentsMdExists ? 'reconcile_requires_decision' : 'propose_create',
+    requiresHumanDecision: true,
+    baseHash: currentAgentsMd !== null ? hash(currentAgentsMd) : null,
+    managedHash: managedHashes['AGENTS.md'] ?? null,
+    nextHash: hash(mergedAgentsAdvisory),
+    customizedExternally: agentsMdExists,
+    beforeText: previewContent(currentAgentsMd),
+    afterText: previewContent(mergedAgentsAdvisory),
+    diffSummary: agentsMdExists
+      ? summarizeTextDiff(currentAgentsMd, mergedAgentsAdvisory) + ' (preserva conteúdo humano; requer revisão)'
+      : `+${mergedAgentsAdvisory.split(/\r?\n/).length} linhas (proposta de AGENTS.md para decisão humana)`
+  };
+
+  const supersededLegacyEntities = (session.proposal.reusedDefinitions ?? [])
+    .filter(r => r.lifecycleState === 'superseded')
+    .map(r => ({ id: r.id, supersededBy: r.supersededBy ?? null, skillPath: r.skillPath ?? null }));
+  const preservedHumanCustomizations = [
+    ...files
+      .filter(f => ['preserve_existing_rule', 'preserve_existing_skill', 'conflict_customized'].includes(f.action))
+      .map(f => ({ relativePath: f.relativePath, action: f.action, diffSummary: f.diffSummary })),
+    ...(agentsMdExists ? [{ relativePath: 'AGENTS.md', action: 'reconcile_requires_decision', diffSummary: agentsEntry.diffSummary }] : [])
+  ];
+  const pendingHumanDecisions = [
+    ...conflicts.map(c => ({ relativePath: c.relativePath, action: c.action, diffSummary: c.diffSummary })),
+    ...files
+      .filter(f => ['preserve_existing_rule', 'preserve_existing_skill'].includes(f.action))
+      .map(f => ({ relativePath: f.relativePath, action: f.action, diffSummary: f.diffSummary })),
+    { relativePath: 'AGENTS.md', action: agentsEntry.action, diffSummary: agentsEntry.diffSummary }
+  ];
+
   const previewHash = hash(JSON.stringify({ proposalVersion, proposalHash, files: files.map(f => [f.relativePath, f.baseHash, f.nextHash, f.action]) }));
 
   const preview = {
@@ -537,7 +658,13 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     baseHashes,
     files,
     conflicts,
-    hasConflicts: conflicts.length > 0
+    hasConflicts: conflicts.length > 0,
+    reconciliation: {
+      advisories: [agentsEntry],
+      preservedHumanCustomizations,
+      supersededLegacyEntities,
+      pendingHumanDecisions
+    }
   };
   if (useCache && artifactsByPath) {
     writeCachedFoundationPreview(opts.db, preview, artifactsByPath);
@@ -1196,7 +1323,7 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     // Approval selection is part of coverage, not merely the original proposal.
     const selected=new Set(approvedSpecialists),dossiers=new Set(approvedDossiers);
     for(const system of m.systems??[]){
-      if(['external_dependency','example','generated'].includes(system.classification)||!(system.fileCount>=2||system.asmdef))continue;
+      if(['external_dependency','example','generated'].includes(system.classification)||system.rootPath==='.'||system.scopeKind==='workspace_hygiene'||!(system.scopeKind==='editor_tooling'||system.fileCount>=2||system.asmdef))continue;
       const owners=(m.specialists??[]).filter(s=>selected.has(s.id)&&['builder','specialist','constructor'].includes(s.role)&&(s.systems??[]).includes(system.id)&&(s.paths??[]).some(p=>system.rootPath===p||system.rootPath.startsWith(p+'/')));
       if((!owners.length&&!hasReusedOwner(m,system))||!dossiers.has(system.id))throw Error('V4 approval would omit a significant system owner or dossier: '+system.id);
     }

@@ -3,6 +3,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hash, id } from '../domain/index.mjs';
 import {resolveSafeProjectPath,ensureSafeDirectory,writeAtomicSafe} from './safe-path.mjs';
+import { readCompetency, searchCompetencies } from './grimoires/registry.mjs';
 
 const SECRET_FILE_RE = /^(?:\.env|mcp[_-]?config|credentials?|secrets?|tokens?)(?:[._-]|$)|\.(?:pem|key|pfx|p12)$/i;
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'Library', 'Temp', 'obj', 'Logs', 'Build', 'Builds']);
@@ -250,13 +251,17 @@ export function index(root, opts = {}) {
           status: imported.status ?? meta.status
         };
       }
-      const title = String(meta.title ?? content.match(/^#\s+(.+)$/m)?.[1] ?? rel);
+      const title = String(meta.title ?? meta.name ?? content.match(/^#\s+(.+)$/m)?.[1] ?? rel);
       const inferredType = meta.type ?? (rel.includes('incident') ? 'incident' : rel.includes('dossier') ? 'dossier' : rel.includes('skill') ? 'spell' : 'document');
       const sections = extractSections(content, path.endsWith('.json'));
+      const skillSlug = rel.endsWith('/SKILL.md') ? rel.split('/').slice(-2, -1)[0] : null;
+      const stableId = meta.id ?? meta.name ?? skillSlug ?? hash(rel).slice(0, 20);
+      const aliases = [...new Set([meta.id, meta.name, skillSlug, rel].filter(Boolean).map(String))];
 
       items.push({
         id: hash(rel).slice(0, 20),
-        stableId: meta.id ?? hash(rel).slice(0, 20),
+        stableId,
+        aliases,
         type: inferredType,
         title,
         path: rel,
@@ -282,24 +287,37 @@ export function index(root, opts = {}) {
   return items;
 }
 
-export function search(root, query = '', limit = 8) {
-  const q = String(query).toLowerCase().split(/\s+/).filter(Boolean);
-  return index(root)
+export function search(root, query = '', limit = 8, filters = {}) {
+  const qRaw = String(query ?? '');
+  const q = qRaw.toLowerCase().split(/\s+/).filter(Boolean);
+  const capped = Math.min(25, Math.max(1, Number(limit) || 8));
+  const local = index(root)
     .map(x => {
-      const hay = (x.title + ' ' + x.path + ' ' + x.description + ' ' + x.content).toLowerCase();
+      const hay = (x.title + ' ' + x.path + ' ' + x.description + ' ' + x.content + ' ' + (x.aliases ?? []).join(' ')).toLowerCase();
       return {
         ...x,
         score: q.reduce((n, w) => n + (hay.includes(w) ? 1 : 0) + (x.title.toLowerCase().includes(w) ? 2 : 0), 0)
       };
     })
-    .filter(x => !q.length || x.score > 0)
-    .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
-    .slice(0, Math.min(25, Math.max(1, Number(limit) || 8)))
+    .filter(x => !q.length || x.score > 0);
+  const types = Array.isArray(filters.types) ? filters.types : [];
+  const wantsGrimoire =
+    types.includes('grimoire_competency') ||
+    types.includes('competency') ||
+    filters.includeGrimoire === true ||
+    /(?:^|\s)(?:universal|tech|domain):/i.test(qRaw) ||
+    /\b(?:grimoire|grimorio|csharp|unity-lifecycle|unity-editor-tooling|competencia)\b/i.test(qRaw);
+  const grimoire = wantsGrimoire ? searchCompetencies(query, capped, filters) : [];
+  return [...local, ...grimoire]
+    .sort((a, b) => b.score - a.score || String(a.path).localeCompare(String(b.path)))
+    .slice(0, capped)
     .map(({ content, ...x }) => x);
 }
 
 export function readKnowledge(root, key, opts = {}) {
-  const item = index(root).find(x => x.id === key || x.stableId === key);
+  const grimoireDoc = readCompetency(key, opts);
+  if (grimoireDoc) return grimoireDoc;
+  const item = index(root).find(x => x.id === key || x.stableId === key || (x.aliases ?? []).includes(key));
   if (!item) throw new Error('Unknown knowledge ID');
   const maxBytes = Math.min(12288, Math.max(256, Number(opts.maxBytes ?? 12000)));
   let text = item.content;

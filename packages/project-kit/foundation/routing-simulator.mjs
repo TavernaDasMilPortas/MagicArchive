@@ -17,6 +17,8 @@ const STOP_WORDS = new Set([
 
 const CROSS_DOMAIN_INTENT_RE = /\b(coordinate|shared boundary|cross[- ]domain|between\b.+\band\b|coordenar|fronteira compartilhada|transversal|entre\s+os?\s+sistemas?|entre\s+dom[ií]nios?|migrar\s+contrato|unificar\s+contratos?|quebra\s+de\s+contrato|arquitetura\s+global|audit\s+overall)\b/i;
 const READ_CONSULT_CUE_RE = /\b(lendo|consultando|usando\s+interface|sem\s+alterar|sem\s+modificar|reading|consulting|read[- ]only|without\s+modifying|via\s+interface|apenas\s+consumindo)\b/i;
+const WRITE_REFACTOR_VERB_RE = /\b(alterar|alterando|refatorar|refatorando|modificar|modificando|mudar|quebrar|estender|migrar|unificar|refactor|refactoring|modify|modifying|change|changing|breaking|update|updating)\b/i;
+const CROSS_OWNER_IMPACT_RE = /\b(impactando|afetando|quebrando\s+consumidores|alterando\s+[A-Z][\w.]*(?:\s*,\s*[A-Z][\w.]*)*\s+e\s+[A-Z][\w.]*|impacting|affecting|across\s+(?:domains|specialists|owners)|entre\s+[A-Z][\w.]*\s+e\s+[A-Z][\w.]*)\b/i;
 
 function stripDiacritics(text) {
   return String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -248,10 +250,19 @@ export function buildDefaultRoutingCases(proposal) {
 }
 
 export function simulateFoundationRouting(proposal, inputCases = null) {
-  const specs = (proposal?.proposedSpecialists ?? []).filter(s => ['builder', 'specialist', 'constructor'].includes(s.role));
+  const specs = (proposal?.proposedSpecialists ?? []).filter(
+    s => ['builder', 'specialist', 'constructor'].includes(s.role) &&
+      !['superseded', 'historical'].includes(s.lifecycleState) &&
+      s.routingEligible !== false
+  );
   const skillsById = new Map((proposal?.proposedSkills ?? []).map(s => [s.id, s]));
   const scopesByOwner = new Map((proposal?.knowledgeModel?.ownershipScopes ?? proposal?.ownershipScopes ?? []).map(s => [s.primaryOwner, s]));
   const dossierBySys = new Map((proposal?.systemDossiers ?? proposal?.knowledgeModel?.dossiers ?? []).map(d => [d.systemId, d]));
+  const boundaryContracts = proposal?.proposedBoundaryContracts ?? proposal?.knowledgeModel?.boundaryContracts ?? [];
+  const sharedContractSymbols = new Set([
+    ...boundaryContracts.flatMap(c => [c.producer?.symbol, c.consumer?.symbol, c.contractSymbol]).filter(Boolean),
+    ...(proposal?.proposedContracts ?? proposal?.knowledgeModel?.contracts ?? []).map(c => c.component).filter(Boolean)
+  ].map(s => stripDiacritics(String(s)).toLowerCase().split('.').pop()));
   const hasCouncil = (proposal?.universalCore ?? []).some(u => u.id === 'guild.council' || u.role === 'council') ||
     (proposal?.knowledgeModel?.universalCore ?? []).some(u => u.id === 'guild.council' || u.role === 'council');
 
@@ -301,16 +312,29 @@ export function simulateFoundationRouting(proposal, inputCases = null) {
       escalationReason = 'low_confidence_or_out_of_scope';
       justification = `Confiança insuficiente (topScore=${top.score} < 16); missão genérica ou fora de escopo escalada ao Conselho.`;
     } else if (second.specialistId && second.score >= 16) {
-      // Distinguish genuine multi-domain contention vs clear primary owner with secondary read/consultation
+      // Distinguish genuine multi-domain / shared-contract write coordination vs clear primary owner with read-only consultation
       const bothStrongWrite = top.directWriteSignals >= 1 && second.directWriteSignals >= 1;
+      const mentionsSharedContractSymbol =
+        promptTokens.some(t => sharedContractSymbols.has(t)) ||
+        /\bI[A-Z][A-Za-z0-9_]{2,}\b/.test(prompt);
+      const sharedContractWriteImpact =
+        !readOnlyConsultIntent &&
+        WRITE_REFACTOR_VERB_RE.test(prompt) &&
+        bothStrongWrite &&
+        second.score >= 22 &&
+        (CROSS_OWNER_IMPACT_RE.test(prompt) || (mentionsSharedContractSymbol && secondToTopRatio >= 0.35));
       const explicitCrossDomainWrite = crossDomainIntent && !readOnlyConsultIntent && second.score >= 22 && secondToTopRatio >= 0.35;
       const tightContention = secondToTopRatio >= 0.72 || (secondToTopRatio >= 0.55 && absMargin <= 24 && bothStrongWrite);
       const clearDominance = secondToTopRatio < 0.45 && absMargin >= 30;
 
-      if ((explicitCrossDomainWrite || (tightContention && !clearDominance)) && !(readOnlyConsultIntent && !crossDomainIntent && secondToTopRatio < 0.75)) {
+      if ((explicitCrossDomainWrite || sharedContractWriteImpact || (tightContention && !clearDominance)) && !(readOnlyConsultIntent && !crossDomainIntent && secondToTopRatio < 0.75)) {
         routingMode = 'council_escalation';
         escalatedTo = hasCouncil ? 'guild.council' : null;
-        escalationReason = explicitCrossDomainWrite ? 'cross_domain_coordination' : 'competitive_multi_domain_overlap';
+        escalationReason = sharedContractWriteImpact
+          ? 'shared_contract_coordination'
+          : explicitCrossDomainWrite
+          ? 'cross_domain_coordination'
+          : 'competitive_multi_domain_overlap';
         justification = `Escalonado ao Conselho (${escalationReason}): ${top.specialistId} (${top.score}) vs ${second.specialistId} (${second.score}, razão=${secondToTopRatio}, margem=${absMargin}).`;
       } else {
         routingMode = 'lead_with_consultation';

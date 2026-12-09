@@ -112,6 +112,101 @@ function formatKnowledgeRefs(spec) {
   return docRefs.length ? docRefs.join('\n') : '- (nenhum dossiê vinculado; usar `buscar_conhecimento` sob demanda)';
 }
 
+function formatGrimoireBindings(spec) {
+  const layers = spec.grimoireLayers ?? null;
+  const bindings = Array.isArray(spec.skillBindings) ? spec.skillBindings : [];
+  if (!layers && !bindings.length) {
+    return '- (nenhuma camada de grimório vinculada; executar recomposição/recuperação)';
+  }
+  const lines = [];
+  if (layers) {
+    for (const layerName of ['universal', 'technology', 'domain', 'project']) {
+      const ids = Array.isArray(layers[layerName]) ? layers[layerName] : [];
+      if (ids.length) lines.push(`- **Camada \`${layerName}\`:** ${ids.map(id => `\`${id}\``).join(', ')}`);
+    }
+  }
+  for (const b of bindings) {
+    const shortHash = b.contentHash ? String(b.contentHash).slice(0, 12) : 'sem-hash';
+    const src = b.provenance?.source ?? b.sourcePath ?? 'grimoire-registry';
+    const tool = b.resolution?.mcpTool ?? 'ler_conhecimento';
+    lines.push(`- \`${b.skillId}\` (\`${b.layer}\`, v${b.version ?? '1.0.0'}, sha256:\`${shortHash}\`, origem: \`${src}\`) — recuperar sob demanda via \`${tool}(id: "${b.skillId}")\``);
+  }
+  lines.push('- _Nota: Conteúdos universais, tecnológicos e de domínio não são duplicados neste SKILL.md; são carregados sob demanda por ID e verificados por hash._');
+  return lines.join('\n');
+}
+
+function formatSentinels(spec) {
+  const related = Array.isArray(spec.relatedReusedDefinitions) ? spec.relatedReusedDefinitions : [];
+  const sentinels = related.filter(id => String(id).toLowerCase().includes('sentinela') || String(id).toLowerCase().includes('guardiao'));
+  if (!sentinels.length) return null;
+  return sentinels.map(id => `- \`${id}\` — recuperar checklist sob demanda via \`ler_conhecimento(id: "${id}")\``).join('\n');
+}
+
+export function validateRenderedSkillArtifact(skillDef, renderedMarkdown) {
+  const md = String(renderedMarkdown ?? '');
+  const missingSections = [];
+  const missingBindings = [];
+  const duplicatedCompetencyBodies = [];
+
+  const requireHeading = (heading, required) => {
+    if (required && !md.includes(heading)) missingSections.push(heading);
+  };
+
+  requireHeading('## Objetivo', Boolean(skillDef?.objective));
+  requireHeading('## Quando utilizar', Array.isArray(skillDef?.whenToUse) && skillDef.whenToUse.length > 0);
+  requireHeading('## Quando não utilizar', Array.isArray(skillDef?.whenNotToUse) && skillDef.whenNotToUse.length > 0);
+  requireHeading('## Contexto Arquitetural', Array.isArray(skillDef?.architecturalContext) && skillDef.architecturalContext.length > 0);
+  requireHeading('## Estratégia de Extensão e Construção', Array.isArray(skillDef?.extensionStrategy) && skillDef.extensionStrategy.length > 0);
+  requireHeading('## Armadilhas Conhecidas e Diagnóstico', Array.isArray(skillDef?.knownPitfalls) && skillDef.knownPitfalls.length > 0);
+  requireHeading('## Camadas do Grimório e Competências Vinculadas', Boolean(skillDef?.grimoireLayers || skillDef?.skillBindings?.length));
+  requireHeading('## Procedimento acionável', Array.isArray(skillDef?.procedure) && skillDef.procedure.length > 0);
+  requireHeading('## Situações concretas', Array.isArray(skillDef?.concreteScenarios) && skillDef.concreteScenarios.length > 0);
+  requireHeading('## Verificações necessárias', Array.isArray(skillDef?.requiredVerifications) && skillDef.requiredVerifications.length > 0);
+  requireHeading('## Plano de reversão', Boolean(skillDef?.rollbackPlan));
+
+  for (const item of skillDef?.architecturalContext ?? []) {
+    const probe = String(item).slice(0, 32);
+    if (probe && !md.includes(probe)) {
+      missingSections.push(`architecturalContext:${probe}`);
+      break;
+    }
+  }
+  for (const item of skillDef?.extensionStrategy ?? []) {
+    const probe = String(item).slice(0, 32);
+    if (probe && !md.includes(probe)) {
+      missingSections.push(`extensionStrategy:${probe}`);
+      break;
+    }
+  }
+  for (const item of skillDef?.knownPitfalls ?? []) {
+    const probe = String(item).slice(0, 32);
+    if (probe && !md.includes(probe)) {
+      missingSections.push(`knownPitfalls:${probe}`);
+      break;
+    }
+  }
+
+  for (const b of skillDef?.skillBindings ?? []) {
+    if (!md.includes(b.skillId)) missingBindings.push(b.skillId);
+    if (b.contentHash && !md.includes(String(b.contentHash).slice(0, 12))) {
+      missingBindings.push(`${b.skillId}:hash`);
+    }
+  }
+
+  // Ensure universal/technology competency full bodies are not duplicated verbatim into each specialist SKILL.md
+  if (md.includes('## Modelo Mental e Fundamentos') && md.includes('## Referências Técnicas Confiáveis')) {
+    duplicatedCompetencyBodies.push('full_grimoire_body_duplicated');
+  }
+
+  return {
+    valid: missingSections.length === 0 && missingBindings.length === 0 && duplicatedCompetencyBodies.length === 0,
+    missingSections,
+    missingBindings,
+    duplicatedCompetencyBodies,
+    bytes: Buffer.byteLength(md, 'utf8')
+  };
+}
+
 function resolveDecreeFrontmatter(spec, candidateId, description, paths) {
   const hostCaps = spec.hostCapabilities ?? {};
   const supportedTriggers = Array.isArray(hostCaps.supportedRuleTriggers)
@@ -177,7 +272,11 @@ export function renderTemplate(spec) {
     : spec.acceptance
     ? [String(spec.acceptance)]
     : [];
+  const architecturalContext = Array.isArray(spec.architecturalContext) ? spec.architecturalContext.map(String) : [];
+  const extensionStrategy = Array.isArray(spec.extensionStrategy) ? spec.extensionStrategy.map(String) : [];
+  const knownPitfalls = Array.isArray(spec.knownPitfalls) ? spec.knownPitfalls.map(String) : [];
   const limitationsAndEscalation = Array.isArray(spec.limitationsAndEscalation) ? spec.limitationsAndEscalation.map(String) : [];
+  const sentinelBlock = formatSentinels(spec);
   const evidenceIds = Array.isArray(spec.evidenceIds) ? spec.evidenceIds.map(String) : [];
   const rollbackPlan = String(spec.rollbackPlan ?? 'Reverter operação registrada no journal da Academia sem alterar arquivos alheios.').trim();
   const generatorVersion = String(spec.generatorVersion ?? '0.8.0');
@@ -221,8 +320,24 @@ export function renderTemplate(spec) {
       '## Competências',
       listField(competencies),
       '',
+      '## Camadas do Grimório e Competências Vinculadas',
+      formatGrimoireBindings(spec),
+      '',
+      '## Contexto Arquitetural',
+      listField(architecturalContext, '- Consultar fronteiras e consumidores no dossiê do sistema via MCP.'),
+      '',
+      '## Estratégia de Extensão e Construção',
+      listField([
+        ...extensionStrategy,
+        ...((spec.intellectualProfile?.constructiveCapability ?? []).filter(x => !extensionStrategy.includes(x)))
+      ], '- Estender de forma modular preservando contratos públicos e testes reproduzíveis.'),
+      '',
+      '## Armadilhas Conhecidas e Diagnóstico',
+      listField(knownPitfalls, '- Inspecionar ciclo de vida, serialização e consumidores antes de editar.'),
+      '',
       '## Conhecimentos que devem ser consultados',
       formatKnowledgeRefs(spec),
+      ...(sentinelBlock ? ['', '## Sentinelas e Revisores Sob Demanda', sentinelBlock] : []),
       '',
       '## Pré-condições',
       listField(preconditions, '- Consultar contexto mínimo do sistema via MCP antes de editar.'),

@@ -1311,7 +1311,7 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&['/api/v1/oracle','/api/v1/context-pack','/api/v1/context-pack/verify'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const verify=u.pathname==='/api/v1/context-pack/verify';
-      const a=assertShape(await body(req),verify?['paths','missionId','maxBytes','expectedPackHash']:['paths','missionId','maxBytes'],verify?['paths','expectedPackHash']:['paths']);
+      const a=assertShape(await body(req),verify?['paths','missionId','maxBytes','expectedPackHash','specialistId','prompt','competencyIds']:['paths','missionId','maxBytes','specialistId','prompt','competencyIds'],verify?['paths','expectedPackHash']:['paths']);
       if(verify&&(typeof a.expectedPackHash!=='string'||! /^[a-f0-9]{64}$/.test(a.expectedPackHash)))throw new CommandError('INVALID_INPUT','Expected a SHA-256 context pack hash',400);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
       const mission=a.missionId?missions.read(ctx,a.missionId):null;
@@ -1319,11 +1319,27 @@ const server = createServer(async (req, res) => {
       if(mission&&requestedPaths.some(p=>!scopeAllows(mission.scope,p)))throw new CommandError('SCOPE_DENIED','Requested path outside mission scope',403);
       // Recompute from server-owned workspace, not a graph submitted by an agent.
       const report=discoverProject(conf.root,{cacheFile:join(data,'foundation-cache',id(project)+'.json')});
-      const impact=analyzeImpact(report,requestedPaths),ranking=rankSpecialists(loadCatalog(conf.root),impact);
+      const catalog = loadCatalog(conf.root);
+      const impact=analyzeImpact(report,requestedPaths),ranking=rankSpecialists(catalog,impact);
       if(u.pathname==='/api/v1/oracle')return json(res,200,{impact,ranking});
       const creator=codex.list(ctx,{limit:200});
       if(creator.truncated)throw new CommandError('INSUFFICIENT_EVIDENCE','Creator context exceeds bounded inventory; review Codex before packing',422);
-      const pack=buildContextPack({report,impact,mission,creatorContext:creator.items,maxBytes:a.maxBytes??24000,projectId:project});
+      const selectedSpec = a.specialistId
+        ? (catalog.agents ?? []).find(ag => ag.id === a.specialistId) ?? null
+        : (ranking.candidates?.[0] ? (catalog.agents ?? []).find(ag => ag.id === ranking.candidates[0].id) ?? null : null);
+      const reusedDefs = (catalog.agents ?? []).filter(ag => String(ag.id).startsWith('sentinela-'));
+      const pack=buildContextPack({
+        report,
+        impact,
+        mission,
+        creatorContext:creator.items,
+        maxBytes:a.maxBytes??24000,
+        projectId:project,
+        specialist:selectedSpec,
+        prompt:a.prompt??'',
+        competencyIds:Array.isArray(a.competencyIds)?a.competencyIds:null,
+        reusedDefinitions:reusedDefs
+      });
       if(verify)return json(res,200,verifyContextPack(pack,a.expectedPackHash));
       metrics.recordContextBytes(project,'context_pack',pack.bytesUsed);
       return json(res,200,{impact,ranking,pack,creatorConflicts:creator.possibleConflicts,contractActivation:'not_available_pending_independent_review'});

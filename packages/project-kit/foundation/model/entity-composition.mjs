@@ -1,4 +1,10 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { hash } from '../../../domain/index.mjs';
+import {
+  selectCompetenciesForSpecialist,
+  makeBindingFromCompetency
+} from '../../grimoires/registry.mjs';
 
 const FOREIGN_PROJECT_PATTERNS = [
   { token: 'celestial cross', re: /\bcelestial[\s_-]*cross\b/gi },
@@ -8,44 +14,30 @@ const FOREIGN_PROJECT_PATTERNS = [
 ];
 
 /**
- * Resolves 3-layer skill composition (`universal`, `technology`, `project`) and binds
- * existing catalog skills by (skillId, version, contentHash) to avoid duplicate authoring.
+ * Resolves real 3-layer skill composition (`universal`, `technology`, `domain` + `project`)
+ * backed by retrievable Grimoire content and verified SHA-256 content hashes.
  */
 export function resolveSkillBindings(spec, sys, existingCatalog = {}, modelContext = {}) {
   const existingSkills = Array.isArray(existingCatalog?.skills) ? existingCatalog.skills : [];
-  const technologies = [...new Set(spec.competencies ?? [])].filter(c =>
-    ['csharp', 'typescript', 'javascript', 'python', 'unity', 'unity-lifecycle', 'roslyn'].includes(c)
-  );
   const sysIds = new Set(spec.systems ?? (sys ? [sys.id] : []));
   const specPaths = spec.paths ?? (sys ? [sys.rootPath] : []);
+  const systems = (spec.systems ?? [])
+    .map(id => modelContext?.systemsById?.get?.(id))
+    .filter(Boolean);
+  if (sys && !systems.length) systems.push(sys);
+
+  const stack = modelContext?.stack ?? {};
+  const projectRoot = modelContext?.projectRoot ?? null;
+  const selectedGrimoires = selectCompetenciesForSpecialist(spec, systems, stack);
 
   const bindings = [];
   const seenSkillIds = new Set();
 
-  // Layer 1: Universal baseline verification & knowledge continuity binding
-  bindings.push({
-    skillId: 'universal:knowledge-and-verification',
-    layer: 'universal',
-    version: '1.0.0',
-    contentHash: hash('universal:knowledge-and-verification:v1'),
-    reused: false,
-    sourcePath: null
-  });
-  seenSkillIds.add('universal:knowledge-and-verification');
-
-  // Layer 2: Technology bindings
-  for (const tech of technologies.slice(0, 4)) {
-    const skillId = `tech:${tech}`;
-    if (seenSkillIds.has(skillId)) continue;
-    seenSkillIds.add(skillId);
-    bindings.push({
-      skillId,
-      layer: 'technology',
-      version: '1.0.0',
-      contentHash: hash(`tech:${tech}:v1`),
-      reused: false,
-      sourcePath: null
-    });
+  // Layers 1, 2 & Domain: Real retrievable Grimoire competencies with content SHA-256
+  for (const comp of selectedGrimoires) {
+    if (seenSkillIds.has(comp.id)) continue;
+    seenSkillIds.add(comp.id);
+    bindings.push(makeBindingFromCompetency(comp));
   }
 
   // Layer 3: Existing project skills matching system/domain/path before authoring new project skill
@@ -62,27 +54,82 @@ export function resolveSkillBindings(spec, sys, existingCatalog = {}, modelConte
     if (matchesSystem || matchesPath) {
       if (seenSkillIds.has(existing.id)) continue;
       seenSkillIds.add(existing.id);
+      const srcRel = existing.path ?? existing.skillPath ?? `.agents/skills/${existing.id}/SKILL.md`;
+      let diskHash = existing.contentHash ?? null;
+      if (!diskHash && projectRoot && srcRel) {
+        try {
+          const abs = resolve(projectRoot, srcRel);
+          if (existsSync(abs)) diskHash = hash(readFileSync(abs, 'utf8'));
+        } catch {
+          // ignore unreadable path
+        }
+      }
       bindings.push({
         skillId: existing.id,
         layer: 'project',
         version: existing.version ?? '1.0.0',
-        contentHash: existing.contentHash ?? hash(JSON.stringify({ id: existing.id, path: existing.path ?? existing.skillPath ?? '' })),
+        contentHash: diskHash ?? hash(JSON.stringify({ id: existing.id, path: srcRel, objective: existing.objective ?? '', systems: existingSystems })),
+        provenance: {
+          source: srcRel,
+          verifiedAgainst: 'existing-project-skill',
+          authoritative: true
+        },
+        resolution: {
+          uri: `project://${srcRel}`,
+          mcpTool: 'ler_conhecimento',
+          searchable: true,
+          retrievalMode: 'on_demand_sectioned',
+          availableDuringMission: true
+        },
+        reuseStrategy: {
+          mode: 'preserve_and_reference',
+          updatePolicy: 'reconcile_on_revision',
+          noDuplicationInSkillMd: true
+        },
         reused: true,
-        sourcePath: existing.path ?? existing.skillPath ?? `.agents/skills/${existing.id}/SKILL.md`
+        resolved: true,
+        sourcePath: srcRel
       });
     }
   }
 
-  // Primary domain skill binding (marked reused if already covered in layer 3, else newly composed candidate)
+  // Primary domain project skill binding
   const primaryReused = bindings.find(b => b.layer === 'project' && b.reused);
   if (!primaryReused) {
+    const projectRel = spec.skillPath ?? `.agents/skills/${spec.id}/SKILL.md`;
+    const projectContentFingerprint = JSON.stringify({
+      id: spec.id,
+      objective: spec.objective ?? '',
+      responsibilities: spec.responsibilities ?? [],
+      paths: specPaths,
+      systems: [...sysIds],
+      symbols: spec.symbols ?? []
+    });
     bindings.push({
       skillId: spec.id,
       layer: 'project',
       version: '1.0.0',
-      contentHash: hash(`project:${spec.id}:${specPaths.join(',')}`),
+      contentHash: hash(projectContentFingerprint),
+      provenance: {
+        source: projectRel,
+        verifiedAgainst: 'foundation-composed-skill',
+        authoritative: true
+      },
+      resolution: {
+        uri: `project://${projectRel}`,
+        mcpTool: 'ler_conhecimento',
+        searchable: true,
+        retrievalMode: 'on_demand_sectioned',
+        availableDuringMission: true
+      },
+      reuseStrategy: {
+        mode: 'materialized_skill_md',
+        updatePolicy: 'reconcile_on_revision',
+        noDuplicationInSkillMd: false
+      },
       reused: false,
-      sourcePath: spec.skillPath ?? `.agents/skills/${spec.id}/SKILL.md`
+      resolved: true,
+      sourcePath: projectRel
     });
   }
 
@@ -90,6 +137,7 @@ export function resolveSkillBindings(spec, sys, existingCatalog = {}, modelConte
     grimoireLayers: {
       universal: bindings.filter(b => b.layer === 'universal').map(b => b.skillId),
       technology: bindings.filter(b => b.layer === 'technology').map(b => b.skillId),
+      domain: bindings.filter(b => b.layer === 'domain').map(b => b.skillId),
       project: bindings.filter(b => b.layer === 'project').map(b => b.skillId)
     },
     skillBindings: bindings
