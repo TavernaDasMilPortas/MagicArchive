@@ -31,10 +31,11 @@ export function validateLifecycle(e,s){
   }
   if(type==='help.opinion_recorded'){
    if(!hr||hr.state==='resolved'||hr.state==='rejected'||!hasText(p.recommendation))throw Error('Open help request and recommendation required');
+   if(p.provenanceKind!==undefined&&!['skill_consultation','knowledge_retrieval','simulated_by_primary_agent','distinct_agent_opinion','real_delegation','verified_execution'].includes(p.provenanceKind))throw Error('Invalid opinion provenanceKind');
   }
   if(type==='help.resolved'){
    if(!hr||!hasText(p.decision)||!hasText(p.reason))throw Error('Help resolution requires decision and reason');
-   if(!trusted&&!['guild.archmage','abelha-rainha'].includes(e.agentDefinitionId))throw Error('Only user or coordinator can record final council resolution');
+   if(!trusted&&!['guild.archmage','abelha-rainha'].includes(e.agentDefinitionId))throw Error('Only user or coordinator (agentDefinitionId: "guild.archmage" or "abelha-rainha") can record final council resolution');
   }
  }
  if(type.startsWith('candidate.')){
