@@ -102,7 +102,17 @@ try{
   assert.equal(refined.qualityReport.operationalRubric.blockingCount,0);
   await revisionJob({baseProposalHash:refined.proposal.proposalHash,summary:'Review updated fixture entities',evidenceRefs:['src/main.ts','src/other.ts'],semanticReviews:refined.qualityReport.semanticReview.requiredEntities.map(entity=>({entityId:entity.entityId,status:'limited',summary:'Synthetic fixture source inspected',evidenceRefs:['src/main.ts'],scenarios:['Verify source contracts'],gaps:['Runtime unavailable']}))});
  }
- await foundationPanel.getByText('Revisão persistente',{exact:true}).waitFor();await page.getByRole('button',{name:/Aprovar Proposta/}).waitFor({state:'visible'});await page.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent?.includes('Aprovar Proposta')&&!b.disabled),{},{timeout:15000});assert.equal(await page.getByRole('button',{name:/Aprovar Proposta/}).isEnabled(),true);await close();
+ await foundationPanel.getByText('Revisão persistente',{exact:true}).waitFor();
+ await approveButton.waitFor({state:'visible'});
+ await foundationPanel.getByText('Confira o resumo das consequências e aprove somente se estiver de acordo.',{exact:true}).waitFor({state:'visible',timeout:15000});
+ const consequencesCheckbox=foundationPanel.getByRole('checkbox',{name:/Confirmo que examinei os diffs/});
+ assert.equal(await consequencesCheckbox.isEnabled(),true);
+ assert.equal(await approveButton.isDisabled(),true,'Aprovar Proposta must stay disabled before explicit consequences confirmation');
+ await consequencesCheckbox.check();
+ assert.equal(await approveButton.isEnabled(),true,'Aprovar Proposta must enable after explicit consequences confirmation');
+ await consequencesCheckbox.uncheck();
+ assert.equal(await approveButton.isDisabled(),true,'Aprovar Proposta must return to disabled when confirmation is unchecked');
+ await close();
  for(const viewport of [{width:1440,height:900},{width:800,height:700},{width:390,height:844}]){
  await page.setViewportSize(viewport);await page.getByRole('button',{name:'Ajustar Tudo',exact:true}).click();
  const labels=page.getByRole('button',{name:'Rótulos',exact:true});const previous=await labels.getAttribute('aria-pressed');await labels.click();assert.notEqual(await labels.getAttribute('aria-pressed'),previous);await labels.click();
@@ -147,6 +157,33 @@ try{
  panel=await open('Grande Biblioteca');await panel.getByText('Grande Biblioteca · aprovação e adoção de resumos',{exact:true}).waitFor({state:'visible'});await close();
  await exerciseNativePortal(context,{projectId:p,port,mcp,screenshotDir:process.env.MA_SCREENSHOT_DIR});
  const pilotReport=await api('/api/v1/pilot/evidence');assert.equal(pilotReport.status,200);assert.equal(pilotReport.payload.projectId,p);assert.equal(pilotReport.payload.foundation.readyToMaterialize,false);assert.equal(pilotReport.payload.hostDiscovery,'not_tested');assert.equal((await api('/api/v1/pilot/evidence',agent)).status,403);
+ // Disposable fixture reconciliation, approval, and separate materialization flow.
+ mkdirSync(join(root,'docs/magicarchive'),{recursive:true});
+ writeFileSync(join(root,'docs/magicarchive/architecture-map.json'),JSON.stringify({custom:'keep-me',systems:[]},null,2)+'\n');
+ const reconPanel=await open('Fundação');
+ await reconPanel.getByText('Reconciliação de Conflitos e Artefatos Existentes',{exact:true}).waitFor({state:'visible',timeout:15000});
+ await reconPanel.getByText('1 conflito(s) bloqueante(s)',{exact:true}).waitFor({state:'visible',timeout:15000});
+ const reconApproveBtn=reconPanel.getByRole('button',{name:/Aprovar Proposta/});
+ const reconConsequencesCheckbox=reconPanel.getByRole('checkbox',{name:/Confirmo que examinei os diffs/});
+ assert.equal(await reconConsequencesCheckbox.isDisabled(),true);
+ assert.equal(await reconApproveBtn.isDisabled(),true);
+ await reconPanel.getByRole('radio',{name:/Preservar existente/}).check();
+ await reconPanel.getByText('Sem conflitos bloqueantes',{exact:true}).waitFor({state:'visible',timeout:15000});
+ assert.equal(await reconApproveBtn.isDisabled(),true,'Aprovar Proposta must stay disabled until consequences are confirmed');
+ await reconConsequencesCheckbox.check();
+ assert.equal(await reconApproveBtn.isEnabled(),true);
+ await reconApproveBtn.click();
+ await reconPanel.getByText('2. Materialização Separada na Academia',{exact:true}).waitFor({state:'visible',timeout:15000});
+ const materializeBtn=reconPanel.getByRole('button',{name:'Materializar na Academia',exact:true});
+ await materializeBtn.waitFor({state:'visible'});
+ assert.equal(await materializeBtn.isDisabled(),true,'Materializar na Academia must stay disabled before separate confirmation');
+ const materializeCheckbox=reconPanel.getByRole('checkbox',{name:/Confirmo separadamente a escrita em disco/});
+ await materializeCheckbox.check();
+ assert.equal(await materializeBtn.isEnabled(),true);
+ await materializeBtn.click();
+ await reconPanel.getByText('Recibo de Materialização',{exact:true}).waitFor({state:'visible',timeout:15000});
+ assert.equal(JSON.parse(readFileSync(join(root,'docs/magicarchive/architecture-map.json'),'utf8')).custom,'keep-me');
+ await close();
  assert.equal(errors.length,0,'Uncaught browser error: '+errors.join('; '));
  console.log('Browser + Core + MCP + Git fixture integration passed; host/Unity/Consagracao not executed.');
 }finally{
