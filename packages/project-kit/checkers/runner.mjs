@@ -323,9 +323,27 @@ function runLifecycleSignals(root, deadline) {
   };
 }
 
+function deriveVerdict(raw) {
+  if (raw?.verdict) return raw.verdict;
+  if (raw?.status === 'passed') {
+    if (raw.partialCoverage === true || raw.coverage?.partial === true || raw.coverage?.truncated === true) {
+      return 'partial_coverage';
+    }
+    return 'passed';
+  }
+  if (raw?.status === 'failed') return 'failed';
+  if (raw?.status === 'not_executed') {
+    const text = (raw.limitations ?? []).join(' ').toLowerCase();
+    if (/not present|no incidents|no .*file|directory not present/.test(text)) return 'not_applicable';
+    if (/unity|editor|authorized|cli|not configured|capability|missing|dependency/.test(text)) return 'blocked_by_dependency';
+    return 'not_executed';
+  }
+  return 'not_executed';
+}
+
 function runRegressionIncidents(root) {
   const dir = join(root, 'docs', 'magicarchive', 'incidents');
-  if (!existsSync(dir)) return { status: 'not_executed', findings: [], limitations: ['No incidents directory present'] };
+  if (!existsSync(dir)) return { status: 'not_executed', verdict: 'not_applicable', findings: [], limitations: ['No incidents directory present'] };
   const findings = [];
   for (const name of readdirSync(dir).filter(n => n.endsWith('.json'))) {
     const rel = `docs/magicarchive/incidents/${name}`;
@@ -367,6 +385,7 @@ export async function runChecker(root, checkerId, opts = {}) {
       fingerprint: null,
       scope,
       status: 'infrastructure_error',
+      verdict: 'not_executed',
       findings: [{ code: 'SCOPE_OUTSIDE_ALLOWED_ROOTS', severity: 'error', path: scope.join(','), expected: def.allowedRoots.join(', '), observed: scope.join(', '), suggestion: 'Use paths inside allowed roots' }],
       totalFindings: 1,
       durationMs: Date.now() - start,
@@ -385,6 +404,7 @@ export async function runChecker(root, checkerId, opts = {}) {
       fingerprint: null,
       scope,
       status: 'cancelled',
+      verdict: 'not_executed',
       findings: [],
       totalFindings: 0,
       durationMs: Date.now() - start,
@@ -437,6 +457,7 @@ export async function runChecker(root, checkerId, opts = {}) {
       fingerprint,
       scope,
       status: raw.status,
+      verdict: deriveVerdict(raw),
       findings: (raw.findings ?? []).slice(0, 100),
       totalFindings: (raw.findings ?? []).length,
       durationMs: Date.now() - start,
@@ -457,6 +478,7 @@ export async function runChecker(root, checkerId, opts = {}) {
       fingerprint,
       scope,
       status: isCancelled ? 'cancelled' : isTimeout ? 'timeout' : 'infrastructure_error',
+      verdict: isCancelled || isTimeout ? 'not_executed' : 'blocked_by_dependency',
       findings: [{
         code: isTimeout ? 'CHECKER_TIMEOUT' : 'RUNNER_ERROR',
         severity: 'error',

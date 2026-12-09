@@ -705,7 +705,8 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/checkers/suggest') {
       const a = await body(req);
       const paths = Array.isArray(a.paths) ? a.paths.filter(p => typeof p === 'string') : [];
-      return json(res, 200, a.detailed ? suggestCheckersWithReasons(paths, { risk: a.risk, closing: a.closing === true }) : suggestedCheckers(paths));
+      if (a.detailed === false) return json(res, 200, suggestedCheckers(paths));
+      return json(res, 200, suggestCheckersWithReasons(paths, { risk: a.risk, closing: a.closing === true, projectRoot: conf?.root ?? null }));
     }
     if (req.method === 'POST' && u.pathname === '/api/checkers/run') {
       if (demo) return json(res, 403, { error: 'Demo cannot run real project checkers' });
@@ -1828,6 +1829,30 @@ const server = createServer(async (req, res) => {
               primaryAgentConfirmed: Boolean(confItem.primaryAgentConfirmed),
               hostDefinitionId: confItem.id
             };
+          }
+          const universalById = new Map((st.session.proposal?.universalCore ?? []).map(u => [u.id, u]));
+          const specById = new Map((st.session.proposal?.proposedSpecialists ?? []).map(s => [s.id, s]));
+          for (const ee of evMap.values()) {
+            const proto = universalById.get(ee.entityId);
+            if (proto || ee.entityId.startsWith('guild.')) {
+              const isServiceRole = proto?.executionMode === 'service_checker_role' || ee.entityId === 'guild.guardian';
+              ee.entityRole = isServiceRole ? 'universal_service_protocol' : 'universal_primary_protocol';
+              ee.discoveryMechanism = proto?.hostAvailability ?? (isServiceRole ? 'local_service_allowlisted' : 'primary_agent_role');
+              if (!ee.hostDiscovered?.confirmed) {
+                ee.hostDiscovered = {
+                  ...ee.hostDiscovered,
+                  confirmed: null,
+                  status: 'not_applicable_built_in_protocol',
+                  note: 'Built-in universal protocol; never materialized as a host .agents/skills/ file.'
+                };
+              }
+            } else {
+              const sp = specById.get(ee.entityId);
+              const isGuardianSkill = ee.entityId.startsWith('guardiao-') || sp?.role === 'checker';
+              ee.entityRole = isGuardianSkill ? 'project_guardian_skill' : 'project_specialist_skill';
+              ee.discoveryMechanism = 'host_skill_manifest';
+              if (isGuardianSkill) ee.relatedProtocols = ['guild.guardian'];
+            }
           }
           snap.entityEvidence = [...evMap.values()];
         }
