@@ -1273,18 +1273,58 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'){const a=await body(req);const action=u.pathname.endsWith('/investigate')?'advanceInvestigation':u.pathname.endsWith('/prepare')?'prepareGuild':u.pathname.endsWith('/submit')?'submitGuild':u.pathname.endsWith('/plan')?'submit':'begin';if(action==='begin'&&getFoundationStatus(store.db,project).session?.requiresV5Recomposition&&a.refresh===true&&!actor.admin)return json(res,403,{error:'Starting a new guided Foundation from a migrated reviewed proposal requires local user authorization'});if(action==='begin'&&getFoundationStatus(store.db,project).session?.requiresV5Recomposition&&!foundationGuidance.get(project).exists&&!actor.admin)return json(res,403,{error:'Migrated proposal requires local user authorization'});return json(res,200,foundationGuidance[action](project,conf.root,a));}
       return json(res,404,{error:'Guidance action unavailable'});
     }
+    const previewSelectionForSession=(session)=>{
+      if(session?.stage==='approval'&&session.approval?.proposalHash===session.proposal?.proposalHash){
+        const sel={};
+        if(Array.isArray(session.approval.approvedSpecialists))sel.approvedSpecialists=session.approval.approvedSpecialists;
+        if(Array.isArray(session.approval.approvedDossiers))sel.approvedDossiers=session.approval.approvedDossiers;
+        if(Array.isArray(session.approval.approvedDecrees))sel.approvedDecrees=session.approval.approvedDecrees;
+        if(session.approval.reconciliationDecisions&&typeof session.approval.reconciliationDecisions==='object'&&!Array.isArray(session.approval.reconciliationDecisions)){
+          sel.reconciliationDecisions=session.approval.reconciliationDecisions;
+        }
+        return sel;
+      }
+      return {};
+    };
+    const previewSelectionFromBody=(a)=>{
+      const sel={};
+      if(Array.isArray(a?.approvedSpecialists))sel.approvedSpecialists=a.approvedSpecialists;
+      if(Array.isArray(a?.approvedDossiers))sel.approvedDossiers=a.approvedDossiers;
+      if(Array.isArray(a?.approvedDecrees))sel.approvedDecrees=a.approvedDecrees;
+      if(a?.reconciliationDecisions&&typeof a.reconciliationDecisions==='object'&&!Array.isArray(a.reconciliationDecisions)){
+        sel.reconciliationDecisions=a.reconciliationDecisions;
+      }
+      return sel;
+    };
     if(req.method==='GET'&&u.pathname==='/api/foundation/preview/artifact'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const st=getFoundationStatus(store.db,project);
       if(!st.session)return json(res,404,{error:'Foundation session not found'});
-      return json(res,200,readFoundationPreviewArtifact(conf.root,st.session,{path:u.searchParams.get('path'),expectedProposalHash:u.searchParams.get('expectedProposalHash'),expectedPreviewHash:u.searchParams.get('expectedPreviewHash'),offset:Number(u.searchParams.get('offset')??0),limit:Number(u.searchParams.get('limit')??12000),db:store.db}));
+      return json(res,200,readFoundationPreviewArtifact(conf.root,st.session,{path:u.searchParams.get('path'),expectedProposalHash:u.searchParams.get('expectedProposalHash'),expectedPreviewHash:u.searchParams.get('expectedPreviewHash'),offset:Number(u.searchParams.get('offset')??0),limit:Number(u.searchParams.get('limit')??12000),selection:previewSelectionForSession(st.session),db:store.db}));
+    }
+    if(req.method==='POST'&&u.pathname==='/api/foundation/preview/artifact'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const st=getFoundationStatus(store.db,project);
+      if(!st.session)return json(res,404,{error:'Foundation session not found'});
+      const a=await body(req);
+      const sel=previewSelectionFromBody(a);
+      return json(res,200,readFoundationPreviewArtifact(conf.root,st.session,{path:a.path,expectedProposalHash:a.expectedProposalHash,expectedPreviewHash:a.expectedPreviewHash,offset:Number(a.offset??0),limit:Number(a.limit??12000),selection:Object.keys(sel).length?sel:previewSelectionForSession(st.session),db:store.db}));
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/preview') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot preview project foundation' });
       if (!conf) throw Error('Project not registered');
       const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
-      return json(res, 200, buildFoundationPreview(conf.root, st.session, {}, null, { db: store.db }));
+      return json(res, 200, buildFoundationPreview(conf.root, st.session, previewSelectionForSession(st.session), null, { db: store.db }));
+    }
+    if (req.method === 'POST' && u.pathname === '/api/foundation/preview') {
+      if (demo) return json(res, 403, { error: 'Demo mode cannot preview project foundation' });
+      if (!conf) throw Error('Project not registered');
+      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
+      if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
+      const a = await body(req);
+      const sel = previewSelectionFromBody(a);
+      return json(res, 200, buildFoundationPreview(conf.root, st.session, Object.keys(sel).length ? sel : previewSelectionForSession(st.session), null, { db: store.db }));
     }
     if(u.pathname==='/api/v1/unity/capabilities'||u.pathname==='/api/v1/unity/plan'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});

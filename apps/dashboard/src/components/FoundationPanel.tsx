@@ -1,6 +1,23 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { dashboardApi } from '../api';
 import { FoundationMapPreview } from './foundation/FoundationMapPreview';
+import {
+  type ArtifactPageState,
+  FoundationReconciliationPanel
+} from './foundation/FoundationReconciliationPanel';
+import {
+  emptyReconciliationDecisions,
+  evaluateApprovalEligibility,
+  evaluateMaterializationEligibility,
+  hasAnyReconciliationDecision,
+  invalidateIncompatibleDecisions,
+  type PreviewData,
+  type PreviewFile,
+  type PreviewReconciliation,
+  type ReconciliationDecisions,
+  sanitizeReconciliationPayload,
+  summarizeReconciliationConsequences
+} from './foundation/reconciliationModel';
 import type { WorldLayout } from '../world/model';
 import type { CatalogAgent, SnapshotState } from '../types';
 
@@ -32,16 +49,6 @@ interface ArchitectureEdge {
   confidence?: string;
   evidence?: string;
   resolution?: string;
-}
-
-interface PreviewFile {
-  relativePath: string;
-  kind: string;
-  action: string;
-  diffSummary: string;
-  customizedExternally?: boolean;
-  beforeText?: string | null;
-  afterText?: string | null;
 }
 
 interface MaterializedDef {
@@ -133,9 +140,27 @@ interface FoundationSessionView {
       requiredCount?:number; reviewedCount?:number; missing?:string[]; limited?:string[]; requiredEntities?:Array<{entityId:string;entityKind:string;paths:string[]}>;
     };
   };
+  approval?: {
+    approvedAt?: string;
+    actor?: string;
+    note?: string;
+    proposalVersion?: number;
+    proposalHash?: string;
+    previewHash?: string;
+    reconciliationDecisions?: Partial<ReconciliationDecisions>;
+  } | null;
   materialization?: {
     materializedDefinitions?: MaterializedDef[];
     journalOperationId?: string;
+    materializedAt?: string;
+    writtenFiles?: Array<{ relativePath: string; action?: string; sha256?: string }>;
+    archivedLegacySkills?: Array<{
+      entityId: string;
+      archivePath: string;
+      hostDiscoveryPath: string;
+      contentHash?: string;
+      restoreProcedure?: string;
+    }>;
   };
   activation?: {
     confirmedHostIds?: string[];
@@ -202,12 +227,29 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   onError
 }) => {
   const [statusData, setStatusData] = useState<{ exists: boolean; stage: string; session: FoundationSessionView | null } | null>(null);
-  const [previewData, setPreviewData] = useState<{ proposalVersion?: number; proposalHash?: string; previewHash?: string; hasConflicts?: boolean; files: PreviewFile[] } | null>(null);
+  const [previewData, setPreviewData] = useState<PreviewData | null>(null);
+  const [reconciliationDecisions, setReconciliationDecisions] = useState<ReconciliationDecisions>(emptyReconciliationDecisions);
+  const [consequencesConfirmed, setConsequencesConfirmed] = useState(false);
+  const [materializeConfirmed, setMaterializeConfirmed] = useState(false);
+  const [previewUpdating, setPreviewUpdating] = useState(false);
+  const [invalidationNotice, setInvalidationNotice] = useState('');
+  const previewDataRef = useRef<PreviewData | null>(null);
+  const decisionsRef = useRef<ReconciliationDecisions>(reconciliationDecisions);
+  decisionsRef.current = reconciliationDecisions;
+  const previewRecomputeAbort = useRef<AbortController | null>(null);
   const [archMap, setArchMap] = useState<{ available: boolean; reviewedCommit?: string; investigationState?: string; nodes: ArchitectureNode[]; edges: ArchitectureEdge[] } | null>(null);
   const [recon, setRecon] = useState<ReconnaissanceResult | null>(null);
   const [regenPlan, setRegenPlan] = useState<{ planId?: string; projectId?: string; hasConflicts?: boolean; semanticReviewed?: boolean; learningReviewRequired?:number; learningInventory?:{entries:Array<{path:string;hash:string}>;excluded:Array<{path:string;reason:string}>;events:{count:number;cursor:number}}; learningReviews?:Array<{path:string;disposition:string;summary:string}>; proposedSpecialists?: Array<{id:string;title?:string;role?:string;family?:string}>; proposalHash?: string; proposalVersion?: number; entityPlan?: Array<{ relativePath: string; action: string; reason: string; beforeText?: string|null; afterText?: string|null }> } | null>(null);
   const [regenChoices,setRegenChoices] = useState<Record<string,string>>({});
-  useEffect(()=>{ setRegenPlan(null); setRegenChoices({}); },[project]);
+  useEffect(()=>{
+    setRegenPlan(null);
+    setRegenChoices({});
+    setReconciliationDecisions(emptyReconciliationDecisions());
+    setConsequencesConfirmed(false);
+    setMaterializeConfirmed(false);
+    setInvalidationNotice('');
+    previewDataRef.current = null;
+  },[project]);
   const [selectedConfirmIds, setSelectedConfirmIds] = useState<string[]>([]);
   const [confirmEvidence, setConfirmEvidence] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
@@ -220,7 +262,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const [reviewFilter,setReviewFilter]=useState('all');
   const [reviewQuery,setReviewQuery]=useState('');
   const [previewQuery,setPreviewQuery]=useState('');
-  const [artifactPage,setArtifactPage]=useState<{path:string;proposalHash:string;previewHash:string;content:string;nextOffset:number|null;offset:number;totalCharacters:number}|null>(null);
+  const [artifactPage,setArtifactPage]=useState<ArtifactPageState|null>(null);
   const [artifactBusy,setArtifactBusy]=useState(false);
   const [artifactError,setArtifactError]=useState('');
   const artifactAbort=useRef<AbortController|null>(null);
@@ -229,7 +271,10 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
     if(!previewData?.proposalHash||!previewData.previewHash)return;
     artifactAbort.current?.abort();const controller=new AbortController();artifactAbort.current=controller;
     setArtifactBusy(true);setArtifactError('');
-    try{const page=await dashboardApi.foundationPreviewArtifact(project,token,path,previewData.proposalHash,previewData.previewHash,offset,controller.signal);if(!controller.signal.aborted)setArtifactPage({...page,path});}
+    const activeDecisions = hasAnyReconciliationDecision(decisionsRef.current)
+      ? (sanitizeReconciliationPayload(decisionsRef.current) as unknown as Record<string, unknown>)
+      : undefined;
+    try{const page=await dashboardApi.foundationPreviewArtifact(project,token,path,previewData.proposalHash,previewData.previewHash,offset,controller.signal,activeDecisions);if(!controller.signal.aborted)setArtifactPage({...page,path});}
     catch(e){if(!controller.signal.aborted){setArtifactPage(null);setArtifactError(e instanceof Error?e.message:'Não foi possível ler o artefato.');}}
     finally{if(!controller.signal.aborted)setArtifactBusy(false);}
   }
@@ -243,10 +288,54 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   const jobActive=revisionJob?.state==='queued'||revisionJob?.state==='running';
   const guidancePending=Boolean(guidance?.exists&&guidance.state!=='composed');
 
+  const toPreviewData = (prev: Record<string, unknown>): PreviewData => ({
+    proposalVersion: Number(prev.proposalVersion ?? 1),
+    proposalHash: String(prev.proposalHash ?? ''),
+    previewHash: String(prev.previewHash ?? ''),
+    hasConflicts: Boolean(prev.hasConflicts),
+    baseHashes: (prev.baseHashes ?? undefined) as Record<string, string | null> | undefined,
+    files: (prev.files ?? []) as PreviewFile[],
+    conflicts: (prev.conflicts ?? undefined) as PreviewFile[] | undefined,
+    reconciliation: (prev.reconciliation ?? undefined) as PreviewReconciliation | undefined
+  });
+
+  const handleChangeDecisions = useCallback((next: ReconciliationDecisions) => {
+    setReconciliationDecisions(next);
+    decisionsRef.current = next;
+    setConsequencesConfirmed(false);
+    setMaterializeConfirmed(false);
+    setInvalidationNotice('');
+    if (!project || demo) return;
+    previewRecomputeAbort.current?.abort();
+    const ac = new AbortController();
+    previewRecomputeAbort.current = ac;
+    setPreviewUpdating(true);
+    void (async () => {
+      try {
+        const raw = await dashboardApi.foundationPreviewWithDecisions(
+          project,
+          token,
+          { reconciliationDecisions: sanitizeReconciliationPayload(next) },
+          ac.signal
+        );
+        if (ac.signal.aborted) return;
+        const mapped = toPreviewData(raw);
+        previewDataRef.current = mapped;
+        setPreviewData(mapped);
+      } catch (e) {
+        if (!ac.signal.aborted) onError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!ac.signal.aborted) setPreviewUpdating(false);
+      }
+    })();
+  }, [project, token, demo, onError]);
+
   const reload = useCallback(async () => {
     if (!project) return;
     abortRef.current?.abort();
+    previewRecomputeAbort.current?.abort();
     const ac = new AbortController();abortRef.current=ac;
+    const oldPreview = previewDataRef.current;
     setPreviewData(null);
     try {
       const [st, map] = await Promise.all([
@@ -271,19 +360,62 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
       });
       if (sessionObj && !demo) {
         try {
-          const prev = await dashboardApi.foundationPreview(project, token, ac.signal);
+          const prevRaw = await dashboardApi.foundationPreview(project, token, ac.signal);
           if(ac.signal.aborted)return;
-          setPreviewData({
-            proposalVersion: Number(prev.proposalVersion ?? 1),
-            proposalHash: String(prev.proposalHash ?? ''),
-            previewHash: String(prev.previewHash ?? ''),
-            hasConflicts: Boolean(prev.hasConflicts),
-            files: (prev.files ?? []) as PreviewFile[]
-          });
+          let mapped = toPreviewData(prevRaw);
+          if (
+            st.stage === 'approval' &&
+            sessionObj.approval?.proposalHash === sessionObj.proposal?.proposalHash &&
+            sessionObj.approval?.reconciliationDecisions
+          ) {
+            const approvedDecs: ReconciliationDecisions = {
+              ...emptyReconciliationDecisions(),
+              ...sessionObj.approval.reconciliationDecisions,
+              fileDecisions: { ...(sessionObj.approval.reconciliationDecisions.fileDecisions ?? {}) },
+              archiveSupersededSkills: [...(sessionObj.approval.reconciliationDecisions.archiveSupersededSkills ?? [])],
+              upgradeSkillIds: [...(sessionObj.approval.reconciliationDecisions.upgradeSkillIds ?? [])],
+              upgradeRuleIds: [...(sessionObj.approval.reconciliationDecisions.upgradeRuleIds ?? [])]
+            };
+            setReconciliationDecisions(approvedDecs);
+            decisionsRef.current = approvedDecs;
+            if (oldPreview && oldPreview.previewHash !== mapped.previewHash) {
+              setMaterializeConfirmed(false);
+            }
+          } else {
+            const inv = invalidateIncompatibleDecisions(decisionsRef.current, oldPreview, mapped);
+            let effectiveDecisions = inv.decisions;
+            if (inv.invalidated) {
+              setReconciliationDecisions(effectiveDecisions);
+              decisionsRef.current = effectiveDecisions;
+              setConsequencesConfirmed(false);
+              setMaterializeConfirmed(false);
+              setInvalidationNotice(
+                inv.reason === 'proposal_changed'
+                  ? 'A proposta mudou; as decisões de reconciliação anteriores foram redefinidas.'
+                  : `Hashes em disco mudaram (${inv.invalidatedPaths.join(', ')}); revise e confirme novamente.`
+              );
+            } else if (oldPreview?.previewHash && mapped.previewHash && oldPreview.previewHash !== mapped.previewHash) {
+              setConsequencesConfirmed(false);
+              setMaterializeConfirmed(false);
+            }
+            if (hasAnyReconciliationDecision(effectiveDecisions)) {
+              const updatedRaw = await dashboardApi.foundationPreviewWithDecisions(
+                project,
+                token,
+                { reconciliationDecisions: sanitizeReconciliationPayload(effectiveDecisions) },
+                ac.signal
+              );
+              if (ac.signal.aborted) return;
+              mapped = toPreviewData(updatedRaw);
+            }
+          }
+          previewDataRef.current = mapped;
+          setPreviewData(mapped);
         } catch {
-          if(!ac.signal.aborted)setPreviewData(null);
+          if(!ac.signal.aborted){previewDataRef.current=null;setPreviewData(null);}
         }
       } else {
+        previewDataRef.current = null;
         setPreviewData(null);
       }
     } catch (e) {
@@ -353,9 +485,31 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
     return (reviewFilter==='all'||reviewFilter===state)&&[e.entityId,e.entityKind,...e.paths].join(' ').toLowerCase().includes(reviewQuery.toLowerCase());
   });
   const previewItems=(previewData?.files??[]).filter(f=>(previewFilter==='all'||f.action===previewFilter)&&f.relativePath.toLowerCase().includes(previewQuery.toLowerCase()));
+  const reconciliationSummary = summarizeReconciliationConsequences(previewData, reconciliationDecisions);
+  const approvalEligibility = evaluateApprovalEligibility({
+    readOnly,
+    busy,
+    jobActive,
+    guidancePending,
+    session,
+    proposal: proposal ?? null,
+    preview: previewData,
+    decisions: reconciliationDecisions,
+    consequencesConfirmed
+  });
+  const materializeEligibility = evaluateMaterializationEligibility({
+    readOnly,
+    busy,
+    jobActive,
+    guidancePending,
+    session,
+    proposal: proposal ?? null,
+    preview: previewData,
+    materializeConfirmed
+  });
   const canRecomposeMigrated=Boolean(session?.requiresV5Recomposition&&currentStage==='composition'&&!session.materialization&&!['reject','defer'].includes(session.humanDecision?.decision??''));
-  const nextStep=!statusData?'Consultando o Core…':jobActive?'Acompanhe o recibo da revisão atual. Não envie outra operação.':guidance?.state==='awaiting_scope_plan'?'Copie as instruções e peça ao Arquimago para delimitar o projeto.':guidance?.state==='planned'&&guidance.requireGuildPlan?'Peça ao Arquimago para preparar o plano de responsabilidade da guilda.':guidance?.state==='guild_planning'?'Peça ao Arquimago para agrupar todos os sistemas relevantes com evidências.':guidance?.state==='guild_planned'?'Confira os responsáveis e componha a proposta guiada.':guidance?.state==='planned'?'Confira os escopos e componha a proposta guiada.':!session?'Comece pelo inventário. Nenhum arquivo será materializado.':session.requiresV5Recomposition?(canRecomposeMigrated?'Recomponha a Fundação V5. A proposta anterior será arquivada e não herdará aprovação.':session.materialization?'Use a regeneração com continuidade de aprendizado.':'Reabra a decisão local anterior antes de recompor.') :currentStage==='approval'?'Confira o preview aprovado antes de materializar.':currentStage==='completed'?'Fundação concluída segundo os registros do Core.':session.materialization?'Confira a descoberta real das definições no host.':!review?.complete?'Revise as entidades pendentes com o Arquimago.':!session.qualityReport?.foundationSummary?.eligibleForApproval?'Resolva os bloqueios estruturais antes de aprovar.':'Confira o diff e aprove somente se estiver de acordo.';
-  const sections=[{id:'scope',name:'Delimitação',visible:guidance?.exists},{id:'guild',name:'Guilda e revisão',visible:Boolean(proposal)},{id:'architecture',name:'Arquitetura',visible:true},{id:'library',name:'Biblioteca proposta',visible:!replayMode&&!demo&&Boolean(proposal||regenPlan)&&currentLayout.projectId===project},{id:'diff',name:'Arquivos e diff',visible:Boolean(previewData)},{id:'host',name:'Ativação',visible:Boolean(session?.materialization)},{id:'continuity',name:'Continuidade',visible:Boolean(regenPlan||recon)}];
+  const nextStep=!statusData?'Consultando o Core…':jobActive?'Acompanhe o recibo da revisão atual. Não envie outra operação.':guidance?.state==='awaiting_scope_plan'?'Copie as instruções e peça ao Arquimago para delimitar o projeto.':guidance?.state==='planned'&&guidance.requireGuildPlan?'Peça ao Arquimago para preparar o plano de responsabilidade da guilda.':guidance?.state==='guild_planning'?'Peça ao Arquimago para agrupar todos os sistemas relevantes com evidências.':guidance?.state==='guild_planned'?'Confira os responsáveis e componha a proposta guiada.':guidance?.state==='planned'?'Confira os escopos e componha a proposta guiada.':!session?'Comece pelo inventário. Nenhum arquivo será materializado.':session.requiresV5Recomposition?(canRecomposeMigrated?'Recomponha a Fundação V5. A proposta anterior será arquivada e não herdará aprovação.':session.materialization?'Use a regeneração com continuidade de aprendizado.':'Reabra a decisão local anterior antes de recompor.') :currentStage==='approval'?'Confira a prévia aprovada e confirme a materialização separadamente.':currentStage==='completed'?'Fundação concluída segundo os registros do Core.':session.materialization?'Confira a descoberta real das definições no host.':!review?.complete?'Revise as entidades pendentes com o Arquimago.':!session.qualityReport?.foundationSummary?.eligibleForApproval?'Resolva os bloqueios estruturais antes de aprovar.':reconciliationSummary.blockingConflicts.length>0?'Resolva os conflitos na seção de Reconciliação antes de aprovar.':'Confira o resumo das consequências e aprove somente se estiver de acordo.';
+  const sections=[{id:'scope',name:'Delimitação',visible:guidance?.exists},{id:'guild',name:'Guilda e revisão',visible:Boolean(proposal)},{id:'architecture',name:'Arquitetura',visible:true},{id:'library',name:'Biblioteca proposta',visible:!replayMode&&!demo&&Boolean(proposal||regenPlan)&&currentLayout.projectId===project},{id:'reconciliation',name:'Reconciliação',visible:Boolean(previewData)},{id:'diff',name:'Arquivos e diff',visible:Boolean(previewData)},{id:'host',name:'Ativação',visible:Boolean(session?.materialization)},{id:'continuity',name:'Continuidade',visible:Boolean(regenPlan||recon)}];
   const goSection=(id:string)=>document.getElementById('foundation-'+id)?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
 
   const copyCommand = async () => {
@@ -424,24 +578,46 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
 
           {(guidance?.state==='guild_planned'||(guidance?.state==='planned'&&!guidance.requireGuildPlan))&&<button type="button" className="btn-gold" disabled={readOnly||Boolean(busy)||jobActive} onClick={()=>runAction('compose',async()=>{await dashboardApi.foundationComposeGuided(project,token,{guidanceId:guidance.guidanceId,guidanceHash:guidance.guidanceHash});})}>Compor proposta guiada</button>}
           {session && ['composition', 'rolled_back'].includes(currentStage) && (
-            <button
-              type="button"
-              className="btn-gold"
-              disabled={readOnly || Boolean(busy) || jobActive || guidancePending || ['request_changes','defer','reject'].includes(session.humanDecision?.decision??'') || !session?.qualityReport?.foundationSummary?.eligibleForApproval || Boolean(previewData?.hasConflicts) || !previewData?.previewHash || previewData.proposalHash !== proposal?.proposalHash}
-              onClick={() =>
-                runAction('approve', async () => {
-                  await dashboardApi.foundationApprove(project, token, {
-                    expectedProposalHash: proposal?.proposalHash,
-                    expectedVersion: proposal?.proposalVersion,
-                    expectedPreviewHash: previewData?.previewHash,
-                    expectedPreviousReviewHash:session.qualityReport?.previousProposalReview?.reviewHash,
-                    note: 'Aprovado pelo usuário no Grimório Vivo após conferência de preview'
-                  });
-                })
-              }
-            >
-              {busy === 'approve' ? 'Aprovando…' : `Aprovar Proposta v${proposal?.proposalVersion ?? 1}`}
-            </button>
+            <div className="entry" style={{ width: '100%' }}>
+              <p><strong>1. Aprovação Explícita da Proposta e Decisões</strong></p>
+              <label className="meta" style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '6px 0' }}>
+                <input
+                  type="checkbox"
+                  disabled={readOnly || Boolean(busy) || jobActive || previewUpdating || reconciliationSummary.blockingConflicts.length > 0}
+                  checked={consequencesConfirmed}
+                  onChange={e => setConsequencesConfirmed(e.target.checked)}
+                />
+                <span>
+                  Confirmo que examinei os diffs, o resumo das consequências e vinculo as decisões à proposta{' '}
+                  <code>{previewData?.proposalHash?.slice(0, 12) ?? '—'}</code> e prévia{' '}
+                  <code>{previewData?.previewHash?.slice(0, 12) ?? '—'}</code>.
+                </span>
+              </label>
+              {!approvalEligibility.allowed && session?.qualityReport?.foundationSummary?.eligibleForApproval && (
+                <p className="meta" style={{ color: 'var(--gold-soft)' }}>{approvalEligibility.reasons[0]}</p>
+              )}
+              <button
+                type="button"
+                className="btn-gold"
+                disabled={!approvalEligibility.allowed || previewUpdating}
+                onClick={() =>
+                  runAction('approve', async () => {
+                    await dashboardApi.foundationApprove(project, token, {
+                      expectedProposalHash: proposal?.proposalHash,
+                      expectedVersion: proposal?.proposalVersion,
+                      expectedPreviewHash: previewData?.previewHash,
+                      expectedPreviousReviewHash: session.qualityReport?.previousProposalReview?.reviewHash,
+                      reconciliationDecisions: sanitizeReconciliationPayload(reconciliationDecisions),
+                      note: 'Aprovado pelo usuário no Grimório Vivo após conferência de preview e reconciliação'
+                    });
+                    setConsequencesConfirmed(false);
+                    setMaterializeConfirmed(false);
+                  })
+                }
+              >
+                {busy === 'approve' ? 'Aprovando…' : `Aprovar Proposta v${proposal?.proposalVersion ?? 1}`}
+              </button>
+            </div>
           )}
 
           {session&&['composition','approval','rolled_back'].includes(currentStage)&&<div className="entry">
@@ -452,18 +628,52 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             {session.decisionHistory?.length? <details><summary>Histórico de decisões</summary>{session.decisionHistory.map(d=><p key={d.revision}>{d.decision} · {d.reason} · {d.at}</p>)}</details>:null}
           </div>}
           {session && currentStage === 'approval' && (
-            <button
-              type="button"
-              className="btn-gold"
-              disabled={readOnly || Boolean(busy) || jobActive || guidancePending || !previewData || previewData.proposalHash!==proposal?.proposalHash || Boolean(previewData?.hasConflicts)}
-              onClick={() =>
-                runAction('materialize', async () => {
-                  await dashboardApi.foundationMaterialize(project, token);
-                })
-              }
-            >
-              {busy === 'materialize' ? 'Materializando…' : 'Materializar na Academia'}
-            </button>
+            <div className="entry" style={{ width: '100%' }}>
+              <p><strong>2. Materialização Separada na Academia</strong></p>
+              <p className="meta">
+                Proposta aprovada: <code>{session.approval?.proposalHash?.slice(0, 12) ?? '—'}</code> · Prévia aprovada:{' '}
+                <code>{session.approval?.previewHash?.slice(0, 12) ?? '—'}</code>
+              </p>
+              <label className="meta" style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '6px 0' }}>
+                <input
+                  type="checkbox"
+                  disabled={readOnly || Boolean(busy) || jobActive || previewUpdating}
+                  checked={materializeConfirmed}
+                  onChange={e => setMaterializeConfirmed(e.target.checked)}
+                />
+                <span>
+                  Confirmo separadamente a escrita em disco e o registro no journal durável conforme a prévia aprovada.
+                </span>
+              </label>
+              {!materializeEligibility.allowed && (
+                <p className="meta" style={{ color: 'var(--gold-soft)' }}>{materializeEligibility.reasons[0]}</p>
+              )}
+              <button
+                type="button"
+                className="btn-gold"
+                disabled={!materializeEligibility.allowed || previewUpdating}
+                onClick={() =>
+                  runAction('materialize', async () => {
+                    const approvedDecs = session.approval?.reconciliationDecisions
+                      ? sanitizeReconciliationPayload({
+                          ...emptyReconciliationDecisions(),
+                          ...session.approval.reconciliationDecisions,
+                          fileDecisions: { ...(session.approval.reconciliationDecisions.fileDecisions ?? {}) },
+                          archiveSupersededSkills: [...(session.approval.reconciliationDecisions.archiveSupersededSkills ?? [])],
+                          upgradeSkillIds: [...(session.approval.reconciliationDecisions.upgradeSkillIds ?? [])],
+                          upgradeRuleIds: [...(session.approval.reconciliationDecisions.upgradeRuleIds ?? [])]
+                        })
+                      : sanitizeReconciliationPayload(reconciliationDecisions);
+                    await dashboardApi.foundationMaterialize(project, token, {
+                      reconciliationDecisions: approvedDecs
+                    });
+                    setMaterializeConfirmed(false);
+                  })
+                }
+              >
+                {busy === 'materialize' ? 'Materializando…' : 'Materializar na Academia'}
+              </button>
+            </div>
           )}
 
           <button
@@ -535,6 +745,19 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           proposed={regenPlan?.projectId === project ? regenPlan.proposedSpecialists ?? [] : proposal?.proposedSpecialists ?? []}/>
       )}
       {previewData && (
+        <FoundationReconciliationPanel
+          previewData={previewData}
+          decisions={reconciliationDecisions}
+          disabled={readOnly || Boolean(busy) || jobActive || currentStage === 'approval' || currentStage === 'completed'}
+          previewUpdating={previewUpdating}
+          invalidationNotice={invalidationNotice}
+          artifactPage={artifactPage}
+          artifactBusy={artifactBusy}
+          onChangeDecisions={handleChangeDecisions}
+          onReadArtifact={readArtifact}
+        />
+      )}
+      {previewData && (
         <div className="entry foundation-section" id="foundation-diff">
           <div className="entry-head">
             <strong>Preview & Diff de Materialização (v{previewData.proposalVersion})</strong>
@@ -558,6 +781,30 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
         </div>
       )}
 
+      {session?.materialization && (
+        <div className="entry" aria-label="Recibo de Materialização">
+          <div className="entry-head">
+            <strong>Recibo de Materialização</strong>
+            <span className="badge">Journal {session.materialization.journalOperationId ?? '—'}</span>
+          </div>
+          <p className="meta">
+            Arquivos gravados: <strong>{session.materialization.writtenFiles?.length ?? 0}</strong> · Definições na Academia:{' '}
+            <strong>{matDefs.length}</strong> · Skills arquivadas reversivelmente:{' '}
+            <strong>{session.materialization.archivedLegacySkills?.length ?? 0}</strong>
+          </p>
+          {(session.materialization.archivedLegacySkills?.length ?? 0) > 0 && (
+            <details>
+              <summary>Skills arquivadas e procedimento de restauração</summary>
+              {session.materialization.archivedLegacySkills?.map(item => (
+                <p key={item.entityId} className="meta">
+                  <code>{item.entityId}</code> → <code>{item.archivePath}</code> (hash{' '}
+                  <code>{item.contentHash?.slice(0, 12) ?? '—'}</code>). {item.restoreProcedure}
+                </p>
+              ))}
+            </details>
+          )}
+        </div>
+      )}
       {session && ['activation', 'awaiting_host_discovery', 'partially_confirmed', 'completed'].includes(currentStage) && (
         <div className="entry foundation-section" id="foundation-host">
           <div className="entry-head">

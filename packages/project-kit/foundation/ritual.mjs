@@ -2111,15 +2111,21 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
 
 
 // Read only exact proposed artifacts, never arbitrary workspace paths.
-export function readFoundationPreviewArtifact(root,session,{path,expectedProposalHash,expectedPreviewHash,offset=0,limit=12000,db=null}={}){
+export function readFoundationPreviewArtifact(root,session,{path,expectedProposalHash,expectedPreviewHash,offset=0,limit=12000,reconciliationDecisions=null,selection=null,db=null}={}){
  if(!/^[a-f0-9]{64}$/.test(expectedProposalHash??'')||!/^[a-f0-9]{64}$/.test(expectedPreviewHash??''))throw Error('PREVIEW_ARTIFACT_HASHES_REQUIRED');
  if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<2||limit>16000)throw Error('PREVIEW_ARTIFACT_PAGE_INVALID');
  const rel=normalizeSafeRelPath(path);
  if(rel!==path)throw Error('PREVIEW_ARTIFACT_PATH_INVALID');
  let content=null;
- const preview=buildFoundationPreview(root,session,{}, {path:rel,capture:value=>{content=value;}}, db ? {db} : {});
+ const effectiveSelection=selection&&typeof selection==='object'&&Object.keys(selection).length
+  ? selection
+  : (reconciliationDecisions&&typeof reconciliationDecisions==='object'&&Object.keys(reconciliationDecisions).length
+      ? {reconciliationDecisions}
+      : {});
+ const preview=buildFoundationPreview(root,session,effectiveSelection, {path:rel,capture:value=>{content=value;}}, db ? {db} : {});
  if(preview.proposalHash!==expectedProposalHash||preview.previewHash!==expectedPreviewHash)throw Error('PREVIEW_CHANGED: reload hashes before reading another page');
- const entry=preview.files.find(f=>f.relativePath===rel);
+ const entry=preview.files.find(f=>f.relativePath===rel)
+  ?? (rel==='AGENTS.md'?preview.reconciliation?.advisories?.find(f=>f.relativePath==='AGENTS.md'):null);
  if(!entry||content===null||hash(content)!==entry.nextHash)throw Error('PREVIEW_ARTIFACT_NOT_FOUND');
  if(offset>content.length||(offset>0&&/[\uDC00-\uDFFF]/.test(content[offset]??'')))throw Error('PREVIEW_ARTIFACT_OFFSET_INVALID');
  let end=Math.min(content.length,offset+limit);

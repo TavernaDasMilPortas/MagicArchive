@@ -219,10 +219,14 @@ export const dashboardApi = {
     apiFetch<Record<string, unknown>>(`/api/foundation/revision-jobs/cancel?project=${encodeURIComponent(project)}`, token, {jobId}),
   foundationStatus: (project: string, token: string, signal?: AbortSignal) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/status?project=${encodeURIComponent(project)}`, token, undefined, signal),
-  foundationPreviewArtifact: (project: string, token: string, path: string, proposalHash: string, previewHash: string, offset: number, signal?: AbortSignal) =>
-    apiFetch<{content:string;nextOffset:number|null;offset:number;totalCharacters:number;artifactHash:string;proposalHash:string;previewHash:string}>(`/api/foundation/preview/artifact?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}&expectedProposalHash=${encodeURIComponent(proposalHash)}&expectedPreviewHash=${encodeURIComponent(previewHash)}&offset=${offset}`,token,undefined,signal),
+  foundationPreviewArtifact: (project: string, token: string, path: string, proposalHash: string, previewHash: string, offset: number, signal?: AbortSignal, reconciliationDecisions?: Record<string, unknown>) =>
+    reconciliationDecisions && Object.keys(reconciliationDecisions).length > 0
+      ? apiFetch<{content:string;nextOffset:number|null;offset:number;totalCharacters:number;artifactHash:string;proposalHash:string;previewHash:string}>(`/api/foundation/preview/artifact?project=${encodeURIComponent(project)}`, token, { path, expectedProposalHash: proposalHash, expectedPreviewHash: previewHash, offset, reconciliationDecisions }, signal, 'POST')
+      : apiFetch<{content:string;nextOffset:number|null;offset:number;totalCharacters:number;artifactHash:string;proposalHash:string;previewHash:string}>(`/api/foundation/preview/artifact?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}&expectedProposalHash=${encodeURIComponent(proposalHash)}&expectedPreviewHash=${encodeURIComponent(previewHash)}&offset=${offset}`,token,undefined,signal),
   foundationPreview: (project: string, token: string, signal?: AbortSignal) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/preview?project=${encodeURIComponent(project)}`, token, undefined, signal),
+  foundationPreviewWithDecisions: (project: string, token: string, payload: Record<string, unknown>, signal?: AbortSignal) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/preview?project=${encodeURIComponent(project)}`, token, payload, signal, 'POST'),
   foundationDiscover: (project: string, token: string, force = false) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/discover?project=${encodeURIComponent(project)}`, token, { force }),
   foundationPropose: (project: string, token: string, force = false) =>
@@ -233,8 +237,8 @@ export const dashboardApi = {
     apiFetch<Record<string, unknown>>(`/api/foundation/decision?project=${encodeURIComponent(project)}`,token,payload),
   foundationApprove: (project: string, token: string, payload: Record<string, unknown>) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/approve?project=${encodeURIComponent(project)}`, token, payload),
-  foundationMaterialize: (project: string, token: string) =>
-    apiFetch<Record<string, unknown>>(`/api/foundation/materialize?project=${encodeURIComponent(project)}`, token, {}),
+  foundationMaterialize: (project: string, token: string, payload: Record<string, unknown> = {}) =>
+    apiFetch<Record<string, unknown>>(`/api/foundation/materialize?project=${encodeURIComponent(project)}`, token, payload),
   foundationActivate: (project: string, token: string, payload: Record<string, unknown>) =>
     apiFetch<Record<string, unknown>>(`/api/foundation/activate?project=${encodeURIComponent(project)}`, token, payload),
   foundationArchitectureMap: (project: string, token: string) =>
