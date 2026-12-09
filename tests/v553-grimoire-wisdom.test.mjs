@@ -301,7 +301,7 @@ test('M5: Operational homologation rejects vacuous approval, runs independent sc
   assert.equal(vacuous.vacuousFailure, true);
 });
 
-test('M6: Clean install differentiates complete vs partial on host_cli_not_found and enforces explicit consent & official antigravity.google provenance for agy CLI install', async () => {
+test('M6: Clean install differentiates complete vs partial on host_cli_not_found and enforces explicit consent & safe official handover without remote script dropper', async () => {
   await assert.rejects(
     () => installOfficialAgyCli({ consent: false }),
     err => err.code === 'AGY_CLI_INSTALL_CONSENT_REQUIRED'
@@ -310,34 +310,33 @@ test('M6: Clean install differentiates complete vs partial on host_cli_not_found
     () => installOfficialAgyCli({ consent: true, platform: 'freebsd', arch: 'x64' }),
     err => err.code === 'AGY_CLI_UNSUPPORTED_PLATFORM'
   );
-  // Reject untrusted redirect off https://antigravity.google/
-  await assert.rejects(
-    () => installOfficialAgyCli({
-      consent: true,
-      platform: 'linux',
-      arch: 'x64',
-      findCli: () => null,
-      fetcher: async () => ({ ok: true, status: 200, url: 'https://evil.example/install.sh', text: async () => '#!/bin/sh\necho bad\n' })
-    }),
-    err => err.code === 'AGY_CLI_UNTRUSTED_ORIGIN'
-  );
 
-  // Mocked successful official CLI install from https://antigravity.google/cli/install.sh with explicit consent
-  let fakeInstalled = false;
+  // Assisted onboarding without local CLI hands over cleanly to official https://antigravity.google/download (no remote .cmd/.sh dropper)
+  let openedUrl = null;
+  const handover = await installOfficialAgyCli({
+    consent: true,
+    platform: 'win32',
+    arch: 'x64',
+    findCli: () => null,
+    openOfficialDownload: async url => {
+      openedUrl = url;
+      return true;
+    }
+  });
+  assert.equal(handover.ok, false);
+  assert.equal(handover.status, 'official_installer_handover_required');
+  assert.equal(handover.browserOpened, true);
+  assert.equal(openedUrl, 'https://antigravity.google/download');
+  assert.equal(handover.provenance.remoteScriptDropperDisabled, true);
+  assert.equal(handover.hostDiscovery, 'not_tested');
+
+  // Pre-existing local CLI verifies version cleanly
   const resCli = await installOfficialAgyCli({
     consent: true,
     platform: 'linux',
     arch: 'x64',
-    findCli: () => (fakeInstalled ? '/usr/local/bin/agy' : null),
-    fetcher: async url => {
-      assert.equal(url, 'https://antigravity.google/cli/install.sh');
-      return { ok: true, status: 200, url, text: async () => '#!/bin/sh\n# Official Antigravity CLI installer\nexit 0\n' };
-    },
+    findCli: () => '/usr/local/bin/agy',
     runner: (cmd, args) => {
-      if (cmd === '/bin/sh') {
-        fakeInstalled = true;
-        return { status: 0, stdout: 'installed agy', stderr: '' };
-      }
       if (cmd === '/usr/local/bin/agy' && args[0] === '--version') {
         return { status: 0, stdout: 'agy 1.2.3\n', stderr: '' };
       }
@@ -345,11 +344,9 @@ test('M6: Clean install differentiates complete vs partial on host_cli_not_found
     }
   });
   assert.equal(resCli.ok, true);
-  assert.equal(resCli.installed, true);
+  assert.equal(resCli.alreadyPresent, true);
   assert.equal(resCli.cliVersion, '1.2.3');
   assert.equal(resCli.provenance.officialOrigin, 'https://antigravity.google');
-  assert.equal(resCli.provenance.installerUrl, 'https://antigravity.google/cli/install.sh');
-  assert.match(resCli.provenance.installerSha256, /^[a-f0-9]{64}$/);
   assert.equal(resCli.hostDiscovery, 'not_tested');
 
   // runPostInstall with missing CLI returns partial (ok: false), NEVER ok: true

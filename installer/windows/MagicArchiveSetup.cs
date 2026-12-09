@@ -1144,18 +1144,18 @@ namespace MagicArchive.Setup
             else if (res.ExitCode == 10 || (outText ?? "").IndexOf("\"installStatus\": \"partial\"", StringComparison.OrdinalIgnoreCase) >= 0 || (outText ?? "").IndexOf("host_cli_not_found", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 string partialHint = (outText ?? "").IndexOf("host_cli_not_found", StringComparison.OrdinalIgnoreCase) >= 0
-                    ? "\r\n\r\nInstalação PARCIAL: a CLI oficial do Antigravity (agy) não foi encontrada. O runtime e o MCP foram preservados/configurados, mas o plugin nativo ainda não foi registrado.\r\nDeseja baixar e executar o instalador oficial da CLI Antigravity (https://antigravity.google/cli/install.cmd) com seu consentimento explícito agora?"
+                    ? "\r\n\r\nInstalação PARCIAL: a CLI oficial do Antigravity (agy) não foi encontrada. O runtime e o MCP foram preservados/configurados, mas o plugin nativo ainda não foi registrado.\r\nDeseja abrir a página oficial de download do Antigravity (https://antigravity.google/download) no navegador agora? Após instalar, clique novamente em 'Instalar / Atualizar Runtime'."
                     : "\r\n\r\nInstalação PARCIAL: revise os itens pendentes no painel antes de considerar a instalação completa.";
                 if ((outText ?? "").IndexOf("host_cli_not_found", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     var ans = MessageBox.Show(label + " concluída de forma PARCIAL." + partialHint, "MagicArchive · Instalação Parcial", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                     if (ans == DialogResult.Yes)
                     {
-                        var cliOpts = new Dictionary<string, string>(_opts, StringComparer.OrdinalIgnoreCase);
-                        cliOpts["install-agy-cli"] = "";
-                        cliOpts["confirm-consent"] = "";
-                        var ignoredTask = RunActionAsync("Instalação assistida da CLI Antigravity + Plugin", () => Program.RunInstallOrUpdate(cliOpts));
-                        if (ignoredTask == null) return;
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo("https://antigravity.google/download") { UseShellExecute = true });
+                        }
+                        catch { }
                         return;
                     }
                 }

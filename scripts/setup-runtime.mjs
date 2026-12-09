@@ -8,10 +8,8 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
-  rmSync,
   writeFileSync
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -102,11 +100,6 @@ export function verifyInstalledRuntime(runtimeDir) {
 export const OFFICIAL_AGY_ORIGIN = 'https://antigravity.google';
 export const OFFICIAL_AGY_DOCS_URL = 'https://antigravity.google/docs/cli-getting-started';
 export const OFFICIAL_AGY_DOWNLOAD_URL = 'https://antigravity.google/download';
-export const OFFICIAL_AGY_INSTALLER_URLS = {
-  win32: 'https://antigravity.google/cli/install.cmd',
-  linux: 'https://antigravity.google/cli/install.sh',
-  darwin: 'https://antigravity.google/cli/install.sh'
-};
 const SUPPORTED_AGY_PLATFORMS = new Set(['win32', 'linux', 'darwin']);
 const SUPPORTED_AGY_ARCHES = new Set(['x64', 'arm64']);
 
@@ -157,17 +150,22 @@ export function findAgyCli(explicitPath = null, { env = process.env, platform = 
   return null;
 }
 
+/**
+ * Assisted official Antigravity CLI onboarding without downloading or executing
+ * remote scripts in %TEMP% (avoids dropper heuristics while preserving explicit
+ * consent, provenance verification, and OS/arch compatibility checks).
+ */
 export async function installOfficialAgyCli({
   consent = false,
   runner = spawnSync,
-  fetcher = fetch,
   platform = process.platform,
   arch = process.arch,
   env = process.env,
-  findCli = findAgyCli
+  findCli = findAgyCli,
+  openOfficialDownload = null
 } = {}) {
   if (consent !== true) {
-    const err = Error('Explicit user consent required to install the official Antigravity CLI (agy).');
+    const err = Error('Explicit user consent required for assisted Antigravity CLI setup.');
     err.code = 'AGY_CLI_INSTALL_CONSENT_REQUIRED';
     throw err;
   }
@@ -186,110 +184,28 @@ export async function installOfficialAgyCli({
       alreadyPresent: true,
       cliPath: existing,
       cliVersion,
-      provenance: { source: 'preexisting_local_cli', docsUrl: OFFICIAL_AGY_DOCS_URL },
+      provenance: { officialOrigin: OFFICIAL_AGY_ORIGIN, source: 'preexisting_local_cli', docsUrl: OFFICIAL_AGY_DOCS_URL, downloadUrl: OFFICIAL_AGY_DOWNLOAD_URL },
       hostDiscovery: 'not_tested'
     };
   }
 
-  const installerUrl = OFFICIAL_AGY_INSTALLER_URLS[platform];
-  let scriptText = '';
-  let finalUrl = installerUrl;
-  try {
-    const resp = await fetcher(installerUrl, { redirect: 'follow', signal: AbortSignal.timeout(20000) });
-    finalUrl = String(resp?.url || installerUrl);
-    if (!finalUrl.startsWith(OFFICIAL_AGY_ORIGIN + '/')) {
-      const err = Error(`Untrusted redirect origin for Antigravity CLI installer: ${finalUrl}`);
-      err.code = 'AGY_CLI_UNTRUSTED_ORIGIN';
-      throw err;
-    }
-    if (!resp?.ok) {
-      return {
-        ok: false,
-        installed: false,
-        status: 'agy_cli_download_failed',
-        httpStatus: resp?.status ?? null,
-        provenance: { installerUrl, finalUrl, docsUrl: OFFICIAL_AGY_DOCS_URL, downloadUrl: OFFICIAL_AGY_DOWNLOAD_URL },
-        diagnostic: `Failed to download official Antigravity CLI installer (${resp?.status ?? 'network_error'}). See ${OFFICIAL_AGY_DOCS_URL}.`,
-        hostDiscovery: 'not_tested'
-      };
-    }
-    scriptText = await resp.text();
-  } catch (err) {
-    if (err?.code === 'AGY_CLI_UNTRUSTED_ORIGIN') throw err;
-    return {
-      ok: false,
-      installed: false,
-      status: 'agy_cli_download_failed',
-      provenance: { installerUrl, docsUrl: OFFICIAL_AGY_DOCS_URL, downloadUrl: OFFICIAL_AGY_DOWNLOAD_URL },
-      diagnostic: `Official Antigravity CLI download failed: ${err?.message ?? 'unknown'}. See ${OFFICIAL_AGY_DOCS_URL}.`,
-      hostDiscovery: 'not_tested'
-    };
+  let browserOpened = false;
+  if (typeof openOfficialDownload === 'function') {
+    const opened = await openOfficialDownload(OFFICIAL_AGY_DOWNLOAD_URL);
+    browserOpened = opened !== false;
   }
-
-  const scriptBytes = Buffer.byteLength(scriptText, 'utf8');
-  if (scriptBytes < 16 || scriptBytes > 256 * 1024) {
-    return {
-      ok: false,
-      installed: false,
-      status: 'agy_cli_invalid_installer_payload',
-      provenance: { installerUrl, finalUrl, scriptBytes },
-      diagnostic: 'Downloaded Antigravity CLI installer payload failed size validation.',
-      hostDiscovery: 'not_tested'
-    };
-  }
-  const installerSha256 = hash(scriptText);
-  const ext = platform === 'win32' ? '.cmd' : '.sh';
-  const tempScript = join(tmpdir(), `magicarchive-agy-install-${randomBytes(8).toString('hex')}${ext}`);
-  let installRes;
-  try {
-    writeFileSync(tempScript, scriptText, { encoding: 'utf8', mode: 0o700 });
-    installRes = platform === 'win32'
-      ? runner('cmd.exe', ['/d', '/c', tempScript], { encoding: 'utf8', windowsHide: true, timeout: 120000, shell: false })
-      : runner('/bin/sh', [tempScript], { encoding: 'utf8', timeout: 120000, shell: false });
-  } finally {
-    try { rmSync(tempScript, { force: true }); } catch {}
-  }
-
-  if (installRes?.error || installRes?.status !== 0) {
-    const diag = String(installRes?.stderr || installRes?.stdout || installRes?.error?.message || '').trim().slice(0, 500);
-    return {
-      ok: false,
-      installed: false,
-      status: 'agy_cli_install_failed',
-      exitCode: installRes?.status ?? null,
-      provenance: { installerUrl, finalUrl, installerSha256, docsUrl: OFFICIAL_AGY_DOCS_URL, downloadUrl: OFFICIAL_AGY_DOWNLOAD_URL },
-      diagnostic: diag || `Official Antigravity CLI installation failed. See ${OFFICIAL_AGY_DOWNLOAD_URL}.`,
-      hostDiscovery: 'not_tested'
-    };
-  }
-  const located = findCli(null, { env, platform, runner });
-  if (!located) {
-    return {
-      ok: false,
-      installed: false,
-      status: 'agy_cli_installed_but_not_located',
-      provenance: { installerUrl, finalUrl, installerSha256, docsUrl: OFFICIAL_AGY_DOCS_URL },
-      diagnostic: 'Official installer completed, but native agy executable was not located in standard paths.',
-      hostDiscovery: 'not_tested'
-    };
-  }
-  const ver = runner(located, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 15000, shell: false });
-  const cliVersion = ver?.status === 0 ? (String(ver.stdout ?? '').match(/\b\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?\b/)?.[0] ?? null) : null;
   return {
-    ok: Boolean(cliVersion),
-    installed: true,
-    alreadyPresent: false,
-    cliPath: located,
-    cliVersion,
+    ok: false,
+    installed: false,
+    status: 'official_installer_handover_required',
+    browserOpened,
     provenance: {
       officialOrigin: OFFICIAL_AGY_ORIGIN,
-      installerUrl,
-      finalUrl,
-      installerSha256,
-      docsUrl: OFFICIAL_AGY_DOCS_URL,
       downloadUrl: OFFICIAL_AGY_DOWNLOAD_URL,
-      verifiedNativeVersion: Boolean(cliVersion)
+      docsUrl: OFFICIAL_AGY_DOCS_URL,
+      remoteScriptDropperDisabled: true
     },
+    diagnostic: `Instale o Antigravity oficialmente em ${OFFICIAL_AGY_DOWNLOAD_URL} (guia CLI: ${OFFICIAL_AGY_DOCS_URL}) e clique em 'Instalar / Atualizar Runtime' novamente para concluir o registro do plugin.`,
     hostDiscovery: 'not_tested'
   };
 }
