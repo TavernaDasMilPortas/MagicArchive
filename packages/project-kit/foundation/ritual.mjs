@@ -1,7 +1,7 @@
 import {bindBoundaryContract,boundaryDescription,BOUNDARY_FILE} from './boundary-contracts.mjs';
 import {assertRevisionSchema} from './revision-schema.mjs';
 import {bindRevisionFiles} from './revision-evidence.mjs';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash, id } from '../../domain/index.mjs';
@@ -19,7 +19,7 @@ import { normalizeSafeRelPath, resolveSafeProjectPath, writeAtomicSafe } from '.
 import { discoverProject } from './discovery.mjs';
 import { composeGuildProposal } from './guild-composer.mjs';
 import {assertGuildPlanFresh} from './guild-plan.mjs';
-import { applyModelRevision, projectProposalFromModel, hasReusedOwner, reconcileKnowledgeModelIntegrity } from './knowledge-model.mjs';
+import { applyModelRevision, projectProposalFromModel, hasReusedOwner, reconcileKnowledgeModelIntegrity, resolveLegacySupersession } from './knowledge-model.mjs';
 import { evaluateFoundationQuality } from './quality-gates.mjs';
 import { openRiskRegistry } from './risk-registry.mjs';
 import {archiveLearning,learningInventory} from './learning-continuity.mjs';
@@ -227,12 +227,6 @@ function serializeAgentForCatalog(d) {
   };
 }
 
-function pathsOverlapForSupersede(aPaths = [], bPaths = []) {
-  return aPaths.some(ap =>
-    bPaths.some(bp => ap === bp || ap.startsWith(bp + '/') || bp.startsWith(ap + '/'))
-  );
-}
-
 function mergeExistingCatalog(absRoot, rel, generated) {
   const { fullPath } = resolveSafeProjectPath(absRoot, rel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
   if (!existsSync(fullPath)) return generated;
@@ -258,16 +252,14 @@ function mergeExistingCatalog(absRoot, rel, generated) {
       /sentinela|sentinel|guardiao|guardian/i.test(String(a.id ?? '')) ||
       ['reviewer', 'checker', 'council'].includes(a.role);
     if (!isSentinelOrGuardian && ['builder', 'specialist', 'constructor'].includes(a.role)) {
-      const superseder = activeBuilders.find(
-        b =>
-          (b.relatedSkills ?? []).includes(a.id) ||
-          pathsOverlapForSupersede(a.paths ?? [], b.paths ?? [])
-      );
-      if (superseder) {
+      const resolution = resolveLegacySupersession(a, activeBuilders);
+      if (resolution.supersededBy) {
         agents.push({
           ...a,
           lifecycleState: 'superseded',
-          supersededBy: superseder.id,
+          supersededBy: resolution.supersededBy,
+          supersededByAll: resolution.supersededByAll,
+          supersessionRelation: resolution.relation,
           routingEligible: false
         });
         continue;
@@ -487,6 +479,14 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     }
   }
   const { plannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
+  const decisions = selection?.reconciliationDecisions && typeof selection.reconciliationDecisions === 'object'
+    ? selection.reconciliationDecisions
+    : {};
+  const fileDecisions = decisions.fileDecisions && typeof decisions.fileDecisions === 'object' ? decisions.fileDecisions : {};
+  const archiveSupersededSkills = new Set(Array.isArray(decisions.archiveSupersededSkills) ? decisions.archiveSupersededSkills : []);
+  const upgradeSkillSet = new Set(Array.isArray(decisions.upgradeSkillIds) ? decisions.upgradeSkillIds : []);
+  const upgradeRuleSet = new Set(Array.isArray(decisions.upgradeRuleIds) ? decisions.upgradeRuleIds : []);
+  const applyAgentsMd = decisions.applyAgentsMd === true || fileDecisions['AGENTS.md'] === 'apply_proposed';
   const managedHashes = session.materialization?.managedFileHashes ?? {};
   const priorAcademyOwned = new Set(Object.keys(managedHashes));
 
@@ -502,7 +502,9 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     const existed = existsSync(fullPath);
     const currentText = existed ? readFileSync(fullPath, 'utf8') : null;
     const baseHash = currentText !== null ? hash(currentText) : null;
-    const nextHash = hash(w.content);
+    const explicitDecision = fileDecisions[normalizedRel] ?? null;
+    const effectiveContent = explicitDecision === 'preserve_existing' && currentText !== null ? currentText : w.content;
+    const nextHash = hash(effectiveContent);
     baseHashes[normalizedRel] = baseHash;
 
     const knownManagedHash = managedHashes[normalizedRel] ?? null;
@@ -513,24 +515,27 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
 
     let action = 'unchanged';
     if (!existed) action = 'create';
+    else if (explicitDecision === 'preserve_existing') action = 'preserve_existing_doc';
+    else if (explicitDecision === 'apply_proposed') action = 'apply_approved_reconciliation';
     else if (customizedExternally) action = 'conflict_customized';
     else if (baseHash !== nextHash) action = 'update';
 
-    if(artifactReader?.path===normalizedRel)artifactReader.capture(w.content);
-    if (artifactsByPath) artifactsByPath[normalizedRel] = w.content;
+    if(artifactReader?.path===normalizedRel)artifactReader.capture(effectiveContent);
+    if (artifactsByPath) artifactsByPath[normalizedRel] = effectiveContent;
     const entry = {
       relativePath: normalizedRel,
       kind: 'document_or_config',
       action,
+      ...(explicitDecision ? { reconciliationDecision: explicitDecision } : {}),
       baseHash,
       managedHash: knownManagedHash,
       nextHash,
-      customizedExternally,
-      diffSummary: summarizeTextDiff(currentText, w.content),
-      beforeText: previewContent(currentText), afterText: previewContent(w.content)
+      customizedExternally: explicitDecision ? false : customizedExternally,
+      diffSummary: summarizeTextDiff(currentText, effectiveContent),
+      beforeText: previewContent(currentText), afterText: previewContent(effectiveContent)
     };
     files.push(entry);
-    if (customizedExternally) conflicts.push(entry);
+    if (customizedExternally && !explicitDecision) conflicts.push(entry);
   }
 
   for (const spec of selectedSpecialists) {
@@ -540,6 +545,7 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     const currentText = existed ? readFileSync(fullPath,'utf8') : null;
     const baseHash = currentText===null ? null : hash(currentText);
     const nextText = renderPreviewTemplate(skillTemplateSpec(spec, session.proposal));
+    const applySkillUpgrade = existed && (upgradeSkillSet.has(spec.id) || fileDecisions[rel] === 'apply_proposed');
     if(artifactReader?.path===rel)artifactReader.capture(nextText);
     if (artifactsByPath) artifactsByPath[rel] = nextText;
     const nextHash = hash(nextText);
@@ -550,13 +556,13 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
       relativePath: rel,
       kind: 'academy_skill',
       candidateId: spec.id,
-      action: existed ? (customized ? 'preserve_existing_skill' : 'unchanged') : 'create',
+      action: existed ? (applySkillUpgrade ? 'update_approved_skill' : (customized ? 'preserve_existing_skill' : 'unchanged')) : 'create',
       baseHash,
       managedHash: knownManaged,
       nextHash,
       customizedExternally: false,
       beforeText: previewContent(currentText), afterText: previewContent(nextText),
-      diffSummary: existed ? 'Skill existente: regeneração pode atualizar após revisão' : 'Nova skill via Academia'
+      diffSummary: existed ? (applySkillUpgrade ? 'Atualização aprovada da skill via Academia' : 'Skill existente: regeneração pode atualizar após revisão') : 'Nova skill via Academia'
     });
   }
 
@@ -567,6 +573,7 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     const currentText = existed ? readFileSync(fullPath,'utf8') : null;
     const baseHash = currentText===null ? null : hash(currentText);
     const nextText = renderPreviewTemplate(ruleTemplateSpec(dec));
+    const applyRuleUpgrade = existed && (upgradeRuleSet.has(dec.id) || fileDecisions[rel] === 'apply_proposed');
     if(artifactReader?.path===rel)artifactReader.capture(nextText);
     if (artifactsByPath) artifactsByPath[rel] = nextText;
     const nextHash = hash(nextText);
@@ -575,20 +582,20 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
       relativePath: rel,
       kind: 'academy_rule',
       candidateId: dec.id,
-      action: existed ? 'preserve_existing_rule' : 'create',
+      action: existed ? (applyRuleUpgrade ? 'update_approved_rule' : 'preserve_existing_rule') : 'create',
       baseHash,
       managedHash: managedHashes[rel] ?? null,
       nextHash,
       customizedExternally: false,
       beforeText: previewContent(currentText), afterText: previewContent(nextText),
-      diffSummary: existed ? 'Regra existente: regeneração pode atualizar após revisão' : 'Nova regra via Academia'
+      diffSummary: existed ? (applyRuleUpgrade ? 'Atualização aprovada de decreto via Academia' : 'Regra existente: regeneração pode atualizar após revisão') : 'Nova regra via Academia'
     });
   }
 
   const proposalVersion = Number(session.proposal.proposalVersion ?? 1);
   const proposalHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
 
-  // M7: Non-destructive AGENTS.md reconciliation advisory (never overwrites human rules silently)
+  // M7: Non-destructive AGENTS.md reconciliation advisory (only written when human explicitly approves)
   const agentsMdPath = join(absRoot, 'AGENTS.md');
   const agentsMdExists = existsSync(agentsMdPath);
   const currentAgentsMd = agentsMdExists ? readFileSync(agentsMdPath, 'utf8') : null;
@@ -616,9 +623,11 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
   if (artifactsByPath) artifactsByPath['AGENTS.md'] = mergedAgentsAdvisory;
   const agentsEntry = {
     relativePath: 'AGENTS.md',
-    kind: 'reconciliation_advisory',
-    action: agentsMdExists ? 'reconcile_requires_decision' : 'propose_create',
-    requiresHumanDecision: true,
+    kind: applyAgentsMd ? 'reconciliation_approved' : 'reconciliation_advisory',
+    action: applyAgentsMd
+      ? (agentsMdExists ? 'apply_approved_reconciliation' : 'create_approved')
+      : (agentsMdExists ? 'reconcile_requires_decision' : 'propose_create'),
+    requiresHumanDecision: !applyAgentsMd,
     baseHash: currentAgentsMd !== null ? hash(currentAgentsMd) : null,
     managedHash: managedHashes['AGENTS.md'] ?? null,
     nextHash: hash(mergedAgentsAdvisory),
@@ -626,25 +635,150 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
     beforeText: previewContent(currentAgentsMd),
     afterText: previewContent(mergedAgentsAdvisory),
     diffSummary: agentsMdExists
-      ? summarizeTextDiff(currentAgentsMd, mergedAgentsAdvisory) + ' (preserva conteúdo humano; requer revisão)'
+      ? summarizeTextDiff(currentAgentsMd, mergedAgentsAdvisory) + (applyAgentsMd ? ' (aprovado para reconciliação)' : ' (preserva conteúdo humano; requer revisão)')
       : `+${mergedAgentsAdvisory.split(/\r?\n/).length} linhas (proposta de AGENTS.md para decisão humana)`
   };
+  if (applyAgentsMd) {
+    baseHashes['AGENTS.md'] = agentsEntry.baseHash;
+    files.push(agentsEntry);
+  }
 
   const supersededLegacyEntities = (session.proposal.reusedDefinitions ?? [])
     .filter(r => r.lifecycleState === 'superseded')
-    .map(r => ({ id: r.id, supersededBy: r.supersededBy ?? null, skillPath: r.skillPath ?? null }));
+    .map(r => ({
+      id: r.id,
+      supersededBy: r.supersededBy ?? null,
+      supersededByAll: r.supersededByAll ?? (r.supersededBy ? [r.supersededBy] : []),
+      supersessionRelation: r.supersessionRelation ?? '1:1',
+      skillPath: r.skillPath ?? null
+    }));
+
+  // Operational host deactivation & reversible archival plan for superseded skills discovered in .agents/skills/
+  const legacyDeactivationPlan = [];
+  for (const leg of supersededLegacyEntities) {
+    const hostRel = ensureSafeFoundationRelPath(absRoot, leg.skillPath ?? `.agents/skills/${leg.id}/SKILL.md`);
+    const { fullPath: hostFull } = resolveSafeProjectPath(absRoot, hostRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+    const hostExists = existsSync(hostFull);
+    const hostContent = hostExists ? readFileSync(hostFull, 'utf8') : null;
+    const hostHash = hostContent !== null ? hash(hostContent) : null;
+    const archiveRel = ensureSafeFoundationRelPath(absRoot, `docs/magicarchive/archived-skills/${leg.id}/SKILL.md`);
+    const metadataRel = ensureSafeFoundationRelPath(absRoot, `docs/magicarchive/archived-skills/${leg.id}/metadata.json`);
+    const approvedForDeactivation = archiveSupersededSkills.has(leg.id);
+    const restoreProcedure = `Copiar ${archiveRel} de volta para ${hostRel} e reativar ${leg.id} em docs/magicarchive/guild-catalog.json.`;
+    legacyDeactivationPlan.push({
+      entityId: leg.id,
+      supersededBy: leg.supersededBy,
+      supersededByAll: leg.supersededByAll,
+      supersessionRelation: leg.supersessionRelation,
+      hostDiscoveryPath: hostRel,
+      archivePath: archiveRel,
+      archiveMetadataPath: metadataRel,
+      hostCompetitionActive: hostExists,
+      baseHash: hostHash,
+      provenance: {
+        source: 'host_agents_skills',
+        supersededAtProposalVersion: proposalVersion,
+        supersededAtProposalHash: proposalHash
+      },
+      requiresHumanApproval: true,
+      reversible: true,
+      approvedForDeactivation,
+      restoreProcedure
+    });
+    if (hostExists && approvedForDeactivation) {
+      const metadataJson = JSON.stringify({
+        schemaVersion: 1,
+        entityId: leg.id,
+        supersededBy: leg.supersededBy,
+        supersededByAll: leg.supersededByAll,
+        supersessionRelation: leg.supersessionRelation,
+        originalHostPath: hostRel,
+        archivePath: archiveRel,
+        contentHash: hostHash,
+        provenance: {
+          source: 'host_agents_skills',
+          proposalVersion,
+          proposalHash
+        },
+        reversible: true,
+        restoreProcedure
+      }, null, 2) + '\n';
+      if (artifactReader?.path === archiveRel) artifactReader.capture(hostContent);
+      if (artifactReader?.path === metadataRel) artifactReader.capture(metadataJson);
+      if (artifactsByPath) {
+        artifactsByPath[archiveRel] = hostContent;
+        artifactsByPath[metadataRel] = metadataJson;
+      }
+      baseHashes[archiveRel] = existsSync(resolveSafeProjectPath(absRoot, archiveRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES }).fullPath)
+        ? hash(readFileSync(resolveSafeProjectPath(absRoot, archiveRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES }).fullPath, 'utf8'))
+        : null;
+      baseHashes[metadataRel] = existsSync(resolveSafeProjectPath(absRoot, metadataRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES }).fullPath)
+        ? hash(readFileSync(resolveSafeProjectPath(absRoot, metadataRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES }).fullPath, 'utf8'))
+        : null;
+      baseHashes[hostRel] = hostHash;
+      files.push({
+        relativePath: archiveRel,
+        kind: 'legacy_skill_archive',
+        candidateId: leg.id,
+        action: 'archive_superseded_skill',
+        baseHash: baseHashes[archiveRel],
+        nextHash: hostHash,
+        customizedExternally: false,
+        beforeText: null,
+        afterText: previewContent(hostContent),
+        diffSummary: `Arquivar skill legada substituída por ${leg.supersededBy}`
+      });
+      files.push({
+        relativePath: metadataRel,
+        kind: 'legacy_skill_archive_metadata',
+        candidateId: leg.id,
+        action: 'archive_superseded_metadata',
+        baseHash: baseHashes[metadataRel],
+        nextHash: hash(metadataJson),
+        customizedExternally: false,
+        beforeText: null,
+        afterText: previewContent(metadataJson),
+        diffSummary: 'Metadados de procedência, hash e restauração da skill arquivada'
+      });
+      files.push({
+        relativePath: hostRel,
+        kind: 'legacy_host_deactivation',
+        candidateId: leg.id,
+        action: 'deactivate_from_host_discovery',
+        baseHash: hostHash,
+        nextHash: null,
+        archivePath: archiveRel,
+        reversible: true,
+        customizedExternally: false,
+        beforeText: previewContent(hostContent),
+        afterText: null,
+        diffSummary: `Desativar ${hostRel} da descoberta do host após arquivamento em ${archiveRel}`
+      });
+    }
+  }
+
   const preservedHumanCustomizations = [
     ...files
-      .filter(f => ['preserve_existing_rule', 'preserve_existing_skill', 'conflict_customized'].includes(f.action))
+      .filter(f => ['preserve_existing_rule', 'preserve_existing_skill', 'preserve_existing_doc', 'conflict_customized'].includes(f.action))
       .map(f => ({ relativePath: f.relativePath, action: f.action, diffSummary: f.diffSummary })),
-    ...(agentsMdExists ? [{ relativePath: 'AGENTS.md', action: 'reconcile_requires_decision', diffSummary: agentsEntry.diffSummary }] : [])
+    ...(agentsMdExists && !applyAgentsMd ? [{ relativePath: 'AGENTS.md', action: 'reconcile_requires_decision', diffSummary: agentsEntry.diffSummary }] : [])
   ];
   const pendingHumanDecisions = [
     ...conflicts.map(c => ({ relativePath: c.relativePath, action: c.action, diffSummary: c.diffSummary })),
     ...files
       .filter(f => ['preserve_existing_rule', 'preserve_existing_skill'].includes(f.action))
       .map(f => ({ relativePath: f.relativePath, action: f.action, diffSummary: f.diffSummary })),
-    { relativePath: 'AGENTS.md', action: agentsEntry.action, diffSummary: agentsEntry.diffSummary }
+    ...(!applyAgentsMd ? [{ relativePath: 'AGENTS.md', action: agentsEntry.action, diffSummary: agentsEntry.diffSummary }] : []),
+    ...legacyDeactivationPlan
+      .filter(p => p.hostCompetitionActive && !p.approvedForDeactivation)
+      .map(p => ({
+        relativePath: p.hostDiscoveryPath,
+        action: 'deactivate_superseded_skill_requires_approval',
+        entityId: p.entityId,
+        supersededBy: p.supersededBy,
+        archivePath: p.archivePath,
+        diffSummary: `Skill legada ativa em ${p.hostDiscoveryPath}; aprovar arquivamento reversível em ${p.archivePath}`
+      }))
   ];
 
   const previewHash = hash(JSON.stringify({ proposalVersion, proposalHash, files: files.map(f => [f.relativePath, f.baseHash, f.nextHash, f.action]) }));
@@ -663,7 +797,15 @@ export function buildFoundationPreview(root, session, selection = {}, artifactRe
       advisories: [agentsEntry],
       preservedHumanCustomizations,
       supersededLegacyEntities,
-      pendingHumanDecisions
+      legacyDeactivationPlan,
+      pendingHumanDecisions,
+      reconciliationDecisionsApplied: {
+        applyAgentsMd,
+        archiveSupersededSkills: [...archiveSupersededSkills],
+        fileDecisions,
+        upgradeSkillIds: [...upgradeSkillSet],
+        upgradeRuleIds: [...upgradeRuleSet]
+      }
     }
   };
   if (useCache && artifactsByPath) {
@@ -995,7 +1137,13 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
   const combined=new Map(priorReviews.map(record=>[record.entityId,record]));
   for(const record of newReviews)combined.set(record.entityId,record);
   nextProposal.semanticReviewRecords=[...combined.values()];
-  const reviewImpactReceipt={retained:priorReviews.map(r=>r.entityId).filter(id=>!newReviews.some(r=>r.entityId===id)),invalidated:reviewImpact.invalidated,removed:reviewImpact.removed,reviewed:newReviews.map(r=>r.entityId)};
+  if (reviewImpact.invalidatedRecords?.length) {
+    nextProposal.invalidatedSemanticReviewHistory = [
+      ...(session.proposal.invalidatedSemanticReviewHistory ?? []),
+      ...reviewImpact.invalidatedRecords
+    ];
+  }
+  const reviewImpactReceipt={retained:priorReviews.map(r=>r.entityId).filter(id=>!newReviews.some(r=>r.entityId===id)),invalidated:reviewImpact.invalidated,removed:reviewImpact.removed,migrated:reviewImpact.migrated?.map(m=>m.entityId)??[],reviewed:newReviews.map(r=>r.entityId)};
   mark('semanticValidationMs');
   if(sameModel&&hash(JSON.stringify(nextProposal.semanticReviewRecords))===hash(JSON.stringify(session.proposal.semanticReviewRecords??[]))){
     const preview=buildFoundationPreview(root??session.projectRoot,session);mark('previewMs');
@@ -1139,6 +1287,12 @@ export function recoverFoundationSession(db, projectId, root, opts = {}, executi
   enterPhase('preserving_reviews');
   const reviewImpact = retainSemanticReviews(session.proposal, nextProposal);
   nextProposal.semanticReviewRecords = reviewImpact.retained;
+  if (reviewImpact.invalidatedRecords?.length) {
+    nextProposal.invalidatedSemanticReviewHistory = [
+      ...(session.proposal.invalidatedSemanticReviewHistory ?? []),
+      ...reviewImpact.invalidatedRecords
+    ];
+  }
   nextProposal.proposalHash = computeProposalHash(nextProposal);
 
   const qualityReport = evaluateFoundationQuality(
@@ -1173,7 +1327,10 @@ export function recoverFoundationSession(db, projectId, root, opts = {}, executi
     preservedGuidanceHash: session.guidance?.guidanceHash ?? null,
     preservedDiscoveryFilesRead: session.discovery?.metrics?.filesRead ?? null,
     preservedSemanticReviewsCount: nextProposal.semanticReviewRecords.length,
+    migratedSemanticReviewsCount: (reviewImpact.migrated ?? []).length,
+    migratedSemanticReviews: (reviewImpact.migrated ?? []).map(m => m.entityId),
     invalidatedSemanticReviews: reviewImpact.invalidated,
+    invalidatedSemanticReviewHistoryCount: (nextProposal.invalidatedSemanticReviewHistory ?? []).length,
     invalidatedPriorApprovalHash: session.approval?.proposalHash ?? null,
     humanApprovalRequired: true,
     dryRun: Boolean(opts.dryRun),
@@ -1329,10 +1486,14 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     }
   }
   const targetRoot = opts.projectRoot ?? session.projectRoot;
+  const reconciliationDecisions = opts.reconciliationDecisions && typeof opts.reconciliationDecisions === 'object'
+    ? opts.reconciliationDecisions
+    : {};
   const preview = buildFoundationPreview(targetRoot, session, {
     approvedSpecialists,
     approvedDossiers,
-    approvedDecrees
+    approvedDecrees,
+    reconciliationDecisions
   });
 
   if(opts.expectedPreviewHash!==undefined&&opts.expectedPreviewHash!==preview.previewHash){const e=new Error('Preview changed since inspection; reload before approving');e.code='PREVIEW_HASH_MISMATCH';throw e;}
@@ -1347,7 +1508,8 @@ export function approveFoundationProposal(db, projectId, opts = {}) {
     baseHashes: preview.baseHashes,
     approvedSpecialists,
     approvedDossiers,
-    approvedDecrees
+    approvedDecrees,
+    reconciliationDecisions
   };
 
   const next = saveSession(db, {
@@ -1396,12 +1558,17 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     throw err;
   }
 
+  const reconciliationDecisions = opts.reconciliationDecisions ?? session.approval.reconciliationDecisions ?? {};
+  const fileDecisions = reconciliationDecisions.fileDecisions && typeof reconciliationDecisions.fileDecisions === 'object'
+    ? reconciliationDecisions.fileDecisions
+    : {};
   const selection = {
     approvedSpecialists: session.approval.approvedSpecialists,
     approvedDossiers: session.approval.approvedDossiers,
-    approvedDecrees: session.approval.approvedDecrees
+    approvedDecrees: session.approval.approvedDecrees,
+    reconciliationDecisions
   };
-  const { plannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
+  const { plannedWrites: rawPlannedWrites, selectedSpecialists, selectedDecrees } = computePlannedDocWrites(absRoot, session, selection);
   const preview = buildFoundationPreview(absRoot, session, selection);
   if (session.stage === 'approval' && session.approval.baseHashes) {
     for (const file of preview.files) {
@@ -1442,6 +1609,32 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     throw err;
   }
 
+  // Filter out docs explicitly marked preserve_existing and append approved AGENTS.md & legacy archive/deactivation ops
+  const plannedWrites = rawPlannedWrites.filter(w => fileDecisions[w.relativePath] !== 'preserve_existing');
+  const applyAgentsMd = reconciliationDecisions.applyAgentsMd === true || fileDecisions['AGENTS.md'] === 'apply_proposed';
+  let capturedAgentsContent = null;
+  if (applyAgentsMd) {
+    buildFoundationPreview(absRoot, session, selection, { path: 'AGENTS.md', capture: txt => { capturedAgentsContent = txt; } });
+    if (typeof capturedAgentsContent === 'string') {
+      plannedWrites.push({ relativePath: 'AGENTS.md', content: capturedAgentsContent });
+    }
+  }
+  const approvedLegacyDeactivations = (preview.reconciliation?.legacyDeactivationPlan ?? [])
+    .filter(p => p.hostCompetitionActive && p.approvedForDeactivation);
+  const legacyArchiveOps = [];
+  for (const leg of approvedLegacyDeactivations) {
+    let archivedSkillText = null;
+    let archivedMetaText = null;
+    buildFoundationPreview(absRoot, session, selection, { path: leg.archivePath, capture: txt => { archivedSkillText = txt; } });
+    buildFoundationPreview(absRoot, session, selection, { path: leg.archiveMetadataPath, capture: txt => { archivedMetaText = txt; } });
+    if (typeof archivedSkillText === 'string' && typeof archivedMetaText === 'string') {
+      plannedWrites.push({ relativePath: leg.archivePath, content: archivedSkillText });
+      plannedWrites.push({ relativePath: leg.archiveMetadataPath, content: archivedMetaText });
+      plannedWrites.push({ relativePath: leg.hostDiscoveryPath, content: null, deactivate: true });
+      legacyArchiveOps.push({ ...leg, archivedSkillText, archivedMetaText });
+    }
+  }
+
   const journal = createFoundationJournal(dataDir, projectId, absRoot, {
     plannedWrites,
     proposalVersion,
@@ -1450,20 +1643,23 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
 
   const academyOps = [];
   const writtenFiles = [];
+  const archivedLegacySkills = [];
   const nextManagedHashes = { ...(session.materialization?.managedFileHashes ?? {}) };
 
   try {
     for (let i = 0; i < plannedWrites.length; i++) {
       const w = plannedWrites[i];
+      if (w.deactivate) continue;
+      const allowedPrefixes = w.relativePath === 'AGENTS.md' ? ['AGENTS.md'] : ALLOWED_WRITE_PREFIXES;
       const { fullPath, normalizedRel } = resolveSafeProjectPath(absRoot, w.relativePath, {
-        allowedPrefixes: ALLOWED_WRITE_PREFIXES
+        allowedPrefixes
       });
       const priorBytes = existsSync(fullPath) ? readFileSync(fullPath) : null;
       const priorHash = priorBytes ? hash(priorBytes) : null;
       const nextHash = hash(w.content);
 
       if (priorHash !== nextHash) {
-        writeAtomicSafe(absRoot, normalizedRel, w.content, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+        writeAtomicSafe(absRoot, normalizedRel, w.content, { allowedPrefixes });
         markJournalFileApplied(dataDir, projectId, journal.operationId, normalizedRel);
         writtenFiles.push(normalizedRel);
       }
@@ -1474,8 +1670,54 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       }
     }
 
-    const upgradeSkillSet = new Set(Array.isArray(opts.upgradeSkillIds) ? opts.upgradeSkillIds : []);
-    const upgradeRuleSet = new Set(Array.isArray(opts.upgradeRuleIds) ? opts.upgradeRuleIds : []);
+    // Deactivate approved superseded legacy skills from host discovery ONLY AFTER verified archival
+    for (const leg of legacyArchiveOps) {
+      const { fullPath: archFull } = resolveSafeProjectPath(absRoot, leg.archivePath, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+      const { fullPath: hostFull } = resolveSafeProjectPath(absRoot, leg.hostDiscoveryPath, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
+      if (!existsSync(archFull)) {
+        throw new Error(`Archive verification failed before deactivation: ${leg.archivePath}`);
+      }
+      const archivedHash = hash(readFileSync(archFull, 'utf8'));
+      if (archivedHash !== leg.baseHash) {
+        throw new Error(`Archived content hash mismatch for ${leg.entityId}`);
+      }
+      if (existsSync(hostFull)) {
+        rmSync(hostFull, { force: true });
+        markJournalFileApplied(dataDir, projectId, journal.operationId, leg.hostDiscoveryPath);
+        writtenFiles.push(leg.hostDiscoveryPath);
+        const parentDir = resolve(hostFull, '..');
+        try {
+          if (existsSync(parentDir) && readdirSync(parentDir).length === 0) {
+            rmSync(parentDir, { recursive: false });
+          }
+        } catch { /* keep non-empty directory */ }
+      }
+      delete nextManagedHashes[leg.hostDiscoveryPath];
+      archivedLegacySkills.push({
+        entityId: leg.entityId,
+        supersededBy: leg.supersededBy,
+        hostDiscoveryPath: leg.hostDiscoveryPath,
+        archivePath: leg.archivePath,
+        archiveMetadataPath: leg.archiveMetadataPath,
+        contentHash: archivedHash,
+        restoreProcedure: leg.restoreProcedure
+      });
+    }
+
+    const upgradeSkillSet = new Set([
+      ...(Array.isArray(opts.upgradeSkillIds) ? opts.upgradeSkillIds : []),
+      ...(Array.isArray(reconciliationDecisions.upgradeSkillIds) ? reconciliationDecisions.upgradeSkillIds : []),
+      ...selectedSpecialists
+        .filter(spec => fileDecisions[ensureSafeFoundationRelPath(absRoot, `.agents/skills/${spec.id}/SKILL.md`)] === 'apply_proposed')
+        .map(spec => spec.id)
+    ]);
+    const upgradeRuleSet = new Set([
+      ...(Array.isArray(opts.upgradeRuleIds) ? opts.upgradeRuleIds : []),
+      ...(Array.isArray(reconciliationDecisions.upgradeRuleIds) ? reconciliationDecisions.upgradeRuleIds : []),
+      ...selectedDecrees
+        .filter(dec => fileDecisions[ensureSafeFoundationRelPath(absRoot, `.agents/rules/${dec.id}.md`)] === 'apply_proposed')
+        .map(dec => dec.id)
+    ]);
 
     const existingCatalog = loadCatalog(absRoot);
     const materializedDefinitions = [];
@@ -1584,6 +1826,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
 
     finalizeFoundationJournal(dataDir, projectId, journal.operationId, 'completed', {
       writtenFiles,
+      archivedLegacySkills,
       academyOperations: academyOps,
       materializedDefinitions
     });
@@ -1613,6 +1856,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       proposalVersion,
       proposalHash,
       writtenFiles,
+      archivedLegacySkills,
       academyOperations: academyOps,
       totalDocsAndConfigs: plannedWrites.length,
       managedFileHashes: nextManagedHashes,

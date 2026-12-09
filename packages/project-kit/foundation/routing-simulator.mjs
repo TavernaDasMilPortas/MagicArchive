@@ -17,8 +17,11 @@ const STOP_WORDS = new Set([
 
 const CROSS_DOMAIN_INTENT_RE = /\b(coordinate|shared boundary|cross[- ]domain|between\b.+\band\b|coordenar|fronteira compartilhada|transversal|entre\s+os?\s+sistemas?|entre\s+dom[ií]nios?|migrar\s+contrato|unificar\s+contratos?|quebra\s+de\s+contrato|arquitetura\s+global|audit\s+overall)\b/i;
 const READ_CONSULT_CUE_RE = /\b(lendo|consultando|usando\s+interface|sem\s+alterar|sem\s+modificar|reading|consulting|read[- ]only|without\s+modifying|via\s+interface|apenas\s+consumindo)\b/i;
-const WRITE_REFACTOR_VERB_RE = /\b(alterar|alterando|refatorar|refatorando|modificar|modificando|mudar|quebrar|estender|migrar|unificar|refactor|refactoring|modify|modifying|change|changing|breaking|update|updating)\b/i;
+const WRITE_REFACTOR_VERB_RE = /\b(alterar|alteracao|alterando|refatorar|refatorando|modificar|modificando|mudar|mudanca|quebrar|estender|migrar|unificar|refactor|refactoring|modify|modifying|change|changing|breaking|update|updating)\b/i;
 const CROSS_OWNER_IMPACT_RE = /\b(impactando|afetando|quebrando\s+consumidores|alterando\s+[A-Z][\w.]*(?:\s*,\s*[A-Z][\w.]*)*\s+e\s+[A-Z][\w.]*|impacting|affecting|across\s+(?:domains|specialists|owners)|entre\s+[A-Z][\w.]*\s+e\s+[A-Z][\w.]*)\b/i;
+const EDITOR_TOOL_CUE_RE = /\b(ferramenta\s+(?:de\s+|do\s+|no\s+|para\s+)?(?:unity\s+)?editor|editor\s*window|menu\s*item|inspector|validador|validator|assetdatabase|unityeditor|tooling)\b/i;
+const EDITOR_INSPECT_CUE_RE = /\b(auditar|audit|inspecionar|inspect|validar|validate|checar|check|visualizar|view|listar|list|exibir|show|diagnostico|diagnostic|ler|read|consultar|consult)\b/i;
+const RUNTIME_GAMEPLAY_WRITE_RE = /\b(alterar|modificar|refatorar|quebrar|editar|corrigir)\s+(?:a\s+|o\s+)?(?:gameplay|runtime|habilidades?|poder(?:es)?|combate?|inimigos?|oponentes?|player|momo|inventario)\b/i;
 
 function stripDiacritics(text) {
   return String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -160,19 +163,30 @@ function scoreSpecialist(prompt, promptTokens, specialist, skill, scope, dossier
   }
   const isEditorSpec = scope?.scopeKind === 'editor_tooling' || /(?:^|-)editor$/i.test(specialist.id) || (specialist.paths ?? []).every(p => /(?:^|\/)Editor(?:\/|$)|^ProjectSettings(?:\/|$)/i.test(p));
   const promptMentionsEditor = /\b(editor|unityeditor|inspector|menuitem|ferramenta|tooling|validador|validator|projectsettings)\b/i.test(lower);
+  const editorToolingInspection = EDITOR_TOOL_CUE_RE.test(lower) && !RUNTIME_GAMEPLAY_WRITE_RE.test(lower) && (EDITOR_INSPECT_CUE_RE.test(lower) || /\b(criar|nova|novo|create|build)\b/i.test(lower));
   if (isEditorSpec) {
     if (promptMentionsEditor) {
       score += 22;
       directWriteSignals += 1;
       reasons.push('scope_kind:editor_tooling');
+      if (editorToolingInspection) {
+        score += 48;
+        directWriteSignals += 2;
+        reasons.push('editor_tooling_inspection_lead');
+      }
     } else if (score > 0) {
       score = Math.round(score * 0.45);
       reasons.push('runtime_vs_editor_dampening');
     }
+  } else if (editorToolingInspection) {
+    // Gameplay specialist is a read-only consultation target when an Editor tool inspects gameplay data
+    score = Math.round(score * 0.65);
+    directWriteSignals = 0;
   }
 
   return {
     specialistId: specialist.id,
+    isEditorSpec,
     score: Math.max(0, score),
     directWriteSignals,
     dependsOn: new Set([...(scope?.dependsOn ?? []), ...(specialist.dependencies ?? [])]),
@@ -289,8 +303,14 @@ export function simulateFoundationRouting(proposal, inputCases = null) {
 
     const absMargin = top.score - second.score;
     const secondToTopRatio = top.score > 0 ? Number((second.score / top.score).toFixed(4)) : 0;
-    const crossDomainIntent = CROSS_DOMAIN_INTENT_RE.test(prompt);
-    const readOnlyConsultIntent = READ_CONSULT_CUE_RE.test(prompt);
+    const lowerPrompt = stripDiacritics(prompt).toLowerCase();
+    const crossDomainIntent = CROSS_DOMAIN_INTENT_RE.test(lowerPrompt);
+    const readOnlyConsultIntent = READ_CONSULT_CUE_RE.test(lowerPrompt);
+    const writeIntent = WRITE_REFACTOR_VERB_RE.test(lowerPrompt);
+    const editorToolingInspection = EDITOR_TOOL_CUE_RE.test(lowerPrompt) && !RUNTIME_GAMEPLAY_WRITE_RE.test(lowerPrompt) && (EDITOR_INSPECT_CUE_RE.test(lowerPrompt) || /\b(criar|nova|novo|create|build)\b/i.test(lowerPrompt));
+    const mentionsSharedContractSymbol =
+      promptTokens.some(t => sharedContractSymbols.has(t)) ||
+      /\bI[A-Z][A-Za-z0-9_]{2,}\b/.test(prompt);
     const isDeclaredReadDep = Boolean(
       second.specialistId &&
       (top.dependsOn.has(second.specialistId) ||
@@ -300,34 +320,55 @@ export function simulateFoundationRouting(proposal, inputCases = null) {
     );
 
     const lowConfidence = top.score < 16;
+    const explicitSharedContractModification =
+      !readOnlyConsultIntent &&
+      mentionsSharedContractSymbol &&
+      (writeIntent || crossDomainIntent || CROSS_OWNER_IMPACT_RE.test(prompt));
     let routingMode = 'single_specialist';
     let escalatedTo = null;
     let consultedSpecialists = [];
     let escalationReason = null;
     let justification = '';
 
-    if (lowConfidence) {
+    if (explicitSharedContractModification && (lowConfidence || (second.specialistId && second.score >= 16 && (CROSS_OWNER_IMPACT_RE.test(prompt) || (top.directWriteSignals >= 1 && second.directWriteSignals >= 1 && secondToTopRatio >= 0.35) || crossDomainIntent)))) {
       routingMode = 'council_escalation';
       escalatedTo = hasCouncil ? 'guild.council' : null;
-      escalationReason = 'low_confidence_or_out_of_scope';
-      justification = `Confiança insuficiente (topScore=${top.score} < 16); missão genérica ou fora de escopo escalada ao Conselho.`;
+      escalationReason = 'shared_contract_coordination';
+      justification = `Escalonado ao Conselho (shared_contract_coordination): contrato compartilhado identificado (${promptTokens.filter(t => sharedContractSymbols.has(t)).join(', ') || 'interface'}) com intenção de alteração.`;
+    } else if (lowConfidence) {
+      if (crossDomainIntent && !readOnlyConsultIntent) {
+        routingMode = 'council_escalation';
+        escalatedTo = hasCouncil ? 'guild.council' : null;
+        escalationReason = 'cross_domain_coordination';
+        justification = `Escalonado ao Conselho (cross_domain_coordination): intenção transversal explícita identificada.`;
+      } else {
+        routingMode = 'council_escalation';
+        escalatedTo = hasCouncil ? 'guild.council' : null;
+        escalationReason = 'low_confidence_or_out_of_scope';
+        justification = `Confiança insuficiente (topScore=${top.score} < 16); missão genérica ou fora de escopo escalada ao Conselho.`;
+      }
     } else if (second.specialistId && second.score >= 16) {
       // Distinguish genuine multi-domain / shared-contract write coordination vs clear primary owner with read-only consultation
       const bothStrongWrite = top.directWriteSignals >= 1 && second.directWriteSignals >= 1;
-      const mentionsSharedContractSymbol =
-        promptTokens.some(t => sharedContractSymbols.has(t)) ||
-        /\bI[A-Z][A-Za-z0-9_]{2,}\b/.test(prompt);
       const sharedContractWriteImpact =
         !readOnlyConsultIntent &&
-        WRITE_REFACTOR_VERB_RE.test(prompt) &&
+        writeIntent &&
         bothStrongWrite &&
         second.score >= 22 &&
         (CROSS_OWNER_IMPACT_RE.test(prompt) || (mentionsSharedContractSymbol && secondToTopRatio >= 0.35));
       const explicitCrossDomainWrite = crossDomainIntent && !readOnlyConsultIntent && second.score >= 22 && secondToTopRatio >= 0.35;
-      const tightContention = secondToTopRatio >= 0.72 || (secondToTopRatio >= 0.55 && absMargin <= 24 && bothStrongWrite);
+      // Equal/close scores alone are NOT proof of cross-domain impact; require write/multi-owner evidence
+      const tightContention =
+        !editorToolingInspection &&
+        (bothStrongWrite || (writeIntent && top.score >= 30 && second.score >= 24)) &&
+        (secondToTopRatio >= 0.72 || (secondToTopRatio >= 0.55 && absMargin <= 24 && bothStrongWrite));
       const clearDominance = secondToTopRatio < 0.45 && absMargin >= 30;
 
-      if ((explicitCrossDomainWrite || sharedContractWriteImpact || (tightContention && !clearDominance)) && !(readOnlyConsultIntent && !crossDomainIntent && secondToTopRatio < 0.75)) {
+      if (editorToolingInspection && top.isEditorSpec && !crossDomainIntent && !sharedContractWriteImpact) {
+        routingMode = 'lead_with_consultation';
+        consultedSpecialists = [second.specialistId];
+        justification = `Ferramenta de Editor liderada por ${top.specialistId} (${top.score}) com consulta ao domínio ${second.specialistId} (${second.score}).`;
+      } else if ((explicitCrossDomainWrite || sharedContractWriteImpact || (tightContention && !clearDominance)) && !(readOnlyConsultIntent && !crossDomainIntent && secondToTopRatio < 0.75)) {
         routingMode = 'council_escalation';
         escalatedTo = hasCouncil ? 'guild.council' : null;
         escalationReason = sharedContractWriteImpact

@@ -1212,6 +1212,173 @@ export function projectProposalFromModel(model) {
   };
 }
 
+const BROAD_ROOT_PATHS = new Set(['.', './', 'assets', 'src', 'lib', 'app', 'packages', 'scripts']);
+const SUPERSESSION_STOP_WORDS = new Set([
+  'artifice', 'specialist', 'builder', 'skill', 'manter', 'evoluir', 'implementar',
+  'corrigir', 'preservar', 'contratos', 'assets', 'scripts', 'componentes', 'sistema',
+  'sistemas', 'modulo', 'modulos', 'module', 'service', 'core', 'para', 'com', 'sem'
+]);
+
+function supersessionTokens(entity) {
+  const raw = [
+    entity?.id,
+    entity?.title,
+    entity?.objective,
+    ...(entity?.responsibilities ?? []).filter(r => !/^preservar contratos com/i.test(String(r)))
+  ].filter(Boolean).join(' ');
+  return new Set(
+    raw
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, ' ')
+      .split(/\s+/)
+      .filter(t => t.length >= 3 && !SUPERSESSION_STOP_WORDS.has(t))
+  );
+}
+
+function isSpecificPath(p) {
+  const norm = String(p ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
+  return Boolean(norm) && !BROAD_ROOT_PATHS.has(norm);
+}
+
+export function resolveLegacySupersession(legacyEntity, activeBuilders = [], specialistHistory = []) {
+  if (!legacyEntity || !Array.isArray(activeBuilders) || !activeBuilders.length) {
+    return { supersededBy: null, supersededByAll: [], relation: 'none', confidence: 0, candidates: [] };
+  }
+  const legacyId = String(legacyEntity.id ?? '');
+  const legacyPaths = (legacyEntity.paths ?? []).filter(isSpecificPath);
+  const legacySystems = new Set(legacyEntity.systems ?? []);
+  const legacySymbols = new Set((legacyEntity.symbols ?? []).map(s => String(s).toLowerCase()));
+  const legacyTokens = supersessionTokens(legacyEntity);
+
+  const explicitTargets = new Set(
+    (specialistHistory ?? [])
+      .filter(h => (h.action === 'replace' || h.action === 'split' || h.action === 'merge') && (h.replacedId === legacyId || h.specialistId === legacyId))
+      .flatMap(h => [h.replacementId, h.newId, h.targetSpecialistId, ...(h.parts ?? []).map(p => p.id)])
+      .filter(Boolean)
+  );
+
+  const scored = [];
+  for (const builder of activeBuilders) {
+    if (!builder || builder.id === legacyId) continue;
+    let score = 0;
+    const reasons = [];
+    const matchedPaths = [];
+    const matchedSystems = [];
+
+    if (explicitTargets.has(builder.id)) {
+      score += 100;
+      reasons.push('explicit_history');
+    }
+
+    if ((builder.relatedSkills ?? []).includes(legacyId)) {
+      score += 40;
+      reasons.push('related_skill');
+    }
+
+    const bPaths = (builder.paths ?? []).filter(isSpecificPath);
+    for (const lp of legacyPaths) {
+      const lpLow = lp.toLowerCase();
+      const exact = bPaths.some(bp => bp.toLowerCase() === lpLow);
+      const sub = !exact && bPaths.some(bp => {
+        const bpLow = bp.toLowerCase();
+        return lpLow.startsWith(bpLow + '/') || bpLow.startsWith(lpLow + '/');
+      });
+      if (exact) {
+        score += 30;
+        matchedPaths.push(lp);
+      } else if (sub) {
+        // Shared interface/header subpaths carry less exclusive ownership weight than exact owned dirs
+        const isSharedInterface = /\/interfaces?(?:\/|$)/i.test(lpLow);
+        score += isSharedInterface ? 12 : 20;
+        matchedPaths.push(lp);
+      }
+    }
+    if (matchedPaths.length) reasons.push(`paths:${matchedPaths.length}`);
+
+    for (const sysId of builder.systems ?? []) {
+      if (legacySystems.has(sysId)) {
+        score += 25;
+        matchedSystems.push(sysId);
+      }
+    }
+    if (matchedSystems.length) reasons.push(`systems:${matchedSystems.length}`);
+
+    let symHits = 0;
+    for (const sym of builder.symbols ?? []) {
+      if (legacySymbols.has(String(sym).toLowerCase())) symHits += 1;
+    }
+    if (symHits) {
+      score += Math.min(24, symHits * 8);
+      reasons.push(`symbols:${symHits}`);
+    }
+
+    const bTokens = supersessionTokens(builder);
+    let tokenHits = 0;
+    for (const t of legacyTokens) {
+      if (bTokens.has(t)) tokenHits += 1;
+    }
+    if (tokenHits) {
+      score += Math.min(24, tokenHits * 6);
+      reasons.push(`semantic_tokens:${tokenHits}`);
+    }
+
+    const reuseEntry = (builder.reuseCandidates ?? []).find(rc => rc.id === legacyId);
+    if (reuseEntry && typeof reuseEntry.score === 'number' && reuseEntry.score > 0) {
+      score += Math.min(20, reuseEntry.score);
+      reasons.push(`reuse_score:${reuseEntry.score}`);
+    }
+
+    if (score > 0) {
+      scored.push({
+        id: builder.id,
+        score,
+        matchedPaths,
+        matchedSystems,
+        reasons
+      });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score || b.matchedPaths.length - a.matchedPaths.length || a.id.localeCompare(b.id));
+  const qualifying = scored.filter(c => c.score >= 25);
+  if (!qualifying.length) {
+    return { supersededBy: null, supersededByAll: [], relation: 'none', confidence: 0, candidates: scored.slice(0, 5) };
+  }
+
+  const top = qualifying[0];
+  // Check for 1:N split: multiple qualifying builders cover distinct non-overlapping paths/systems of the legacy entity
+  const splitMembers = [top];
+  const coveredUnits = new Set([...top.matchedPaths, ...top.matchedSystems]);
+  for (const cand of qualifying.slice(1)) {
+    const candUnits = [...cand.matchedPaths, ...cand.matchedSystems];
+    const hasDistinctCoverage = candUnits.some(u => !coveredUnits.has(u));
+    if (hasDistinctCoverage && cand.score >= Math.max(25, top.score * 0.55)) {
+      splitMembers.push(cand);
+      for (const u of candUnits) coveredUnits.add(u);
+    }
+  }
+
+  if (splitMembers.length >= 2) {
+    return {
+      supersededBy: top.id,
+      supersededByAll: splitMembers.map(m => m.id),
+      relation: 'split',
+      confidence: top.score,
+      candidates: qualifying.slice(0, 5)
+    };
+  }
+
+  return {
+    supersededBy: top.id,
+    supersededByAll: [top.id],
+    relation: '1:1',
+    confidence: top.score,
+    candidates: qualifying.slice(0, 5)
+  };
+}
+
 export function reconcileKnowledgeModelIntegrity(next, priorModel = null, { projectRoot = null } = {}) {
   const activeSpecs = Array.isArray(next.specialists) ? next.specialists : [];
   const activeSpecIds = new Set(activeSpecs.map(s => s.id));
@@ -1282,9 +1449,13 @@ export function reconcileKnowledgeModelIntegrity(next, priorModel = null, { proj
     spec.lifecycleState = 'active';
     const sys = (spec.systems ?? []).map(id => sysMap.get(id)).find(Boolean) ?? null;
     const currentBindings = Array.isArray(spec.skillBindings) ? spec.skillBindings : [];
+    const needsBindingDiscriminatingRefresh =
+      !Array.isArray(spec.grimoireLayers?.primary) ||
+      currentBindings.some(b => b.layer !== 'project' && !b.bindingRole);
     const hasUnverifiedBindings =
       currentBindings.length < 2 ||
       !spec.grimoireLayers ||
+      needsBindingDiscriminatingRefresh ||
       currentBindings.some(b => {
         if (b.layer === 'project') return false;
         const v = verifyCompetencyBinding(b, { projectRoot, proposedSkills: next.skills ?? [], reusedDefinitions: next.reusedDefinitions ?? [] });
@@ -1329,38 +1500,40 @@ export function reconcileKnowledgeModelIntegrity(next, priorModel = null, { proj
     }
   }
 
-  // 0c. Reconcile lifecycleState on reusedDefinitions so superseded legacy domain specialists cannot compete
+  // 0c. Reconcile lifecycleState on reusedDefinitions using evidence-based supersession (1:1, split, merge; never arbitrary .find())
   const replacedIds = new Set(
     (next.specialistHistory ?? [])
       .filter(h => h.action === 'replace' || h.action === 'remove')
       .map(h => h.replacedId ?? h.specialistId)
       .filter(Boolean)
   );
-  const activeOwnedPaths = activeBuilders.flatMap(b => b.paths ?? []);
+  const mergeTracker = new Map();
   for (const reused of next.reusedDefinitions ?? []) {
     const isSentinelOrGuardian = /sentinela|sentinel|guardiao|guardian/i.test(String(reused.id ?? '')) || ['reviewer', 'checker', 'council'].includes(reused.role);
-    let supersedingOwner = null;
-    if (replacedIds.has(reused.id)) {
-      supersedingOwner = activeBuilders.find(b => (b.reuseCandidates ?? []).some(rc => rc.id === reused.id))?.id ?? activeBuilders[0]?.id ?? null;
-    } else if (!isSentinelOrGuardian && ['builder', 'specialist', 'constructor', 'skill'].includes(reused.role)) {
-      const candidateOwner = activeBuilders.find(b =>
-        (b.reuseCandidates ?? []).some(rc => rc.id === reused.id) ||
-        (b.relatedSkills ?? []).includes(reused.id) ||
-        (reused.paths ?? []).some(rp =>
-          activeOwnedPaths.some(ap => ap === rp || rp.startsWith(ap + '/') || ap.startsWith(rp + '/')) &&
-          (b.paths ?? []).some(bp => bp === rp || rp.startsWith(bp + '/') || bp.startsWith(rp + '/'))
-        )
-      );
-      if (candidateOwner && candidateOwner.id !== reused.id) {
-        supersedingOwner = candidateOwner.id;
-      }
+    let resolution = { supersededBy: null, supersededByAll: [], relation: 'none' };
+    if (!isSentinelOrGuardian && (replacedIds.has(reused.id) || ['builder', 'specialist', 'constructor', 'skill'].includes(reused.role))) {
+      resolution = resolveLegacySupersession(reused, activeBuilders, next.specialistHistory ?? []);
     }
-    if (supersedingOwner) {
+    if (resolution.supersededBy) {
       reused.lifecycleState = 'superseded';
-      reused.supersededBy = supersedingOwner;
+      reused.supersededBy = resolution.supersededBy;
+      reused.supersededByAll = resolution.supersededByAll;
+      reused.supersessionRelation = resolution.relation;
       reused.routingEligible = false;
+      if (resolution.relation === '1:1') {
+        const list = mergeTracker.get(resolution.supersededBy) ?? [];
+        list.push(reused);
+        mergeTracker.set(resolution.supersededBy, list);
+      }
     } else {
       reused.lifecycleState = reused.lifecycleState === 'historical' ? 'historical' : (reused.lifecycleState === 'active' ? 'active' : 'reused');
+    }
+  }
+  for (const [, legacyGroup] of mergeTracker.entries()) {
+    if (legacyGroup.length >= 2) {
+      for (const r of legacyGroup) {
+        r.supersessionRelation = 'merge';
+      }
     }
   }
 

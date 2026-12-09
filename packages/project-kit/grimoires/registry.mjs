@@ -236,8 +236,10 @@ function detectUnityStack(spec, systems = [], stack = {}) {
 }
 
 function detectEditorTooling(spec, systems = []) {
-  if (systems.some(s => s.scopeKind === 'editor_tooling')) return true;
-  const paths = [...(spec?.paths ?? []), ...systems.flatMap(s => [s.rootPath, ...(s.files ?? [])])];
+  const specSysSet = new Set(spec?.systems ?? []);
+  const ownedSystems = specSysSet.size ? systems.filter(s => specSysSet.has(s.id)) : systems;
+  if (ownedSystems.some(s => s.scopeKind === 'editor_tooling')) return true;
+  const paths = [...(spec?.paths ?? []), ...ownedSystems.flatMap(s => [s.rootPath, ...(s.files ?? [])])];
   if (paths.some(p => /(?:^|\/)Editor(?:\/|$)/i.test(String(p)))) return true;
   const idLower = String(spec?.id ?? '').toLowerCase();
   return idLower.includes('editor') || (spec?.competencies ?? []).some(c => String(c).includes('editor'));
@@ -287,47 +289,109 @@ function detectTechIds(spec, systems = [], stack = {}) {
   return [...techSet].filter(t => BY_ID.has(`tech:${t}`));
 }
 
-function detectDomainIds(spec, systems = [], stack = {}) {
+const SPECIALIST_DOMAIN_SCORERS = [
+  {
+    id: 'domain:unity-gameplay-abilities',
+    primaryRe: /\b(momo|jogador|player|habilidades?|poder(?:es)?|mana|teleporte|esfera|forca|force|field|ability|abilities|momotiro|shockwave)\b/gi,
+    symbolRe: /\b(mana|teleporte|esfera|forcefield|shockwave|momotiro|ihabilidade)\b/gi
+  },
+  {
+    id: 'domain:unity-combat-ai',
+    primaryRe: /\b(combate?|combat|inimigos?|enemy|enemies|oponentes?|subboss|hitbox|hurtbox|agro|ataque|dano|damage|navmesh|disparo\s*oponente)\b/gi,
+    symbolRe: /\b(agro|ataque|hitbox|hurtbox|oponente|subboss|attackcontroller|disparooponente)\b/gi
+  },
+  {
+    id: 'domain:unity-inventory-ui-session',
+    primaryRe: /\b(inventario|inventory|objetos?|itens|item|hud|relogio|texto|pause|pausemanager|session|sessao|espelho|dialogue|hub|gamemanegment)\b/gi,
+    symbolRe: /\b(inventario|inventory|pausemanager|controlerelogio|textonatela|botaointeracao|itemcoletavel)\b/gi
+  }
+];
+
+function scoreSpecialistDomains(spec, systems = [], stack = {}) {
   const isUnity = detectUnityStack(spec, systems, stack);
   const isEditor = detectEditorTooling(spec, systems);
-  const rawCorpus = [
+  if (!isUnity || isEditor) {
+    return {
+      primary: ['domain:module-maintenance-and-extension'],
+      complementary: [],
+      onDemand: []
+    };
+  }
+
+  // Build primary identity/ownership corpus ONLY from owned identity, owned systems & write paths
+  // (NEVER from dependency-preservation prose in objective/responsibilities or cross-system dependencies).
+  const specSysSet = new Set(spec?.systems ?? []);
+  const ownedSystems = specSysSet.size
+    ? systems.filter(s => specSysSet.has(s.id))
+    : systems;
+  const ownedIdentityText = [
     spec?.id,
     spec?.title,
-    spec?.objective,
     ...(spec?.systems ?? []),
     ...(spec?.paths ?? []),
-    ...(spec?.symbols ?? []),
-    ...(spec?.responsibilities ?? []),
-    ...systems.flatMap(s => [s.id, s.name, s.rootPath, ...(s.files ?? []), ...(s.keySymbols ?? []).map(k => k.qualifiedName ?? k.name)])
+    ...(spec?.responsibilities ?? []).filter(r => !/preservar contratos com|alternativa de separar/i.test(String(r))),
+    ...ownedSystems.flatMap(s => [s.id, s.name, s.rootPath])
   ]
     .filter(Boolean)
-    .join(' ');
-  const corpus = rawCorpus.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+    .join(' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase();
 
-  const domainIds = [];
-  if (isUnity && !isEditor) {
-    if (/\b(momo|jogador|player|habilidades?|poder(?:es)?|mana|teleporte|esfera|forca|force|field|ability|abilities|skill)\b/.test(corpus)) {
-      domainIds.push('domain:unity-gameplay-abilities');
-    }
-    if (/\b(combate?|combat|inimigos?|enemy|enemies|oponentes?|subboss|hitbox|hurtbox|projet[ei]l|projectile|agro|ataque|dano|damage|ai|navmesh)\b/.test(corpus)) {
-      domainIds.push('domain:unity-combat-ai');
-    }
-    if (/\b(inventario|inventory|objetos?|itens|item|hud|relogio|texto|pause|vida|session|sessao|espelho|coletar|ui)\b/.test(corpus)) {
-      domainIds.push('domain:unity-inventory-ui-session');
+  const ownedSymbolsText = [
+    ...(spec?.symbols ?? []),
+    ...ownedSystems.flatMap(s => [...(s.files ?? []), ...(s.keySymbols ?? []).map(k => k.qualifiedName ?? k.name)])
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase();
+
+  const scores = [];
+  for (const matcher of SPECIALIST_DOMAIN_SCORERS) {
+    const idHits = new Set((ownedIdentityText.match(matcher.primaryRe) ?? []).map(x => x.toLowerCase()));
+    const symHits = new Set((ownedSymbolsText.match(matcher.symbolRe) ?? []).map(x => x.toLowerCase()));
+    const score = idHits.size * 10 + symHits.size * 3;
+    if (score > 0 && BY_ID.has(matcher.id)) {
+      scores.push({ id: matcher.id, score, idHitCount: idHits.size });
     }
   }
 
-  if (!domainIds.length) {
-    domainIds.push('domain:module-maintenance-and-extension');
+  scores.sort((a, b) => b.score - a.score || b.idHitCount - a.idHitCount || a.id.localeCompare(b.id));
+  if (!scores.length) {
+    return {
+      primary: ['domain:module-maintenance-and-extension'],
+      complementary: [],
+      onDemand: SPECIALIST_DOMAIN_SCORERS.map(m => m.id).filter(id => BY_ID.has(id))
+    };
   }
 
-  return [...new Set(domainIds)].filter(id => BY_ID.has(id));
+  const top = scores[0];
+  const primary = [top.id];
+  const complementary = [];
+  const boundSet = new Set(primary);
+  for (const cand of scores.slice(1)) {
+    // Require strong owned-identity match (>=2 distinct owned hits and >=65% of top score) to qualify as complementary
+    if (cand.idHitCount >= 2 && cand.score >= top.score * 0.65) {
+      complementary.push(cand.id);
+      boundSet.add(cand.id);
+    }
+  }
+  const onDemand = SPECIALIST_DOMAIN_SCORERS
+    .map(m => m.id)
+    .filter(id => BY_ID.has(id) && !boundSet.has(id));
+  return { primary, complementary, onDemand };
 }
 
-export function makeBindingFromCompetency(comp) {
+function detectDomainIds(spec, systems = [], stack = {}) {
+  const { primary, complementary } = scoreSpecialistDomains(spec, systems, stack);
+  return [...new Set([...primary, ...complementary])].filter(id => BY_ID.has(id));
+}
+
+export function makeBindingFromCompetency(comp, bindingRole = 'primary') {
   return {
     skillId: comp.id,
     layer: comp.layer,
+    bindingRole,
     version: comp.version,
     contentHash: comp.contentHash,
     provenance: comp.provenance,
@@ -339,23 +403,67 @@ export function makeBindingFromCompetency(comp) {
   };
 }
 
-export function selectCompetenciesForSpecialist(spec, systems = [], stack = {}) {
-  const universal = UNIVERSAL_COMPETENCIES.map(c => c);
+export function classifyCompetenciesForSpecialist(spec, systems = [], stack = {}) {
+  const isEditor = detectEditorTooling(spec, systems);
+  const universal = UNIVERSAL_COMPETENCIES.map(c => ({
+    competency: c,
+    bindingRole: c.id === 'universal:knowledge-and-verification' ? 'primary' : 'complementary'
+  }));
   const techIds = detectTechIds(spec, systems, stack);
-  const domainIds = detectDomainIds(spec, systems, stack);
+  const techEntries = techIds
+    .map(t => BY_ID.get(`tech:${t}`))
+    .filter(Boolean)
+    .map(c => ({
+      competency: c,
+      bindingRole: isEditor && c.id === 'tech:csharp' ? 'complementary' : 'primary'
+    }));
 
-  const selected = [
-    ...universal,
-    ...techIds.map(t => BY_ID.get(`tech:${t}`)).filter(Boolean),
-    ...domainIds.map(d => BY_ID.get(d)).filter(Boolean)
+  const { primary, complementary, onDemand } = scoreSpecialistDomains(spec, systems, stack);
+  const domainEntries = [
+    ...primary.map(d => BY_ID.get(d)).filter(Boolean).map(c => ({ competency: c, bindingRole: 'primary' })),
+    ...complementary.map(d => BY_ID.get(d)).filter(Boolean).map(c => ({ competency: c, bindingRole: 'complementary' })),
+    ...onDemand.map(d => BY_ID.get(d)).filter(Boolean).map(c => ({ competency: c, bindingRole: 'on_demand' }))
   ];
-  return selected;
+  return [...universal, ...techEntries, ...domainEntries];
+}
+
+export function selectCompetenciesForSpecialist(spec, systems = [], stack = {}) {
+  return classifyCompetenciesForSpecialist(spec, systems, stack)
+    .filter(e => e.bindingRole !== 'on_demand')
+    .map(e => e.competency);
+}
+
+const MISSION_DOMAIN_PATTERNS = [
+  {
+    id: 'domain:unity-gameplay-abilities',
+    re: /\b(momo|jogador|player|habilidades?|ihabilidade|poder(?:es)?|mana|teleporte|esfera|forca|force|field|ability|abilities|shockwave|momotiro)\b/i
+  },
+  {
+    id: 'domain:unity-combat-ai',
+    re: /\b(combate?|combat|inimigos?|enemy|enemies|oponentes?|subboss|hitbox|hurtbox|agro|ataque|dano|damage|ai|navmesh|disparo\s*oponente|attackcontroller)\b/i
+  },
+  {
+    id: 'domain:unity-inventory-ui-session',
+    re: /\b(inventario|inventory|objetos?|itens|item|hud|relogio|texto|pause|pausemanager|session|sessao|espelho|coletar|coletavel|ui|hub|gamemanegment|dialogue)\b/i
+  }
+];
+
+function matchDomainIdsFromCorpus(corpus, isUnity, isEditor) {
+  const normalized = String(corpus ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  const matched = [];
+  if (isUnity && !isEditor) {
+    for (const entry of MISSION_DOMAIN_PATTERNS) {
+      if (entry.re.test(normalized)) matched.push(entry.id);
+    }
+  }
+  return [...new Set(matched)].filter(id => BY_ID.has(id));
 }
 
 export function selectCompetenciesForMission({
   mission = null,
   specialist = null,
   systems = [],
+  directSystems = null,
   stack = {},
   prompt = '',
   paths = [],
@@ -363,50 +471,106 @@ export function selectCompetenciesForMission({
 } = {}) {
   const isUnity = detectUnityStack(specialist, systems, stack) ||
     paths.some(p => /^(Assets|ProjectSettings)(\/|$)/.test(String(p)));
+  const missionCorpus = `${prompt} ${mission?.objective ?? ''} ${paths.join(' ')}`.toLowerCase();
   const isEditorPrompt =
-    /(?:^|\/)Editor(?:\/|$)|^ProjectSettings(?:\/|$)|MagicArchiveReferenceValidator|MenuItem|AssetDatabase|EditorWindow|ferramenta.*editor/i.test(
+    /(?:^|\/)Editor(?:\/|$)|^ProjectSettings(?:\/|$)|MagicArchiveReferenceValidator|MenuItem|AssetDatabase|EditorWindow|ferramenta.*editor|validador/i.test(
       `${prompt} ${paths.join(' ')}`
     ) || detectEditorTooling(specialist, systems);
+  const hasRuntimeGameplayCue =
+    /\b(gameplay|momo|poder(?:es)?|habilidades?|ihabilidade|mana|teleporte|oponente|inimigos?|combate?|ataque|dano|hitbox|navmesh|inventario|inventory|objetos?|itens|coletavel|pause|hud|awake|start|update|fixedupdate)\b/i.test(missionCorpus);
+  const isArchitecturalOrRefactor =
+    /(arquitet|extens|constru|criar|novo|nova|refator|contrat|boundary|fronteira|transversal|ihabilidade|interface|architect|build|create|refactor|extend|design|new )/i.test(missionCorpus);
 
-  const ids = new Set(['universal:knowledge-and-verification']);
-  const missionCorpus = `${prompt} ${mission?.objective ?? ''} ${paths.join(' ')}`.toLowerCase();
+  const roles = new Map();
+  const assignRole = (id, role) => {
+    if (!BY_ID.has(id)) return;
+    if (roles.get(id) === 'indispensable') return;
+    roles.set(id, role);
+  };
 
-  // Include architecture competency when extending/building/refactoring/coordinating
-  if (/(arquitet|extens|constru|criar|novo|nova|refator|contrat|boundary|fronteira|architect|build|create|refactor|extend|design|new )/i.test(missionCorpus) || !prompt) {
-    ids.add('universal:software-engineering-architecture');
-  }
+  // Universal competencies: verification is always indispensable; architecture is indispensable for extension/refactor/contract work
+  assignRole('universal:knowledge-and-verification', 'indispensable');
+  assignRole(
+    'universal:software-engineering-architecture',
+    isArchitecturalOrRefactor || (!prompt && !paths.length) ? 'indispensable' : 'complementary'
+  );
 
-  if (specialist?.skillBindings?.length) {
-    for (const b of specialist.skillBindings) {
-      if (b.layer === 'universal' || b.layer === 'technology' || b.layer === 'domain') {
-        if (BY_ID.has(b.skillId)) ids.add(b.skillId);
+  // Technology competencies
+  if (isUnity) {
+    assignRole('tech:unity', 'indispensable');
+    if (isEditorPrompt) {
+      assignRole('tech:unity-editor-tooling', 'indispensable');
+      if (hasRuntimeGameplayCue || /(awake|start|update|fixedupdate|lifecycle|ciclo)/i.test(missionCorpus)) {
+        assignRole('tech:unity-lifecycle', 'complementary');
       }
+      assignRole('tech:csharp', 'complementary');
+    } else {
+      assignRole('tech:unity-lifecycle', 'indispensable');
+      const csharpIndispensable = /\b(c#|csharp|linq|async|task|generic|struct|delegate)\b/i.test(missionCorpus);
+      assignRole('tech:csharp', csharpIndispensable ? 'indispensable' : 'complementary');
     }
   } else {
     const techIds = detectTechIds(specialist ?? { paths }, systems, stack);
-    for (const t of techIds) ids.add(`tech:${t}`);
-    const domainIds = detectDomainIds(specialist ?? { paths }, systems, stack);
-    for (const d of domainIds) ids.add(d);
+    for (const t of techIds) {
+      assignRole(`tech:${t}`, 'indispensable');
+    }
   }
 
-  // Prune editor tooling competency for pure runtime missions when editor isn't involved, and prune lifecycle for pure editor-only unless referenced
-  if (!isUnity) {
-    ids.delete('tech:unity');
-    ids.delete('tech:unity-lifecycle');
-    ids.delete('tech:unity-editor-tooling');
-    ids.delete('domain:unity-gameplay-abilities');
-    ids.delete('domain:unity-combat-ai');
-    ids.delete('domain:unity-inventory-ui-session');
-  } else if (isEditorPrompt && !/(gameplay|momo|oponente|combate|inventario|awake|start|update|fixedupdate)/i.test(missionCorpus)) {
-    ids.add('tech:unity-editor-tooling');
-    ids.delete('domain:unity-gameplay-abilities');
-    ids.delete('domain:unity-combat-ai');
-    ids.delete('domain:unity-inventory-ui-session');
-  } else if (!isEditorPrompt && !/(editor|menu|prefabutility|assetdatabase|validator)/i.test(missionCorpus)) {
-    ids.delete('tech:unity-editor-tooling');
+  // Domain competencies: derive indispensable domains from mission intent + directly affected systems/paths + specialist primary identity (never transitive or over-bound dependencies)
+  const primarySystems = Array.isArray(directSystems) && directSystems.length ? directSystems : systems;
+  const directSystemsCorpus = primarySystems
+    .map(s => `${s.id} ${s.name} ${s.rootPath} ${(s.sampleFiles ?? []).join(' ')}`)
+    .join(' ');
+  const specialistPrimaryCorpus = specialist
+    ? `${specialist.id ?? ''} ${specialist.title ?? ''} ${(specialist.systems ?? []).join(' ')} ${(specialist.paths ?? []).join(' ')}`
+    : '';
+
+  const promptDomains = matchDomainIdsFromCorpus(`${prompt} ${mission?.objective ?? ''} ${paths.join(' ')}`, isUnity, false);
+  const directSysDomains = matchDomainIdsFromCorpus(directSystemsCorpus, isUnity, isEditorPrompt);
+  const specPrimaryDomains = matchDomainIdsFromCorpus(specialistPrimaryCorpus, isUnity, isEditorPrompt);
+
+  if (isEditorPrompt) {
+    assignRole('domain:module-maintenance-and-extension', 'indispensable');
+    for (const d of promptDomains) {
+      if (d !== 'domain:module-maintenance-and-extension') assignRole(d, 'complementary');
+    }
+  } else {
+    const primaryMatched = new Set([...promptDomains, ...directSysDomains]);
+    if (!primaryMatched.size) {
+      for (const d of specPrimaryDomains) primaryMatched.add(d);
+    }
+    if (primaryMatched.size) {
+      for (const d of primaryMatched) assignRole(d, 'indispensable');
+    } else {
+      assignRole('domain:module-maintenance-and-extension', 'indispensable');
+    }
   }
 
-  const competencies = [...ids].map(id => BY_ID.get(id)).filter(Boolean);
+  // Add remaining valid specialist bindings as complementary unless explicitly pruned for scope mismatch
+  if (specialist?.skillBindings?.length) {
+    for (const b of specialist.skillBindings) {
+      if (!BY_ID.has(b.skillId)) continue;
+      if (b.layer !== 'universal' && b.layer !== 'technology' && b.layer !== 'domain') continue;
+      if (!isUnity && (b.skillId.includes('unity') || b.skillId === 'tech:csharp')) continue;
+      if (isEditorPrompt && !hasRuntimeGameplayCue && b.skillId.startsWith('domain:unity-')) continue;
+      if (!isEditorPrompt && b.skillId === 'tech:unity-editor-tooling' && !/(editor|menu|prefabutility|assetdatabase|validator)/i.test(missionCorpus)) continue;
+      if (!roles.has(b.skillId)) {
+        const role = b.bindingRole === 'on_demand' ? 'complementary' : 'complementary';
+        assignRole(b.skillId, role);
+      }
+    }
+  }
+
+  const roleRank = { indispensable: 0, complementary: 1 };
+  const layerRank = { domain: 0, technology: 1, universal: 2 };
+  const competencies = [...roles.keys()]
+    .map(id => BY_ID.get(id))
+    .filter(Boolean)
+    .sort((a, b) =>
+      (roleRank[roles.get(a.id)] ?? 9) - (roleRank[roles.get(b.id)] ?? 9) ||
+      (layerRank[a.layer] ?? 9) - (layerRank[b.layer] ?? 9) ||
+      a.id.localeCompare(b.id)
+    );
 
   // Select pertinent sentinels on demand
   const sentinels = [];
@@ -415,7 +579,10 @@ export function selectCompetenciesForMission({
     if (!rid.startsWith('sentinela-')) continue;
     if (rid === 'sentinela-integracao' || rid === 'sentinela-referencias') {
       sentinels.push(r);
-    } else if (rid === 'sentinela-ciclo-vida' && (ids.has('tech:unity-lifecycle') || /awake|start|update|lifecycle|ciclo/i.test(missionCorpus))) {
+    } else if (
+      rid === 'sentinela-ciclo-vida' &&
+      (roles.has('tech:unity-lifecycle') || /awake|start|update|lifecycle|ciclo|inventario|inventory|pause/i.test(missionCorpus))
+    ) {
       sentinels.push(r);
     } else if (rid === 'sentinela-serializacao' && (isUnity || /serializ|prefab|meta|guid|save/i.test(missionCorpus))) {
       sentinels.push(r);
@@ -424,7 +591,7 @@ export function selectCompetenciesForMission({
     }
   }
 
-  return { competencies, sentinels };
+  return { competencies, sentinels, competencyRoles: Object.fromEntries(roles) };
 }
 
 export { ALL_COMPETENCIES, UNIVERSAL_COMPETENCIES, TECHNOLOGY_COMPETENCIES, DOMAIN_COMPETENCIES };

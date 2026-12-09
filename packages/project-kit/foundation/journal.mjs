@@ -27,8 +27,9 @@ export function createFoundationJournal(dataDir, projectId, projectRoot, { plann
 
   const files = [];
   for (const w of plannedWrites) {
+    const allowedPrefixes = w.relativePath === 'AGENTS.md' ? ['AGENTS.md'] : ['docs/magicarchive/', '.agents/'];
     const { fullPath, normalizedRel } = resolveSafeProjectPath(projectRoot, w.relativePath, {
-      allowedPrefixes: ['docs/magicarchive/', '.agents/']
+      allowedPrefixes
     });
     const priorExisted = existsSync(fullPath);
     let priorHash = null;
@@ -43,7 +44,7 @@ export function createFoundationJournal(dataDir, projectId, projectRoot, { plann
       relativePath: normalizedRel,
       priorExisted,
       priorHash,
-      targetHash: hash(w.content),
+      targetHash: w.content === null || w.deactivate ? null : hash(w.content),
       applied: false
     });
   }
@@ -170,8 +171,9 @@ export function rollbackFoundationJournal(dataDir, projectId, projectRoot, opera
   // Evaluate every planned file by base/target content hash to close the write-to-mark crash window
   for (const entry of [...(record.files ?? [])].reverse()) {
     try {
+      const allowedPrefixes = entry.relativePath === 'AGENTS.md' ? ['AGENTS.md'] : ['docs/magicarchive/', '.agents/'];
       const { fullPath } = resolveSafeProjectPath(projectRoot, entry.relativePath, {
-        allowedPrefixes: ['docs/magicarchive/', '.agents/']
+        allowedPrefixes
       });
       const currentHash = existsSync(fullPath) ? hash(readFileSync(fullPath)) : null;
 
@@ -203,7 +205,7 @@ export function rollbackFoundationJournal(dataDir, projectId, projectRoot, opera
         }
         const priorBytes = readFileSync(snapFile);
         writeAtomicSafe(projectRoot, entry.relativePath, priorBytes, {
-          allowedPrefixes: ['docs/magicarchive/', '.agents/']
+          allowedPrefixes
         });
       } else if (existsSync(fullPath)) {
         rmSync(fullPath, { force: true });

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { hash } from '../../../domain/index.mjs';
 import {
-  selectCompetenciesForSpecialist,
+  classifyCompetenciesForSpecialist,
   makeBindingFromCompetency
 } from '../../grimoires/registry.mjs';
 
@@ -28,16 +28,21 @@ export function resolveSkillBindings(spec, sys, existingCatalog = {}, modelConte
 
   const stack = modelContext?.stack ?? {};
   const projectRoot = modelContext?.projectRoot ?? null;
-  const selectedGrimoires = selectCompetenciesForSpecialist(spec, systems, stack);
+  const classifiedGrimoires = classifyCompetenciesForSpecialist(spec, systems, stack);
 
   const bindings = [];
+  const onDemandIds = [];
   const seenSkillIds = new Set();
 
-  // Layers 1, 2 & Domain: Real retrievable Grimoire competencies with content SHA-256
-  for (const comp of selectedGrimoires) {
+  // Layers 1, 2 & Domain: Real retrievable Grimoire competencies with discriminating bindingRole
+  for (const { competency: comp, bindingRole } of classifiedGrimoires) {
+    if (bindingRole === 'on_demand') {
+      onDemandIds.push(comp.id);
+      continue;
+    }
     if (seenSkillIds.has(comp.id)) continue;
     seenSkillIds.add(comp.id);
-    bindings.push(makeBindingFromCompetency(comp));
+    bindings.push(makeBindingFromCompetency(comp, bindingRole));
   }
 
   // Layer 3: Existing project skills matching system/domain/path before authoring new project skill
@@ -138,7 +143,10 @@ export function resolveSkillBindings(spec, sys, existingCatalog = {}, modelConte
       universal: bindings.filter(b => b.layer === 'universal').map(b => b.skillId),
       technology: bindings.filter(b => b.layer === 'technology').map(b => b.skillId),
       domain: bindings.filter(b => b.layer === 'domain').map(b => b.skillId),
-      project: bindings.filter(b => b.layer === 'project').map(b => b.skillId)
+      project: bindings.filter(b => b.layer === 'project').map(b => b.skillId),
+      primary: bindings.filter(b => b.bindingRole === 'primary' || b.layer === 'project').map(b => b.skillId),
+      complementary: bindings.filter(b => b.bindingRole === 'complementary').map(b => b.skillId),
+      onDemand: onDemandIds
     },
     skillBindings: bindings
   };

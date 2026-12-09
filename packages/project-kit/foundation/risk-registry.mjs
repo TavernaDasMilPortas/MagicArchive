@@ -177,7 +177,7 @@ export function openRiskRegistry(db) {
   function syncDeterministicFindings(projectId, qualityReport, { proposalVersion = null, proposalHash = null } = {}) {
     assertId(projectId, 'projectId');
     const blockingFindings = (qualityReport?.deterministicValidation?.findings ?? [])
-      .filter(f => f.classification === 'blocking');
+      .filter(f => f.classification === 'blocking' || f.code === 'V552_COMPETENCY_DELIVERY_STARVED');
 
     // Deduplicate findings by (code, entityId) so 140 conflicts on the same owner don't flood 140 duplicate rows
     const grouped = new Map();

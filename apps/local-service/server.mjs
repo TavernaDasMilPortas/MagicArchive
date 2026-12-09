@@ -1417,6 +1417,7 @@ const server = createServer(async (req, res) => {
         approvedSpecialistIds: a.approvedSpecialistIds,
         approvedDossierIds: a.approvedDossierIds,
         approvedDecreeIds: a.approvedDecreeIds,
+        reconciliationDecisions: a.reconciliationDecisions,
         expectedProposalHash: a.expectedProposalHash,
         expectedVersion: a.expectedVersion,
         expectedPreviewHash:a.expectedPreviewHash,
@@ -1431,7 +1432,8 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       const session = materializeFoundation(store.db, data, project, conf.root, {
-        approvedDocConflicts: {}
+        approvedDocConflicts: a.approvedDocConflicts ?? {},
+        reconciliationDecisions: a.reconciliationDecisions
       });
       return json(res, 200, session);
     }

@@ -465,8 +465,9 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   if(previousProposalReview&&!previousProposalReview.complete)addFinding(findings,byEntity,'foundation','foundation',{code:'PREVIOUS_PROPOSAL_REVIEW_REQUIRED',classification:'blocking',message:'Reconcilie as revisões históricas com a proposta vigente. O acervo anterior não prova aprendizado incorporado.'});
 
   opts.onPhase?.('intellectual_evaluation');
-  const rubric=operationalEntityRubric(proposal);
+  const rubric=operationalEntityRubric(proposal, { contextMaxBytes: opts.contextMaxBytes });
   if(proposal.qualityProfile==='v5_operational_entities_v1')for(const issue of rubric.findings)addFinding(findings,byEntity,issue.entityId,issue.entityKind,{code:issue.code,classification:issue.blocking?'blocking':'warning',message:issue.message});
+  else for(const issue of rubric.findings.filter(f=>f.code==='V552_COMPETENCY_DELIVERY_STARVED'))addFinding(findings,byEntity,issue.entityId,issue.entityKind,{code:issue.code,classification:issue.blocking?'blocking':'warning',message:issue.message});
   const blockingCount = findings.filter(f => f.classification === 'blocking').length;
   const warningCount = findings.filter(f => f.classification === 'warning').length;
   const acceptableGapCount = findings.filter(f => f.classification === 'acceptable_gap').length;
@@ -547,6 +548,25 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
       pendingCount: coverage.pendingIds?.length ?? 0,
       limitedCount: coverage.limited?.length ?? 0,
       staleCount: findings.filter(f => f.code === 'STALE_SEMANTIC_EVIDENCE').length
+    },
+    operationalCompetencyDelivery: {
+      passed: rubric.operationalDelivery?.passed ?? true,
+      simulatedCount: rubric.operationalDelivery?.simulatedCount ?? 0,
+      starvedCount: rubric.operationalDelivery?.starvedCount ?? 0,
+      zeroDeliveryCount: rubric.operationalDelivery?.zeroDeliveryCount ?? 0,
+      effectiveUtilization: 'not_proven_until_mission_run',
+      simulations: (rubric.operationalDelivery?.simulations ?? []).map(sim => ({
+        specialistId: sim.specialistId,
+        missionPath: sim.missionPath,
+        packHash: sim.packHash,
+        bytesUsed: sim.bytesUsed,
+        existencePassed: sim.stages.existence.passed,
+        resolutionPassed: sim.stages.resolution.passed,
+        pertinencePassed: sim.stages.pertinence.passed,
+        deliveryPassed: sim.stages.delivery.passed,
+        deliveredIds: sim.retrievalProof.competencyIds,
+        indispensableOmitted: sim.stages.delivery.indispensableOmitted
+      }))
     },
     approvalEligibility: {
       eligible: eligibleForApproval,

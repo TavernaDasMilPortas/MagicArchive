@@ -1,6 +1,8 @@
 // Structural + automated intellectual heuristics (never equivalent to human review or runtime proof).
 import { verifyCompetencyBinding } from '../grimoires/registry.mjs';
 import { renderTemplate, validateRenderedSkillArtifact } from '../academy/templates.mjs';
+import { analyzeImpact } from '../context/impact.mjs';
+import { buildContextPack } from '../context/select.mjs';
 
 const text = v => typeof v === 'string' && v.trim().length > 0;
 const strings = v => Array.isArray(v) ? v.filter(text) : [];
@@ -80,7 +82,143 @@ export function securityBoundaryReviewFindings(proposal) {
   return out;
 }
 
-export function operationalEntityRubric(proposal) {
+export function verifyOperationalCompetencyDelivery(proposal, { maxBytes = 24000 } = {}) {
+  const builders = (proposal?.proposedSpecialists ?? []).filter(
+    s => ['builder', 'specialist', 'constructor'].includes(s.role) &&
+      s.entityKind !== 'skill_only' &&
+      !['superseded', 'historical'].includes(s.lifecycleState) &&
+      s.routingEligible !== false
+  );
+  const model = proposal?.knowledgeModel ?? {};
+  const systems = (model.systems ?? []).length
+    ? model.systems
+    : builders.flatMap(b => (b.systems ?? []).map((sid, idx) => ({
+        id: sid,
+        name: sid,
+        rootPath: b.paths?.[idx] ?? b.paths?.[0] ?? `src/${sid}`,
+        files: [],
+        sampleFiles: [],
+        dependencies: b.dependencies ?? [],
+        investigationState: 'complete'
+      })));
+
+  const report = {
+    stack: model.stack ?? {},
+    systems: systems.map(s => ({
+      ...s,
+      files: s.files?.length ? s.files : (s.sampleFiles?.length ? s.sampleFiles : [s.rootPath])
+    })),
+    git: { headCommit: model.reviewedCommit ?? '0'.repeat(40) },
+    inventory: { files: [] },
+    completeness: model.completeness ?? { truncated: false },
+    dependencyGraph: {
+      edges: (model.dependencies ?? []).map(d => ({
+        from: d.from,
+        to: d.to,
+        kind: d.kind ?? 'static_code_dependency',
+        confidence: d.confidence ?? 'observed_structural',
+        evidenceIds: d.evidenceIds ?? []
+      }))
+    },
+    evidenceIndex: {
+      investigationState: model.investigationState ?? 'complete',
+      evidences: model.evidences ?? [],
+      contractCandidates: model.contracts ?? proposal?.proposedContracts ?? []
+    },
+    risksAndGaps: []
+  };
+
+  const dossiers = proposal?.systemDossiers ?? model.dossiers ?? [];
+  const reusedDefinitions = proposal?.reusedDefinitions ?? model.reusedDefinitions ?? [];
+  const simulations = [];
+
+  for (const spec of builders) {
+    const ownedSys = report.systems.find(sys => (spec.systems ?? []).includes(sys.id));
+    const candidatePath = ownedSys?.sampleFiles?.[0] || ownedSys?.files?.[0] || spec.paths?.[0] || ownedSys?.rootPath;
+    if (!candidatePath) continue;
+
+    let impact;
+    try {
+      impact = analyzeImpact(report, [candidatePath]);
+    } catch {
+      continue;
+    }
+    const pack = buildContextPack({
+      report,
+      impact,
+      specialist: spec,
+      prompt: spec.objective || `Manter e evoluir ${spec.title ?? spec.id}`,
+      maxBytes,
+      reusedDefinitions,
+      dossiers
+    });
+
+    const bindings = Array.isArray(spec.skillBindings) ? spec.skillBindings : [];
+    const resolvedBindings = bindings.filter(b =>
+      verifyCompetencyBinding(b, {
+        proposedSkills: proposal?.proposedSkills ?? [],
+        reusedDefinitions
+      }).valid
+    );
+    const loadedComps = pack.contextMetrics?.competenciesLoaded ?? [];
+    const indispensableOmitted = pack.contextMetrics?.indispensableOmitted ?? [];
+    const pertinentDomainOrTech = loadedComps.filter(c => c.layer === 'domain' || c.layer === 'technology');
+
+    simulations.push({
+      specialistId: spec.id,
+      missionPath: candidatePath,
+      packHash: pack.packHash,
+      packStatus: pack.status,
+      bytesUsed: pack.bytesUsed,
+      maxBytes,
+      stages: {
+        existence: { declaredBindings: bindings.length, passed: bindings.length > 0 },
+        resolution: { resolvedBindings: resolvedBindings.length, passed: resolvedBindings.length > 0 },
+        pertinence: { domainOrTechDelivered: pertinentDomainOrTech.length, passed: pertinentDomainOrTech.length > 0 },
+        delivery: {
+          deliveredCount: loadedComps.length,
+          competenciesDelivered: loadedComps.map(c => ({ id: c.id, layer: c.layer, selectionRole: c.selectionRole, bytes: c.bytes, contentHash: c.contentHash })),
+          sentinelsDelivered: (pack.contextMetrics?.sentinelsLoaded ?? []).map(s => s.id),
+          indispensableBudgetStatus: pack.indispensableBudgetStatus ?? 'complete',
+          indispensableOmitted,
+          contractCandidatesLoaded: pack.contextMetrics?.contractCandidatesLoaded ?? 0,
+          contractCandidatesOmitted: pack.contextMetrics?.contractCandidatesOmitted ?? 0,
+          passed: loadedComps.length > 0 && pack.indispensableBudgetStatus !== 'insufficient'
+        },
+        effectiveUtilization: {
+          status: 'not_proven_until_mission_run',
+          note: 'Entrega de contexto no Tear Arcano comprovada; utilização efetiva requer execução real de missão.'
+        }
+      },
+      retrievalProof: {
+        packHash: pack.packHash,
+        competencyIds: loadedComps.map(c => c.id),
+        competencyHashes: Object.fromEntries(loadedComps.map(c => [c.id, c.contentHash]))
+      }
+    });
+  }
+
+  const starvedMissions = simulations.filter(sim => !sim.stages.delivery.passed);
+  const zeroDeliveryMissions = simulations.filter(sim => sim.stages.delivery.deliveredCount === 0);
+  return {
+    schemaVersion: 1,
+    maxBytes,
+    simulatedCount: simulations.length,
+    passed: simulations.length === 0 || starvedMissions.length === 0,
+    zeroDeliveryCount: zeroDeliveryMissions.length,
+    starvedCount: starvedMissions.length,
+    starvedMissions: starvedMissions.map(s => ({
+      specialistId: s.specialistId,
+      missionPath: s.missionPath,
+      deliveredCount: s.stages.delivery.deliveredCount,
+      indispensableOmitted: s.stages.delivery.indispensableOmitted,
+      packStatus: s.packStatus
+    })),
+    simulations
+  };
+}
+
+export function operationalEntityRubric(proposal, opts = {}) {
   const findings = securityBoundaryReviewFindings(proposal);
   const builders = (proposal.proposedSpecialists ?? []).filter(s => ['builder', 'specialist', 'constructor'].includes(s.role) && s.entityKind !== 'skill_only');
   const skills = new Map((proposal.proposedSkills ?? []).map(s => [s.id, s]));
@@ -438,6 +576,24 @@ export function operationalEntityRubric(proposal) {
     dimBuckets.artifactOperationalUtility.push(artifactScore);
   }
 
+  const operationalDelivery = verifyOperationalCompetencyDelivery(proposal, {
+    maxBytes: opts?.contextMaxBytes ?? 24000
+  });
+  for (const sim of operationalDelivery.simulations) {
+    if (!sim.stages.delivery.passed) {
+      const zeroDelivered = sim.stages.delivery.deliveredCount === 0;
+      findings.push({
+        entityId: sim.specialistId,
+        entityKind: 'specialist',
+        code: 'V552_COMPETENCY_DELIVERY_STARVED',
+        blocking: zeroDelivered,
+        message: zeroDelivered
+          ? `Simulação de missão (${sim.missionPath}) entregou 0 competências dentro de ${sim.maxBytes} B; rubrica intelectual não autoriza prontidão operacional.`
+          : `Conhecimento indispensável omitido por orçamento (${sim.stages.delivery.indispensableOmitted.join(', ')}) na simulação de ${sim.missionPath}.`
+      });
+    }
+  }
+
   const robustScore = arr => {
     if (!arr.length) return 10;
     const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
@@ -448,13 +604,19 @@ export function operationalEntityRubric(proposal) {
   const depthScore10 = robustScore(depthScores);
   const actionabilityScore10 = robustScore(actionScores);
   const coherenceScore10 = robustScore(coherenceScores);
+  const rawAvail10 = robustScore(dimBuckets.knowledgeAvailability);
+  const cappedAvail10 = operationalDelivery.zeroDeliveryCount > 0
+    ? Math.min(rawAvail10, 2)
+    : operationalDelivery.starvedCount > 0
+      ? Math.min(rawAvail10, 6)
+      : rawAvail10;
   const dimensions = {
     contextualGrounding: robustScore(dimBuckets.contextualGrounding),
     technologicalDepth: robustScore(dimBuckets.technologicalDepth),
     constructiveRepertoire: robustScore(dimBuckets.constructiveRepertoire),
     diagnosticCapability: robustScore(dimBuckets.diagnosticCapability),
     verificationRigor: robustScore(dimBuckets.verificationRigor),
-    knowledgeAvailability: robustScore(dimBuckets.knowledgeAvailability),
+    knowledgeAvailability: cappedAvail10,
     artifactOperationalUtility: robustScore(dimBuckets.artifactOperationalUtility)
   };
   const dimValues = Object.values(dimensions);
@@ -483,7 +645,7 @@ export function operationalEntityRubric(proposal) {
   const universalCount = universalRolesPresent.size;
 
   const clamp10 = v => Math.max(0, Math.min(10, Number(v.toFixed(2))));
-  const baseCompetency10 = clamp10(10 - skillStructuralIssues * (8 / buildersCount) - intellectualSkillIssues * 2.5);
+  const baseCompetency10 = clamp10(10 - skillStructuralIssues * (8 / buildersCount) - intellectualSkillIssues * 2.5 - (operationalDelivery.zeroDeliveryCount > 0 ? 5 : operationalDelivery.starvedCount > 0 ? 2 : 0));
   const competencyBlended10 = builders.length ? clamp10(Math.min(baseCompetency10, intellectualComposite10)) : 10;
   const exclusionPenaltyCount = findings.filter(f => f.code === 'V55_NON_DISCRIMINATING_EXCLUSIONS').length;
   const routingScore10 = clamp10(((routingTriggersCount / buildersCount) * 10) - (exclusionPenaltyCount * 4));
@@ -551,6 +713,13 @@ export function operationalEntityRubric(proposal) {
     behavioralQuality: {
       runtimeProof: 'not_inferred',
       note: 'Indicadores estáticos/intelectuais automatizados não comprovam execução nem comportamento em runtime.'
+    },
+    operationalDelivery,
+    operationalReadiness: {
+      passed: operationalDelivery.passed && findings.filter(x => x.blocking).length === 0,
+      intellectualScore10: intellectualComposite10,
+      deliveryPassed: operationalDelivery.passed,
+      effectiveUtilization: 'not_proven_until_mission_run'
     },
     intellectualQuality: 'requires_human_review',
     runtimeProof: 'not_inferred',
