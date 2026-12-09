@@ -62,7 +62,7 @@ export function inspectCompanionState({dataDir,cliPath,runner=spawnSync}={}){
  const lockPath=dataDir&&key?resolveSafeProjectPath(dataDir,'companion/'+key+'.lock').fullPath:null;
  let prior=null;
  try{prior=receiptPath?observeFile(receiptPath):null;}catch{}
- let hostPluginInstalled=false,hostPluginVersion=null,hostPluginPath=null,hostListOk=false;
+ let hostPluginInstalled=false,hostPluginEnabled=null,hostPluginVersion=null,hostPluginPath=null,hostListOk=false;
  if(cli&&existsSync(cli)){
   const r=runner(cli,['plugin','list','--json'],{env:safeEnv(),encoding:'utf8',timeout:15000,maxBuffer:256*1024,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']});
   if(r?.status===0&&!r?.error){
@@ -72,6 +72,7 @@ export function inspectCompanionState({dataDir,cliPath,runner=spawnSync}={}){
     const found=list.find(x=>x?.name==='magicarchive');
     if(found){
      hostPluginInstalled=true;
+     hostPluginEnabled=found.enabled===undefined?true:Boolean(found.enabled);
      hostPluginVersion=typeof found.version==='string'?found.version:null;
      hostPluginPath=typeof found.path==='string'?found.path:null;
     }
@@ -87,8 +88,10 @@ export function inspectCompanionState({dataDir,cliPath,runner=spawnSync}={}){
   lastErrorCode:prior?.errorCode??null,
   hostListOk,
   hostPluginInstalled,
+  hostPluginEnabled,
   hostPluginVersion,
-  hostPluginPath
+  hostPluginPath,
+  hostDiscovery:'not_tested'
  };
 }
 export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnSync,confirm=false,allowUpgrade=false,recoverAmbiguous=false,now=()=>new Date().toISOString()}={}){
@@ -169,8 +172,13 @@ export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnS
    err.receiptPath=path;
    throw err;
   }
-  const list=run(['plugin','list']);
-  return {state:'installation_recorded',cliVersion,packageHash:pkg.digest,listStatus:list.ok?'observed':'unavailable',listHash:list.hash,hostDiscovery:'not_tested',invocation:'not_tested'};
+  const listJson=run(['plugin','list','--json']);
+  const listParsed=listJson.ok?parsePluginList(listJson.out):null;
+  const registeredEntry=listParsed?.find(p=>p?.name==='magicarchive')??null;
+  const pluginRegistered=Boolean(registeredEntry);
+  const pluginEnabled=registeredEntry?(registeredEntry.enabled===undefined?true:Boolean(registeredEntry.enabled)):null;
+  const list=listJson.ok?listJson:run(['plugin','list']);
+  return {state:'installation_recorded',cliVersion,packageHash:pkg.digest,listStatus:list.ok?'observed':'unavailable',listHash:list.hash,pluginRegistered,pluginEnabled,hostDiscovery:'not_tested',invocation:'not_tested'};
  }finally{rmdirSync(lock)}
 }
 if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))){

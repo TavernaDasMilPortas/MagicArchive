@@ -258,7 +258,7 @@ export function semanticReviewCoverage(proposal){
  const records=proposal?.semanticReviewRecords??[];
  const reviewed=new Set(records.map(r=>r.entityId));
  const missing=required.filter(id=>!reviewed.has(id));
- return {complete:missing.length===0,requiredCount:required.length,reviewedCount:required.length-missing.length,missing,requiredEntities:[...targets.values()].map(t=>({entityId:t.id,entityKind:t.entityKind,paths:t.paths??[]})),limited:records.filter(r=>r.status==='limited').map(r=>r.entityId),dimensions:{structural:'deterministic_gate_separate',semantic:{reviewed:required.length-missing.length,limited:records.filter(r=>r.status==='limited').length,authority:'archmage_review_records_not_independent_certification'},behavioral:{status:'not_inferred_from_review',note:'Runtime proof requires separately verified execution receipts; a semantic record alone is not proof.'}}};
+ return {complete:missing.length===0,requiredCount:required.length,reviewedCount:required.length-missing.length,pendingCount:missing.length,pendingIds:missing,missing,requiredEntities:[...targets.values()].map(t=>({entityId:t.id,entityKind:t.entityKind,paths:t.paths??[]})),limited:records.filter(r=>r.status==='limited').map(r=>r.entityId),dimensions:{structural:'deterministic_gate_separate',semantic:{reviewed:required.length-missing.length,pending:missing.length,limited:records.filter(r=>r.status==='limited').length,authority:'archmage_review_records_not_independent_certification'},behavioral:{status:'not_inferred_from_review',note:'Runtime proof requires separately verified execution receipts; a semantic record alone is not proof.'}}};
 }
 
 export function staleSemanticReviews(root,proposal){
@@ -376,5 +376,95 @@ export function computeTransitiveReviewImpact(previous, next, directlyChangedEnt
     directInvalidated: impact.invalidated,
     transitiveInvalidated: [...transitiveSet],
     graph
+  };
+}
+
+/**
+ * M7: Investigates and reuses historical semantic reviews across proposals/pilots ONLY when
+ * both the V2 intellectual fingerprint AND every bound disk evidence SHA-256 match identically.
+ * Never restores blindly and never ignores intellectually relevant fingerprint changes.
+ */
+export function reuseProvenHistoricalReviews(root, targetProposal, historicalSources = []) {
+  const targetFps = reviewFingerprints(targetProposal);
+  const existingIds = new Set((targetProposal?.semanticReviewRecords ?? []).map(r => r.entityId));
+  const reused = [];
+  const rejected = [];
+
+  for (const src of historicalSources ?? []) {
+    const histProposal = src?.proposal ?? src;
+    if (!histProposal || !Array.isArray(histProposal.semanticReviewRecords) || !histProposal.semanticReviewRecords.length) continue;
+    const histFps = reviewFingerprints(histProposal);
+    const sourceSessionId = src?.sessionId ?? histProposal.sessionId ?? null;
+    const sourceProposalHash = histProposal.proposalHash ?? null;
+
+    for (const record of histProposal.semanticReviewRecords) {
+      const entityId = record?.entityId;
+      if (!entityId || existingIds.has(entityId)) continue;
+      if (!targetFps.has(entityId)) {
+        rejected.push({ entityId, sourceSessionId, reason: 'entity_not_in_target' });
+        continue;
+      }
+      const targetFp = targetFps.get(entityId);
+      const histFp = histFps.get(entityId);
+      if (!histFp || histFp !== targetFp) {
+        rejected.push({
+          entityId,
+          sourceSessionId,
+          reason: 'intellectual_fingerprint_changed',
+          historicalFingerprint: histFp ?? null,
+          targetFingerprint: targetFp
+        });
+        continue;
+      }
+      if (record.status === 'reviewed' && !Object.keys(record.evidenceHashes ?? {}).length) {
+        rejected.push({ entityId, sourceSessionId, reason: 'missing_evidence_hashes' });
+        continue;
+      }
+      let diskEvidenceValid = true;
+      let mismatchPath = null;
+      if (root) {
+        for (const [relPath, expectedHash] of Object.entries(record.evidenceHashes ?? {})) {
+          try {
+            const full = resolveSafeProjectPath(root, relPath, { allowMissingLeaf: false }).fullPath;
+            const st = lstatSync(full);
+            if (!st.isFile() || st.nlink !== 1 || st.size > 2 * 1024 * 1024) {
+              diskEvidenceValid = false;
+              mismatchPath = relPath;
+              break;
+            }
+            const actualHash = createHash('sha256').update(readFileSync(full)).digest('hex');
+            if (actualHash !== expectedHash) {
+              diskEvidenceValid = false;
+              mismatchPath = relPath;
+              break;
+            }
+          } catch {
+            diskEvidenceValid = false;
+            mismatchPath = relPath;
+            break;
+          }
+        }
+      }
+      if (!diskEvidenceValid) {
+        rejected.push({ entityId, sourceSessionId, reason: 'evidence_file_changed_on_disk', path: mismatchPath });
+        continue;
+      }
+      existingIds.add(entityId);
+      reused.push({
+        ...record,
+        targetFingerprint: targetFp,
+        fingerprintVersion: FINGERPRINT_VERSION,
+        reusedFromSessionId: sourceSessionId,
+        reusedFromProposalHash: sourceProposalHash,
+        reuseProof: 'exact_v2_fingerprint_and_disk_evidence_match'
+      });
+    }
+  }
+
+  return {
+    reused,
+    reusedCount: reused.length,
+    rejected,
+    rejectedCount: rejected.length
   };
 }

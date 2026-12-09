@@ -434,20 +434,25 @@ namespace MagicArchive.Setup
                     if (opts.ContainsKey("no-start-core")) cli.Add("--no-start-core");
                     if (opts.ContainsKey("no-shortcuts")) cli.Add("--no-shortcuts");
                     if (opts.ContainsKey("recover-companion")) cli.Add("--recover-companion");
+                    if (opts.ContainsKey("install-agy-cli")) cli.Add("--install-agy-cli");
+                    if (opts.ContainsKey("confirm-consent")) cli.Add("--confirm-consent");
 
                     var post = RunNodeCommand(cli);
-                    if (post.ExitCode != 0)
+                    if (post.ExitCode != 0 && post.ExitCode != 10)
                     {
                         throw new InvalidOperationException("post-install verification failed: " + (string.IsNullOrEmpty(post.Stderr) ? post.Stdout : post.Stderr));
                     }
 
-                    WriteSetupJournal(journalPath, "completed", source, target);
-                    string summaryJson = "{\"ok\":true,\"action\":\"install\",\"copied\":" + copied +
+                    bool isPartial = post.ExitCode == 10;
+                    WriteSetupJournal(journalPath, isPartial ? "partial" : "completed", source, target);
+                    string summaryJson = "{\"ok\":" + (isPartial ? "false" : "true") +
+                        ",\"installStatus\":\"" + (isPartial ? "partial" : "complete") + "\"" +
+                        ",\"action\":\"install\",\"copied\":" + copied +
                         ",\"skippedUnchanged\":" + skippedUnchanged +
                         ",\"target\":\"" + EscapeJson(target) + "\"" +
                         ",\"dataDir\":\"" + EscapeJson(dataDir) + "\"" +
                         ",\"postInstall\":" + (string.IsNullOrWhiteSpace(post.Stdout) ? "null" : post.Stdout.Trim()) + "}";
-                    return new ProcessResult { ExitCode = 0, Stdout = summaryJson, Stderr = "" };
+                    return new ProcessResult { ExitCode = isPartial ? 10 : 0, Stdout = summaryJson, Stderr = "" };
                 }
                 catch (Exception ex)
                 {
@@ -1134,7 +1139,30 @@ namespace MagicArchive.Setup
             _log.Text = outText;
             if (res.ExitCode == 0)
             {
-                MessageBox.Show(label + " concluída e verificada com sucesso.\r\nConfira os detalhes no painel.", "MagicArchive", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(label + " concluída e verificada com sucesso.\r\nObservação: a descoberta efetiva do plugin no App Antigravity deve ser confirmada ao abrir o aplicativo.\r\nConfira os detalhes no painel.", "MagicArchive", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else if (res.ExitCode == 10 || (outText ?? "").IndexOf("\"installStatus\": \"partial\"", StringComparison.OrdinalIgnoreCase) >= 0 || (outText ?? "").IndexOf("host_cli_not_found", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                string partialHint = (outText ?? "").IndexOf("host_cli_not_found", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "\r\n\r\nInstalação PARCIAL: a CLI oficial do Antigravity (agy) não foi encontrada. O runtime e o MCP foram preservados/configurados, mas o plugin nativo ainda não foi registrado.\r\nDeseja tentar instalar a CLI oficial do Antigravity (@google/antigravity-cli) com seu consentimento explícito agora?"
+                    : "\r\n\r\nInstalação PARCIAL: revise os itens pendentes no painel antes de considerar a instalação completa.";
+                if ((outText ?? "").IndexOf("host_cli_not_found", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    var ans = MessageBox.Show(label + " concluída de forma PARCIAL." + partialHint, "MagicArchive · Instalação Parcial", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (ans == DialogResult.Yes)
+                    {
+                        var cliOpts = new Dictionary<string, string>(_opts, StringComparer.OrdinalIgnoreCase);
+                        cliOpts["install-agy-cli"] = "";
+                        cliOpts["confirm-consent"] = "";
+                        var ignoredTask = RunActionAsync("Instalação assistida da CLI Antigravity + Plugin", () => Program.RunInstallOrUpdate(cliOpts));
+                        if (ignoredTask == null) return;
+                        return;
+                    }
+                }
+                else
+                {
+                    MessageBox.Show(label + " concluída de forma PARCIAL (código " + res.ExitCode + ")." + partialHint + "\r\n\r\n" + outText, "MagicArchive · Instalação Parcial", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
             else
             {

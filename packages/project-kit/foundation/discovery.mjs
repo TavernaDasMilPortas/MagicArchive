@@ -38,7 +38,8 @@ const BINARY_EXTS = new Set([
   '.sqlite', '.sqlite-wal', '.sqlite-shm', '.db', '.ttf', '.otf', '.woff', '.woff2'
 ]);
 
-const CODE_EXTS = new Set(['.cs', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py', '.rs', '.go', '.cpp', '.h', '.java', '.gd']);
+const SHADER_EXTS = new Set(['.shader', '.hlsl', '.cginc', '.glsl', '.wgsl']);
+const CODE_EXTS = new Set(['.cs', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py', '.rs', '.go', '.cpp', '.h', '.java', '.gd', ...SHADER_EXTS]);
 const DOC_EXTS = new Set(['.md', '.txt', '.rst', '.adoc']);
 
 export function isSensitiveRelPath(relPath) {
@@ -371,7 +372,24 @@ export function discoverProject(root, opts = {}) {
   }).sort((a,b)=>b.path.length-a.path.length||a.path.localeCompare(b.path));
   if(new Set(rootScopes.map(s=>s.path.toLowerCase())).size!==rootScopes.length)throw Error('Duplicate root scope');
   const scopeFor=p=>rootScopes.find(s=>p===s.path||p.startsWith(s.path+'/'));
-  const detect=p=>{const scope=scopeFor(p);return scope?.systemName?{rootPath:scope.path,baseId:scope.path.toLowerCase().replace(/[^a-z0-9_-]/g,'-'),name:scope.systemName}:detectSystemFromPath(p);};
+  const detect=p=>{
+    const scope=scopeFor(p);
+    if(scope?.systemName){
+      const isEditor=/(?:^|\/)Editor(?:\/|$)/i.test(scope.path)||/(?:^|\/)Editor(?:\/|$)/i.test(p);
+      const isShader=SHADER_EXTS.has(extname(p).toLowerCase())||/(?:^|\/)Shaders?(?:\/|$)/i.test(scope.path);
+      return {
+        rootPath:scope.path,
+        baseId:scope.path.toLowerCase().replace(/[^a-z0-9_-]/g,'-'),
+        name:scope.systemName,
+        scopeKind:isEditor?'editor_tooling':isShader?'shaders_assets':'runtime'
+      };
+    }
+    const det=detectSystemFromPath(p);
+    if(det.scopeKind!=='editor_tooling'&&(SHADER_EXTS.has(extname(p).toLowerCase())||/(?:^|\/)Shaders?(?:\/|$)/i.test(det.rootPath))){
+      return {...det,scopeKind:'shaders_assets'};
+    }
+    return det;
+  };
   const focusPaths=opts.focusPaths??[];
   if(!Array.isArray(focusPaths)||focusPaths.length>32||focusPaths.some(p=>typeof p!=='string'))throw new Error('focusPaths must be an array of at most 32 project-relative paths');
   for(const path of focusPaths)resolveSafeProjectPath(root,path,{allowMissingLeaf:false});
@@ -802,9 +820,19 @@ export function discoverProject(root, opts = {}) {
     for (const f of parentSys.files) {
       const candidateScores = new Map();
       const candidateReasons = new Map();
+      const fileSymbols = (evidenceIndex.symbols ?? []).filter(sym => sym.path === f);
+      const isInterfaceOnlySystem = cs => /(?:^|[-/])interfaces?$/i.test(String(cs.id ?? '')) || /(?:^|\/)Interfaces?$/i.test(String(cs.rootPath ?? ''));
+      const isInterfaceFile = fileSymbols.length > 0 && fileSymbols.every(sym => sym.kind === 'interface');
+      const eligibleTarget = targetId => {
+        const cs = childConcreteSystems.find(c => c.id === targetId);
+        if (!cs) return false;
+        // Never move a concrete behavior/implementation script into an interfaces-only system just because it calls/implements an interface
+        if (isInterfaceOnlySystem(cs) && !isInterfaceFile) return false;
+        return true;
+      };
       const addScore = (targetId, pts, reason) => {
         if (!targetId || targetId === parentSys.id) return;
-        if (!childConcreteSystems.some(c => c.id === targetId)) return;
+        if (!eligibleTarget(targetId)) return;
         candidateScores.set(targetId, (candidateScores.get(targetId) ?? 0) + pts);
         const r = candidateReasons.get(targetId) ?? [];
         r.push(reason);
@@ -818,7 +846,6 @@ export function discoverProject(root, opts = {}) {
         }
       }
       // 2. Symbols declared in this file referenced by other concrete systems
-      const fileSymbols = (evidenceIndex.symbols ?? []).filter(sym => sym.path === f);
       const fileSymNames = new Set(fileSymbols.flatMap(sym => [sym.name, sym.qualifiedName].filter(Boolean)));
       for (const ev of evidenceIndex.evidences ?? []) {
         if (ev.type === 'dependency_reference' && ev.details?.from && ev.details.from !== parentSys.id && ev.details?.symbolTo && fileSymNames.has(ev.details.symbolTo)) {
@@ -845,7 +872,8 @@ export function discoverProject(root, opts = {}) {
       const ranked = [...candidateScores.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
       const best = ranked[0];
       const runnerUp = ranked[1];
-      const clearWinner = best && best[1] >= 24 && (!runnerUp || best[1] >= runnerUp[1] * 1.5);
+      const bestReasonCount = best ? (candidateReasons.get(best[0])?.length ?? 0) : 0;
+      const clearWinner = best && best[1] >= 36 && bestReasonCount >= 2 && (!runnerUp || best[1] >= runnerUp[1] * 1.5);
 
       if (clearWinner) {
         const targetSys = childConcreteSystems.find(c => c.id === best[0]);

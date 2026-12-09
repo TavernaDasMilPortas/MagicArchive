@@ -7,7 +7,13 @@ import { getCompetency } from '../grimoires/registry.mjs';
 
 export const SUMMARY_MAX_BYTES = 32 * 1024;
 export const SECTION_DEFAULT_MAX_BYTES = 24 * 1024;
-const VALID_SECTIONS = new Set(['specialists', 'skills', 'dossiers', 'artifacts', 'contracts', 'reviews', 'findings']);
+const VALID_SECTIONS = new Set(['specialists', 'skills', 'dossiers', 'artifacts', 'contracts', 'reviews', 'pending_reviews', 'findings']);
+
+function cleanFamilyDisplayName(rawName) {
+  const s = String(rawName ?? '').trim();
+  if (!s) return null;
+  return s.replace(/^(Art[ií]fice)\s*[·-]\s*(Art[ií]fice\b)/i, '$2');
+}
 
 function fail(code, message) {
   const err = new Error(message);
@@ -78,16 +84,17 @@ export function getFoundationSummary(db, projectId, opts = {}) {
       json_extract(body, '$.qualityReport.semanticReview.reviewedCount') AS reviewedCount,
       json_extract(body, '$.qualityReport.semanticReview.requiredCount') AS requiredCount,
       json_array_length(body, '$.qualityReport.semanticReview.limited') AS limitedCount,
-      json_array_length(body, '$.qualityReport.semanticReview.pendingIds') AS pendingIdsCount,
+      COALESCE(json_array_length(body, '$.qualityReport.semanticReview.pendingIds'), json_array_length(body, '$.qualityReport.semanticReview.missing'), 0) AS pendingIdsCount,
       json_array_length(body, '$.qualityReport.deterministicValidation.findings') AS findingsCount,
       json_extract(body, '$.discovery.completeness.eligibleFiles') AS eligibleFiles,
       json_extract(body, '$.discovery.completeness.coverage') AS coverageJson,
       json_extract(body, '$.discovery.metrics') AS discoveryMetricsJson,
       json_array_length(body, '$.proposal.proposedSpecialists') AS specialistsCount,
       json_array_length(body, '$.proposal.proposedSkills') AS skillsCount,
-      json_array_length(body, '$.proposal.proposedDossiers') AS dossiersCount,
-      json_array_length(body, '$.proposal.plannedArtifacts') AS artifactsCount,
-      json_array_length(body, '$.proposal.knowledgeModel.boundaryContracts') AS contractsCount,
+      COALESCE(json_array_length(body, '$.proposal.systemDossiers'), json_array_length(body, '$.proposal.proposedDossiers'), 0) AS dossiersCount,
+      COALESCE(json_array_length(body, '$.proposal.plannedArtifacts'), json_array_length(body, '$.preview.files'), 0) AS artifactsCount,
+      COALESCE(json_array_length(body, '$.proposal.proposedBoundaryContracts'), json_array_length(body, '$.proposal.knowledgeModel.boundaryContracts'), 0) AS boundaryContractsCount,
+      COALESCE(json_array_length(body, '$.proposal.proposedContracts'), json_array_length(body, '$.proposal.knowledgeModel.contracts'), 0) AS serializedContractsCount,
       json_array_length(body, '$.proposal.semanticReviewRecords') AS reviewsCount,
       json_array_length(body, '$.proposal.revisions') AS revisionsCount
     FROM foundation_sessions
@@ -125,13 +132,19 @@ export function getFoundationSummary(db, projectId, opts = {}) {
   const coverage = safeJsonParse(row.coverageJson, {});
   const discoveryMetrics = safeJsonParse(row.discoveryMetricsJson, {});
   const humanDecision = safeJsonParse(row.humanDecisionJson, null);
+  const boundaryContractsCount = Number(row.boundaryContractsCount ?? 0);
+  const serializedContractsCount = Number(row.serializedContractsCount ?? 0);
+  const pendingReviewsCount = Number(row.pendingIdsCount ?? Math.max(0, Number(row.requiredCount ?? 0) - Number(row.reviewedCount ?? 0)));
   const counts = {
     specialists: Number(row.specialistsCount ?? 0),
     skills: Number(row.skillsCount ?? 0),
     dossiers: Number(row.dossiersCount ?? 0),
     artifacts: Number(row.artifactsCount ?? 0),
-    contracts: Number(row.contractsCount ?? 0),
+    contracts: boundaryContractsCount + serializedContractsCount,
+    boundaryContracts: boundaryContractsCount,
+    serializedContracts: serializedContractsCount,
     reviews: Number(row.reviewsCount ?? 0),
+    pending_reviews: pendingReviewsCount,
     findings: Number(row.findingsCount ?? 0),
     revisions: Number(row.revisionsCount ?? 0)
   };
@@ -215,10 +228,16 @@ export function getFoundationSummary(db, projectId, opts = {}) {
       reviewedCount: row.reviewedCount ?? 0,
       requiredCount: row.requiredCount ?? 0,
       limitedCount: row.limitedCount ?? 0,
-      pendingIdsCount: row.pendingIdsCount ?? 0,
+      pendingIdsCount: pendingReviewsCount,
+      pendingCount: pendingReviewsCount,
       humanDecision: humanDecision?.decision ?? null,
       approvedProposalHash: row.approvedProposalHash ?? null,
       materializedProposalHash: row.materializedProposalHash ?? null,
+      stateDistinction: {
+        proposed: Boolean(row.proposalHash),
+        approved: Boolean(row.approvedProposalHash && row.approvedProposalHash === row.proposalHash),
+        materialized: Boolean(row.materializedProposalHash && row.materializedProposalHash === row.proposalHash)
+      },
       activeJob: formatJobSummary(activeJobRow),
       lastRecoveryJob: formatJobSummary(lastRecoveryRow)
     },
@@ -260,34 +279,59 @@ export function getFoundationSummary(db, projectId, opts = {}) {
   return summary;
 }
 
-function sectionSqlPath(section) {
+function sectionSqlPaths(section) {
   switch (section) {
-    case 'specialists': return '$.proposal.proposedSpecialists';
-    case 'skills': return '$.proposal.proposedSkills';
-    case 'dossiers': return '$.proposal.proposedDossiers';
-    case 'artifacts': return '$.proposal.plannedArtifacts';
-    case 'contracts': return '$.proposal.knowledgeModel.boundaryContracts';
-    case 'reviews': return '$.proposal.semanticReviewRecords';
-    case 'findings': return '$.qualityReport.deterministicValidation.findings';
-    default: return null;
+    case 'specialists': return ['$.proposal.proposedSpecialists'];
+    case 'skills': return ['$.proposal.proposedSkills'];
+    case 'dossiers': return ['$.proposal.systemDossiers', '$.proposal.proposedDossiers'];
+    case 'artifacts': return ['$.proposal.plannedArtifacts', '$.preview.files'];
+    case 'contracts': return ['$.proposal.proposedBoundaryContracts', '$.proposal.knowledgeModel.boundaryContracts', '$.proposal.proposedContracts', '$.proposal.knowledgeModel.contracts'];
+    case 'reviews': return ['$.proposal.semanticReviewRecords'];
+    case 'pending_reviews': return ['$.qualityReport.semanticReview.pendingIds', '$.qualityReport.semanticReview.missing'];
+    case 'findings': return ['$.qualityReport.deterministicValidation.findings'];
+    default: return [];
   }
 }
 
 function projectSectionItem(section, item, idx) {
-  if (!item || typeof item !== 'object') return { index: idx, value: String(item ?? '').slice(0, 240) };
+  if (!item || typeof item !== 'object') {
+    if (section === 'pending_reviews') {
+      const entityId = String(item ?? '');
+      const colonIdx = entityId.indexOf(':');
+      return {
+        index: idx,
+        entityId,
+        entityKind: colonIdx > 0 ? entityId.slice(0, colonIdx) : 'specialist',
+        status: 'pending'
+      };
+    }
+    return { index: idx, value: String(item ?? '').slice(0, 240) };
+  }
   switch (section) {
-    case 'specialists':
+    case 'specialists': {
+      const skillIds = [...new Set([
+        ...(Array.isArray(item.skillIds) ? item.skillIds : []),
+        ...(Array.isArray(item.relatedSkills) ? item.relatedSkills : []),
+        ...(Array.isArray(item.skillBindings) ? item.skillBindings.map(b => b?.skillId).filter(Boolean) : []),
+        ...(item.skillPath && item.id ? [item.id] : [])
+      ])];
+      const dossierIds = [...new Set([
+        ...(Array.isArray(item.dossierIds) ? item.dossierIds : []),
+        ...(Array.isArray(item.systems) ? item.systems.map(sid => `dossier:${sid}`) : []),
+        ...(item.dossier ? [item.dossier] : [])
+      ])];
       return {
         index: idx,
         id: item.id ?? null,
-        name: item.name ?? item.title ?? item.id ?? null,
+        name: cleanFamilyDisplayName(item.name ?? item.title ?? item.id ?? null),
         role: item.role ?? null,
         paths: Array.isArray(item.paths) ? item.paths.slice(0, 16) : [],
         systems: Array.isArray(item.systems) ? item.systems.slice(0, 16) : [],
-        skillIds: Array.isArray(item.skillIds) ? item.skillIds.slice(0, 16) : [],
-        dossierIds: Array.isArray(item.dossierIds) ? item.dossierIds.slice(0, 16) : [],
+        skillIds: skillIds.slice(0, 16),
+        dossierIds: dossierIds.slice(0, 16),
         responsibilitiesCount: Array.isArray(item.responsibilities) ? item.responsibilities.length : 0
       };
+    }
     case 'skills':
       return {
         index: idx,
@@ -322,10 +366,14 @@ function projectSectionItem(section, item, idx) {
       return {
         index: idx,
         id: item.id ?? null,
+        contractKind: item.producer && item.consumer ? 'boundary_contract' : 'serialized_contract',
         claimRole: item.claimRole ?? null,
         producer: item.producer ?? null,
         consumer: item.consumer ?? null,
-        description: typeof item.description === 'string' ? item.description.slice(0, 240) : null
+        component: item.component ?? null,
+        property: item.property ?? null,
+        systemId: item.systemId ?? null,
+        description: typeof (item.description ?? item.invariant ?? item.name) === 'string' ? String(item.description ?? item.invariant ?? item.name).slice(0, 240) : null
       };
     case 'reviews':
       return {
@@ -387,11 +435,10 @@ export function getFoundationSection(db, projectId, {
       stage,
       updated_at AS updatedAt,
       json_extract(body, '$.sessionId') AS sessionId,
-      json_extract(body, '$.proposal.proposalHash') AS proposalHash,
-      json_array_length(body, ?) AS totalCount
+      json_extract(body, '$.proposal.proposalHash') AS proposalHash
     FROM foundation_sessions
     WHERE project_id = ?
-  `).get(sectionSqlPath(section), projectId);
+  `).get(projectId);
 
   if (!meta) fail('FOUNDATION_NOT_FOUND', 'Foundation session not found');
   const versionHash = versionHashForRow(meta);
@@ -399,16 +446,42 @@ export function getFoundationSection(db, projectId, {
     fail('VERSION_CURSOR_MISMATCH', 'Foundation version changed; reload summary before paginating');
   }
 
-  const offset = parseCursor(cursor, versionHash);
-  const totalCount = Number(meta.totalCount ?? 0);
-  const basePath = sectionSqlPath(section);
-  const items = [];
-  let runningBytes = 256; // envelope overhead
+  const lenStmt = db.prepare(`SELECT json_array_length(body, ?) AS len FROM foundation_sessions WHERE project_id = ?`);
   const stmt = db.prepare(`SELECT json_extract(body, ?) AS itemJson FROM foundation_sessions WHERE project_id = ?`);
 
+  // Resolve source JSON arrays without pulling the full session row.
+  // For 'contracts', combine boundaryContracts (deduped) + serialized contracts; for other sections, pick first non-empty path.
+  const candidatePaths = sectionSqlPaths(section);
+  const sources = [];
+  if (section === 'contracts') {
+    const boundaryPath = candidatePaths.slice(0, 2).find(p => Number(lenStmt.get(p, projectId)?.len ?? 0) > 0);
+    if (boundaryPath) sources.push({ path: boundaryPath, len: Number(lenStmt.get(boundaryPath, projectId)?.len ?? 0) });
+    const serializedPath = candidatePaths.slice(2).find(p => Number(lenStmt.get(p, projectId)?.len ?? 0) > 0);
+    if (serializedPath) sources.push({ path: serializedPath, len: Number(lenStmt.get(serializedPath, projectId)?.len ?? 0) });
+  } else {
+    const chosen = candidatePaths.find(p => Number(lenStmt.get(p, projectId)?.len ?? 0) > 0);
+    if (chosen) sources.push({ path: chosen, len: Number(lenStmt.get(chosen, projectId)?.len ?? 0) });
+  }
+
+  const offset = parseCursor(cursor, versionHash);
+  const totalCount = sources.reduce((sum, s) => sum + s.len, 0);
+  const items = [];
+  let runningBytes = 256; // envelope overhead
+
+  const readAtGlobalIndex = globalIdx => {
+    let rem = globalIdx;
+    for (const src of sources) {
+      if (rem < src.len) {
+        const r = stmt.get(`${src.path}[${rem}]`, projectId);
+        return safeJsonParse(r?.itemJson, null);
+      }
+      rem -= src.len;
+    }
+    return null;
+  };
+
   for (let i = offset; i < totalCount && items.length < boundedLimit; i++) {
-    const r = stmt.get(`${basePath}[${i}]`, projectId);
-    const parsed = safeJsonParse(r?.itemJson, null);
+    const parsed = readAtGlobalIndex(i);
     const projected = projectSectionItem(section, parsed, i);
     const itemBytes = Buffer.byteLength(JSON.stringify(projected), 'utf8') + 2;
     if (items.length > 0 && runningBytes + itemBytes > boundedMaxBytes) break;
@@ -465,10 +538,10 @@ export function getFoundationEntityDetail(db, projectId, { entityId, entityKind 
   const collections = [
     ['specialist', p.proposedSpecialists ?? [], x => x.id === entityId],
     ['skill', p.proposedSkills ?? [], x => x.id === entityId],
-    ['dossier', p.proposedDossiers ?? [], x => x.id === entityId || x.systemId === entityId],
-    ['contract', p.knowledgeModel?.boundaryContracts ?? [], x => x.id === entityId],
+    ['dossier', p.systemDossiers ?? p.proposedDossiers ?? [], x => x.id === entityId || x.systemId === entityId || `dossier:${x.systemId}` === entityId],
+    ['contract', [...(p.proposedBoundaryContracts ?? p.knowledgeModel?.boundaryContracts ?? []), ...(p.proposedContracts ?? p.knowledgeModel?.contracts ?? [])], x => x.id === entityId || `contract:${x.id}` === entityId || `boundary:${x.id}` === entityId],
     ['review', p.semanticReviewRecords ?? [], x => x.entityId === entityId],
-    ['artifact', p.plannedArtifacts ?? [], x => (x.path ?? x.relativePath) === entityId]
+    ['artifact', p.plannedArtifacts ?? session.preview?.files ?? [], x => (x.path ?? x.relativePath) === entityId]
   ];
 
   for (const [kind, list, pred] of collections) {
@@ -607,7 +680,11 @@ export function buildCompactQualityProjection(report, { cursor = 0, limit = 25 }
 
   const rubric = report.operationalRubric ?? {};
   const sr = report.semanticReview ?? {};
-  const pendingIds = Array.isArray(sr.pendingIds) ? sr.pendingIds : [];
+  const pendingIds = Array.isArray(sr.pendingIds)
+    ? sr.pendingIds
+    : (Array.isArray(sr.missing) ? sr.missing : []);
+  const pendingPageLimit = 40;
+  const pendingPageItems = pendingIds.slice(0, pendingPageLimit);
 
   const projection = {
     schemaVersion: 2,
@@ -637,8 +714,9 @@ export function buildCompactQualityProjection(report, { cursor = 0, limit = 25 }
       requiredCount: sr.requiredCount ?? 0,
       reviewedCount: sr.reviewedCount ?? 0,
       pendingCount: pendingIds.length,
-      pendingIds: pendingIds.slice(0, 40),
-      pendingIdsTruncated: pendingIds.length > 40,
+      pendingIds: pendingPageItems,
+      pendingIdsTruncated: pendingIds.length > pendingPageLimit,
+      pendingPaginationHint: pendingIds.length > pendingPageLimit ? 'Use get_foundation_section(section: "pending_reviews", cursor, limit) to paginate all pending entities.' : null,
       limited: Array.isArray(sr.limited) ? sr.limited.slice(0, 20) : [],
       certifiesIntellectualQuality: false,
       revisionCount: sr.revisionCount ?? 0,

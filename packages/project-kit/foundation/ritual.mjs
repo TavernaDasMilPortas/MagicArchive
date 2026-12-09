@@ -24,7 +24,7 @@ import { evaluateFoundationQuality } from './quality-gates.mjs';
 import { openRiskRegistry } from './risk-registry.mjs';
 import {archiveLearning,learningInventory} from './learning-continuity.mjs';
 import {initializePreviousProposalReview,inspectPreviousProposalReview,reconcilePreviousProposal,assertPreviousProposalReview} from './previous-proposal-review.mjs';
-import { validateSemanticReviews, retainSemanticReviews } from './semantic-review.mjs';
+import { validateSemanticReviews, retainSemanticReviews, reuseProvenHistoricalReviews } from './semantic-review.mjs';
 import {
   createFoundationJournal,
   finalizeFoundationJournal,
@@ -1287,6 +1287,13 @@ export function recoverFoundationSession(db, projectId, root, opts = {}, executi
   enterPhase('preserving_reviews');
   const reviewImpact = retainSemanticReviews(session.proposal, nextProposal);
   nextProposal.semanticReviewRecords = reviewImpact.retained;
+  let historicalReuse = { reused: [], reusedCount: 0, rejected: [], rejectedCount: 0 };
+  if (Array.isArray(opts.historicalProposals) && opts.historicalProposals.length) {
+    historicalReuse = reuseProvenHistoricalReviews(absRoot, nextProposal, opts.historicalProposals);
+    if (historicalReuse.reused.length) {
+      nextProposal.semanticReviewRecords = [...nextProposal.semanticReviewRecords, ...historicalReuse.reused];
+    }
+  }
   if (reviewImpact.invalidatedRecords?.length) {
     nextProposal.invalidatedSemanticReviewHistory = [
       ...(session.proposal.invalidatedSemanticReviewHistory ?? []),
@@ -1327,6 +1334,8 @@ export function recoverFoundationSession(db, projectId, root, opts = {}, executi
     preservedGuidanceHash: session.guidance?.guidanceHash ?? null,
     preservedDiscoveryFilesRead: session.discovery?.metrics?.filesRead ?? null,
     preservedSemanticReviewsCount: nextProposal.semanticReviewRecords.length,
+    reusedHistoricalReviewsCount: historicalReuse.reusedCount,
+    rejectedHistoricalReviewsCount: historicalReuse.rejectedCount,
     migratedSemanticReviewsCount: (reviewImpact.migrated ?? []).length,
     migratedSemanticReviews: (reviewImpact.migrated ?? []).map(m => m.entityId),
     invalidatedSemanticReviews: reviewImpact.invalidated,

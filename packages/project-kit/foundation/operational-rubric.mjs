@@ -92,15 +92,19 @@ export function verifyOperationalCompetencyDelivery(proposal, { maxBytes = 24000
   const model = proposal?.knowledgeModel ?? {};
   const systems = (model.systems ?? []).length
     ? model.systems
-    : builders.flatMap(b => (b.systems ?? []).map((sid, idx) => ({
-        id: sid,
-        name: sid,
-        rootPath: b.paths?.[idx] ?? b.paths?.[0] ?? `src/${sid}`,
-        files: [],
-        sampleFiles: [],
-        dependencies: b.dependencies ?? [],
-        investigationState: 'complete'
-      })));
+    : builders.flatMap(b => (b.systems ?? []).map((sid, idx) => {
+        const rp = b.paths?.[idx] ?? b.paths?.[0] ?? null;
+        if (!rp) return null;
+        return {
+          id: sid,
+          name: sid,
+          rootPath: rp,
+          files: [],
+          sampleFiles: [],
+          dependencies: b.dependencies ?? [],
+          investigationState: 'complete'
+        };
+      }).filter(Boolean));
 
   const report = {
     stack: model.stack ?? {},
@@ -132,28 +136,24 @@ export function verifyOperationalCompetencyDelivery(proposal, { maxBytes = 24000
   const reusedDefinitions = proposal?.reusedDefinitions ?? model.reusedDefinitions ?? [];
   const simulations = [];
 
-  for (const spec of builders) {
-    const ownedSys = report.systems.find(sys => (spec.systems ?? []).includes(sys.id));
-    const candidatePath = ownedSys?.sampleFiles?.[0] || ownedSys?.files?.[0] || spec.paths?.[0] || ownedSys?.rootPath;
-    if (!candidatePath) continue;
-
+  const runScenario = ({ spec, scenarioKind, promptText, missionPaths, expectSingleDomain = false }) => {
     let impact;
     try {
-      impact = analyzeImpact(report, [candidatePath]);
+      impact = analyzeImpact(report, missionPaths);
     } catch {
-      continue;
+      return;
     }
     const pack = buildContextPack({
       report,
       impact,
       specialist: spec,
-      prompt: spec.objective || `Manter e evoluir ${spec.title ?? spec.id}`,
+      prompt: promptText,
       maxBytes,
       reusedDefinitions,
       dossiers
     });
 
-    const bindings = Array.isArray(spec.skillBindings) ? spec.skillBindings : [];
+    const bindings = Array.isArray(spec?.skillBindings) ? spec.skillBindings : [];
     const resolvedBindings = bindings.filter(b =>
       verifyCompetencyBinding(b, {
         proposedSkills: proposal?.proposedSkills ?? [],
@@ -162,28 +162,58 @@ export function verifyOperationalCompetencyDelivery(proposal, { maxBytes = 24000
     );
     const loadedComps = pack.contextMetrics?.competenciesLoaded ?? [];
     const indispensableOmitted = pack.contextMetrics?.indispensableOmitted ?? [];
+    const projectSystemsLoaded = pack.contextMetrics?.projectSystemsLoaded ?? [];
     const pertinentDomainOrTech = loadedComps.filter(c => c.layer === 'domain' || c.layer === 'technology');
+    const deliveredDomainIds = loadedComps.filter(c => c.layer === 'domain').map(c => c.id);
+    const onDemandDomains = spec?.grimoireLayers?.onDemand ?? [];
+    const pollutedOnDemand = expectSingleDomain
+      ? deliveredDomainIds.filter(id => onDemandDomains.includes(id))
+      : [];
+
+    const hasProjectContext = projectSystemsLoaded.length > 0;
+    const deliveryPassed =
+      loadedComps.length > 0 &&
+      hasProjectContext &&
+      pack.indispensableBudgetStatus !== 'insufficient' &&
+      pollutedOnDemand.length === 0;
 
     simulations.push({
-      specialistId: spec.id,
-      missionPath: candidatePath,
+      specialistId: spec?.id ?? 'cross-domain',
+      scenarioKind,
+      missionPath: missionPaths[0],
+      missionPaths,
+      prompt: promptText,
       packHash: pack.packHash,
       packStatus: pack.status,
       bytesUsed: pack.bytesUsed,
       maxBytes,
       stages: {
-        existence: { declaredBindings: bindings.length, passed: bindings.length > 0 },
-        resolution: { resolvedBindings: resolvedBindings.length, passed: resolvedBindings.length > 0 },
-        pertinence: { domainOrTechDelivered: pertinentDomainOrTech.length, passed: pertinentDomainOrTech.length > 0 },
+        existence: { declaredBindings: bindings.length, passed: spec ? bindings.length > 0 : true },
+        resolution: { resolvedBindings: resolvedBindings.length, passed: spec ? resolvedBindings.length > 0 : true },
+        pertinence: {
+          domainOrTechDelivered: pertinentDomainOrTech.length,
+          pollutedOnDemand,
+          passed: pertinentDomainOrTech.length > 0 && pollutedOnDemand.length === 0
+        },
         delivery: {
           deliveredCount: loadedComps.length,
-          competenciesDelivered: loadedComps.map(c => ({ id: c.id, layer: c.layer, selectionRole: c.selectionRole, bytes: c.bytes, contentHash: c.contentHash })),
+          projectSystemsLoaded,
+          projectContextDelivered: hasProjectContext,
+          competenciesDelivered: loadedComps.map(c => ({
+            id: c.id,
+            layer: c.layer,
+            selectionRole: c.selectionRole,
+            retrievalMode: c.retrievalMode,
+            bytes: c.bytes,
+            contentHash: c.contentHash
+          })),
           sentinelsDelivered: (pack.contextMetrics?.sentinelsLoaded ?? []).map(s => s.id),
           indispensableBudgetStatus: pack.indispensableBudgetStatus ?? 'complete',
           indispensableOmitted,
+          progressiveComplete: pack.progressiveRetrieval?.complete ?? true,
           contractCandidatesLoaded: pack.contextMetrics?.contractCandidatesLoaded ?? 0,
           contractCandidatesOmitted: pack.contextMetrics?.contractCandidatesOmitted ?? 0,
-          passed: loadedComps.length > 0 && pack.indispensableBudgetStatus !== 'insufficient'
+          passed: deliveryPassed
         },
         effectiveUtilization: {
           status: 'not_proven_until_mission_run',
@@ -193,24 +223,77 @@ export function verifyOperationalCompetencyDelivery(proposal, { maxBytes = 24000
       retrievalProof: {
         packHash: pack.packHash,
         competencyIds: loadedComps.map(c => c.id),
-        competencyHashes: Object.fromEntries(loadedComps.map(c => [c.id, c.contentHash]))
+        competencyHashes: Object.fromEntries(loadedComps.map(c => [c.id, c.contentHash])),
+        projectSystemIds: projectSystemsLoaded
       }
+    });
+  };
+
+  const primaryPaths = [];
+  for (const spec of builders) {
+    const ownedSys = report.systems.find(sys => (spec.systems ?? []).includes(sys.id));
+    const candidatePath = ownedSys?.sampleFiles?.[0] || ownedSys?.files?.[0] || spec.paths?.[0] || ownedSys?.rootPath;
+    if (!candidatePath) continue;
+    primaryPaths.push({ spec, ownedSys, candidatePath });
+
+    const isEditorSpec = ownedSys?.scopeKind === 'editor_tooling' || /(?:^|\/)Editor(?:\/|$)/i.test(candidatePath);
+    const sysLabel = ownedSys?.name ?? spec.id;
+    // Independent, natural, representative scenario (never using full spec.objective which may mention external domains/contracts)
+    const naturalPrompt = isEditorSpec
+      ? `Criar e validar ferramenta de Editor para ${sysLabel} em ${candidatePath}`
+      : `Corrigir comportamento e verificar invariantes de ${sysLabel} em ${candidatePath}`;
+    runScenario({
+      spec,
+      scenarioKind: isEditorSpec ? 'tool_creation' : 'maintenance',
+      promptText: naturalPrompt,
+      missionPaths: [candidatePath],
+      expectSingleDomain: !isEditorSpec
+    });
+  }
+
+  // Add one representative consultation scenario and one cross-domain scenario when applicable
+  if (primaryPaths.length >= 1) {
+    const first = primaryPaths[0];
+    runScenario({
+      spec: first.spec,
+      scenarioKind: 'consultation',
+      promptText: `Consultar arquitetura, pontos de entrada e dependências de ${first.ownedSys?.name ?? first.spec.id} em ${first.candidatePath}`,
+      missionPaths: [first.candidatePath],
+      expectSingleDomain: true
+    });
+  }
+  if (primaryPaths.length >= 2) {
+    const a = primaryPaths[0];
+    const b = primaryPaths[1];
+    runScenario({
+      spec: null,
+      scenarioKind: 'cross_domain',
+      promptText: `Alteração transversal coordenando contrato entre ${a.ownedSys?.name ?? a.spec.id} e ${b.ownedSys?.name ?? b.spec.id}`,
+      missionPaths: [a.candidatePath, b.candidatePath],
+      expectSingleDomain: false
     });
   }
 
   const starvedMissions = simulations.filter(sim => !sim.stages.delivery.passed);
   const zeroDeliveryMissions = simulations.filter(sim => sim.stages.delivery.deliveredCount === 0);
+  const vacuousFailure = builders.length > 0 && simulations.length === 0;
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     maxBytes,
+    builderCount: builders.length,
     simulatedCount: simulations.length,
-    passed: simulations.length === 0 || starvedMissions.length === 0,
+    passed: builders.length === 0 ? true : (!vacuousFailure && starvedMissions.length === 0),
+    vacuousFailure,
+    ...(vacuousFailure ? { vacuousReason: 'no_valid_operational_scenarios_executed' } : {}),
     zeroDeliveryCount: zeroDeliveryMissions.length,
     starvedCount: starvedMissions.length,
     starvedMissions: starvedMissions.map(s => ({
       specialistId: s.specialistId,
+      scenarioKind: s.scenarioKind,
       missionPath: s.missionPath,
       deliveredCount: s.stages.delivery.deliveredCount,
+      projectContextDelivered: s.stages.delivery.projectContextDelivered,
+      pollutedOnDemand: s.stages.pertinence.pollutedOnDemand,
       indispensableOmitted: s.stages.delivery.indispensableOmitted,
       packStatus: s.packStatus
     })),

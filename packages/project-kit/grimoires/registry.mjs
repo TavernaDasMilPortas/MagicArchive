@@ -448,8 +448,33 @@ const MISSION_DOMAIN_PATTERNS = [
   }
 ];
 
+function stripNonOwnershipClauses(text = '') {
+  return String(text ?? '')
+    // Strip boundary, negation, preservation, consultation, and dependency-reference clauses
+    .replace(/\b(preservando|preservar|sem alterar|sem modificar|n[aã]o alterar|n[aã]o modificar|fora de escopo|dependendo de|em integra[cç][aã]o com|sem tocar|evitando alterar|preserving|without modifying|do not touch|outside scope|depending on|read-only consultation of)\b[^.;\n]*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function classifyMissionIntent(prompt = '', paths = [], isEditor = false) {
+  const cleaned = stripNonOwnershipClauses(prompt).toLowerCase();
+  if (isEditor || /\b(ferramenta|editor|menuitem|assetdatabase|editorwindow|validador|inspector tool|custom editor)\b/i.test(cleaned)) {
+    return 'tool_creation';
+  }
+  const hasConsultCue = /\b(consultar?|explicar?|entender|onde fica|como funciona|resumo|mapear|listar|explain|consult|overview|where is|how does)\b/i.test(cleaned);
+  const hasMutateCue = /\b(implementar|criar|construir|corrigir|refatorar|alterar|adicionar|estender|fix|build|create|refactor|modify|add|extend|implement)\b/i.test(cleaned);
+  if (hasConsultCue && !hasMutateCue) return 'consultation';
+  if (/\b(criar|construir|nova capacidade|novo recurso|estender|extens[aã]o|arquitet|refator|build|create|extend|architect|refactor|design)\b/i.test(cleaned)) {
+    return 'extension_or_build';
+  }
+  if (/\b(transversal|cross-domain|m[uú]ltiplos dom[ií]nios|contrato entre|boundary contract)\b/i.test(cleaned)) {
+    return 'cross_domain';
+  }
+  return 'maintenance';
+}
+
 function matchDomainIdsFromCorpus(corpus, isUnity, isEditor) {
-  const normalized = String(corpus ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  const normalized = stripNonOwnershipClauses(corpus).replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
   const matched = [];
   if (isUnity && !isEditor) {
     for (const entry of MISSION_DOMAIN_PATTERNS) {
@@ -471,29 +496,39 @@ export function selectCompetenciesForMission({
 } = {}) {
   const isUnity = detectUnityStack(specialist, systems, stack) ||
     paths.some(p => /^(Assets|ProjectSettings)(\/|$)/.test(String(p)));
-  const missionCorpus = `${prompt} ${mission?.objective ?? ''} ${paths.join(' ')}`.toLowerCase();
+  const cleanedPrompt = stripNonOwnershipClauses(`${prompt} ${mission?.objective ?? ''}`);
+  const missionCorpus = `${cleanedPrompt} ${paths.join(' ')}`.toLowerCase();
   const isEditorPrompt =
     /(?:^|\/)Editor(?:\/|$)|^ProjectSettings(?:\/|$)|MagicArchiveReferenceValidator|MenuItem|AssetDatabase|EditorWindow|ferramenta.*editor|validador/i.test(
-      `${prompt} ${paths.join(' ')}`
+      `${cleanedPrompt} ${paths.join(' ')}`
     ) || detectEditorTooling(specialist, systems);
+  const missionIntent = classifyMissionIntent(cleanedPrompt, paths, isEditorPrompt);
   const hasRuntimeGameplayCue =
     /\b(gameplay|momo|poder(?:es)?|habilidades?|ihabilidade|mana|teleporte|oponente|inimigos?|combate?|ataque|dano|hitbox|navmesh|inventario|inventory|objetos?|itens|coletavel|pause|hud|awake|start|update|fixedupdate)\b/i.test(missionCorpus);
   const isArchitecturalOrRefactor =
-    /(arquitet|extens|constru|criar|novo|nova|refator|contrat|boundary|fronteira|transversal|ihabilidade|interface|architect|build|create|refactor|extend|design|new )/i.test(missionCorpus);
+    missionIntent === 'extension_or_build' ||
+    missionIntent === 'cross_domain' ||
+    /(arquitet|extens|constru|criar|novo|nova|refator|contrat|boundary|fronteira|transversal|interface|architect|build|create|refactor|extend|design|new )/i.test(missionCorpus);
 
   const roles = new Map();
+  const onDemandSet = new Set();
   const assignRole = (id, role) => {
     if (!BY_ID.has(id)) return;
     if (roles.get(id) === 'indispensable') return;
     roles.set(id, role);
+    onDemandSet.delete(id);
   };
 
   // Universal competencies: verification is always indispensable; architecture is indispensable for extension/refactor/contract work
   assignRole('universal:knowledge-and-verification', 'indispensable');
-  assignRole(
-    'universal:software-engineering-architecture',
-    isArchitecturalOrRefactor || (!prompt && !paths.length) ? 'indispensable' : 'complementary'
-  );
+  if (missionIntent !== 'consultation') {
+    assignRole(
+      'universal:software-engineering-architecture',
+      isArchitecturalOrRefactor || (!prompt && !paths.length) ? 'indispensable' : 'complementary'
+    );
+  } else {
+    onDemandSet.add('universal:software-engineering-architecture');
+  }
 
   // Technology competencies
   if (isUnity) {
@@ -502,10 +537,12 @@ export function selectCompetenciesForMission({
       assignRole('tech:unity-editor-tooling', 'indispensable');
       if (hasRuntimeGameplayCue || /(awake|start|update|fixedupdate|lifecycle|ciclo)/i.test(missionCorpus)) {
         assignRole('tech:unity-lifecycle', 'complementary');
+      } else {
+        onDemandSet.add('tech:unity-lifecycle');
       }
       assignRole('tech:csharp', 'complementary');
     } else {
-      assignRole('tech:unity-lifecycle', 'indispensable');
+      assignRole('tech:unity-lifecycle', missionIntent === 'consultation' ? 'complementary' : 'indispensable');
       const csharpIndispensable = /\b(c#|csharp|linq|async|task|generic|struct|delegate)\b/i.test(missionCorpus);
       assignRole('tech:csharp', csharpIndispensable ? 'indispensable' : 'complementary');
     }
@@ -516,37 +553,89 @@ export function selectCompetenciesForMission({
     }
   }
 
-  // Domain competencies: derive indispensable domains from mission intent + directly affected systems/paths + specialist primary identity (never transitive or over-bound dependencies)
+  // Domain competencies: differentiate ownership, write scope, mission intent, and consultation/dependency.
   const primarySystems = Array.isArray(directSystems) && directSystems.length ? directSystems : systems;
-  const directSystemsCorpus = primarySystems
-    .map(s => `${s.id} ${s.name} ${s.rootPath} ${(s.sampleFiles ?? []).join(' ')}`)
-    .join(' ');
-  const specialistPrimaryCorpus = specialist
-    ? `${specialist.id ?? ''} ${specialist.title ?? ''} ${(specialist.systems ?? []).join(' ')} ${(specialist.paths ?? []).join(' ')}`
-    : '';
+  const specOwnedSysIds = new Set(specialist?.systems ?? []);
+  // Prefer directly affected systems owned by the specialist; ignore broad ancestral catch-all systems like root 'assets' when specific systems exist
+  const specificPrimarySystems = primarySystems.filter(s => {
+    const r = String(s.rootPath ?? '').replace(/\/$/, '').toLowerCase();
+    return primarySystems.length <= 1 || (r !== '.' && r !== 'assets' && r !== 'src');
+  });
+  const ownedPrimarySystems = specOwnedSysIds.size
+    ? specificPrimarySystems.filter(s => specOwnedSysIds.has(s.id))
+    : specificPrimarySystems;
+  const effectivePrimarySystems = ownedPrimarySystems.length ? ownedPrimarySystems : specificPrimarySystems;
 
-  const promptDomains = matchDomainIdsFromCorpus(`${prompt} ${mission?.objective ?? ''} ${paths.join(' ')}`, isUnity, false);
+  const directSystemsCorpus = effectivePrimarySystems
+    .map(s => `${s.id} ${s.name} ${s.rootPath}`)
+    .join(' ');
+  const pathsDomains = matchDomainIdsFromCorpus(paths.join(' '), isUnity, isEditorPrompt);
   const directSysDomains = matchDomainIdsFromCorpus(directSystemsCorpus, isUnity, isEditorPrompt);
-  const specPrimaryDomains = matchDomainIdsFromCorpus(specialistPrimaryCorpus, isUnity, isEditorPrompt);
+  const promptDomains = matchDomainIdsFromCorpus(cleanedPrompt, isUnity, isEditorPrompt);
+
+  // Derive coherent specialist domain classification when specialist is provided
+  const specClassified = specialist
+    ? classifyCompetenciesForSpecialist(specialist, systems, stack)
+    : [];
+  const specPrimaryDomainIds = specClassified
+    .filter(e => e.competency.layer === 'domain' && e.bindingRole === 'primary')
+    .map(e => e.competency.id);
+  const specComplementaryDomainIds = specClassified
+    .filter(e => e.competency.layer === 'domain' && e.bindingRole === 'complementary')
+    .map(e => e.competency.id);
+  const specOnDemandDomainIds = specClassified
+    .filter(e => e.competency.layer === 'domain' && e.bindingRole === 'on_demand')
+    .map(e => e.competency.id);
 
   if (isEditorPrompt) {
     assignRole('domain:module-maintenance-and-extension', 'indispensable');
-    for (const d of promptDomains) {
-      if (d !== 'domain:module-maintenance-and-extension') assignRole(d, 'complementary');
+    for (const d of [...pathsDomains, ...promptDomains]) {
+      if (d !== 'domain:module-maintenance-and-extension') {
+        if (pathsDomains.includes(d)) assignRole(d, 'complementary');
+        else onDemandSet.add(d);
+      }
     }
   } else {
-    const primaryMatched = new Set([...promptDomains, ...directSysDomains]);
-    if (!primaryMatched.size) {
-      for (const d of specPrimaryDomains) primaryMatched.add(d);
+    const structuralDomains = new Set([...pathsDomains, ...directSysDomains]);
+    const indispensableDomains = new Set();
+
+    if (specialist && specPrimaryDomainIds.length) {
+      // Keep classification & mission selection coherent:
+      // Specialist's primary domain is indispensable when mission operates within its scope or has no conflicting write path.
+      const crossesIntoOtherDomain = [...structuralDomains].some(d => !specPrimaryDomainIds.includes(d) && !specComplementaryDomainIds.includes(d));
+      for (const d of specPrimaryDomainIds) indispensableDomains.add(d);
+      if (crossesIntoOtherDomain || missionIntent === 'cross_domain') {
+        for (const d of structuralDomains) indispensableDomains.add(d);
+      }
+      // Only promote a prompt-mentioned other domain if mission explicitly targets cross-domain work AND it's in structural/path scope
+      for (const d of promptDomains) {
+        if (specPrimaryDomainIds.includes(d)) indispensableDomains.add(d);
+        else if (structuralDomains.has(d)) indispensableDomains.add(d);
+        else if (!indispensableDomains.has(d)) onDemandSet.add(d);
+      }
+    } else {
+      // No specialist provided: use structural (paths + direct systems) first, then active prompt intent
+      for (const d of structuralDomains) indispensableDomains.add(d);
+      if (!indispensableDomains.size) {
+        for (const d of promptDomains) indispensableDomains.add(d);
+      } else {
+        for (const d of promptDomains) {
+          if (!indispensableDomains.has(d)) assignRole(d, 'complementary');
+        }
+      }
     }
-    if (primaryMatched.size) {
-      for (const d of primaryMatched) assignRole(d, 'indispensable');
+
+    if (indispensableDomains.size) {
+      for (const d of indispensableDomains) assignRole(d, 'indispensable');
     } else {
       assignRole('domain:module-maintenance-and-extension', 'indispensable');
     }
+    for (const d of specOnDemandDomainIds) {
+      if (!roles.has(d)) onDemandSet.add(d);
+    }
   }
 
-  // Add remaining valid specialist bindings as complementary unless explicitly pruned for scope mismatch
+  // Respect explicit specialist skillBindings: NEVER auto-promote on_demand bindings into complementary delivered competencies!
   if (specialist?.skillBindings?.length) {
     for (const b of specialist.skillBindings) {
       if (!BY_ID.has(b.skillId)) continue;
@@ -554,9 +643,12 @@ export function selectCompetenciesForMission({
       if (!isUnity && (b.skillId.includes('unity') || b.skillId === 'tech:csharp')) continue;
       if (isEditorPrompt && !hasRuntimeGameplayCue && b.skillId.startsWith('domain:unity-')) continue;
       if (!isEditorPrompt && b.skillId === 'tech:unity-editor-tooling' && !/(editor|menu|prefabutility|assetdatabase|validator)/i.test(missionCorpus)) continue;
+      if (b.bindingRole === 'on_demand') {
+        if (!roles.has(b.skillId)) onDemandSet.add(b.skillId);
+        continue;
+      }
       if (!roles.has(b.skillId)) {
-        const role = b.bindingRole === 'on_demand' ? 'complementary' : 'complementary';
-        assignRole(b.skillId, role);
+        assignRole(b.skillId, 'complementary');
       }
     }
   }
@@ -591,7 +683,13 @@ export function selectCompetenciesForMission({
     }
   }
 
-  return { competencies, sentinels, competencyRoles: Object.fromEntries(roles) };
+  return {
+    competencies,
+    sentinels,
+    competencyRoles: Object.fromEntries(roles),
+    onDemandCompetencies: [...onDemandSet].sort(),
+    missionIntent
+  };
 }
 
 export { ALL_COMPETENCIES, UNIVERSAL_COMPETENCIES, TECHNOLOGY_COMPETENCIES, DOMAIN_COMPETENCIES };

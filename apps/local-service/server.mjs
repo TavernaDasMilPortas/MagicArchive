@@ -1311,38 +1311,123 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&['/api/v1/oracle','/api/v1/context-pack','/api/v1/context-pack/verify'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const verify=u.pathname==='/api/v1/context-pack/verify';
-      const a=assertShape(await body(req),verify?['paths','missionId','maxBytes','expectedPackHash','specialistId','prompt','competencyIds']:['paths','missionId','maxBytes','specialistId','prompt','competencyIds'],verify?['paths','expectedPackHash']:['paths']);
+      const allowedFields=verify
+        ? ['paths','missionId','maxBytes','expectedPackHash','specialistId','prompt','competencyIds','proposalHash','continuation']
+        : ['paths','missionId','maxBytes','specialistId','prompt','competencyIds','proposalHash','continuation'];
+      const a=assertShape(await body(req),allowedFields,verify?['paths','expectedPackHash']:['paths']);
       if(verify&&(typeof a.expectedPackHash!=='string'||! /^[a-f0-9]{64}$/.test(a.expectedPackHash)))throw new CommandError('INVALID_INPUT','Expected a SHA-256 context pack hash',400);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
       const mission=a.missionId?missions.read(ctx,a.missionId):null;
       const requestedPaths=impactPaths(a.paths);
       if(mission&&requestedPaths.some(p=>!scopeAllows(mission.scope,p)))throw new CommandError('SCOPE_DENIED','Requested path outside mission scope',403);
+
       // Recompute from server-owned workspace, not a graph submitted by an agent.
       const report=discoverProject(conf.root,{cacheFile:join(data,'foundation-cache',id(project)+'.json')});
-      const catalog = loadCatalog(conf.root);
-      const impact=analyzeImpact(report,requestedPaths),ranking=rankSpecialists(catalog,impact);
-      if(u.pathname==='/api/v1/oracle')return json(res,200,{impact,ranking});
+
+      // Strict isolation between materialized project entities and inspected future foundation proposal (never mix!)
+      let effectiveCatalog;
+      let dossiers = [];
+      let activeContracts = [];
+      let reusedDefs = [];
+      let entitySource;
+
+      if (typeof a.proposalHash === 'string' && a.proposalHash.trim()) {
+        const st = getFoundationStatus(store.db, project);
+        const prop = st?.session?.proposal;
+        if (!prop || prop.proposalHash !== a.proposalHash.trim()) {
+          throw new CommandError('PROPOSAL_HASH_MISMATCH', 'Inspected proposalHash does not match the persisted foundation session proposal', 409);
+        }
+        const proposalAgents = (prop.proposedSpecialists ?? []).filter(
+          sp => !['superseded', 'historical'].includes(sp.lifecycleState) && sp.routingEligible !== false
+        );
+        effectiveCatalog = { agents: proposalAgents };
+        dossiers = prop.systemDossiers ?? prop.knowledgeModel?.dossiers ?? [];
+        activeContracts = (prop.proposedBoundaryContracts ?? prop.knowledgeModel?.boundaryContracts ?? []).map(c => ({
+          ...c,
+          sourceStatus: 'proposed_not_materialized'
+        }));
+        reusedDefs = (prop.reusedDefinitions ?? prop.knowledgeModel?.reusedDefinitions ?? []).filter(
+          r => String(r.id ?? '').toLowerCase().startsWith('sentinela-')
+        );
+        entitySource = {
+          mode: 'foundation_proposal',
+          proposalHash: prop.proposalHash,
+          mixedWithMaterialized: false,
+          dossiersCount: dossiers.length,
+          activeContractsCount: activeContracts.length,
+          sentinelsCount: reusedDefs.length
+        };
+      } else {
+        effectiveCatalog = loadCatalog(conf.root);
+        reusedDefs = (effectiveCatalog.agents ?? []).filter(ag => String(ag.id ?? '').toLowerCase().startsWith('sentinela-'));
+        try {
+          const boundaryPath = join(conf.root, 'docs', 'magicarchive', 'boundary-contracts.json');
+          if (existsSync(boundaryPath)) {
+            const parsedBoundary = JSON.parse(readFileSync(boundaryPath, 'utf8'));
+            if (Array.isArray(parsedBoundary?.contracts)) {
+              activeContracts = parsedBoundary.contracts;
+            }
+          }
+        } catch {
+          activeContracts = [];
+        }
+        try {
+          const dossiersDir = join(conf.root, 'docs', 'magicarchive', 'dossiers');
+          if (existsSync(dossiersDir)) {
+            for (const sys of report.systems ?? []) {
+              const slug = String(sys.id ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+              const dosPath = join(dossiersDir, `${slug}.md`);
+              if (existsSync(dosPath)) {
+                const rawDos = readFileSync(dosPath, 'utf8').slice(0, 2000);
+                dossiers.push({
+                  systemId: sys.id,
+                  dossierPath: `docs/magicarchive/dossiers/${slug}.md`,
+                  summary: rawDos.split(/\r?\n/).filter(l => l.trim() && !l.startsWith('#')).slice(0, 3).join(' ').slice(0, 400),
+                  responsibilities: [],
+                  entryPoints: (sys.sampleFiles ?? []).slice(0, 6),
+                  dependencies: sys.dependencies ?? []
+                });
+              }
+            }
+          }
+        } catch {
+          dossiers = [];
+        }
+        entitySource = {
+          mode: 'materialized',
+          proposalHash: null,
+          mixedWithMaterialized: false,
+          dossiersCount: dossiers.length,
+          activeContractsCount: activeContracts.length,
+          sentinelsCount: reusedDefs.length
+        };
+      }
+
+      const impact=analyzeImpact(report,requestedPaths),ranking=rankSpecialists(effectiveCatalog,impact);
+      if(u.pathname==='/api/v1/oracle')return json(res,200,{impact,ranking,entitySource});
       const creator=codex.list(ctx,{limit:200});
       if(creator.truncated)throw new CommandError('INSUFFICIENT_EVIDENCE','Creator context exceeds bounded inventory; review Codex before packing',422);
       const selectedSpec = a.specialistId
-        ? (catalog.agents ?? []).find(ag => ag.id === a.specialistId) ?? null
-        : (ranking.candidates?.[0] ? (catalog.agents ?? []).find(ag => ag.id === ranking.candidates[0].id) ?? null : null);
-      const reusedDefs = (catalog.agents ?? []).filter(ag => String(ag.id).startsWith('sentinela-'));
+        ? (effectiveCatalog.agents ?? []).find(ag => ag.id === a.specialistId) ?? null
+        : (ranking.candidates?.[0] ? (effectiveCatalog.agents ?? []).find(ag => ag.id === ranking.candidates[0].id) ?? null : null);
       const pack=buildContextPack({
         report,
         impact,
         mission,
+        activeContracts,
         creatorContext:creator.items,
         maxBytes:a.maxBytes??24000,
         projectId:project,
         specialist:selectedSpec,
         prompt:a.prompt??'',
         competencyIds:Array.isArray(a.competencyIds)?a.competencyIds:null,
-        reusedDefinitions:reusedDefs
+        reusedDefinitions:reusedDefs,
+        dossiers,
+        continuation:a.continuation&&typeof a.continuation==='object'?a.continuation:null
       });
       if(verify)return json(res,200,verifyContextPack(pack,a.expectedPackHash));
       metrics.recordContextBytes(project,'context_pack',pack.bytesUsed);
-      return json(res,200,{impact,ranking,pack,creatorConflicts:creator.possibleConflicts,contractActivation:'not_available_pending_independent_review'});
+      return json(res,200,{impact,ranking,pack,entitySource,creatorConflicts:creator.possibleConflicts,contractActivation:entitySource.mode==='foundation_proposal'?'proposal_inspection_not_activated':activeContracts.length?'materialized_boundary_contracts_loaded':'not_available_pending_independent_review'});
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/discover') {
       if (demo) return json(res, 403, { error: 'Demo mode uses synthetic data; discovery disabled' });

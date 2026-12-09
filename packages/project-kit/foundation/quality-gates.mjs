@@ -473,6 +473,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   const acceptableGapCount = findings.filter(f => f.classification === 'acceptable_gap').length;
   const revisions = proposal.revisions ?? [];
   const coverage=semanticReviewCoverage(proposal);
+  const pendingIds = Array.isArray(coverage.pendingIds) ? coverage.pendingIds : (Array.isArray(coverage.missing) ? coverage.missing : []);
 
   // M4: Separate 6 quality dimensions unequivocally so structural completeness never masks blocking invalidity
   const referentialCodes = new Set([
@@ -545,7 +546,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
       complete: coverage.complete,
       requiredCount: coverage.requiredCount,
       reviewedCount: coverage.reviewedCount,
-      pendingCount: coverage.pendingIds?.length ?? 0,
+      pendingCount: pendingIds.length,
       limitedCount: coverage.limited?.length ?? 0,
       staleCount: findings.filter(f => f.code === 'STALE_SEMANTIC_EVIDENCE').length
     },
@@ -576,7 +577,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
       headline: blockingCount > 0
         ? `Proposta INVÁLIDA para aprovação (${blockingCount} bloqueio(s) determinístico(s)), independente da pontuação estrutural (${rubric.weightedScore}/100).`
         : !coverage.complete
-          ? `Revisão semântica pendente (${coverage.pendingIds?.length ?? 0} entidade(s)); ainda não elegível para aprovação.`
+          ? `Revisão semântica pendente (${pendingIds.length} entidade(s)); ainda não elegível para aprovação.`
           : 'Elegível para decisão humana local.'
     }
   };

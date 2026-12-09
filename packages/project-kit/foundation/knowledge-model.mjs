@@ -1,10 +1,10 @@
-import {applyBoundaryRefinement,boundaryDescription,BOUNDARY_CHECKER,BOUNDARY_FILE} from './boundary-contracts.mjs';
+import {applyBoundaryRefinement,bindBoundaryContract,boundaryDescription,BOUNDARY_CHECKER,BOUNDARY_FILE} from './boundary-contracts.mjs';
 import {expandSplitParts} from './split-partition.mjs';
 import { hash } from '../../domain/index.mjs';
 import { findSimilarSpecialists } from '../academy/staging.mjs';
 import { normalizeSafeRelPath } from '../safe-path.mjs';
 import { listCheckers, suggestCheckersWithReasons } from '../checkers/registry.mjs';
-import {existingOwnerCovers, buildCompetencyPlan} from './guild-plan.mjs';
+import {existingOwnerCovers, buildCompetencyPlan, boundaryInvestigationLeads} from './guild-plan.mjs';
 import {validateVerificationReferences} from './verification-references.mjs';
 import { buildSemanticGraph, createSemanticEdge, createSemanticNode, createEvidenceRecord } from './model/semantic-graph.mjs';
 import { resolveSymbolReference, identifyEntryPointsAndConsumers } from './model/symbol-resolver.mjs';
@@ -30,6 +30,18 @@ export {
   computeSystemCoverageAxes,
   buildFourAxisSummary
 };
+
+export function formatFamilyTitle(familyPrefix, rawName) {
+  const cleanPrefix = String(familyPrefix ?? 'Artífice').trim();
+  const cleanName = String(rawName ?? '').trim();
+  if (!cleanName) return cleanPrefix;
+  const normPrefix = cleanPrefix.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const normName = cleanName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (normName.startsWith(normPrefix + ' ·') || normName.startsWith(normPrefix + ' -') || normName.startsWith(normPrefix + ' ') || normName === normPrefix) {
+    return cleanName;
+  }
+  return `${cleanPrefix} · ${cleanName}`;
+}
 
 export const RELATION_KINDS = new Set([
   'static_code_dependency',
@@ -804,7 +816,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     }
     const similar = findSimilarSpecialists(mergedCatalogForSimilarity, {
       role: 'builder',
-      title: `Artífice · ${sys.name}`,
+      title: formatFamilyTitle('Artífice', sys.name),
       competencies: [slug, ...(isUnity ? ['unity'] : [])],
       paths: [sys.rootPath]
     });
@@ -828,7 +840,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       id: candidateId,
       family: 'artifice',
       role: 'builder',
-      title: `Artífice · ${groupName}`,
+      title: formatFamilyTitle('Artífice', groupName),
       scope: 'project',
       origin: 'foundation-proposal',
       entityKind: 'agent_definition',
@@ -1085,6 +1097,68 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
       diskModifiedBeforeApproval: false
     }));
 
+  // M3: Synthesize evidence-backed cross-system boundary contracts from confirmed observed edges (never conflating with serialized Inspector fields)
+  const ownerBySystemId = new Map();
+  for (const sp of activeBuilderSpecs) {
+    for (const sid of sp.systems ?? []) ownerBySystemId.set(sid, sp.id);
+  }
+  const synthesizedBoundaryContracts = [];
+  const leads = boundaryInvestigationLeads(discovery)?.items ?? [];
+  const seenBoundaryIds = new Set();
+  for (const lead of leads.slice(0, 24)) {
+    const producerSys = systems.find(s => s.id === lead.toSystemId);
+    const consumerSys = systems.find(s => s.id === lead.fromSystemId);
+    if (!producerSys || !consumerSys || producerSys.id === consumerSys.id) continue;
+    if (['external_dependency', 'example', 'generated'].includes(producerSys.classification) ||
+        ['external_dependency', 'example', 'generated'].includes(consumerSys.classification)) continue;
+    const toSlug = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const rawId = `bc-${toSlug(lead.fromSystemId)}-${toSlug(lead.toSystemId)}`.slice(0, 60);
+    if (seenBoundaryIds.has(rawId)) continue;
+    const producerSymbol = lead.targetSymbol || producerSys.keySymbols?.[0]?.qualifiedName || producerSys.keySymbols?.[0]?.name || producerSys.name;
+    const consumerSymbol = lead.sourceSymbol || consumerSys.keySymbols?.[0]?.qualifiedName || consumerSys.keySymbols?.[0]?.name || consumerSys.name;
+    const evidenceRefs = [...new Set([lead.targetPath, lead.sourcePath].filter(Boolean))];
+    if (!evidenceRefs.length) continue;
+    const kind = lead.relationKind === 'interface_impl' || lead.relationKind === 'type_reference'
+      ? 'shared_model'
+      : lead.relationKind === 'event_subscription'
+        ? 'runtime_integration'
+        : 'api_call';
+    const producerOwner = ownerBySystemId.get(producerSys.id) ?? 'unassigned';
+    const consumerOwner = ownerBySystemId.get(consumerSys.id) ?? 'unassigned';
+    const draft = {
+      id: rawId,
+      name: `${consumerSys.name} -> ${producerSys.name} (${producerSymbol})`,
+      scope: 'inter_domain',
+      kind,
+      state: 'observed_static',
+      claimRole: 'observed_behavior',
+      claimRationale: `Observed ${lead.relationKind} from ${lead.sourcePath} to ${producerSymbol} in ${lead.targetPath}.`,
+      claimVerification: 'behavioral_test_required',
+      producer: { systemId: producerSys.id, path: lead.targetPath, symbol: producerSymbol },
+      consumer: { systemId: consumerSys.id, path: lead.sourcePath, symbol: consumerSymbol },
+      invariant: `${consumerSymbol} (${consumerSys.id}) depends on ${producerSymbol} (${producerSys.id}); signature or behavioral changes require coordination between ${producerOwner} and ${consumerOwner}.`,
+      changeResponsibility: {
+        producerOwner,
+        consumerOwner,
+        coordinationRequired: producerOwner !== consumerOwner
+      },
+      evidenceRefs,
+      verification: {
+        kind: 'manual_runtime',
+        notes: `Static cross-system reference observed (${lead.relationKind}); runtime interaction requires behavioral verification.`
+      }
+    };
+    const effectiveRoot = opts.projectRoot ?? discovery.projectRoot ?? discovery.rootPath ?? null;
+    if (!effectiveRoot) continue;
+    try {
+      const bound = bindBoundaryContract(effectiveRoot, draft, systems);
+      seenBoundaryIds.add(rawId);
+      synthesizedBoundaryContracts.push(bound);
+    } catch {
+      // Skip any lead that fails strict boundary contract validation or file binding
+    }
+  }
+
   const builtModel = {
     schemaVersion: 2,
     generatedAt: new Date().toISOString(),
@@ -1099,7 +1173,7 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     dependencies: typedRelations,
     evidences,
     contracts,
-    boundaryContracts:[],
+    boundaryContracts: synthesizedBoundaryContracts,
     verifiers: selectedGuardians,
     universalCore,
     reusedDefinitions,
@@ -1384,6 +1458,16 @@ export function reconcileKnowledgeModelIntegrity(next, priorModel = null, { proj
   const activeSpecIds = new Set(activeSpecs.map(s => s.id));
   const activeBuilders = activeSpecs.filter(s => ['builder', 'specialist', 'constructor'].includes(s.role) && s.entityKind !== 'skill_only');
   const activeBuilderIds = new Set(activeBuilders.map(s => s.id));
+  const activeSystemIds = new Set((next.systems ?? []).map(s => s.id));
+  if (Array.isArray(next.boundaryContracts) && next.boundaryContracts.length) {
+    next.boundaryContracts = next.boundaryContracts.filter(c => {
+      const pId = c?.producer?.systemId;
+      const cId = c?.consumer?.systemId;
+      if (!activeSystemIds.has(pId) || !activeSystemIds.has(cId)) return false;
+      if ((c.scope ?? 'inter_domain') === 'inter_domain' && pId === cId) return false;
+      return true;
+    });
+  }
 
   // 0. Upgrade universalCore to canonical active operational protocols (preserving Colmeia coordinator rule)
   const hasColmeiaCoordinator = Boolean(next.colmeiaPreserved) ||
@@ -1961,7 +2045,7 @@ export function applyModelRevision(model, input = {}) {
       const replacement = {
         ...structuredClone(prevSpec),
         id: newId,
-        title: String(ov.title ?? prevSpec.title ?? `Artífice · ${newId}`),
+        title: formatFamilyTitle('Artífice', String(ov.title ?? prevSpec.title ?? newId)),
         objective: ov.objective ? String(ov.objective) : justification,
         skillPath: `.agents/skills/${newId}/SKILL.md`,
         systems: Array.isArray(ov.systems) ? ov.systems.map(String) : [...(prevSpec.systems ?? [])],
@@ -2013,7 +2097,7 @@ export function applyModelRevision(model, input = {}) {
         const child = {
           ...structuredClone(prevSpec),
           id: pid,
-          title: String(part.title ?? `Artífice · ${pid}`),
+          title: formatFamilyTitle('Artífice', String(part.title ?? pid)),
           objective: String(part.objective ?? justification),
           skillPath: `.agents/skills/${pid}/SKILL.md`,
           systems: Array.isArray(part.systems) ? part.systems.map(String) : [],
@@ -2083,7 +2167,7 @@ export function applyModelRevision(model, input = {}) {
           id: specId,
           family: String(ov.family ?? 'artifice'),
           role: String(ov.role ?? 'builder'),
-          title: String(ov.title ?? `Artífice · ${specId}`),
+          title: formatFamilyTitle('Artífice', String(ov.title ?? specId)),
           scope: 'project',
           origin: 'archmage-revision',
           entityKind: 'agent_definition',

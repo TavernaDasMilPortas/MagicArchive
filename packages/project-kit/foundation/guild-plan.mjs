@@ -5,7 +5,7 @@ import {bindRevisionFiles} from './revision-evidence.mjs';
 import {normalizeSafeRelPath} from '../safe-path.mjs';
 import {loadCatalog} from '../importer.mjs';
 import { normalizeOwnershipScope, validateOwnershipScopes } from './model/ownership-scope.mjs';
-export const significantGuildSystems=systems=>systems.filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&s.rootPath!=='.'&&s.scopeKind!=='workspace_hygiene'&&(s.scopeKind==='editor_tooling'||s.fileCount>=2||Boolean(s.asmdef)));
+export const significantGuildSystems=systems=>systems.filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&s.rootPath!=='.'&&s.scopeKind!=='workspace_hygiene'&&(s.scopeKind==='editor_tooling'||s.scopeKind==='shaders_assets'||s.fileCount>=1||Boolean(s.asmdef)));
 export function guildDiscoveryDigest(report){
  return hash(JSON.stringify({systems:report.systems.map(s=>({id:s.id,rootPath:s.rootPath,classification:s.classification,files:s.files,asmdef:s.asmdef,investigationState:s.investigationState})),observations:(report.inventory?.files??[]).map(f=>({path:f.path,bytes:f.bytes,sha256:f.sha256,complete:f.complete})).sort((a,b)=>a.path.localeCompare(b.path)),edges:report.dependencyGraph?.edges??[],stack:report.stack,coverage:report.completeness?.coverage}));
 }
@@ -110,7 +110,7 @@ export function existingGuildCandidates(root,summary){
  }
  return candidates;
 }
-export function validateGuildPlan(root,summary,groups){
+export function validateGuildPlan(root,summary,groups,{justifiedOmissions=[]}={}){
  if(!Array.isArray(groups)||groups.length>64)throw Error('Guild plan requires at most 64 groups');
  const systems=new Map(summary.systems.map(s=>[s.id,s])),assigned=new Set(),groupIds=new Set(),refs=new Set();
  const candidates=new Map(existingGuildCandidates(root,summary).map(c=>[c.id,c]));
@@ -156,15 +156,26 @@ export function validateGuildPlan(root,summary,groups){
    evidenceRefs.forEach(p=>refs.add(p));
    return {id:g.id,name:g.name.trim(),systemIds:[...g.systemIds],justification:g.justification.trim(),evidenceRefs,...(g.reuseExisting===true?{reuseExisting:true}:{}),...(g.reuseMode?{reuseMode:g.reuseMode}:{})};
  });
- const missing=[...systems.keys()].filter(id=>!assigned.has(id));
+ const omissionIds=new Set();
+ const normalizedOmissions=[];
+ if(Array.isArray(justifiedOmissions)){
+   for(const om of justifiedOmissions){
+     if(!om||typeof om!=='object'||typeof om.systemId!=='string'||typeof om.reason!=='string'||!om.reason.trim())throw Error('Justified omission requires systemId and non-empty reason');
+     if(!systems.has(om.systemId))throw Error('Unknown omitted system: '+om.systemId);
+     if(assigned.has(om.systemId)||omissionIds.has(om.systemId))throw Error('Duplicate responsibility for system: '+om.systemId);
+     omissionIds.add(om.systemId);
+     normalizedOmissions.push({systemId:om.systemId,reason:om.reason.trim(),evidenceRefs:Array.isArray(om.evidenceRefs)?om.evidenceRefs.map(p=>normalizeSafeRelPath(p)):[]});
+   }
+ }
+ const missing=[...systems.keys()].filter(id=>!assigned.has(id)&&!omissionIds.has(id));
  if(missing.length)throw Error('Guild plan has unassigned significant systems: '+missing.join(', '));
  const evidenceHashes=refs.size?bindRevisionFiles(root,[...refs].sort()):{};
- return {schemaVersion:1,groups:result,evidenceHashes,...(Object.keys(reuseProofs).length?{reuseProofs}:{}),...(legacyMigrations.length?{legacyMigrations}:{}),discoveryDigest:summary.discoveryDigest,authority:'archmage_declared_not_verified'};
+ return {schemaVersion:1,groups:result,evidenceHashes,...(Object.keys(reuseProofs).length?{reuseProofs}:{}),...(legacyMigrations.length?{legacyMigrations}:{}),...(normalizedOmissions.length?{justifiedOmissions:normalizedOmissions}:{}),discoveryDigest:summary.discoveryDigest,authority:'archmage_declared_not_verified'};
 }
 export function assertGuildPlanFresh(root,report,plan){
  const summary=guildPlanningSummary(report);
  if(summary.discoveryDigest!==plan.discoveryDigest)throw Error('Guild discovery changed; prepare and review a fresh plan');
- const validated=validateGuildPlan(root,summary,plan.groups);
+ const validated=validateGuildPlan(root,summary,plan.groups,{justifiedOmissions:plan.justifiedOmissions??[]});
  if(hash(JSON.stringify(validated))!==hash(JSON.stringify(plan)))throw Error('Guild evidence changed; prepare and review a fresh plan');
  return validated;
 }

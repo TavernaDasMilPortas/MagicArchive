@@ -13,7 +13,26 @@ export function analyzeImpact(report,requestedPaths){
  const known=new Set(systems.map(s=>s.id));
  const direct=new Set(),unmapped=[];
  for(const p of paths){
-  const matches=systems.filter(s=>inside(p,s.rootPath)||inside(s.rootPath,p)||(s.files??[]).includes(p));
+  const explicitFileMatches=systems.filter(s=>(s.files??[]).includes(p));
+  let matches;
+  if(explicitFileMatches.length){
+   matches=explicitFileMatches;
+  }else{
+   const containing=systems.filter(s=>inside(p,s.rootPath));
+   const contained=systems.filter(s=>p!==s.rootPath&&inside(s.rootPath,p));
+   // Filter out broad ancestral catch-all roots (e.g. Assets, src, .) when a more specific descendant system owns p
+   const specificContaining=containing.filter(s=>{
+    const rootNorm=String(s.rootPath??'').replace(/\/$/,'');
+    if(p===rootNorm)return true;
+    return !containing.some(other=>{
+     if(other.id===s.id)return false;
+     const otherRoot=String(other.rootPath??'').replace(/\/$/,'');
+     if(rootNorm==='.')return otherRoot!=='.';
+     return otherRoot!==rootNorm&&inside(otherRoot,rootNorm);
+    });
+   });
+   matches=[...new Set([...specificContaining,...contained])];
+  }
   if(!matches.length)unmapped.push(p);
   for(const s of matches)direct.add(s.id);
  }
