@@ -8,8 +8,10 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   writeFileSync
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -97,8 +99,14 @@ export function verifyInstalledRuntime(runtimeDir) {
   };
 }
 
-export const OFFICIAL_AGY_CLI_PACKAGE = '@google/antigravity-cli';
-export const OFFICIAL_AGY_REGISTRY = 'https://registry.npmjs.org/';
+export const OFFICIAL_AGY_ORIGIN = 'https://antigravity.google';
+export const OFFICIAL_AGY_DOCS_URL = 'https://antigravity.google/docs/cli-getting-started';
+export const OFFICIAL_AGY_DOWNLOAD_URL = 'https://antigravity.google/download';
+export const OFFICIAL_AGY_INSTALLER_URLS = {
+  win32: 'https://antigravity.google/cli/install.cmd',
+  linux: 'https://antigravity.google/cli/install.sh',
+  darwin: 'https://antigravity.google/cli/install.sh'
+};
 const SUPPORTED_AGY_PLATFORMS = new Set(['win32', 'linux', 'darwin']);
 const SUPPORTED_AGY_ARCHES = new Set(['x64', 'arm64']);
 
@@ -149,9 +157,10 @@ export function findAgyCli(explicitPath = null, { env = process.env, platform = 
   return null;
 }
 
-export function installOfficialAgyCli({
+export async function installOfficialAgyCli({
   consent = false,
   runner = spawnSync,
+  fetcher = fetch,
   platform = process.platform,
   arch = process.arch,
   env = process.env,
@@ -177,16 +186,70 @@ export function installOfficialAgyCli({
       alreadyPresent: true,
       cliPath: existing,
       cliVersion,
-      provenance: 'preexisting_local_cli',
+      provenance: { source: 'preexisting_local_cli', docsUrl: OFFICIAL_AGY_DOCS_URL },
       hostDiscovery: 'not_tested'
     };
   }
-  const npmCmd = platform === 'win32' ? 'npm.cmd' : 'npm';
-  const installRes = runner(
-    npmCmd,
-    ['install', '-g', OFFICIAL_AGY_CLI_PACKAGE, `--registry=${OFFICIAL_AGY_REGISTRY}`, '--no-audit', '--no-fund'],
-    { encoding: 'utf8', windowsHide: true, timeout: 120000, shell: false }
-  );
+
+  const installerUrl = OFFICIAL_AGY_INSTALLER_URLS[platform];
+  let scriptText = '';
+  let finalUrl = installerUrl;
+  try {
+    const resp = await fetcher(installerUrl, { redirect: 'follow', signal: AbortSignal.timeout(20000) });
+    finalUrl = String(resp?.url || installerUrl);
+    if (!finalUrl.startsWith(OFFICIAL_AGY_ORIGIN + '/')) {
+      const err = Error(`Untrusted redirect origin for Antigravity CLI installer: ${finalUrl}`);
+      err.code = 'AGY_CLI_UNTRUSTED_ORIGIN';
+      throw err;
+    }
+    if (!resp?.ok) {
+      return {
+        ok: false,
+        installed: false,
+        status: 'agy_cli_download_failed',
+        httpStatus: resp?.status ?? null,
+        provenance: { installerUrl, finalUrl, docsUrl: OFFICIAL_AGY_DOCS_URL, downloadUrl: OFFICIAL_AGY_DOWNLOAD_URL },
+        diagnostic: `Failed to download official Antigravity CLI installer (${resp?.status ?? 'network_error'}). See ${OFFICIAL_AGY_DOCS_URL}.`,
+        hostDiscovery: 'not_tested'
+      };
+    }
+    scriptText = await resp.text();
+  } catch (err) {
+    if (err?.code === 'AGY_CLI_UNTRUSTED_ORIGIN') throw err;
+    return {
+      ok: false,
+      installed: false,
+      status: 'agy_cli_download_failed',
+      provenance: { installerUrl, docsUrl: OFFICIAL_AGY_DOCS_URL, downloadUrl: OFFICIAL_AGY_DOWNLOAD_URL },
+      diagnostic: `Official Antigravity CLI download failed: ${err?.message ?? 'unknown'}. See ${OFFICIAL_AGY_DOCS_URL}.`,
+      hostDiscovery: 'not_tested'
+    };
+  }
+
+  const scriptBytes = Buffer.byteLength(scriptText, 'utf8');
+  if (scriptBytes < 16 || scriptBytes > 256 * 1024) {
+    return {
+      ok: false,
+      installed: false,
+      status: 'agy_cli_invalid_installer_payload',
+      provenance: { installerUrl, finalUrl, scriptBytes },
+      diagnostic: 'Downloaded Antigravity CLI installer payload failed size validation.',
+      hostDiscovery: 'not_tested'
+    };
+  }
+  const installerSha256 = hash(scriptText);
+  const ext = platform === 'win32' ? '.cmd' : '.sh';
+  const tempScript = join(tmpdir(), `magicarchive-agy-install-${randomBytes(8).toString('hex')}${ext}`);
+  let installRes;
+  try {
+    writeFileSync(tempScript, scriptText, { encoding: 'utf8', mode: 0o700 });
+    installRes = platform === 'win32'
+      ? runner('cmd.exe', ['/d', '/c', tempScript], { encoding: 'utf8', windowsHide: true, timeout: 120000, shell: false })
+      : runner('/bin/sh', [tempScript], { encoding: 'utf8', timeout: 120000, shell: false });
+  } finally {
+    try { rmSync(tempScript, { force: true }); } catch {}
+  }
+
   if (installRes?.error || installRes?.status !== 0) {
     const diag = String(installRes?.stderr || installRes?.stdout || installRes?.error?.message || '').trim().slice(0, 500);
     return {
@@ -194,8 +257,8 @@ export function installOfficialAgyCli({
       installed: false,
       status: 'agy_cli_install_failed',
       exitCode: installRes?.status ?? null,
-      provenance: { package: OFFICIAL_AGY_CLI_PACKAGE, registry: OFFICIAL_AGY_REGISTRY },
-      diagnostic: diag || 'Official Antigravity CLI installation failed.',
+      provenance: { installerUrl, finalUrl, installerSha256, docsUrl: OFFICIAL_AGY_DOCS_URL, downloadUrl: OFFICIAL_AGY_DOWNLOAD_URL },
+      diagnostic: diag || `Official Antigravity CLI installation failed. See ${OFFICIAL_AGY_DOWNLOAD_URL}.`,
       hostDiscovery: 'not_tested'
     };
   }
@@ -205,8 +268,8 @@ export function installOfficialAgyCli({
       ok: false,
       installed: false,
       status: 'agy_cli_installed_but_not_located',
-      provenance: { package: OFFICIAL_AGY_CLI_PACKAGE, registry: OFFICIAL_AGY_REGISTRY },
-      diagnostic: 'npm completed, but native agy executable was not located in standard paths.',
+      provenance: { installerUrl, finalUrl, installerSha256, docsUrl: OFFICIAL_AGY_DOCS_URL },
+      diagnostic: 'Official installer completed, but native agy executable was not located in standard paths.',
       hostDiscovery: 'not_tested'
     };
   }
@@ -218,7 +281,15 @@ export function installOfficialAgyCli({
     alreadyPresent: false,
     cliPath: located,
     cliVersion,
-    provenance: { package: OFFICIAL_AGY_CLI_PACKAGE, registry: OFFICIAL_AGY_REGISTRY, verifiedNativeVersion: Boolean(cliVersion) },
+    provenance: {
+      officialOrigin: OFFICIAL_AGY_ORIGIN,
+      installerUrl,
+      finalUrl,
+      installerSha256,
+      docsUrl: OFFICIAL_AGY_DOCS_URL,
+      downloadUrl: OFFICIAL_AGY_DOWNLOAD_URL,
+      verifiedNativeVersion: Boolean(cliVersion)
+    },
     hostDiscovery: 'not_tested'
   };
 }
@@ -834,7 +905,7 @@ export async function runPostInstall({
     } else {
       let cliPath = findCli(agyPath);
       if (!cliPath && installAgyCli) {
-        steps.agyCliInstall = installCli({ consent: agyCliConsent === true });
+        steps.agyCliInstall = await installCli({ consent: agyCliConsent === true });
         if (steps.agyCliInstall.ok && steps.agyCliInstall.cliPath) {
           cliPath = steps.agyCliInstall.cliPath;
         }
@@ -960,7 +1031,7 @@ if (process.argv[1] && isAbsolute(process.argv[1]) && resolve(process.argv[1]) =
       console.log(JSON.stringify(res, null, 2));
       if (res.installStatus === 'partial') process.exitCode = 10;
     } else if (sub === 'install-agy-cli') {
-      const res = installOfficialAgyCli({
+      const res = await installOfficialAgyCli({
         consent: args.includes('--confirm-consent')
       });
       console.log(JSON.stringify(res, null, 2));

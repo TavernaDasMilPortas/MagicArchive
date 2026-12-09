@@ -172,7 +172,9 @@ try {
           summary: payload.summary,
           dryRun: body.dryRun === true,
           allowMaterialized: payload.allowMaterialized === true,
-          invalidateApproval: payload.invalidateApproval === true
+          invalidateApproval: payload.invalidateApproval === true,
+          historicalProjectIds: Array.isArray(payload.historicalProjectIds) ? payload.historicalProjectIds : undefined,
+          reuseHistoricalReviews: payload.reuseHistoricalReviews !== false
         },
         {
           onProgress: p => setPhase(p?.phase ?? 'reconciling_knowledge_model', {

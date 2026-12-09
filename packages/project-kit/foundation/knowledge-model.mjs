@@ -4,7 +4,7 @@ import { hash } from '../../domain/index.mjs';
 import { findSimilarSpecialists } from '../academy/staging.mjs';
 import { normalizeSafeRelPath } from '../safe-path.mjs';
 import { listCheckers, suggestCheckersWithReasons } from '../checkers/registry.mjs';
-import {existingOwnerCovers, buildCompetencyPlan, boundaryInvestigationLeads} from './guild-plan.mjs';
+import {existingOwnerCovers, buildCompetencyPlan, boundaryInvestigationLeads, significantGuildSystems} from './guild-plan.mjs';
 import {validateVerificationReferences} from './verification-references.mjs';
 import { buildSemanticGraph, createSemanticEdge, createSemanticNode, createEvidenceRecord } from './model/semantic-graph.mjs';
 import { resolveSymbolReference, identifyEntryPointsAndConsumers } from './model/symbol-resolver.mjs';
@@ -773,8 +773,8 @@ export function buildUnifiedKnowledgeModel(discovery, existingCatalog, opts = {}
     });
   }
 
-  // Adaptive specialists justified by real discovered systems
-  const significantSystems = systems.filter(s => !['external_dependency','example','generated'].includes(s.classification) && s.rootPath !== '.' && s.scopeKind !== 'workspace_hygiene' && (s.scopeKind === 'editor_tooling' || s.fileCount >= 2 || Boolean(s.asmdef)));
+  // Adaptive specialists justified by real discovered systems (single source of truth with significantGuildSystems)
+  const significantSystems = significantGuildSystems(systems);
   const maxSpecialists = Math.min(64, Math.max(1, Number(opts.maxSpecialists ?? 24) || 24));
   const mergedCatalogForSimilarity = [...reusedDefinitions, ...universalCore];
   const proposedSpecialists = [];
@@ -1255,7 +1255,7 @@ export function deriveOmittedSystems(model){
  };
  const historical=new Map((model.omittedSystems??[]).map(s=>[s.id,s]));
  const justifiedBySys=new Map((model.guildPlan?.justifiedOmissions??[]).map(om=>[om.systemId,om]));
- return (model.systems??[]).filter(s=>!['external_dependency','example','generated'].includes(s.classification)&&s.rootPath!=='.'&&s.scopeKind!=='workspace_hygiene'&&(s.scopeKind==='editor_tooling'||s.scopeKind==='shaders_assets'||s.fileCount>=1||Boolean(s.asmdef))).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
+ return significantGuildSystems(model.systems??[]).filter(sys=>!(model.specialists??[]).some(s=>covers(s,sys))&&!hasReusedOwner(model,sys)).map(sys=>{
    const justified=justifiedBySys.get(sys.id);
    if(justified){
      return {id:sys.id,name:sys.name,rootPath:sys.rootPath,reason:justified.reason,evidenceRefs:justified.evidenceRefs??[],justifiedOmission:true,requiresReview:false};

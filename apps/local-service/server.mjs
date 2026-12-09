@@ -1418,6 +1418,7 @@ const server = createServer(async (req, res) => {
         creatorContext:creator.items,
         maxBytes:a.maxBytes??24000,
         projectId:project,
+        proposalHash:entitySource.proposalHash??null,
         specialist:selectedSpec,
         prompt:a.prompt??'',
         competencyIds:Array.isArray(a.competencyIds)?a.competencyIds:null,

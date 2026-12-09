@@ -146,6 +146,7 @@ export function verifyOperationalCompetencyDelivery(proposal, { maxBytes = 24000
     const pack = buildContextPack({
       report,
       impact,
+      proposalHash: proposal?.proposalHash ?? null,
       specialist: spec,
       prompt: promptText,
       maxBytes,

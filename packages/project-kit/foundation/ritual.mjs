@@ -1298,10 +1298,54 @@ export function recoverFoundationSession(db, projectId, root, opts = {}, executi
   const reviewImpact = retainSemanticReviews(session.proposal, nextProposal);
   nextProposal.semanticReviewRecords = reviewImpact.retained;
   let historicalReuse = { reused: [], reusedCount: 0, rejected: [], rejectedCount: 0 };
-  if (Array.isArray(opts.historicalProposals) && opts.historicalProposals.length) {
-    historicalReuse = reuseProvenHistoricalReviews(absRoot, nextProposal, opts.historicalProposals);
-    if (historicalReuse.reused.length) {
-      nextProposal.semanticReviewRecords = [...nextProposal.semanticReviewRecords, ...historicalReuse.reused];
+  const historicalSourcesChecked = [];
+  if (opts.reuseHistoricalReviews !== false) {
+    const collectedSources = [];
+    const seenHistHashes = new Set();
+    const pushSource = (srcProjectId, srcSessionId, srcProposal) => {
+      if (!srcProposal || !Array.isArray(srcProposal.semanticReviewRecords) || !srcProposal.semanticReviewRecords.length) return;
+      const key = `${srcProjectId ?? ''}:${srcSessionId ?? ''}:${srcProposal.proposalHash ?? ''}`;
+      if (seenHistHashes.has(key)) return;
+      seenHistHashes.add(key);
+      collectedSources.push({ projectId: srcProjectId ?? null, sessionId: srcSessionId ?? null, proposal: srcProposal });
+      historicalSourcesChecked.push({ projectId: srcProjectId ?? null, sessionId: srcSessionId ?? null, proposalHash: srcProposal.proposalHash ?? null, reviewCount: srcProposal.semanticReviewRecords.length });
+    };
+    if (Array.isArray(opts.historicalProposals)) {
+      for (const hp of opts.historicalProposals) {
+        pushSource(hp?.projectId ?? null, hp?.sessionId ?? null, hp?.proposal ?? hp);
+      }
+    }
+    const explicitHistIds = new Set(Array.isArray(opts.historicalProjectIds) ? opts.historicalProjectIds.map(String) : []);
+    try {
+      const siblingRows = db.prepare('SELECT project_id, body FROM foundation_sessions WHERE project_id != ?').all(projectId);
+      for (const row of siblingRows) {
+        try {
+          const sib = JSON.parse(row.body);
+          if (!sib?.proposal?.semanticReviewRecords?.length) continue;
+          const isExplicit = explicitHistIds.has(row.project_id);
+          let sameWorkspace = false;
+          if (!isExplicit && sib.projectRoot && absRoot) {
+            try {
+              sameWorkspace = realpathSync(resolve(sib.projectRoot)).toLowerCase() === absRoot.toLowerCase();
+            } catch {
+              sameWorkspace = String(sib.projectRoot).toLowerCase() === String(absRoot).toLowerCase();
+            }
+          }
+          if (isExplicit || sameWorkspace) {
+            pushSource(row.project_id, sib.sessionId ?? null, sib.proposal);
+          }
+        } catch {
+          // ignore malformed sibling session rows
+        }
+      }
+    } catch {
+      // ignore if db query unavailable
+    }
+    if (collectedSources.length) {
+      historicalReuse = reuseProvenHistoricalReviews(absRoot, nextProposal, collectedSources);
+      if (historicalReuse.reused.length) {
+        nextProposal.semanticReviewRecords = [...nextProposal.semanticReviewRecords, ...historicalReuse.reused];
+      }
     }
   }
   if (reviewImpact.invalidatedRecords?.length) {
@@ -1344,7 +1388,9 @@ export function recoverFoundationSession(db, projectId, root, opts = {}, executi
     preservedGuidanceHash: session.guidance?.guidanceHash ?? null,
     preservedDiscoveryFilesRead: session.discovery?.metrics?.filesRead ?? null,
     preservedSemanticReviewsCount: nextProposal.semanticReviewRecords.length,
+    historicalSourcesChecked,
     reusedHistoricalReviewsCount: historicalReuse.reusedCount,
+    reusedHistoricalReviewIds: historicalReuse.reused.map(r => r.entityId),
     rejectedHistoricalReviewsCount: historicalReuse.rejectedCount,
     migratedSemanticReviewsCount: (reviewImpact.migrated ?? []).length,
     migratedSemanticReviews: (reviewImpact.migrated ?? []).map(m => m.entityId),

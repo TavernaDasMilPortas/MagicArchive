@@ -137,10 +137,11 @@ test('M1+M2: Tear Arcano need-oriented composition prevents competency starvatio
   assert.equal(pack24k.indispensableBudgetStatus, 'complete');
   assert.equal(verifyContextPack(pack24k, pack24k.packHash).status, 'matches_bounded_snapshot');
 
-  // M1: Tight budget triggers progressive retrieval with receipts & continuation
+  // M1: Tight budget triggers verifiable progressive retrieval with receipts & continuation
   const stage1 = buildContextPack({
     report,
     impact,
+    proposalHash: 'c'.repeat(64),
     specialist: momoSpec,
     prompt: 'Corrigir recarga de mana em PlayerCore',
     maxBytes: 4200,
@@ -149,10 +150,43 @@ test('M1+M2: Tear Arcano need-oriented composition prevents competency starvatio
   assert.equal(stage1.status, 'ready');
   assert.ok(stage1.contextMetrics.projectSystemsLoaded.includes('system:assets-scripts-momo'), 'Even under tight budget, project architecture is interleaved and not starved');
   assert.equal(stage1.progressiveRetrieval.stage, 1);
+  assert.ok(stage1.progressiveRetrieval.receipt?.receiptHash, 'Pack must emit verifiable continuation receipt');
+
+  // Item 3: Reject arbitrary forged deliveredIds without valid server receipt
+  assert.throws(
+    () => buildContextPack({
+      report,
+      impact,
+      proposalHash: 'c'.repeat(64),
+      specialist: momoSpec,
+      prompt: 'Corrigir recarga de mana em PlayerCore',
+      maxBytes: 4200,
+      continuation: { stage: 2, deliveredIds: ['system:assets-scripts-momo'] }
+    }),
+    err => err.code === 'CONTINUATION_RECEIPT_INVALID'
+  );
+  // Item 3: Reject continuation receipt bound to a different proposalHash
+  assert.throws(
+    () => buildContextPack({
+      report,
+      impact,
+      proposalHash: 'd'.repeat(64),
+      specialist: momoSpec,
+      prompt: 'Corrigir recarga de mana em PlayerCore',
+      maxBytes: 4200,
+      continuation: {
+        ...stage1.progressiveRetrieval.nextContinuation,
+        fromPackHash: stage1.packHash
+      }
+    }),
+    err => err.code === 'CONTEXT_STALE'
+  );
+
   if (stage1.progressiveRetrieval.nextContinuation) {
     const stage2 = buildContextPack({
       report,
       impact,
+      proposalHash: 'c'.repeat(64),
       specialist: momoSpec,
       prompt: 'Corrigir recarga de mana em PlayerCore',
       maxBytes: 4200,
@@ -267,27 +301,42 @@ test('M5: Operational homologation rejects vacuous approval, runs independent sc
   assert.equal(vacuous.vacuousFailure, true);
 });
 
-test('M6: Clean install differentiates complete vs partial on host_cli_not_found and enforces explicit consent for official agy CLI install', async () => {
-  assert.throws(
+test('M6: Clean install differentiates complete vs partial on host_cli_not_found and enforces explicit consent & official antigravity.google provenance for agy CLI install', async () => {
+  await assert.rejects(
     () => installOfficialAgyCli({ consent: false }),
     err => err.code === 'AGY_CLI_INSTALL_CONSENT_REQUIRED'
   );
-  assert.throws(
+  await assert.rejects(
     () => installOfficialAgyCli({ consent: true, platform: 'freebsd', arch: 'x64' }),
     err => err.code === 'AGY_CLI_UNSUPPORTED_PLATFORM'
   );
+  // Reject untrusted redirect off https://antigravity.google/
+  await assert.rejects(
+    () => installOfficialAgyCli({
+      consent: true,
+      platform: 'linux',
+      arch: 'x64',
+      findCli: () => null,
+      fetcher: async () => ({ ok: true, status: 200, url: 'https://evil.example/install.sh', text: async () => '#!/bin/sh\necho bad\n' })
+    }),
+    err => err.code === 'AGY_CLI_UNTRUSTED_ORIGIN'
+  );
 
-  // Mocked successful official CLI install with explicit consent
+  // Mocked successful official CLI install from https://antigravity.google/cli/install.sh with explicit consent
   let fakeInstalled = false;
-  const resCli = installOfficialAgyCli({
+  const resCli = await installOfficialAgyCli({
     consent: true,
     platform: 'linux',
     arch: 'x64',
     findCli: () => (fakeInstalled ? '/usr/local/bin/agy' : null),
+    fetcher: async url => {
+      assert.equal(url, 'https://antigravity.google/cli/install.sh');
+      return { ok: true, status: 200, url, text: async () => '#!/bin/sh\n# Official Antigravity CLI installer\nexit 0\n' };
+    },
     runner: (cmd, args) => {
-      if (cmd === 'npm' && args.includes('@google/antigravity-cli')) {
+      if (cmd === '/bin/sh') {
         fakeInstalled = true;
-        return { status: 0, stdout: 'added 1 package', stderr: '' };
+        return { status: 0, stdout: 'installed agy', stderr: '' };
       }
       if (cmd === '/usr/local/bin/agy' && args[0] === '--version') {
         return { status: 0, stdout: 'agy 1.2.3\n', stderr: '' };
@@ -298,6 +347,9 @@ test('M6: Clean install differentiates complete vs partial on host_cli_not_found
   assert.equal(resCli.ok, true);
   assert.equal(resCli.installed, true);
   assert.equal(resCli.cliVersion, '1.2.3');
+  assert.equal(resCli.provenance.officialOrigin, 'https://antigravity.google');
+  assert.equal(resCli.provenance.installerUrl, 'https://antigravity.google/cli/install.sh');
+  assert.match(resCli.provenance.installerSha256, /^[a-f0-9]{64}$/);
   assert.equal(resCli.hostDiscovery, 'not_tested');
 
   // runPostInstall with missing CLI returns partial (ok: false), NEVER ok: true
@@ -372,6 +424,19 @@ test('M7: Historical review reuse proves exact V2 fingerprint + disk evidence ma
     const rejectedFp = reuseProvenHistoricalReviews(root, targetModifiedSpec, [{ sessionId: 'pilot-1', proposal: histProposal }]);
     assert.equal(rejectedFp.reusedCount, 0);
     assert.equal(rejectedFp.rejected[0].reason, 'intellectual_fingerprint_changed');
+
+    // Item 4: recoverFoundationSession automatically discovers sibling Pilot 1 session on same workspace & reuses provably matching historical reviews
+    const pilot1 = structuredClone(session);
+    pilot1.projectId = 'proj-nonunity-pilot1';
+    pilot1.sessionId = 'fnd-pilot1';
+    pilot1.proposal.semanticReviewRecords = reviewed;
+    db.prepare('INSERT INTO foundation_sessions(project_id,stage,body,updated_at) VALUES(?,?,?,?)')
+      .run(pilot1.projectId, pilot1.stage, JSON.stringify(pilot1), new Date().toISOString());
+
+    const recDry = recoverFoundationSession(db, 'proj-nonunity', root, { dryRun: true });
+    assert.ok(recDry.migrationReceipt.historicalSourcesChecked.some(s => s.projectId === 'proj-nonunity-pilot1'));
+    assert.equal(recDry.migrationReceipt.reusedHistoricalReviewsCount, 1);
+    assert.ok(recDry.migrationReceipt.reusedHistoricalReviewIds.includes(firstSpec.id));
 
     // Modified file on disk rejects reuse
     write(root, targetFile, 'export function verifyToken(t) { return t === "changed"; }\n');

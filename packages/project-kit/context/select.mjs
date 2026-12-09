@@ -118,6 +118,7 @@ export function buildContextPack({
   creatorContext = [],
   maxBytes = 24000,
   projectId = null,
+  proposalHash = null,
   specialist = null,
   prompt = '',
   competencyIds = null,
@@ -133,9 +134,50 @@ export function buildContextPack({
  const missionPrompt = prompt || mission?.objective || '';
  const sectionFocus = classifyMissionSectionFocus(missionPrompt);
  const requestedSections = Array.isArray(continuation?.requestedSections) ? continuation.requestedSections : null;
- const continuationStage = Number.isSafeInteger(Number(continuation?.stage)) && Number(continuation.stage) >= 1 ? Number(continuation.stage) : 1;
- const continuationFromPackHash = typeof continuation?.fromPackHash === 'string' ? continuation.fromPackHash : null;
- const alreadyDeliveredSet = new Set(Array.isArray(continuation?.deliveredIds) ? continuation.deliveredIds.map(String) : []);
+ const binding={projectId,missionId:mission?.missionId??null,proposalHash:proposalHash??null,scopeHash:mission?.scope?digest(mission.scope):null,planVersion:mission?.plan?.version??null,planHash:mission?.plan?.hash??(mission?.plan?digest(mission.plan):null)};
+ let continuationStage = 1;
+ let continuationFromPackHash = null;
+ const priorDeliveredById = new Map();
+ if (continuation !== null && continuation !== undefined) {
+   if (!continuation || typeof continuation !== 'object' || Array.isArray(continuation)) {
+     fail('CONTINUATION_RECEIPT_INVALID', 'Continuation must be an object with a verifiable server receipt', 422);
+   }
+   const r = continuation.receipt;
+   if (!r || typeof r !== 'object' || Array.isArray(r) || typeof r.receiptHash !== 'string' || !Array.isArray(r.deliveredEntries)) {
+     fail('CONTINUATION_RECEIPT_INVALID', 'Continuation requires a verifiable receipt; arbitrary deliveredIds are rejected', 422);
+   }
+   const expectedReceiptCore = {
+     schemaVersion: r.schemaVersion,
+     stage: r.stage,
+     binding: r.binding,
+     impactHash: r.impactHash ?? null,
+     indexRevision: r.indexRevision ?? null,
+     deliveredEntries: r.deliveredEntries
+   };
+   if (r.schemaVersion !== 1 || digest(expectedReceiptCore) !== r.receiptHash) {
+     fail('CONTINUATION_RECEIPT_INVALID', 'Continuation receipt integrity hash mismatch', 422);
+   }
+   if (digest(r.binding) !== digest(binding) || (r.impactHash ?? null) !== (impact.impactHash ?? null) || (r.indexRevision ?? null) !== (impact.indexRevision ?? null)) {
+     fail('CONTEXT_STALE', 'Continuation receipt does not match current mission, proposal, or impact snapshot', 409);
+   }
+   if (continuation.fromPackHash !== undefined && continuation.fromPackHash !== null) {
+     if (typeof continuation.fromPackHash !== 'string' || !/^[a-f0-9]{64}$/.test(continuation.fromPackHash)) {
+       fail('CONTINUATION_RECEIPT_INVALID', 'Invalid continuation fromPackHash', 422);
+     }
+     continuationFromPackHash = continuation.fromPackHash;
+   }
+   const nextStage = Number(continuation.stage ?? (Number(r.stage) + 1));
+   if (!Number.isSafeInteger(nextStage) || nextStage <= Number(r.stage)) {
+     fail('CONTINUATION_RECEIPT_INVALID', 'Continuation stage must advance beyond prior receipt stage', 422);
+   }
+   continuationStage = nextStage;
+   for (const de of r.deliveredEntries) {
+     if (!de || typeof de.id !== 'string' || typeof de.hash !== 'string') {
+       fail('CONTINUATION_RECEIPT_INVALID', 'Malformed deliveredEntry in continuation receipt', 422);
+     }
+     priorDeliveredById.set(de.id, de);
+   }
+ }
  const sources = [];
  let deduplicatedCount = 0;
  let onDemandCompetencies = [];
@@ -326,7 +368,6 @@ export function buildContextPack({
  // Measure the actual serialized selected entries including envelope and metadata.
  const entry=s=>({id:s.id,kind:s.kind,version:s.version,hash:s.hash,reason:s.reason,mandatory:s.mandatory,bytes:s.bytes,data:s.data});
  const mandatory=tier1,mandatoryBytes=size(mandatory.map(entry));
- const binding={projectId,missionId:mission?.missionId??null,scopeHash:mission?.scope?digest(mission.scope):null,planVersion:mission?.plan?.version??null,planHash:mission?.plan?.hash??(mission?.plan?digest(mission.plan):null)};
  const baseLimitations=[
    'Byte budget covers serialized selected array; manifest metadata is reported separately.',
    'Candidate contracts (status: candidate_not_active) are not active validation.',
@@ -359,7 +400,8 @@ export function buildContextPack({
        fromPackHash:continuationFromPackHash,
        complete:false,
        deliveredInThisPack:[],
-       previouslyDeliveredIds:[...alreadyDeliveredSet].sort(cmp),
+       previouslyDeliveredIds:[...priorDeliveredById.keys()].sort(cmp),
+       receipt:null,
        unretrievedIndispensable:ordered.filter(s=>s.tier<=2).map(s=>({id:s.id,kind:s.kind,bytes:s.bytes,reason:'mandatory_budget_exceeded'})),
        partiallyDeliveredSections:[],
        nextContinuation:null
@@ -375,11 +417,17 @@ export function buildContextPack({
 
  const selected=[],omitted=[],omittedSources=[],skippedAlreadyDelivered=[];
  for(const s of ordered){
-   if(!s.mandatory&&alreadyDeliveredSet.has(s.id)&&!(s.kind==='grimoire_competency'&&requestedSections)){
+   const priorEntry=priorDeliveredById.get(s.id);
+   // Only skip if prior receipt proves exact content hash AND complete delivery (never skip partially delivered indispensable sections!)
+   if(!s.mandatory&&priorEntry&&priorEntry.complete===true&&priorEntry.hash===s.hash&&!(s.kind==='grimoire_competency'&&requestedSections)){
      skippedAlreadyDelivered.push(s.id);
      continue;
    }
    let candidateSource=s;
+   if(!s.mandatory&&priorEntry&&priorEntry.complete===false&&s.kind==='grimoire_competency'&&s.rawCompetency&&Array.isArray(priorEntry.sectionsOmitted)&&priorEntry.sectionsOmitted.length){
+     const remainingData={...compactCompetencyData(s.rawCompetency,s.compRole??'indispensable',{sectionMode:'focused',focus:sectionFocus,requestedSections:priorEntry.sectionsOmitted}),selectionRole:s.compRole??'indispensable'};
+     candidateSource={...s,data:remainingData,hash:digest(remainingData),bytes:size(remainingData)};
+   }
    let next=[...selected,entry(candidateSource)];
    if(size(next)>maxBytes&&s.kind==='grimoire_competency'&&s.rawCompetency&&s.tier<=2){
      const minimalData={...compactCompetencyData(s.rawCompetency,s.compRole??'indispensable',{sectionMode:'minimal',focus:sectionFocus}),selectionRole:s.compRole??'indispensable'};
@@ -415,21 +463,65 @@ export function buildContextPack({
 
  const indispensableOmitted = omittedSources.filter(s => s.tier <= 2);
  const indispensableBudgetStatus = indispensableOmitted.length > 0 ? 'insufficient' : 'complete';
- const partiallyDeliveredSections = selected
-   .filter(s => s.kind === 'grimoire_competency' && Array.isArray(s.data?.sectionsOmitted) && s.data.sectionsOmitted.length > 0)
-   .map(s => ({
-     id: s.id,
-     competencyId: s.data.id,
-     sectionsIncluded: s.data.sectionsIncluded,
-     sectionsOmitted: s.data.sectionsOmitted,
-     retrievalCommand: `ler_conhecimento(id: "${s.data.id}", section: "${s.data.sectionsOmitted[0]}", maxBytes: 4000)`
-   }));
 
- const nextDeliveredIds = [...new Set([...alreadyDeliveredSet, ...selected.filter(s => !s.mandatory).map(s => s.id)])].sort(cmp);
+ // Compute cumulative delivered entries bound to exact source hashes & cumulative sections
+ const cumulativeMap = new Map(priorDeliveredById);
+ for (const item of selected) {
+   if (item.mandatory) continue;
+   const prior = cumulativeMap.get(item.id);
+   if (item.kind === 'grimoire_competency' && Array.isArray(item.data?.sectionsIncluded)) {
+     const mergedIncluded = [...new Set([...(prior?.sectionsIncluded ?? []), ...item.data.sectionsIncluded])];
+     const avail = item.data.sectionsAvailable ?? ALL_COMPETENCY_SECTIONS;
+     const remainingOmitted = avail.filter(sec => !mergedIncluded.includes(sec));
+     cumulativeMap.set(item.id, {
+       id: item.id,
+       hash: distinct.get(item.id)?.hash ?? item.hash,
+       complete: remainingOmitted.length === 0,
+       sectionsIncluded: mergedIncluded,
+       sectionsOmitted: remainingOmitted
+     });
+   } else {
+     cumulativeMap.set(item.id, {
+       id: item.id,
+       hash: item.hash,
+       complete: true
+     });
+   }
+ }
+ const cumulativeDeliveredEntries = [...cumulativeMap.values()].sort((a, b) => cmp(a.id, b.id));
+ const receiptCore = {
+   schemaVersion: 1,
+   stage: continuationStage,
+   binding,
+   impactHash: impact.impactHash ?? null,
+   indexRevision: impact.indexRevision ?? null,
+   deliveredEntries: cumulativeDeliveredEntries
+ };
+ const continuationReceipt = { ...receiptCore, receiptHash: digest(receiptCore) };
+
+ const partiallyDeliveredSections = cumulativeDeliveredEntries
+   .filter(e => Array.isArray(e.sectionsOmitted) && e.sectionsOmitted.length > 0)
+   .map(e => {
+     const compId = e.id.startsWith('competency:') ? e.id.slice('competency:'.length) : e.id;
+     return {
+       id: e.id,
+       competencyId: compId,
+       tier: distinct.get(e.id)?.tier ?? 3,
+       sectionsIncluded: e.sectionsIncluded,
+       sectionsOmitted: e.sectionsOmitted,
+       retrievalCommand: `ler_conhecimento(id: "${compId}", section: "${e.sectionsOmitted[0]}", maxBytes: 4000)`
+     };
+   });
+ const pendingIndispensableSections = partiallyDeliveredSections.filter(p => p.tier <= 2);
+ const progressiveComplete = indispensableOmitted.length === 0 && pendingIndispensableSections.length === 0;
+
  const progressiveRetrieval = {
    stage: continuationStage,
    fromPackHash: continuationFromPackHash,
-   complete: indispensableOmitted.length === 0,
+   complete: progressiveComplete,
+   allIndispensableItemsPlaced: indispensableOmitted.length === 0,
+   allIndispensableSectionsDelivered: pendingIndispensableSections.length === 0,
+   receipt: continuationReceipt,
    deliveredInThisPack: selected.map(s => ({
      id: s.id,
      kind: s.kind,
@@ -447,10 +539,12 @@ export function buildContextPack({
      sectionsPending: s.data?.sectionsAvailable ?? null
    })),
    partiallyDeliveredSections,
-   nextContinuation: indispensableOmitted.length > 0
+   nextContinuation: !progressiveComplete
      ? {
          stage: continuationStage + 1,
-         deliveredIds: nextDeliveredIds
+         receipt: continuationReceipt,
+         pendingIndispensableIds: indispensableOmitted.map(s => s.id),
+         pendingSections: pendingIndispensableSections.map(p => ({ id: p.id, competencyId: p.competencyId, sectionsPending: p.sectionsOmitted }))
        }
      : null
  };

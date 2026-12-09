@@ -385,6 +385,7 @@ export function computeTransitiveReviewImpact(previous, next, directlyChangedEnt
  * Never restores blindly and never ignores intellectually relevant fingerprint changes.
  */
 export function reuseProvenHistoricalReviews(root, targetProposal, historicalSources = []) {
+  const targetMap = reviewTargets(targetProposal);
   const targetFps = reviewFingerprints(targetProposal);
   const existingIds = new Set((targetProposal?.semanticReviewRecords ?? []).map(r => r.entityId));
   const reused = [];
@@ -395,13 +396,36 @@ export function reuseProvenHistoricalReviews(root, targetProposal, historicalSou
     if (!histProposal || !Array.isArray(histProposal.semanticReviewRecords) || !histProposal.semanticReviewRecords.length) continue;
     const histFps = reviewFingerprints(histProposal);
     const sourceSessionId = src?.sessionId ?? histProposal.sessionId ?? null;
+    const sourceProjectId = src?.projectId ?? null;
     const sourceProposalHash = histProposal.proposalHash ?? null;
 
     for (const record of histProposal.semanticReviewRecords) {
       const entityId = record?.entityId;
       if (!entityId || existingIds.has(entityId)) continue;
-      if (!targetFps.has(entityId)) {
+      if (!targetFps.has(entityId) || !targetMap.has(entityId)) {
         rejected.push({ entityId, sourceSessionId, reason: 'entity_not_in_target' });
+        continue;
+      }
+      const schemaCandidate = {
+        entityId: record.entityId,
+        status: record.status,
+        summary: record.summary,
+        scenarios: record.scenarios,
+        gaps: record.gaps ?? [],
+        evidenceRefs: record.evidenceRefs ?? []
+      };
+      const schemaErrors = validateSchema(schemaCandidate, semanticReviewSchema);
+      if (schemaErrors.length) {
+        rejected.push({ entityId, sourceSessionId, reason: 'invalid_review_schema' });
+        continue;
+      }
+      const status = record.status;
+      const summary = String(record.summary ?? '').trim();
+      const scenarios = Array.isArray(record.scenarios) ? record.scenarios.map(String).filter(x => x.trim()) : [];
+      const gaps = Array.isArray(record.gaps) ? record.gaps.map(String).filter(x => x.trim()) : [];
+      const refs = Array.isArray(record.evidenceRefs) ? record.evidenceRefs.map(String).filter(Boolean) : [];
+      if (!['reviewed', 'limited'].includes(status) || !summary || !scenarios.length || (status === 'reviewed' && !refs.length) || (status === 'limited' && !gaps.length)) {
+        rejected.push({ entityId, sourceSessionId, reason: 'incomplete_historical_review_record' });
         continue;
       }
       const targetFp = targetFps.get(entityId);
@@ -416,14 +440,29 @@ export function reuseProvenHistoricalReviews(root, targetProposal, historicalSou
         });
         continue;
       }
-      if (record.status === 'reviewed' && !Object.keys(record.evidenceHashes ?? {}).length) {
+      if (status === 'reviewed' && !Object.keys(record.evidenceHashes ?? {}).length) {
         rejected.push({ entityId, sourceSessionId, reason: 'missing_evidence_hashes' });
         continue;
       }
+      const targetSpec = targetMap.get(entityId);
       let diskEvidenceValid = true;
       let mismatchPath = null;
-      if (root) {
-        for (const [relPath, expectedHash] of Object.entries(record.evidenceHashes ?? {})) {
+      let mismatchReason = 'evidence_file_changed_on_disk';
+      for (const [relPath, expectedHash] of Object.entries(record.evidenceHashes ?? {})) {
+        if (isSensitiveRelPath(relPath)) {
+          diskEvidenceValid = false;
+          mismatchPath = relPath;
+          mismatchReason = 'sensitive_evidence_denied';
+          break;
+        }
+        const inScope = (targetSpec.paths ?? []).some(p => overlap(relPath, p)) || (targetSpec.evidenceIds ?? []).includes(relPath);
+        if (!inScope) {
+          diskEvidenceValid = false;
+          mismatchPath = relPath;
+          mismatchReason = 'evidence_outside_target_scope';
+          break;
+        }
+        if (root) {
           try {
             const full = resolveSafeProjectPath(root, relPath, { allowMissingLeaf: false }).fullPath;
             const st = lstatSync(full);
@@ -446,7 +485,7 @@ export function reuseProvenHistoricalReviews(root, targetProposal, historicalSou
         }
       }
       if (!diskEvidenceValid) {
-        rejected.push({ entityId, sourceSessionId, reason: 'evidence_file_changed_on_disk', path: mismatchPath });
+        rejected.push({ entityId, sourceSessionId, reason: mismatchReason, path: mismatchPath });
         continue;
       }
       existingIds.add(entityId);
@@ -454,6 +493,7 @@ export function reuseProvenHistoricalReviews(root, targetProposal, historicalSou
         ...record,
         targetFingerprint: targetFp,
         fingerprintVersion: FINGERPRINT_VERSION,
+        ...(sourceProjectId ? { reusedFromProjectId: sourceProjectId } : {}),
         reusedFromSessionId: sourceSessionId,
         reusedFromProposalHash: sourceProposalHash,
         reuseProof: 'exact_v2_fingerprint_and_disk_evidence_match'
