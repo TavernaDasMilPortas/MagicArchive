@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defs } from './definitions.mjs';
 import { createCoreToolCaller } from './core-client.mjs';
+import { formatMcpErrorText } from './schema-validator.mjs';
 import { resolveAppBinding, resolvePersistentAppBinding } from '../../scripts/pilot-app-mcp.mjs';
 import { readPilotJson } from '../../scripts/pilot-resume.mjs';
 import {
@@ -124,11 +125,13 @@ export function bridgeTools(persistentReceipt = process.env.MAGICARCHIVE_PERSIST
     };
     return [
       ...BOOTSTRAP_TOOL_DEFS,
-      ...Object.entries(defs).map(([name, [schema, description]]) => ({
-        name,
-        description,
-        inputSchema: { ...schema, properties: { ...schema.properties, expectedProjectId: selector }, required: [...schema.required, 'expectedProjectId'] }
-      })),
+      ...Object.entries(defs)
+        .filter(([name]) => name !== 'get_project_activation' && name !== 'request_project_consent')
+        .map(([name, [schema, description]]) => ({
+          name,
+          description,
+          inputSchema: { ...schema, properties: { ...schema.properties, expectedProjectId: selector }, required: [...schema.required, 'expectedProjectId'] }
+        })),
       ...bootstrapPortalTools()
     ];
   }
@@ -825,7 +828,7 @@ async function dispatch(m) {
         try {
           result = await bridgeCallAsync(m.params?.name, m.params?.arguments);
         } catch (e) {
-          result = { isError: true, content: [{ type: 'text', text: e.message }] };
+          result = { isError: true, content: [{ type: 'text', text: formatMcpErrorText(e, m.params?.name) }] };
         }
         break;
       default:

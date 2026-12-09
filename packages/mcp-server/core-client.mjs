@@ -1,5 +1,6 @@
 import { ensureWorkspacePilotCore } from '../../scripts/pilot-workspace-autostart.mjs';
 import { defs } from './definitions.mjs';
+import { validateToolInput, McpValidationError } from './schema-validator.mjs';
 import { readSharedPeer, requestShared, SHARED_METHODS } from '../adapter-antigravity/shared-client.mjs';
 import { readFileSync, realpathSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -62,7 +63,17 @@ export function createCoreToolCaller(config, {
       signal: AbortSignal.timeout(timeoutMs)
     });
     const j = await r.json();
-    if (!r.ok) throw Error(typeof j.error === 'object' ? j.error.code + ': ' + j.error.message : j.error ?? r.status);
+    if (!r.ok) {
+      const code = typeof j.error === 'object' ? j.error.code : j.code;
+      const msg = typeof j.error === 'object' ? j.error.message : j.error ?? String(r.status);
+      const err = Error(code ? `${code}: ${msg}` : msg);
+      if (code) err.code = code;
+      if (j.details) err.details = j.details;
+      if (j.field || j.error?.field) err.field = j.field ?? j.error?.field;
+      if (j.expected || j.error?.expected) err.expected = j.expected ?? j.error?.expected;
+      if (j.hint || j.error?.hint) err.hint = j.hint ?? j.error?.hint;
+      throw err;
+    }
     return j;
   }
 
@@ -88,8 +99,7 @@ export function createCoreToolCaller(config, {
     }
     if (!Object.hasOwn(defs, n)) throw Error('Unknown tool');
     const schema = defs[n][0];
-    for (const k of schema.required) if (a[k] === undefined) throw Error('Missing ' + k);
-    for (const k of Object.keys(a)) if (!Object.hasOwn(schema.properties, k)) throw Error('Unknown parameter ' + k);
+    validateToolInput(n, schema, a);
 
     const peer = readSharedPeer(config.data, config.projectId, config.root);
     if (peer) {
@@ -195,7 +205,7 @@ export function createCoreToolCaller(config, {
       case 'get_candidate_diff': return api('/api/academy/diff' + projectQuery + '&candidateId=' + encodeURIComponent(a.candidateId) + (a.version !== undefined ? '&version=' + a.version : ''));
       case 'record_review': return emit('candidate.reviewed', a, { ...a.review, reviewer: a.agentDefinitionId }, a.evidenceRefs);
       case 'record_candidate_trial': return emit('candidate.trialed', a, a.candidate, a.evidenceRefs);
-      case 'record_candidate_install': throw Error('candidate.installed cannot be claimed by an agent; use the local user Academy install action (/api/academy/install)');
+      case 'record_candidate_install': throw new McpValidationError({ code: 'POLICY_DENIED', tool: n, field: '$', message: 'candidate.installed cannot be claimed by an agent; use the local user Academy install action (/api/academy/install)', hint: 'Ask the local user to install the approved candidate via /api/academy/install or the Academy UI.' });
       case 'record_decree': return emit('decree.changed', a, a.decree);
       case 'list_answers': {
         const s = await snapshot();

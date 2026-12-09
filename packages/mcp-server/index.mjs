@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 import { defs } from './definitions.mjs';
 import { createCoreToolCaller } from './core-client.mjs';
+import { formatMcpErrorText } from './schema-validator.mjs';
 
 const rootPkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 const config = JSON.parse(readFileSync(process.env.MAGICARCHIVE_CONFIG, 'utf8'));
@@ -39,7 +40,7 @@ async function dispatch(m) {
           const res = await caller.call(m.params.name, m.params.arguments ?? {});
           result = { content: [{ type: 'text', text: JSON.stringify(res) }] };
         } catch (e) {
-          result = { isError: true, content: [{ type: 'text', text: e.message }] };
+          result = { isError: true, content: [{ type: 'text', text: formatMcpErrorText(e, m.params?.name) }] };
         }
         break;
       case 'resources/list':
