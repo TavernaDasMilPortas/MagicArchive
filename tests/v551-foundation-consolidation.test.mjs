@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openStore } from '../apps/local-service/store.mjs';
@@ -512,10 +512,11 @@ test('M7: recoverFoundationSession recovers a v3 session with ghost owners witho
       } else if (mode === 'stale') {
         res.end(JSON.stringify({ ok: true, identityVerified: true, version: '0.9.0', bootId: 'old-boot' }));
       } else {
+        const currentPkgVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
         res.end(JSON.stringify({
           ok: true,
           identityVerified: true,
-          version: '0.9.0',
+          version: currentPkgVersion,
           bootId: 'fresh-boot',
           installRoot: process.cwd(),
           runtimeFingerprint: computeRuntimeFingerprint(process.cwd())

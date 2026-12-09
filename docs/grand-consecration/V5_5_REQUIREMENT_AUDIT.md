@@ -62,3 +62,19 @@
 | P51 | P0 | M6/M7 | Ativação idempotente, retomada por comando, isolamento e consentimento | `migration-v38.mjs`, `project-activation.mjs`, `portalApp.ts`, `local-consent-broker.mjs` | `tests/v55-m6-installer-commands.test.mjs`, `tests/v55-m7-native-portal-harness.test.mjs` | tested_automated |
 | P52 | P1 | M3/M6/M8 | Comandos `/magicarchive-foundation`, `/magicarchive-status`, `/magicarchive-repair`, `/magicarchive-mission`, `/mission` | `plugins/antigravity/skills/*/SKILL.md` (`skills: 7`, `findings: []`) | `tests/v55-m6-installer-commands.test.mjs` | tested_automated |
 | P53 | P0 | M6/M8/M9 | Descoberta pós-instalação, limites de contexto e evidência real do host | `plugins/antigravity/`, `agy plugin validate --strict` (M9 host pendente) | `tests/v55-m6-installer-commands.test.mjs` | implemented |
+
+---
+
+## Delta V5.5.4 — A Continuidade Arcana (`0.9.1`, schema `v40`)
+
+| Área | Marco | Entrega V5.5.4 | Evidência / Teste | Estado |
+|---|---|---|---|---|
+| Contratos MCP & Erros | M1 | `schema-validator.mjs`, schemas aninhados e enums completos em `definitions.mjs`, deduplicação em `pilot-app-bridge.mjs` | `tests/v554-m1-mcp-contracts.test.mjs` | tested_automated |
+| Ciclo de Missões | M2 | `diagnoseRow`, plano retrospectivo, `manual-evidence`, `/validate`, `STALE_BASELINE` acionável, preservação de ACKs | `tests/v554-m2-mission-lifecycle.test.mjs` | tested_automated |
+| Academia & Aprendizado | M3 | `migration-v40.mjs`, `capture_learning_proposal` estruturado com dedupe, filtro `missionId`, `alternatives` flexível | `tests/v554-m3-academy-learning.test.mjs` | tested_automated |
+| Conselho & Perguntas | M4 | Proveniência anti-spoofing (`simulated_by_primary_agent` vs `distinct_agent_opinion`), preservação de divergências | `tests/v554-m4-council-questions.test.mjs` | tested_automated |
+| Guardiões & Verificadores | M5 | `recommendedScope`, taxonomia 6 vereditos, `guild.guardian` vs `guardiao-*` distintos em `/api/snapshot` | `tests/v554-m5-verifiers-guardians.test.mjs` | tested_automated |
+| Hooks & Telemetria | M6 | `observe.mjs` Windows/`MAGICARCHIVE_PLUGIN_DATA`, correlação de sessão, `hookDiagnostics`, `null` vs `0`, separação de bytes | `tests/v554-m6-hooks-telemetry.test.mjs`, `agy plugin validate --strict` | tested_automated |
+| Evolução Incremental | M7 | `incremental-evolution.mjs`, `propose_incremental_evolution`, comparação expandir vs criar, aprovação local | `tests/v554-m7-incremental-evolution.test.mjs` | tested_automated |
+| Upgrade & Missão 1 | M8 | Upgrade `v39→v40`, backup/rollback, retomada da Missão `9ed436a8-...`, guia `V5_5_4_UPGRADE_AND_RECOVERY.md` | `tests/v554-m8-upgrade-and-mission-recovery.test.mjs` | tested_automated |
+| E2E Sintético & Release | M9 | Ciclo integral MCP stdio + Core HTTP (`0.9.1`), builds e distribuidor Windows `MagicArchive-Setup.exe`; host real `pending_user` | `tests/v554-m9-synthetic-mission-e2e.test.mjs` | tested_automated |

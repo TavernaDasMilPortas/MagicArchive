@@ -100,6 +100,8 @@ const v1RunPlanSchema = object({
     maxItems: 500,
     items: object({
       id: idStr,
+      title: str,
+      description: str,
       weight: { type: 'number', minimum: 0.000001 },
       parentId: idStr,
       dependsOn: { type: 'array', items: idStr },
@@ -108,10 +110,11 @@ const v1RunPlanSchema = object({
         minItems: 1,
         items: object({
           id: idStr,
+          title: str,
           fraction: { type: 'number', minimum: 0.000001, maximum: 1, description: 'Positive fraction; sum of milestone fractions per task must equal 1.' }
-        }, ['id', 'fraction'])
+        }, ['id', 'fraction'], { additionalProperties: true })
       }
-    }, ['id', 'weight', 'milestones'])
+    }, ['id', 'weight', 'milestones'], { additionalProperties: true })
   }
 }, ['version', 'tasks'], {
   description: 'V1 run plan (requires tasks[].milestones whose fractions sum to 1). Distinct from V2 revise_mission_plan.'

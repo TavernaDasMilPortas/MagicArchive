@@ -197,7 +197,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    db.prepare('INSERT INTO mission_plans(project_id,mission_id,version,hash,body) VALUES(?,?,?,?,?)').run(pid,mid,version,hash,JSON.stringify(payload));
    const next=update(r,'planned',body,version);journal(ctx,next,'plan_revised',{version,hash,revision:next.revision,previousVersion:r.current_plan_version,provenance,...(replan?{replan}: {})},events);
    if(old){
-    const priorQuestions=db.prepare("SELECT question_id,body FROM mission_questions WHERE project_id=? AND mission_id=? AND plan_version=?").all(pid,mid,old.version);
+    const priorQuestions=db.prepare("SELECT question_id,body FROM mission_questions WHERE project_id=? AND mission_id=? AND plan_version=? AND state<>'acknowledged'").all(pid,mid,old.version);
     for(const q of priorQuestions){
      const previous=JSON.parse(q.body);if(!previous.blocking)continue;
      const qid=randomUUID(),replacement={...previous,planVersion:version,openedAt:now(),openedBy:ctx.principalId,supersedesQuestionId:q.question_id,expiresAt:null};
