@@ -41,7 +41,7 @@ import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
 import {incident} from '../../packages/project-kit/knowledge.mjs';
 import {recordDossierReview} from '../../packages/project-kit/dossier-review.mjs';
 import { drain, queueStats } from '../../packages/adapter-antigravity/queue.mjs';
-import { id } from '../../packages/domain/index.mjs';
+import { id, hash } from '../../packages/domain/index.mjs';
 import { assertAgentIngress, assertHookIngress } from '../../packages/domain/authority.mjs';
 import { loadCatalog } from '../../packages/project-kit/importer.mjs';
 import { stale, searchIncidents, fingerprintAssociatedPaths } from '../../packages/project-kit/knowledge.mjs';
@@ -78,6 +78,7 @@ import {
   confirmFoundationActivation,
   recoverPendingFoundationJournals
 } from '../../packages/project-kit/foundation/ritual.mjs';
+import { buildCompactQualityProjection } from '../../packages/project-kit/foundation/compact-views.mjs';
 import { readFoundationTelemetrySummary } from '../../packages/project-kit/foundation/cache-telemetry.mjs';
 import { openRiskRegistry } from '../../packages/project-kit/foundation/risk-registry.mjs';
 import { simulateFoundationRouting } from '../../packages/project-kit/foundation/routing-simulator.mjs';
@@ -333,13 +334,28 @@ const server = createServer(async (req, res) => {
     if(!demo&&(closingForUpdate||maintenance.frozen)&&!(['/api/status','/api/update/status'].includes(u.pathname)&&req.method==='GET'))return json(res,503,{error:'Maintenance epoch: service mutations and cache-producing reads paused'});
     if(req.method==='POST'&&u.pathname==='/api/service/stop'){
       if(!actor.admin||demo)return json(res,403,{error:'Local user authority required'});
-      const a=assertShape(await body(req),['expectedBootId','projectId']);
-      if(a.expectedBootId!==lockHandle.owner.bootId||!configs().some(c=>c.pilot===true&&c.projectId===a.projectId))return json(res,409,{error:'Core identity or pilot mismatch'});
-      if(sharedListener||sharedConfig||configs().some(c=>sharedPeerExists(data,c.projectId))||activeMissions()||activeRequests!==1||operationWorkerBusy||foundationJobs.isWorkerBusy()||isUpdateActive(updateStatus(data)))return json(res,409,{error:'Core has active work, shared authority, update or another request; no shutdown performed'});
+      const rawBody = await body(req);
+      const isInstallerUpgrade = rawBody?.reason === 'installer_upgrade';
+      const a = isInstallerUpgrade
+        ? assertShape(rawBody, ['expectedBootId', 'reason'])
+        : assertShape(rawBody, ['expectedBootId', 'projectId']);
+      const identityOk = a.expectedBootId === lockHandle.owner.bootId &&
+        (isInstallerUpgrade || configs().some(c => c.pilot === true && c.projectId === a.projectId));
+      if (!identityOk) return json(res, 409, { error: 'Core identity or pilot mismatch', code: 'CORE_IDENTITY_MISMATCH' });
+      if (sharedListener || sharedConfig || configs().some(c => sharedPeerExists(data, c.projectId)) || activeMissions() || activeRequests !== 1 || operationWorkerBusy || foundationJobs.isWorkerBusy() || foundationJobs.hasActive() || isUpdateActive(updateStatus(data))) {
+        return json(res, 409, { error: 'Core has active work, shared authority, update or another request; no shutdown performed', code: 'CORE_BUSY' });
+      }
       // Synchronous fence before sending the receipt; no newly admitted work.
-      closingForUpdate=true;
-      res.once('finish',()=>beginShutdown('local_user'));
-      return json(res,202,{accepted:true,projectId:a.projectId,bootId:lockHandle.owner.bootId,mode:'cooperative_drain'});
+      closingForUpdate = true;
+      res.setHeader('Connection', 'close');
+      res.once('finish', () => beginShutdown(isInstallerUpgrade ? 'installer_upgrade' : 'local_user'));
+      return json(res, 202, {
+        accepted: true,
+        projectId: a.projectId ?? null,
+        bootId: lockHandle.owner.bootId,
+        reason: isInstallerUpgrade ? 'installer_upgrade' : 'local_user',
+        mode: 'cooperative_drain'
+      });
     }
     if(u.pathname.startsWith('/api/update/')){
       if(!actor.admin||demo)return json(res,403,{error:'Atualização requer administrador local em modo real'});
@@ -1101,9 +1117,41 @@ const server = createServer(async (req, res) => {
       return json(res, 200, readFoundationTelemetrySummary(store.db, project, { limit: Number(u.searchParams.get('limit') ?? 50) }));
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/recover-session') {
+      if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
       const a = await body(req);
-      const result = recoverFoundationSession(store.db, project, conf.root, a);
-      return json(res, 200, result);
+      const dryRun = a?.dryRun === true;
+      const expectedProposalHash = a?.expectedProposalHash ?? null;
+      const dryRunReceiptId = a?.dryRunReceiptId ?? null;
+      const summaryText = typeof a?.summary === 'string' ? a.summary : undefined;
+      const invalidateApproval = a?.invalidateApproval === true;
+      const allowMaterialized = a?.allowMaterialized === true;
+      const payload = {
+        ...(summaryText !== undefined ? { summary: summaryText } : {}),
+        ...(invalidateApproval ? { invalidateApproval: true } : {}),
+        ...(allowMaterialized ? { allowMaterialized: true } : {})
+      };
+      const requestKey = typeof a?.requestKey === 'string' && a.requestKey.trim()
+        ? a.requestKey.trim()
+        : `rec-${hash(JSON.stringify({ expectedProposalHash, dryRun, dryRunReceiptId, payload })).slice(0, 24)}`;
+      const job = foundationJobs.submitJob(project, {
+        jobKind: 'recovery',
+        requestKey,
+        payload,
+        dryRun,
+        expectedProposalHash,
+        ...(dryRunReceiptId ? { dryRunReceiptId } : {})
+      });
+      return json(res, 202, {
+        queued: true,
+        async: true,
+        jobId: job.jobId,
+        state: job.state,
+        phase: job.phase,
+        dryRun: job.dryRun,
+        requestKey: job.requestKey,
+        job,
+        nextAction: 'Poll get_foundation_job with jobId (includeResult:true when succeeded/failed)'
+      });
     }
 
     if (req.method === 'POST' && u.pathname === '/api/foundation/simulate-routing') {
@@ -1398,7 +1446,17 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
-      const report = evaluateFoundationQuality(conf.root, st.session, { checkDiskDivergence: true });
+      const wantsCompact = u.searchParams.get('compact') === 'true' && u.searchParams.get('full') !== 'true';
+      const wantsRecompute = u.searchParams.get('recompute') === 'true' || !st.session.qualityReport;
+      const report = wantsRecompute
+        ? evaluateFoundationQuality(conf.root, st.session, { checkDiskDivergence: true })
+        : st.session.qualityReport;
+      if (wantsCompact) {
+        return json(res, 200, buildCompactQualityProjection(report, {
+          cursor: Number(u.searchParams.get('cursor') ?? 0),
+          limit: Number(u.searchParams.get('limit') ?? 25)
+        }));
+      }
       return json(res, 200, report);
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/regenerate/learning') {

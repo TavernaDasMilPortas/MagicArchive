@@ -912,14 +912,57 @@ export function reviseFoundationProposal(db, projectId, root, input = {}, execut
   return revisedSession;
 }
 
-export function recoverFoundationSession(db, projectId, root, opts = {}) {
-  const session = loadSession(db, projectId);
-  if (!session) throw new Error('Foundation session not found; nothing to recover');
+export function assertRecoveryAllowed(session, opts = {}) {
+  if (!session) {
+    const err = new Error('Foundation session not found; nothing to recover');
+    err.code = 'FOUNDATION_NOT_STARTED';
+    throw err;
+  }
   if (!session.proposal?.knowledgeModel) {
     const err = new Error('Legacy proposal without knowledgeModel requires safe regeneration');
     err.code = 'LEGACY_REGENERATION_REQUIRED';
     throw err;
   }
+  if ((session.stage === 'materialized' || Boolean(session.materialization)) && opts.allowMaterialized !== true) {
+    const err = new Error('Foundation session is already materialized; use reconciliation or regeneration rather than session recovery');
+    err.code = 'RECOVERY_BLOCKED_MATERIALIZED';
+    throw err;
+  }
+  if ((session.stage === 'approval' || Boolean(session.approval)) && opts.invalidateApproval !== true) {
+    const err = new Error('Foundation session has an active human approval; explicit invalidateApproval:true is required before recovery');
+    err.code = 'RECOVERY_BLOCKED_APPROVED';
+    throw err;
+  }
+  if (['reject', 'defer'].includes(session.humanDecision?.decision)) {
+    const err = new Error('FOUNDATION_HUMAN_DECISION_PENDING: reopen locally before recovering');
+    err.code = 'FOUNDATION_HUMAN_DECISION_PENDING';
+    throw err;
+  }
+}
+
+export function recoverFoundationSession(db, projectId, root, opts = {}, execution = {}) {
+  const startedAt = performance.now();
+  const phaseTimingsMs = {};
+  let currentPhase = 'loading_session';
+  let phaseStart = startedAt;
+  const enterPhase = nextPhase => {
+    const nowMs = performance.now();
+    if (currentPhase) {
+      phaseTimingsMs[currentPhase] = Math.round(nowMs - phaseStart);
+    }
+    currentPhase = nextPhase;
+    phaseStart = nowMs;
+    execution.onProgress?.({
+      phase: nextPhase,
+      phaseTimingsMs: { ...phaseTimingsMs },
+      elapsedMs: Math.round(nowMs - startedAt)
+    });
+  };
+
+  execution.onProgress?.({ phase: 'loading_session', phaseTimingsMs: {}, elapsedMs: 0 });
+  const session = loadSession(db, projectId);
+  assertRecoveryAllowed(session, opts);
+
   const absRoot = root ? realpathSync(resolve(root)) : session.projectRoot;
   const currentVersion = Number(session.proposal.proposalVersion ?? 1);
   const currentHash = session.proposal.proposalHash ?? computeProposalHash(session.proposal);
@@ -929,6 +972,7 @@ export function recoverFoundationSession(db, projectId, root, opts = {}) {
     throw err;
   }
 
+  enterPhase('reconciling_knowledge_model');
   const prevModel = session.proposal.knowledgeModel;
   const activeOwnerIds = new Set([
     ...(prevModel.specialists ?? []).map(s => s.id),
@@ -942,6 +986,8 @@ export function recoverFoundationSession(db, projectId, root, opts = {}) {
 
   const nextModel = structuredClone(prevModel);
   reconcileKnowledgeModelIntegrity(nextModel, prevModel, { projectRoot: absRoot });
+
+  enterPhase('projecting_entities');
   const projected = projectProposalFromModel(nextModel);
 
   const summary = String(opts.summary ?? 'Recuperação e recomposição transacional da Fundação após atualização do Core (sem reinício nem perda de histórico).').trim();
@@ -963,15 +1009,28 @@ export function recoverFoundationSession(db, projectId, root, opts = {}) {
     ]
   };
 
+  enterPhase('preserving_reviews');
   const reviewImpact = retainSemanticReviews(session.proposal, nextProposal);
   nextProposal.semanticReviewRecords = reviewImpact.retained;
   nextProposal.proposalHash = computeProposalHash(nextProposal);
 
-  const qualityReport = evaluateFoundationQuality(absRoot, { ...session, approval: null, proposal: nextProposal });
+  const qualityReport = evaluateFoundationQuality(
+    absRoot,
+    { ...session, approval: null, proposal: nextProposal },
+    {
+      onPhase: qPhase => enterPhase(qPhase)
+    }
+  );
+
+  enterPhase('building_preview');
   const preview = buildFoundationPreview(absRoot, { ...session, proposal: nextProposal });
 
+  const prePersistNow = performance.now();
+  phaseTimingsMs[currentPhase] = Math.round(prePersistNow - phaseStart);
+  currentPhase = null;
+
   const migrationReceipt = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     migrationId: `mig-${randomUUID()}`,
     kind: 'core_foundation_recovery',
     fromProposalVersion: currentVersion,
@@ -988,8 +1047,11 @@ export function recoverFoundationSession(db, projectId, root, opts = {}) {
     preservedDiscoveryFilesRead: session.discovery?.metrics?.filesRead ?? null,
     preservedSemanticReviewsCount: nextProposal.semanticReviewRecords.length,
     invalidatedSemanticReviews: reviewImpact.invalidated,
+    invalidatedPriorApprovalHash: session.approval?.proposalHash ?? null,
     humanApprovalRequired: true,
     dryRun: Boolean(opts.dryRun),
+    phaseTimingsMs: { ...phaseTimingsMs },
+    totalDurationMs: Math.round(prePersistNow - startedAt),
     at: new Date().toISOString()
   };
 
@@ -997,6 +1059,7 @@ export function recoverFoundationSession(db, projectId, root, opts = {}) {
     return { dryRun: true, migrationReceipt, proposal: nextProposal, qualityReport, preview };
   }
 
+  enterPhase('persisting_result');
   const recoveredSession = {
     ...session,
     projectRoot: absRoot,
@@ -1012,22 +1075,51 @@ export function recoverFoundationSession(db, projectId, root, opts = {}) {
     updatedAt: migrationReceipt.at
   };
 
-  const saved = db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=? AND body=?')
-    .run(recoveredSession.stage, JSON.stringify(recoveredSession), recoveredSession.updatedAt, projectId, JSON.stringify(session));
-  if (saved.changes !== 1) {
-    const err = new Error('Foundation changed concurrently during recovery; reload session');
-    err.code = 'PROPOSAL_CAS_CONFLICT';
-    throw err;
+  const persist = () => {
+    const saved = db.prepare('UPDATE foundation_sessions SET stage=?,body=?,updated_at=? WHERE project_id=? AND body=?')
+      .run(recoveredSession.stage, JSON.stringify(recoveredSession), recoveredSession.updatedAt, projectId, JSON.stringify(session));
+    if (saved.changes !== 1) {
+      const err = new Error('Foundation changed concurrently during recovery; reload session');
+      err.code = 'PROPOSAL_CAS_CONFLICT';
+      throw err;
+    }
+  };
+
+  const syncRisks = () => {
+    try {
+      return openRiskRegistry(db).syncDeterministicFindings(projectId, qualityReport, {
+        proposalVersion: nextProposal.proposalVersion,
+        proposalHash: nextProposal.proposalHash
+      });
+    } catch {
+      return null;
+    }
+  };
+
+  const finishTiming = () => {
+    const endMs = performance.now();
+    phaseTimingsMs.persisting_result = Math.round(endMs - phaseStart);
+    migrationReceipt.phaseTimingsMs = { ...phaseTimingsMs };
+    migrationReceipt.totalDurationMs = Math.round(endMs - startedAt);
+  };
+
+  if (execution.commitRecovery) {
+    finishTiming();
+    recoveredSession.coreMigrations[recoveredSession.coreMigrations.length - 1] = migrationReceipt;
+    const compactOutcome = {
+      dryRun: false,
+      migrationReceipt,
+      qualityDimensions: qualityReport.qualityDimensions,
+      foundationSummary: qualityReport.foundationSummary,
+      previewHash: preview.previewHash
+    };
+    execution.commitRecovery(compactOutcome, persist, syncRisks);
+    return compactOutcome;
   }
 
-  let riskSync = null;
-  try {
-    riskSync = openRiskRegistry(db).syncDeterministicFindings(projectId, qualityReport, {
-      proposalVersion: nextProposal.proposalVersion,
-      proposalHash: nextProposal.proposalHash
-    });
-  } catch { /* ignore if legacy DB lacks foundation_risks table */ }
-
+  persist();
+  const riskSync = syncRisks();
+  finishTiming();
   return { dryRun: false, migrationReceipt, riskSync, session: recoveredSession, qualityReport, preview };
 }
 

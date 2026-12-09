@@ -4,13 +4,13 @@ import { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
 import { id, hash } from '../../../packages/domain/index.mjs';
 import { assertRevisionSchema } from '../../../packages/project-kit/foundation/revision-schema.mjs';
-import { getFoundationStatus } from '../../../packages/project-kit/foundation/ritual.mjs';
+import { getFoundationStatus, assertRecoveryAllowed } from '../../../packages/project-kit/foundation/ritual.mjs';
 import { openFoundationGuidance } from '../../../packages/project-kit/foundation/guidance.mjs';
 
 const fail = (code, message) => { const e = Error(message); e.code = code; throw e; };
 const now = () => new Date().toISOString();
 const active = "('queued','running')";
-const VALID_JOB_KINDS = new Set(['composition', 'investigation', 'revision', 'reconciliation', 'regeneration', 'preview']);
+const VALID_JOB_KINDS = new Set(['composition', 'investigation', 'revision', 'reconciliation', 'regeneration', 'preview', 'recovery']);
 
 function ensureGeneralJobsTable(db) {
   db.exec(`
@@ -147,11 +147,36 @@ export function openFoundationJobs(db, { dbFile, rootFor, isPaused = () => false
     if (input.jobKind === 'revision') {
       assertRevisionSchema({ ...payload, dryRun });
     }
-    if (['revision', 'reconciliation', 'preview', 'regeneration'].includes(input.jobKind)) {
+
+    const canonicalInput = {
+      jobKind: input.jobKind,
+      payload,
+      dryRun,
+      expectedProposalHash,
+      expectedGuidanceHash
+    };
+    const digest = hash(JSON.stringify(canonicalInput));
+    const applySignature = hash(JSON.stringify({ jobKind: input.jobKind, payload: { ...payload, dryRun: true }, expectedProposalHash, expectedGuidanceHash }));
+
+    // Check idempotency BEFORE mutable session/hash preconditions so replays after completion
+    // (when proposalHash has already advanced) return the original job cleanly without duplicating work.
+    const prior = keyGen.get(projectId, input.requestKey);
+    if (prior) {
+      if (prior.input_hash !== digest) fail('FOUNDATION_JOB_KEY_CONFLICT', 'Request key already used for different job input');
+      return viewGen(prior);
+    }
+
+    if (['revision', 'reconciliation', 'preview', 'regeneration', 'recovery'].includes(input.jobKind)) {
       const current = getFoundationStatus(db, projectId).session;
       if (!current) fail('FOUNDATION_NOT_STARTED', 'Start Foundation before queueing this job');
       if (expectedProposalHash && current.proposal?.proposalHash !== expectedProposalHash) {
         fail('PROPOSAL_HASH_MISMATCH', 'Proposal hash mismatch; reload before queueing');
+      }
+      if (input.jobKind === 'recovery') {
+        assertRecoveryAllowed(current, {
+          allowMaterialized: payload.allowMaterialized === true,
+          invalidateApproval: payload.invalidateApproval === true
+        });
       }
     }
     if (['composition', 'investigation'].includes(input.jobKind)) {
@@ -175,22 +200,6 @@ export function openFoundationJobs(db, { dbFile, rootFor, isPaused = () => false
       if (dryBody.applySignature !== applyNormalized) {
         fail('DRY_RUN_PRECONDITION_CHANGED', 'Input or proposal preconditions changed since dry-run; rerun dry-run');
       }
-    }
-
-    const canonicalInput = {
-      jobKind: input.jobKind,
-      payload,
-      dryRun,
-      expectedProposalHash,
-      expectedGuidanceHash
-    };
-    const digest = hash(JSON.stringify(canonicalInput));
-    const applySignature = hash(JSON.stringify({ jobKind: input.jobKind, payload: { ...payload, dryRun: true }, expectedProposalHash, expectedGuidanceHash }));
-
-    const prior = keyGen.get(projectId, input.requestKey);
-    if (prior) {
-      if (prior.input_hash !== digest) fail('FOUNDATION_JOB_KEY_CONFLICT', 'Request key already used for different job input');
-      return viewGen(prior);
     }
 
     if (oneGen.get(projectId) || oneRev.get(projectId)) {
@@ -379,6 +388,14 @@ export function openFoundationJobs(db, { dbFile, rootFor, isPaused = () => false
     isWorkerBusy: () => busy,
     latest: projectId => view(latestRev.get(projectId)),
     latestJob: projectId => viewGen(latestGen.get(projectId)),
+    latestRecoveryJob: projectId => {
+      const r = db.prepare("SELECT * FROM foundation_jobs WHERE project_id=? AND job_kind='recovery' ORDER BY created_at DESC,rowid DESC LIMIT 1").get(projectId);
+      return viewGen(r);
+    },
+    activeJob: projectId => {
+      const r = db.prepare("SELECT * FROM foundation_jobs WHERE project_id=? AND state IN ('queued','running') ORDER BY created_at DESC,rowid DESC LIMIT 1").get(projectId);
+      return viewGen(r);
+    },
     hasActive: projectId => Boolean(projectId === undefined ? (anyRev.get() || anyGen.get()) : (oneRev.get(projectId) || oneGen.get(projectId)))
   };
 }

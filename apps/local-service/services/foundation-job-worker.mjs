@@ -6,6 +6,7 @@ import { hash } from '../../../packages/domain/index.mjs';
 import {
   buildFoundationPreview,
   getFoundationStatus,
+  recoverFoundationSession,
   reviseFoundationProposal,
   startOrResumeFoundation,
   submitPreviousFoundationReview
@@ -153,6 +154,67 @@ try {
         hasConflicts: regen?.hasConflicts === true
       };
       result = { planId: regen?.planId ?? null, hasConflicts: regen?.hasConflicts === true, entityCount: regen?.entityPlan?.length ?? 0 };
+      break;
+    }
+    case 'recovery': {
+      setPhase('loading_session');
+      const testDelayMs = Number(process.env.MAGICARCHIVE_TEST_RECOVERY_DELAY_MS ?? 0);
+      if (Number.isFinite(testDelayMs) && testDelayMs > 0 && testDelayMs <= 35000) {
+        setPhase('reconciling_knowledge_model', { testDelayMs });
+        await new Promise(resolve => setTimeout(resolve, testDelayMs));
+      }
+      const recovered = recoverFoundationSession(
+        db,
+        projectId,
+        absRoot,
+        {
+          expectedProposalHash: body.expectedProposalHash ?? payload.expectedProposalHash ?? null,
+          summary: payload.summary,
+          dryRun: body.dryRun === true,
+          allowMaterialized: payload.allowMaterialized === true,
+          invalidateApproval: payload.invalidateApproval === true
+        },
+        {
+          onProgress: p => setPhase(p?.phase ?? 'reconciling_knowledge_model', {
+            phaseTimingsMs: p?.phaseTimingsMs ?? {},
+            elapsedMs: p?.elapsedMs ?? 0
+          }),
+          commitRecovery: (compactOutcome, persist, syncRisks) => {
+            commitPersist = () => {
+              persist();
+              syncRisks?.();
+            };
+            result = compactOutcome;
+          }
+        }
+      );
+      if (!result) {
+        result = {
+          dryRun: true,
+          migrationReceipt: recovered.migrationReceipt,
+          qualityDimensions: recovered.qualityReport?.qualityDimensions ?? null,
+          foundationSummary: recovered.qualityReport?.foundationSummary ?? null,
+          previewHash: recovered.preview?.previewHash ?? null
+        };
+      }
+      const mig = result.migrationReceipt;
+      receipt = {
+        receiptId: `rcpt-rec-${hash(`${jobId}:${mig?.toProposalHash ?? ''}`).slice(0, 16)}`,
+        jobKind: 'recovery',
+        dryRun: body.dryRun === true,
+        inputHash: row.input_hash,
+        migrationId: mig?.migrationId ?? null,
+        fromProposalVersion: mig?.fromProposalVersion ?? null,
+        toProposalVersion: mig?.toProposalVersion ?? null,
+        fromProposalHash: mig?.fromProposalHash ?? null,
+        toProposalHash: mig?.toProposalHash ?? null,
+        previewHash: mig?.previewHash ?? null,
+        beforeBlockingCount: mig?.beforeBlockingCount ?? null,
+        afterBlockingCount: mig?.afterBlockingCount ?? null,
+        removedGhostOwners: mig?.removedGhostOwners ?? [],
+        phaseTimingsMs: mig?.phaseTimingsMs ?? {},
+        totalDurationMs: mig?.totalDurationMs ?? null
+      };
       break;
     }
     default: {

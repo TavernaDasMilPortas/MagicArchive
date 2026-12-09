@@ -10,5 +10,6 @@ description: Inicie ou retome a Fundação de Precisão V5.5 em 9 fases resumív
    - Rejeite `"."` como sistema, exclua higiene/dependências externas e separe diretórios `Editor/`.
    - Compare >=2 alternativas em domínios monolíticos/residuais sem inventar splits artificiais.
    - Vincule skills existentes (`SkillBinding`), papéis universais operacionais (incluindo `Conselho`) e contratos classificados (`proposed_invariant` != `security_risk`).
-3. Após `propose_foundation`, execute `simulate_foundation_routing` (>=90% de precisão) e consulte `list_foundation_risks`, `get_foundation_quality` (rubrica ponderada >=85/100) e `get_foundation_preview`.
-4. Abra `open_arcane_foundation` e aguarde aprovação humana local explícita antes de qualquer materialização.
+3. Após `propose_foundation`, execute `simulate_foundation_routing` (>=90% de precisão) e consulte `list_foundation_risks`, `get_foundation_quality` (projeção compacta <=32 KiB com 6 dimensões; use `full:true` ou `cursor` apenas sob demanda) e `get_foundation_preview`.
+4. Se uma sessão existente precisar de recomposição pós-atualização do Core, use o fluxo assíncrono `recover_foundation_session` (`dryRun: true` -> `get_foundation_job` -> `dryRun: false` com `dryRunReceiptId`).
+5. Abra `open_arcane_foundation` e aguarde aprovação humana local explícita antes de qualquer materialização.

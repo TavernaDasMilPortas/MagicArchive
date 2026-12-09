@@ -85,6 +85,7 @@ function ensureEntityBucket(byEntity, entityId, entityKind) {
 }
 
 export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
+  opts.onPhase?.('deterministic_validation');
   const session = sessionOrProposal?.proposal ? sessionOrProposal : { proposal: sessionOrProposal };
   const proposal = session.proposal ?? {};
   const discovery = session.discovery ?? null;
@@ -460,10 +461,12 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     for(const contract of model.contracts??[])if(contract.systemId&&!systems.has(contract.systemId))addFinding(findings,byEntity,contract.id,'contract',{code:'UNKNOWN_SYSTEM_REF',classification:'blocking',message:'Contrato referencia sistema inexistente: '+contract.systemId});
   }
 
-  const rubric=operationalEntityRubric(proposal);
-  if(proposal.qualityProfile==='v5_operational_entities_v1')for(const issue of rubric.findings)addFinding(findings,byEntity,issue.entityId,issue.entityKind,{code:issue.code,classification:issue.blocking?'blocking':'warning',message:issue.message});
   const previousProposalReview=previousProposalSummary(session);
   if(previousProposalReview&&!previousProposalReview.complete)addFinding(findings,byEntity,'foundation','foundation',{code:'PREVIOUS_PROPOSAL_REVIEW_REQUIRED',classification:'blocking',message:'Reconcilie as revisões históricas com a proposta vigente. O acervo anterior não prova aprendizado incorporado.'});
+
+  opts.onPhase?.('intellectual_evaluation');
+  const rubric=operationalEntityRubric(proposal);
+  if(proposal.qualityProfile==='v5_operational_entities_v1')for(const issue of rubric.findings)addFinding(findings,byEntity,issue.entityId,issue.entityKind,{code:issue.code,classification:issue.blocking?'blocking':'warning',message:issue.message});
   const blockingCount = findings.filter(f => f.classification === 'blocking').length;
   const warningCount = findings.filter(f => f.classification === 'warning').length;
   const acceptableGapCount = findings.filter(f => f.classification === 'acceptable_gap').length;
@@ -481,6 +484,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   const referentialFindings = findings.filter(f => referentialCodes.has(f.code));
   const referentialBlockers = referentialFindings.filter(f => f.classification === 'blocking');
 
+  opts.onPhase?.('routing_simulation');
   let routingEval = null;
   const hasBuilders = specialists.some(s => ['builder', 'specialist', 'constructor'].includes(s.role));
   if (hasBuilders) {

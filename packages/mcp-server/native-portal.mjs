@@ -259,6 +259,25 @@ function buildPortalData(pinned, surface, binding, { catalog, status, read, spec
   data.foundation.humanDecision = text(isCompact ? gate.humanDecision : s.humanDecision?.decision, 40);
   data.foundation.semanticPending = (review.missing ?? []).slice(0, 80).map(x => text(x));
   data.foundation.findingsTruncated = isCompact ? Boolean(findingsPage?.hasMore) : (q.deterministicValidation?.findings ?? []).length > 100;
+  if (isCompact && gate.activeJob) {
+    data.foundation.activeJob = {
+      jobId: text(gate.activeJob.jobId, 80),
+      jobKind: text(gate.activeJob.jobKind, 40),
+      state: text(gate.activeJob.state, 30),
+      phase: text(gate.activeJob.phase, 60),
+      dryRun: gate.activeJob.dryRun === true,
+      elapsedMs: number(gate.activeJob.elapsedMs)
+    };
+  }
+  if (isCompact && gate.lastRecoveryJob) {
+    data.foundation.lastRecoveryJob = {
+      jobId: text(gate.lastRecoveryJob.jobId, 80),
+      state: text(gate.lastRecoveryJob.state, 30),
+      phase: text(gate.lastRecoveryJob.phase, 60),
+      dryRun: gate.lastRecoveryJob.dryRun === true,
+      elapsedMs: number(gate.lastRecoveryJob.elapsedMs)
+    };
+  }
   return { data, agents, proposed };
 }
 

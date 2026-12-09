@@ -221,10 +221,72 @@ export function registerGlobalAntigravityMcp({
   };
 }
 
+export async function requestCooperativeCoreStop({
+  dataDir,
+  port = 47831,
+  expectedBootId,
+  token,
+  timeoutMs = 15000
+} = {}) {
+  if (!expectedBootId || !token) {
+    return { stopped: false, busy: false, reason: 'missing_boot_id_or_token' };
+  }
+  const baseUrl = `http://127.0.0.1:${port}`;
+  let res;
+  let bodyJson = null;
+  try {
+    res = await fetch(`${baseUrl}/api/service/stop`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ expectedBootId, reason: 'installer_upgrade' }),
+      signal: AbortSignal.timeout(5000)
+    });
+    bodyJson = await res.json().catch(() => null);
+  } catch (err) {
+    return { stopped: false, busy: false, reason: `stop_request_failed:${err.message}` };
+  }
+
+  if (res.status === 409) {
+    return {
+      stopped: false,
+      busy: true,
+      status: 409,
+      code: bodyJson?.code ?? 'CORE_BUSY',
+      error: bodyJson?.error ?? 'Core has active work; cooperative stop declined'
+    };
+  }
+  if (!res.ok) {
+    return {
+      stopped: false,
+      busy: false,
+      status: res.status,
+      error: bodyJson?.error ?? `HTTP ${res.status}`
+    };
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const lockProof = inspectOrphanLock(dataDir);
+    if (!lockProof.present) {
+      return { stopped: true, busy: false, mode: bodyJson?.mode ?? 'cooperative_drain', bootId: expectedBootId };
+    }
+    if (lockProof.canArchive) {
+      archiveOrphanLock(dataDir, { expectedHash: lockProof.hash, confirm: true });
+      return { stopped: true, busy: false, mode: bodyJson?.mode ?? 'cooperative_drain', bootId: expectedBootId };
+    }
+    await new Promise(r => setTimeout(r, 150));
+  }
+  return { stopped: false, busy: true, code: 'CORE_STOP_TIMEOUT', error: 'Old Core did not exit within cooperative drain window' };
+}
+
 export async function ensureCoreStartedAndVerified({
   runtimeDir,
   dataDir,
-  port = 47831
+  port = 47831,
+  allowCooperativeRestart = false
 } = {}) {
   const target = realpathSync.native(resolve(runtimeDir));
   const data = resolve(dataDir);
@@ -249,7 +311,10 @@ export async function ensureCoreStartedAndVerified({
     }
   };
 
-  const lockProof = inspectOrphanLock(data);
+  let restartedPreviousCore = false;
+  let previousBootId = null;
+
+  let lockProof = inspectOrphanLock(data);
   if (lockProof.present && !lockProof.canArchive) {
     const liveHealth = await checkHealth();
     if (liveHealth?.ok) {
@@ -261,25 +326,45 @@ export async function ensureCoreStartedAndVerified({
       const rootOk = !runningRoot || runningRoot === target;
       const fingerprintOk = Boolean(liveHealth.runtimeFingerprint && liveHealth.runtimeFingerprint === expectedFingerprint);
       if (!versionOk || !rootOk || !fingerprintOk) {
-        throw Error(
-          `CORE_STALE_VERSION_RUNNING: outdated Core is still running on port ${port} ` +
-          `(running version=${liveHealth.version ?? 'unknown'}, fingerprint=${liveHealth.runtimeFingerprint ?? 'legacy_unfingerprinted'}, ` +
-          `expected version=${expectedVersion}, fingerprint=${expectedFingerprint}); stop the old Core and restart`
-        );
+        if (allowCooperativeRestart && liveHealth.bootId) {
+          const stopRes = await requestCooperativeCoreStop({
+            dataDir: data,
+            port,
+            expectedBootId: liveHealth.bootId,
+            token: readToken()
+          });
+          if (stopRes.stopped) {
+            restartedPreviousCore = true;
+            previousBootId = liveHealth.bootId;
+            lockProof = inspectOrphanLock(data);
+          } else if (stopRes.busy) {
+            throw Error(`CORE_BUSY_DURING_UPDATE: ${stopRes.error}; wait for active missions/jobs to finish and retry update`);
+          } else {
+            throw Error(`CORE_COOPERATIVE_STOP_FAILED: ${stopRes.error || stopRes.reason}`);
+          }
+        } else {
+          throw Error(
+            `CORE_STALE_VERSION_RUNNING: outdated Core is still running on port ${port} ` +
+            `(running version=${liveHealth.version ?? 'unknown'}, fingerprint=${liveHealth.runtimeFingerprint ?? 'legacy_unfingerprinted'}, ` +
+            `expected version=${expectedVersion}, fingerprint=${expectedFingerprint}); stop the old Core and restart`
+          );
+        }
+      } else {
+        return {
+          verified: true,
+          alreadyRunning: true,
+          identityVerified: true,
+          pid: lockProof.pid,
+          port,
+          version: liveHealth.version,
+          bootId: liveHealth.bootId ?? null,
+          runtimeFingerprint: liveHealth.runtimeFingerprint,
+          health: liveHealth
+        };
       }
-      return {
-        verified: true,
-        alreadyRunning: true,
-        identityVerified: true,
-        pid: lockProof.pid,
-        port,
-        version: liveHealth.version,
-        bootId: liveHealth.bootId ?? null,
-        runtimeFingerprint: liveHealth.runtimeFingerprint,
-        health: liveHealth
-      };
+    } else {
+      throw Error(`CORE_LOCK_ACTIVE_UNREACHABLE: service.lock owned by PID ${lockProof.pid} (${lockProof.reason ?? lockProof.status}) but port ${port} did not respond`);
     }
-    throw Error(`CORE_LOCK_ACTIVE_UNREACHABLE: service.lock owned by PID ${lockProof.pid} (${lockProof.reason ?? lockProof.status}) but port ${port} did not respond`);
   }
 
   if (lockProof.present && lockProof.canArchive) {
@@ -362,6 +447,8 @@ export async function ensureCoreStartedAndVerified({
             return {
               verified: true,
               alreadyRunning: false,
+              restartedPreviousCore,
+              ...(previousBootId ? { previousBootId } : {}),
               identityVerified: true,
               pid: childPid,
               port,
@@ -666,7 +753,8 @@ export async function runPostInstall({
     steps.core = await ensureCoreStartedAndVerified({
       runtimeDir: runtime.target,
       dataDir,
-      port
+      port,
+      allowCooperativeRestart: true
     });
   }
 

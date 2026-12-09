@@ -147,6 +147,45 @@ export function getFoundationSummary(db, projectId, opts = {}) {
   if (row.stage === 'approval') nextSteps.push('local_human_materialization');
   if (!nextSteps.length) nextSteps.push('get_foundation_section');
 
+  const activeJobRow = (() => {
+    try {
+      return db.prepare(`
+        SELECT job_id, job_kind, state, phase, progress_json, body, updated_at
+        FROM foundation_jobs
+        WHERE project_id = ? AND state IN ('queued', 'running')
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT 1
+      `).get(projectId);
+    } catch { return null; }
+  })();
+  const lastRecoveryRow = (() => {
+    try {
+      return db.prepare(`
+        SELECT job_id, job_kind, state, phase, progress_json, body, error, updated_at
+        FROM foundation_jobs
+        WHERE project_id = ? AND job_kind = 'recovery'
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT 1
+      `).get(projectId);
+    } catch { return null; }
+  })();
+  const formatJobSummary = r => {
+    if (!r) return null;
+    const progress = safeJsonParse(r.progress_json, null);
+    const body = safeJsonParse(r.body, null);
+    return {
+      jobId: r.job_id,
+      jobKind: r.job_kind,
+      state: r.state,
+      phase: r.phase,
+      dryRun: body?.dryRun === true,
+      elapsedMs: typeof progress?.elapsedMs === 'number' ? progress.elapsedMs : null,
+      phaseTimingsMs: progress?.phaseTimingsMs ?? null,
+      error: r.error ? safeJsonParse(r.error, null) : null,
+      updatedAt: r.updated_at
+    };
+  };
+
   const summaryText = typeof row.proposalSummary === 'string' ? row.proposalSummary.slice(0, 600) : null;
   const summary = {
     schemaVersion: 2,
@@ -178,7 +217,9 @@ export function getFoundationSummary(db, projectId, opts = {}) {
       pendingIdsCount: row.pendingIdsCount ?? 0,
       humanDecision: humanDecision?.decision ?? null,
       approvedProposalHash: row.approvedProposalHash ?? null,
-      materializedProposalHash: row.materializedProposalHash ?? null
+      materializedProposalHash: row.materializedProposalHash ?? null,
+      activeJob: formatJobSummary(activeJobRow),
+      lastRecoveryJob: formatJobSummary(lastRecoveryRow)
     },
     ...(qualityDimensions ? { qualityDimensions } : {}),
     investigation: {
@@ -515,6 +556,105 @@ export function readCachedFoundationPreview(db, root, session) {
   }
   const artifacts = JSON.parse(row.artifacts_json);
   return { manifest, artifacts, previewHash: row.preview_hash, proposalHash: row.proposal_hash };
+}
+
+export function buildCompactQualityProjection(report, { cursor = 0, limit = 25 } = {}) {
+  if (!report) return null;
+  const off = Math.max(0, Math.trunc(Number(cursor) || 0));
+  const lim = Math.min(100, Math.max(1, Math.trunc(Number(limit) || 25)));
+  const allFindings = report.deterministicValidation?.findings ?? [];
+
+  const groupedMap = new Map();
+  for (const f of allFindings) {
+    const code = String(f.code ?? 'UNKNOWN');
+    const cls = String(f.classification ?? 'warning');
+    const key = `${cls}:${code}`;
+    const entry = groupedMap.get(key) ?? { code, classification: cls, count: 0, sampleEntities: [] };
+    entry.count += 1;
+    if (entry.sampleEntities.length < 5 && f.entityId && !entry.sampleEntities.includes(f.entityId)) {
+      entry.sampleEntities.push(f.entityId);
+    }
+    groupedMap.set(key, entry);
+  }
+  const findingsSummary = [...groupedMap.values()].sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+  const pageItems = allFindings.slice(off, off + lim).map(f => ({
+    entityId: f.entityId,
+    entityKind: f.entityKind,
+    code: f.code,
+    classification: f.classification,
+    message: typeof f.message === 'string' ? f.message.slice(0, 320) : ''
+  }));
+  const hasMore = off + pageItems.length < allFindings.length;
+
+  const rubric = report.operationalRubric ?? {};
+  const sr = report.semanticReview ?? {};
+  const pendingIds = Array.isArray(sr.pendingIds) ? sr.pendingIds : [];
+
+  const projection = {
+    schemaVersion: 2,
+    view: 'compact_quality',
+    evaluatedAt: report.evaluatedAt ?? null,
+    foundationSummary: report.foundationSummary ?? null,
+    qualityDimensions: report.qualityDimensions ?? null,
+    deterministicValidation: {
+      passed: report.deterministicValidation?.passed ?? false,
+      blockingCount: report.deterministicValidation?.blockingCount ?? 0,
+      warningCount: report.deterministicValidation?.warningCount ?? 0,
+      acceptableGapCount: report.deterministicValidation?.acceptableGapCount ?? 0,
+      totalFindings: allFindings.length
+    },
+    findingsSummary,
+    findingsPage: {
+      cursor: off,
+      limit: lim,
+      total: allFindings.length,
+      hasMore,
+      nextCursor: hasMore ? off + pageItems.length : null,
+      items: pageItems
+    },
+    semanticReview: {
+      status: sr.status ?? null,
+      complete: Boolean(sr.complete),
+      requiredCount: sr.requiredCount ?? 0,
+      reviewedCount: sr.reviewedCount ?? 0,
+      pendingCount: pendingIds.length,
+      pendingIds: pendingIds.slice(0, 40),
+      pendingIdsTruncated: pendingIds.length > 40,
+      limited: Array.isArray(sr.limited) ? sr.limited.slice(0, 20) : [],
+      certifiesIntellectualQuality: false,
+      revisionCount: sr.revisionCount ?? 0,
+      lastAuthor: sr.lastAuthor ?? null
+    },
+    operationalRubric: {
+      profile: rubric.profile ?? null,
+      builderCount: rubric.builderCount ?? 0,
+      weightedScore: rubric.weightedScore ?? null,
+      passingThreshold: rubric.passingThreshold ?? 85,
+      rubricPassed: Boolean(rubric.rubricPassed),
+      approvalBlockedByDeterministicGates: Boolean(rubric.approvalBlockedByDeterministicGates),
+      deterministicBlockersCount: rubric.deterministicBlockersCount ?? 0,
+      overallStatus: rubric.overallStatus ?? null,
+      enforced: Boolean(rubric.enforced),
+      weightedBreakdown: rubric.weightedBreakdown ?? null,
+      eliminatoryBlockersCount: (rubric.eliminatoryBlockers ?? []).length,
+      intellectualAssessment: rubric.intellectualAssessment
+        ? {
+            ...rubric.intellectualAssessment,
+            findings: (rubric.intellectualAssessment.findings ?? []).slice(0, 20)
+          }
+        : null
+    },
+    previousProposalReview: report.previousProposalReview ?? null
+  };
+
+  if (Buffer.byteLength(JSON.stringify(projection), 'utf8') > SUMMARY_MAX_BYTES) {
+    projection.findingsPage.items = projection.findingsPage.items.slice(0, 10);
+    projection.findingsPage.hasMore = allFindings.length > off + projection.findingsPage.items.length;
+    projection.findingsPage.nextCursor = projection.findingsPage.hasMore ? off + projection.findingsPage.items.length : null;
+    projection.findingsSummary = projection.findingsSummary.slice(0, 25);
+    projection.truncated = true;
+  }
+  return projection;
 }
 
 export function writeCachedFoundationPreview(db, preview, artifactsByPath) {

@@ -48,7 +48,7 @@ export function createCoreToolCaller(config, {
         activation = null;
       }
     }
-    const timeoutMs = /^\/api\/foundation\/(?:guidance(?:\/plan|\/investigate|\/guild\/(?:prepare|submit))?|discover|propose|revise|preview|quality|regenerate\/plan)(?:\?|$)/.test(path)
+    const timeoutMs = /^\/api\/foundation\/(?:guidance(?:\/plan|\/investigate|\/guild\/(?:prepare|submit))?|discover|propose|revise|preview|quality|regenerate\/plan|reconnaissance|previous-review|simulate-routing|recover-session)(?:\?|$)/.test(path)
       ? 90000
       : 10000;
     const r = await fetch(base + path, {
@@ -250,7 +250,7 @@ export function createCoreToolCaller(config, {
       case 'get_arcane_world_layout': return api('/api/world/layout' + projectQuery);
       case 'get_foundation_preview': return api('/api/foundation/preview' + projectQuery);
       case 'read_foundation_preview_artifact': return api('/api/foundation/preview/artifact' + projectQuery + '&path=' + encodeURIComponent(a.path) + '&expectedProposalHash=' + encodeURIComponent(a.expectedProposalHash) + '&expectedPreviewHash=' + encodeURIComponent(a.expectedPreviewHash) + '&offset=' + encodeURIComponent(a.offset ?? 0) + '&limit=' + encodeURIComponent(a.limit ?? 12000));
-      case 'get_foundation_quality': return api('/api/foundation/quality' + projectQuery);
+      case 'get_foundation_quality': return api('/api/foundation/quality' + projectQuery + (a.full === true ? '&full=true' : '&compact=true') + (a.recompute === true ? '&recompute=true' : '') + (a.cursor !== undefined ? '&cursor=' + encodeURIComponent(a.cursor) : '') + (a.limit !== undefined ? '&limit=' + encodeURIComponent(a.limit) : ''));
       case 'read_regeneration_learning': return api('/api/foundation/regenerate/learning' + projectQuery + '&path=' + encodeURIComponent(a.path) + '&offset=' + encodeURIComponent(a.offset ?? 0));
       case 'review_regeneration_learning': return api('/api/foundation/regenerate/review-learning' + projectQuery, a);
       case 'list_learning_events': return api('/api/foundation/learning-events' + projectQuery + '&cursor=' + encodeURIComponent(a.cursor ?? 0) + '&limit=' + encodeURIComponent(a.limit ?? 20));
