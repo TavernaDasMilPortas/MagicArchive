@@ -280,6 +280,8 @@ export function createCoreToolCaller(config, {
       case 'record_foundation_risk': return api('/api/foundation/risks' + projectQuery, a ?? {});
       case 'get_project_activation': return api('/api/activation/status' + projectQuery);
       case 'request_project_consent': return api('/api/activation/request' + projectQuery, a ?? {});
+      case 'propose_incremental_evolution': return api('/api/foundation/evolution/propose' + projectQuery, a ?? {});
+      case 'list_incremental_evolutions': return api('/api/foundation/evolution/list' + projectQuery + (a.state ? '&state=' + encodeURIComponent(a.state) : '') + (a.missionId ? '&missionId=' + encodeURIComponent(a.missionId) : '') + '&limit=' + encodeURIComponent(a.limit ?? 50) + '&offset=' + encodeURIComponent(a.offset ?? 0));
     }
   }
 

@@ -247,14 +247,15 @@ export function getRegenerationPlan(db,projectId,opts={}) {
     const offset=Math.max(0,Math.trunc(Number(opts.cursor??0)||0));
     const limit=Math.min(100,Math.max(1,Math.trunc(Number(opts.limit??20)||20)));
     const all=Array.isArray(plan.entityPlan)?plan.entityPlan:[];
-    const items=all.slice(offset,offset+limit).map(e=>({relativePath:e.relativePath,action:e.action,kind:e.kind,baseHash:e.baseHash,nextHash:e.nextHash,customizedExternally:Boolean(e.customizedExternally)}));
+    const items=all.slice(offset,offset+limit).map(e=>({relativePath:e.relativePath,action:e.action,entityKind:e.entityKind,kind:e.entityKind,baseHash:e.baseHash,nextHash:e.nextHash,customized:Boolean(e.customized),customizedExternally:Boolean(e.customized)}));
     const nextOffset=offset+items.length;
     const hasMore=nextOffset<all.length;
     return {
       view:'compact_paginated',
       planId:plan.planId,
       priorProposalHash:plan.priorProposalHash,
-      candidateProposalHash:plan.candidateProposalHash,
+      proposalHash:plan.proposalHash,
+      candidateProposalHash:plan.proposalHash,
       hasConflicts:plan.hasConflicts,
       conflictsCount:Array.isArray(plan.conflicts)?plan.conflicts.length:0,
       learningReviewRequired:plan.learningReviewRequired,

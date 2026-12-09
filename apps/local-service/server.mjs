@@ -5,6 +5,7 @@ import {openSharedAuthority,readSharedListenerConfig,createSharedListener} from 
 import {sharedPeerExists,readSharedPeer,importSharedPeer,requestShared} from '../../packages/adapter-antigravity/shared-client.mjs';
 import {openPortableProjectIdentities} from '../../packages/project-kit/project-identity.mjs';
 import {openFoundationGuidance} from '../../packages/project-kit/foundation/guidance.mjs';
+import {proposeIncrementalEvolution,listIncrementalEvolutions,applyIncrementalEvolution} from '../../packages/project-kit/foundation/incremental-evolution.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
@@ -1679,6 +1680,30 @@ const server = createServer(async (req, res) => {
       const a = await body(req);
       const result = applyFoundationRegeneration(store.db, data, project, conf.root, { planId:a.planId, conflictResolutions:a.conflictResolutions, requireSemanticReview:true, actor: 'local-user' });
       return json(res, 200, result);
+    }
+    if (u.pathname === '/api/foundation/evolution/propose' && req.method === 'POST') {
+      if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
+      const a = await body(req);
+      return json(res, 201, proposeIncrementalEvolution(store.db, project, conf.root, a));
+    }
+    if (u.pathname === '/api/foundation/evolution/list' && req.method === 'GET') {
+      if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
+      return json(res, 200, listIncrementalEvolutions(store.db, project, {
+        state: u.searchParams.get('state') || null,
+        missionId: u.searchParams.get('missionId') || null,
+        limit: Number(u.searchParams.get('limit') ?? 50),
+        offset: Number(u.searchParams.get('offset') ?? 0)
+      }));
+    }
+    if (u.pathname === '/api/foundation/evolution/apply' && req.method === 'POST') {
+      if (demo || !actor.admin || !conf) return json(res, 403, { error: 'Incremental evolution materialization requires local user token' });
+      const a = await body(req);
+      return json(res, 200, applyIncrementalEvolution(store.db, data, project, conf.root, {
+        evolutionId: a.evolutionId,
+        expectedHash: a.expectedHash,
+        selectedStrategy: a.selectedStrategy ?? null,
+        actor: 'local-user'
+      }));
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/reconnaissance') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot run reconnaissance' });

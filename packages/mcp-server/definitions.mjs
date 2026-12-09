@@ -868,5 +868,20 @@ export const defs = {
     seedFromProposal: bool
   }, []), 'Upsert, transition or seed a persistent Foundation risk/opportunity record'],
   get_project_activation: [object({}, []), 'Inspect project activation and local consent status with compact resume hint (never returns secrets)'],
-  request_project_consent: [object({ ttlSeconds: { type: 'integer', minimum: 60, maximum: 3600 } }, []), 'Request human local consent for the current project without self-approving or exposing tokens']
+  request_project_consent: [object({ ttlSeconds: { type: 'integer', minimum: 60, maximum: 3600 } }, []), 'Request human local consent for the current project without self-approving or exposing tokens'],
+  propose_incremental_evolution: [object({
+    targetPaths: strArr({ minItems: 1, maxItems: 50 }),
+    missionId: idStr,
+    reason: { ...nonEmptyStr, maxLength: 1000 },
+    maxFiles: { type: 'integer', minimum: 1, maximum: 2000 },
+    maxTotalReadBytes: { type: 'integer', minimum: 1024, maximum: 2097152 }
+  }, ['targetPaths'], {
+    examples: [{ targetPaths: ['Assets/Fragmentos/Tools/PixelArtStudio'], reason: 'Resolve gap:unmapped-impact with comparative specialist options' }]
+  }), 'Inspect an unmapped or new domain incrementally and propose comparative Foundation evolution options without altering materialized entities'],
+  list_incremental_evolutions: [object({
+    state: { type: 'string', enum: ['proposed', 'applied', 'rejected'] },
+    missionId: idStr,
+    limit: { type: 'integer', minimum: 1, maximum: 100 },
+    offset: intGe0
+  }, []), 'List incremental Foundation evolution proposals and their localized deltas']
 };
