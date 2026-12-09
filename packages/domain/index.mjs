@@ -12,7 +12,7 @@ export function normalize(e,{demo=false}={}){
  const payload=e.payload??{};if(typeof payload!=='object'||Array.isArray(payload)||JSON.stringify(payload).length>64000)throw Error('Invalid payload');
  const evidenceRefs=e.evidenceRefs??[];if(!Array.isArray(evidenceRefs)||evidenceRefs.length>30||evidenceRefs.some(x=>typeof x!=='string'||x.length>500))throw Error('Invalid evidence references');
  const out={schemaVersion:1,eventId:id(e.eventId??randomUUID()),eventType:e.eventType,projectId:id(e.projectId,'projectId'),sessionId:id(e.sessionId??'unattributed'),runId:id(e.runId??'unattributed'),agentDefinitionId:id(e.agentDefinitionId??'unattributed'),source,occurredAt,receivedAt:now,payload,evidenceRefs};
- for(const k of ['taskId','parentRunId'])if(e[k]!=null)out[k]=id(e[k],k);
+ for(const k of ['taskId','parentRunId','missionId','origin'])if(e[k]!=null)out[k]=id(e[k],k);
  if(e.sequence!=null){if(!Number.isSafeInteger(e.sequence)||e.sequence<0)throw Error('Invalid sequence');out.sequence=e.sequence}
  if(out.eventType==='plan.registered')validatePlan(payload);
  if(out.eventType==='checkpoint.reported'){id(payload.milestoneId,'milestoneId');if(!Number.isInteger(payload.planVersion)||payload.planVersion<1||!['completed','reopened'].includes(payload.status)||!out.taskId||out.runId==='unattributed')throw Error('Invalid checkpoint');}

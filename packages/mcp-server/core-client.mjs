@@ -167,6 +167,7 @@ export function createCoreToolCaller(config, {
           coreVersion: status.version,
           companionVersion: rootPkg.version,
           core: status.capabilities ?? null,
+          hookDiagnostics: status.capabilities?.hookDiagnostics ?? null,
           mode: status.capabilities?.features?.includes('durable_missions') ? 'mission_protocol_available' : 'legacy',
           hostDiscovery: 'not_tested'
         };

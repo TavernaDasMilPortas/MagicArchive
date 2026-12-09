@@ -4,6 +4,18 @@ import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { id } from '../../domain/index.mjs';
 
+const INTERNAL_CORE_READ_KINDS = new Set([
+  'foundation_discover',
+  'foundation_propose',
+  'foundation_reconnaissance'
+]);
+
+const AGENT_RETURNED_KINDS = new Set([
+  'knowledge_read',
+  'system_context',
+  'context_pack'
+]);
+
 export function openMetrics(dbOrPath) {
   let db;
   let ownsDb = false;
@@ -30,6 +42,14 @@ export function openMetrics(dbOrPath) {
       run_id TEXT,
       at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS metrics_context_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      context_key TEXT NOT NULL,
+      run_id TEXT,
+      at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS metrics_settings (
       project_id TEXT PRIMARY KEY,
       opt_in INTEGER NOT NULL DEFAULT 1,
@@ -37,16 +57,20 @@ export function openMetrics(dbOrPath) {
     );
     CREATE INDEX IF NOT EXISTS idx_metrics_outcomes_project ON metrics_outcomes(project_id);
     CREATE INDEX IF NOT EXISTS idx_metrics_telemetry_project ON metrics_telemetry(project_id);
+    CREATE INDEX IF NOT EXISTS idx_metrics_context_keys_project ON metrics_context_keys(project_id, kind, context_key);
   `);
 
   const insOutcome = db.prepare('INSERT INTO metrics_outcomes(outcome_id, project_id, body, created_at) VALUES(?, ?, ?, ?)');
   const selOutcomes = db.prepare('SELECT body FROM metrics_outcomes WHERE project_id = ? ORDER BY created_at ASC');
   const insTelemetry = db.prepare('INSERT INTO metrics_telemetry(project_id, kind, bytes, run_id, at) VALUES(?, ?, ?, ?, ?)');
   const selTelemetry = db.prepare('SELECT kind, bytes, run_id, at FROM metrics_telemetry WHERE project_id = ?');
+  const insContextKey = db.prepare('INSERT INTO metrics_context_keys(project_id, kind, context_key, run_id, at) VALUES(?, ?, ?, ?, ?)');
+  const selContextKeys = db.prepare('SELECT kind, context_key, run_id FROM metrics_context_keys WHERE project_id = ?');
   const selSetting = db.prepare('SELECT opt_in, updated_at FROM metrics_settings WHERE project_id = ?');
   const upsertSetting = db.prepare('INSERT INTO metrics_settings(project_id, opt_in, updated_at) VALUES(?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET opt_in=excluded.opt_in, updated_at=excluded.updated_at');
   const delOutcomes = db.prepare('DELETE FROM metrics_outcomes WHERE project_id = ?');
   const delTelemetry = db.prepare('DELETE FROM metrics_telemetry WHERE project_id = ?');
+  const delContextKeys = db.prepare('DELETE FROM metrics_context_keys WHERE project_id = ?');
 
   function getOptIn(projectId) {
     id(projectId, 'projectId');
@@ -67,19 +91,25 @@ export function openMetrics(dbOrPath) {
     id(projectId, 'projectId');
     const r1 = delOutcomes.run(projectId);
     const r2 = delTelemetry.run(projectId);
+    const r3 = delContextKeys.run(projectId);
     return {
       projectId,
       purgedOutcomes: Number(r1.changes ?? 0),
-      purgedTelemetry: Number(r2.changes ?? 0)
+      purgedTelemetry: Number(r2.changes ?? 0),
+      purgedContextKeys: Number(r3.changes ?? 0)
     };
   }
 
-  function recordContextBytes(projectId, kind, bytes, runId = null) {
+  function recordContextBytes(projectId, kind, bytes, runId = null, contextKey = null) {
     id(projectId, 'projectId');
     if (!getOptIn(projectId)) {
       return { recorded: false, reason: 'Metrics opt-in disabled' };
     }
-    insTelemetry.run(projectId, String(kind), Math.max(0, Number(bytes) || 0), runId, Date.now());
+    const now = Date.now();
+    insTelemetry.run(projectId, String(kind), Math.max(0, Number(bytes) || 0), runId, now);
+    if (typeof contextKey === 'string' && contextKey.trim()) {
+      insContextKey.run(projectId, String(kind), contextKey.trim().slice(0, 256), runId, now);
+    }
     return { recorded: true };
   }
 
@@ -108,25 +138,30 @@ export function openMetrics(dbOrPath) {
     return record;
   }
 
-  function computeMetrics(projectId, { events = [], delegations = [], incidents = [], optIn } = {}) {
+  function computeMetrics(projectId, { events = [], delegations = [], incidents = [], hookDiagnostics = null, optIn } = {}) {
     id(projectId, 'projectId');
     const effectiveOptIn = optIn === undefined ? getOptIn(projectId) : (optIn && getOptIn(projectId));
     if (!effectiveOptIn) {
       return {
         optIn: false,
         projectId,
-        tokens: { status: 'unavailable', reason: 'Metrics opt-in disabled' }
+        tokens: { status: 'unavailable', value: null, reason: 'Metrics opt-in disabled' },
+        quota: { status: 'unavailable', value: null, reason: 'Metrics opt-in disabled' }
       };
     }
 
     const runStarts = new Map();
     const runEnds = new Map();
+    const missionExecStarts = new Map();
+    const missionExecEnds = new Map();
     const qOpens = new Map();
     const qEnds = new Map();
     let replanCount = 0;
+    let reopenedCheckpoints = 0;
     let checkerRuns = 0;
     let checkerFailures = 0;
     let checkerNotExecuted = 0;
+    let knowledgeConsultedCount = 0;
 
     for (const e of events) {
       const ts = Date.parse(e.occurredAt ?? e.receivedAt);
@@ -137,8 +172,18 @@ export function openMetrics(dbOrPath) {
       if (['run.finished', 'run.failed'].includes(e.eventType) && Number.isFinite(ts)) {
         runEnds.set(runKey, ts);
       }
-      if (e.eventType === 'plan.registered' && (e.payload?.version ?? 1) > 1) {
+      if (e.eventType === 'mission.state_changed' && e.missionId && Number.isFinite(ts)) {
+        if (e.payload?.to === 'executing' && !missionExecStarts.has(e.missionId)) {
+          missionExecStarts.set(e.missionId, ts);
+        } else if (missionExecStarts.has(e.missionId) && ['review', 'implemented', 'blocked', 'suspended', 'validated', 'archived'].includes(e.payload?.to)) {
+          missionExecEnds.set(e.missionId, ts);
+        }
+      }
+      if ((e.eventType === 'plan.registered' && (e.payload?.version ?? 1) > 1) || (e.eventType === 'mission.plan_revised' && (e.payload?.version ?? 1) > 1)) {
         replanCount++;
+      }
+      if (e.eventType === 'checkpoint.reported' && e.payload?.status === 'reopened') {
+        reopenedCheckpoints++;
       }
       if (e.eventType === 'question.opened' && e.payload?.blocking && e.payload?.questionId && Number.isFinite(ts)) {
         qOpens.set(e.payload.questionId, ts);
@@ -146,40 +191,126 @@ export function openMetrics(dbOrPath) {
       if (['question.acknowledged', 'question.dismissed', 'question.closed'].includes(e.eventType) && e.payload?.questionId && Number.isFinite(ts)) {
         if (!qEnds.has(e.payload.questionId)) qEnds.set(e.payload.questionId, ts);
       }
+      if (e.eventType === 'mission.question_opened' && e.payload?.blocking && e.payload?.questionId && Number.isFinite(ts)) {
+        qOpens.set(`v2:${e.payload.questionId}`, ts);
+      }
+      if (['mission.question_answered', 'mission.question_acknowledged'].includes(e.eventType) && e.payload?.questionId && Number.isFinite(ts)) {
+        const k = `v2:${e.payload.questionId}`;
+        if (e.eventType === 'mission.question_acknowledged' || !qEnds.has(k)) {
+          qEnds.set(k, ts);
+        }
+      }
       if (e.eventType === 'checker.completed') {
         checkerRuns++;
         if (e.payload?.status === 'failed') checkerFailures++;
         if (e.payload?.status === 'not_executed') checkerNotExecuted++;
       }
+      if (e.eventType === 'entity.used') {
+        knowledgeConsultedCount++;
+      }
     }
 
-    let waitingDurationMs = 0;
+    let completedWaitCount = 0;
+    let openBlockingWaitCount = 0;
+    let totalWaitMs = 0;
     for (const [qid, t0] of qOpens.entries()) {
       const t1 = qEnds.get(qid);
-      if (t1 !== undefined && t1 >= t0) waitingDurationMs += t1 - t0;
+      if (t1 !== undefined && t1 >= t0) {
+        totalWaitMs += t1 - t0;
+        completedWaitCount++;
+      } else {
+        openBlockingWaitCount++;
+      }
     }
+    const waitingDurationMs = completedWaitCount > 0 ? totalWaitMs : null;
+    const waitingDurationStatus = completedWaitCount > 0
+      ? 'observed'
+      : openBlockingWaitCount > 0
+      ? 'awaiting_response'
+      : 'unavailable_no_blocking_questions';
 
+    let completedRunCount = 0;
+    let openRunCount = 0;
     let totalRunMs = 0;
     for (const [rk, t0] of runStarts.entries()) {
       const t1 = runEnds.get(rk);
-      if (t1 !== undefined && t1 >= t0) totalRunMs += t1 - t0;
+      if (t1 !== undefined && t1 >= t0) {
+        totalRunMs += t1 - t0;
+        completedRunCount++;
+      } else {
+        openRunCount++;
+      }
     }
-    const executionDurationMs = Math.max(0, totalRunMs - waitingDurationMs);
+    if (completedRunCount === 0) {
+      for (const [mid, t0] of missionExecStarts.entries()) {
+        const t1 = missionExecEnds.get(mid);
+        if (t1 !== undefined && t1 >= t0) {
+          totalRunMs += t1 - t0;
+          completedRunCount++;
+        } else {
+          openRunCount++;
+        }
+      }
+    }
+    const executionDurationMs = completedRunCount > 0
+      ? Math.max(0, totalRunMs - (waitingDurationMs ?? 0))
+      : null;
+    const executionDurationStatus = completedRunCount > 0
+      ? 'observed'
+      : openRunCount > 0
+      ? 'in_progress'
+      : 'unavailable_no_completed_intervals';
 
     const outcomes = selOutcomes.all(projectId).map(r => JSON.parse(r.body));
+    knowledgeConsultedCount += outcomes.filter(o => Boolean(o.knowledgeId)).length;
+
     const telemetry = selTelemetry.all(projectId);
-    const contextBytesReturned = telemetry.reduce((s, r) => s + r.bytes, 0);
+    const byKind = {};
+    let contextBytesReturned = 0;
+    let internalCoreBytesRead = 0;
+    let knowledgeReturnedCount = 0;
+
+    for (const row of telemetry) {
+      const k = String(row.kind);
+      byKind[k] = (byKind[k] ?? 0) + row.bytes;
+      if (INTERNAL_CORE_READ_KINDS.has(k)) {
+        internalCoreBytesRead += row.bytes;
+      } else {
+        contextBytesReturned += row.bytes;
+        if (AGENT_RETURNED_KINDS.has(k)) knowledgeReturnedCount++;
+      }
+    }
+
+    const keyRows = selContextKeys.all(projectId);
+    const seenKeys = new Set();
+    let redundantRetrievals = 0;
+    for (const kr of keyRows) {
+      const composite = `${kr.kind}:${kr.run_id ?? 'global'}:${kr.context_key}`;
+      if (seenKeys.has(composite)) redundantRetrievals++;
+      else seenKeys.add(composite);
+    }
+
+    const delegationCorrections = delegations.reduce((s, d) => s + (d.correctionCount ?? 0), 0);
+    const hasObservedCorrectionSource = delegations.length > 0 || reopenedCheckpoints > 0 || replanCount > 0;
+    const correctionsTotal = hasObservedCorrectionSource
+      ? delegationCorrections + reopenedCheckpoints
+      : null;
+    const correctionsStatus = hasObservedCorrectionSource
+      ? 'observed'
+      : 'unobserved_no_tracked_delegations_or_replans';
 
     const hostSuppliedTokens = outcomes.filter(o => o.hostTokens !== null).map(o => o.hostTokens);
     const tokens = hostSuppliedTokens.length
       ? {
           status: 'reported_unverified',
+          value: hostSuppliedTokens.reduce((a, b) => a + b, 0),
           total: hostSuppliedTokens.reduce((a, b) => a + b, 0),
           samples: hostSuppliedTokens.length,
           provenance: 'legacy_outcome_claims_not_verified_host_counters'
         }
       : {
           status: 'unavailable',
+          value: null,
           reason: 'Host token counters not provided; MagicArchive never fabricates or equates bytes/characters with tokens.'
         };
 
@@ -187,11 +318,23 @@ export function openMetrics(dbOrPath) {
       optIn: true,
       projectId,
       executionDurationMs,
+      executionDurationStatus,
       waitingDurationMs,
+      waitingDurationStatus,
       delegationCount: delegations.length,
       replanCount,
-      correctionsTotal: delegations.reduce((s, d) => s + (d.correctionCount ?? 0), 0),
+      correctionsTotal,
+      correctionsStatus,
       contextBytesReturned,
+      internalCoreBytesRead,
+      contextBreakdown: {
+        returnedToAgent: contextBytesReturned,
+        internalCoreReads: internalCoreBytesRead,
+        byKind,
+        redundantRetrievals,
+        knowledgeReturnedCount,
+        knowledgeConsultedCount
+      },
       usefulResultsCount: outcomes.filter(o => o.useful === true).length,
       falsePositivesCount: outcomes.filter(o => o.falsePositive === true).length,
       checkerRuns,
@@ -199,6 +342,12 @@ export function openMetrics(dbOrPath) {
       checkerNotExecuted,
       recurringIncidentsCount: incidents.filter(i => (i.recurrenceCount ?? 1) > 1).length,
       tokens,
+      quota: {
+        status: 'unavailable',
+        value: null,
+        reason: 'Host quota counters not provided by host API.'
+      },
+      ...(hookDiagnostics ? { hookDiagnostics } : {}),
       privacyNote: 'Mechanical counters only; full prompts and internal agent thoughts are never captured.'
     };
   }

@@ -280,6 +280,34 @@ function activeMissions(){
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
+function computeHookDiagnostics(projectId) {
+  const qs = demo ? { pending: 0, retrying: 0, failed: 0, totalBytes: 0 } : queueStats(join(data, 'queue'));
+  let hookCount = 0;
+  let correlatedCount = 0;
+  let lastHookAt = null;
+  try {
+    const row = store.db.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN json_extract(body,'$.missionId') IS NOT NULL OR json_extract(body,'$.payload.correlatedMissionId') IS NOT NULL THEN 1 ELSE 0 END) AS corr, MAX(json_extract(body,'$.receivedAt')) AS lastAt FROM events WHERE project=? AND json_extract(body,'$.source')='hook'").get(projectId);
+    hookCount = Number(row?.n ?? 0);
+    correlatedCount = Number(row?.corr ?? 0);
+    lastHookAt = row?.lastAt ?? null;
+  } catch { /* fallback if table unavailable */ }
+  let consentEnabled = null;
+  try {
+    const p = join(data, 'telemetry-consent', `${projectId}.json`);
+    if (existsSync(p)) consentEnabled = JSON.parse(readFileSync(p, 'utf8')).enabled === true;
+  } catch { /* ignore */ }
+  return {
+    status: hookCount > 0 ? 'active' : 'no_events_observed',
+    eventsObserved: hookCount,
+    correlatedEventsCount: correlatedCount,
+    uncorrelatedEventsCount: Math.max(0, hookCount - correlatedCount),
+    lastHookEventAt: lastHookAt,
+    queuePending: qs.pending,
+    queueRetrying: qs.retrying,
+    queueFailed: qs.failed,
+    invocationTelemetryConsent: consentEnabled
+  };
+}
 const sharedAuthority=openSharedAuthority(store.db,{epochFor:()=>readDeviceEpoch(data),identityFor:p=>rootFor(p)&&!sharedPeerExists(data,p)?portableIdentities.inspect(p,rootFor(p)):null,missions,learning,foundationFor:p=>{const st=getFoundationStatus(store.db,p);return {stage:st.stage,sessionId:st.session?.sessionId??null,proposalHash:st.session?.proposal?.proposalHash??null,mode:'authority_summary'};},isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
 let sharedListener=null,sharedConfig=null,sharedState='disabled';
 const server = createServer(async (req, res) => {
@@ -368,10 +396,12 @@ const server = createServer(async (req, res) => {
     }
     if(!demo&&req.method!=='GET'&&(closingForUpdate||['stopping','backing_up','installing','restarting'].includes(updateStatus(data)?.phase)))return json(res,503,{error:'Atualização em curso; tente novamente após reconexão'});
     if (req.method === 'GET' && u.pathname === '/api/status') {
+      const statusProject = actor.admin ? (configs()[0]?.projectId ?? 'default') : actor.project;
+      const hookDiag = computeHookDiagnostics(statusProject);
       return json(res, 200, {
         demo,
         version:currentVersion,
-        capabilities:{apiVersions:[1],eventReadVersions:[1,2],eventWriteVersions:[1],schemaVersion:store.schemaVersion(),features:['durable_missions','mission_questions','exact_file_criterion'],minCompanion:null,hostDiscovery:'not_tested',promotion:'blocked_pending_independent_review'},
+        capabilities:{apiVersions:[1],eventReadVersions:[1,2],eventWriteVersions:[1],schemaVersion:store.schemaVersion(),features:['durable_missions','mission_questions','exact_file_criterion'],minCompanion:null,hostDiscovery:'not_tested',promotion:'blocked_pending_independent_review',hookDiagnostics:hookDiag},
         maintenance:{protocol:1,...maintenance,health:startupHealth},
         projectLabels:Object.fromEntries(configs().filter(c=>actor.admin||c.projectId===actor.project).map(c=>[c.projectId,{name:typeof c.displayName==='string'&&c.displayName.trim()?c.displayName.slice(0,120):basename(c.root),source:typeof c.displayName==='string'&&c.displayName.trim()?'configuration':'folder_fallback'}])),
         projects: actor.admin ? [...new Set([...store.projects(), ...configs().map(c => c.projectId)])] : [actor.project],
@@ -662,14 +692,14 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/knowledge/read') {
       if (!conf) throw Error('Project not registered');
       const doc = knowledgeIndex.read(project, conf.root, u.searchParams.get('id'), u.searchParams.get('version'), { section: u.searchParams.get('section') ?? undefined, maxBytes: u.searchParams.get('maxBytes') ? Number(u.searchParams.get('maxBytes')) : undefined });
-      metrics.recordContextBytes(project, 'knowledge_read', doc.bytesReturned ?? 0);
+      metrics.recordContextBytes(project, 'knowledge_read', doc.bytesReturned ?? 0, null, `knowledge:${doc.id}:${doc.section ?? 'full'}`);
       return json(res, 200, doc);
     }
     if (req.method === 'POST' && u.pathname === '/api/knowledge/context') {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       const ctx = knowledgeIndex.getSystemContext(project, conf.root, a);
-      metrics.recordContextBytes(project, 'system_context', ctx.bytesUsed ?? 0);
+      metrics.recordContextBytes(project, 'system_context', ctx.bytesUsed ?? 0, null, `sysctx:${a.system ?? ''}:${(a.paths ?? []).join(',')}`);
       return json(res, 200, ctx);
     }
     if (req.method === 'POST' && u.pathname === '/api/knowledge/reindex') {
@@ -1035,7 +1065,7 @@ const server = createServer(async (req, res) => {
       }
       const incidents = conf ? searchIncidents(conf.root, '').items : [];
       const optInParam = u.searchParams.has('optIn') ? u.searchParams.get('optIn') !== 'false' : undefined;
-      return json(res, 200, metrics.computeMetrics(project, { events, delegations: delegations.listDelegations(project), incidents, optIn: optInParam }));
+      return json(res, 200, metrics.computeMetrics(project, { events, delegations: delegations.listDelegations(project), incidents, hookDiagnostics: computeHookDiagnostics(project), optIn: optInParam }));
     }
     if (req.method === 'POST' && u.pathname === '/api/metrics/outcome') {
       const a = await body(req);
@@ -1471,7 +1501,7 @@ const server = createServer(async (req, res) => {
         continuation:a.continuation&&typeof a.continuation==='object'?a.continuation:null
       });
       if(verify)return json(res,200,verifyContextPack(pack,a.expectedPackHash));
-      metrics.recordContextBytes(project,'context_pack',pack.bytesUsed);
+      metrics.recordContextBytes(project,'context_pack',pack.bytesUsed,mission?.missionId??null,`pack:${pack.packHash}`);
       return json(res,200,{impact,ranking,pack,entitySource,creatorConflicts:creator.possibleConflicts,contractActivation:entitySource.mode==='foundation_proposal'?'proposal_inspection_not_activated':activeContracts.length?'materialized_boundary_contracts_loaded':'not_available_pending_independent_review'});
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/discover') {
@@ -1895,7 +1925,30 @@ const server = createServer(async (req, res) => {
 setInterval(() => {
   for (const s of streams) s.res.write(': heartbeat\n\n');
 }, 15000).unref();
-if (!demo) setInterval(() => {if(!closingForUpdate&&!maintenanceState(data).frozen)drain(join(data, 'queue'), event => { if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project'); if(sharedPeerExists(data,event.projectId))throw Error('Shared peer hook ingestion paused; no local operational history'); if(event.eventType==='host.invocation_observation')return observatory.ingest(event); assertHookIngress(event); return publish(event); });}, 750).unref();
+if (!demo) setInterval(() => {
+  if(!closingForUpdate&&!maintenanceState(data).frozen) {
+    drain(join(data, 'queue'), event => {
+      if (!configs().some(c => c.projectId === event.projectId)) throw Error('Unknown hook project');
+      if(sharedPeerExists(data,event.projectId))throw Error('Shared peer hook ingestion paused; no local operational history');
+      if(event.eventType==='host.invocation_observation')return observatory.ingest(event);
+      assertHookIngress(event);
+      if (event.sessionId && event.sessionId !== 'unattributed') {
+        const binding = store.db.prepare("SELECT mission_id FROM session_bindings WHERE project_id=? AND session_id=? AND is_primary=1 AND state='active' LIMIT 1").get(event.projectId, event.sessionId);
+        if (binding?.mission_id) {
+          event.missionId = binding.mission_id;
+          const runLinks = store.db.prepare('SELECT run_id FROM mission_run_links WHERE project_id=? AND session_id=? AND mission_id=? LIMIT 2').all(event.projectId, event.sessionId, binding.mission_id);
+          event.payload = {
+            ...(event.payload ?? {}),
+            correlatedMissionId: binding.mission_id,
+            ...(runLinks.length === 1 ? { correlatedRunId: runLinks[0].run_id } : {}),
+            correlation: runLinks.length === 1 ? 'session_and_run_bound' : 'session_binding_correlated'
+          };
+        }
+      }
+      return publish(event);
+    });
+  }
+}, 750).unref();
 if(!demo)setInterval(()=>{
  const job=updateStatus(data);if(closingForUpdate||job?.phase!=='ready')return;
  if(!isProcessAlive(job.workerPid)){setUpdateStatus(data,job,'recovery_required',{message:'Atualizador encerrou antes da troca. A instalação continua intacta; revise o lock.'});return;}
