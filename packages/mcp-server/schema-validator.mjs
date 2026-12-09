@@ -95,7 +95,7 @@ function validateNode(value, schema, path, tool, issues) {
         hint: defaultHint(schema, path)
       });
     }
-    return;
+    if (!schema.type && !schema.properties && !schema.items) return;
   }
 
   if (schema.type !== undefined) {

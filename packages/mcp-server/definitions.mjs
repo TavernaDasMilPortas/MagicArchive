@@ -212,8 +212,38 @@ export const defs = {
   get_creator_codex: [object({}, []), 'Read active project-local Creator Codex context; never execution permission'],
   list_learning: [object({ missionId: idStr, limit: { type: 'integer', minimum: 1, maximum: 200 }, cursor: intGe0 }, []), 'Read bounded Core criterion experience history; no promotion'],
   classify_learning: [object({ missionId: idStr, limit: { type: 'integer', minimum: 1, maximum: 200 }, cursor: intGe0 }, []), 'Review proposed learning destinations from Core receipts; no facts, promotion or execution granted'],
-  capture_learning_proposal: [object({ sourceId: idStr, sourceHash: sha256Str, proposalId: sha256Str }, ['sourceId', 'sourceHash', 'proposalId']), 'Persist a Core-derived learning proposal for independent review; no permission or promotion granted.'],
-  list_learning_curation: [object({ limit: { type: 'integer', minimum: 1, maximum: 100 }, offset: intGe0 }, []), 'List persisted learning proposals and review states, not active instructions.'],
+  capture_learning_proposal: [object({
+    sourceId: idStr,
+    sourceHash: sha256Str,
+    proposalId: idStr,
+    missionId: idStr,
+    runId: idStr,
+    sessionId: idStr,
+    targetKind: { type: 'string', enum: ['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree'] },
+    epistemicStatus: { type: 'string', enum: ['fact', 'hypothesis'], description: 'Use "fact" (with evidenceRefs) or "hypothesis"; validated_learning cannot be declared by agents.' },
+    title: { ...nonEmptyStr, maxLength: 300 },
+    summary: { ...nonEmptyStr, maxLength: 2000 },
+    attempt: { ...nonEmptyStr, maxLength: 2000 },
+    errorObserved: { ...nonEmptyStr, maxLength: 2000 },
+    rootCause: { ...nonEmptyStr, maxLength: 2000 },
+    fixApplied: { ...nonEmptyStr, maxLength: 2000 },
+    reproduction: { ...nonEmptyStr, maxLength: 2000 },
+    entityIds: strArr({ maxItems: 32 }),
+    evidenceRefs: strArr({ maxItems: 30 }),
+    idempotencyKey: { ...nonEmptyStr, maxLength: 128 }
+  }, [], {
+    oneOf: [
+      { required: ['sourceId', 'sourceHash', 'proposalId'] },
+      { required: ['targetKind', 'epistemicStatus', 'title', 'summary', 'evidenceRefs'] }
+    ]
+  }), 'Persist a Core-derived or structured mission experience learning proposal for independent Academy review; never auto-promotes.'],
+  list_learning_curation: [object({
+    limit: { type: 'integer', minimum: 1, maximum: 100 },
+    offset: intGe0,
+    missionId: idStr,
+    targetKind: { type: 'string', enum: ['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree'] },
+    state: { type: 'string', enum: ['awaiting_review', 'accepted_for_staging', 'candidate_linked', 'tool_linked', 'rejected', 'deferred'] }
+  }, []), 'List persisted learning proposals and review states (optionally filtered by missionId/targetKind/state), not active instructions.'],
   get_entity_genealogy: [object({}, []), 'Read exact archived entity-version ancestry graph; no inferred competency or activation.'],
   list_entity_history: [object({}, []), 'List explicitly archived entity versions and declared ancestry; no activation'],
   read_entity_version: [object({ entityId: idStr, version: intGe1 }, ['entityId', 'version']), 'Read hash-bound historical version metadata; no source or inherited competence'],

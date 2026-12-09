@@ -866,7 +866,7 @@ const server = createServer(async (req, res) => {
     if(u.pathname==='/api/v1/learning/curation'||u.pathname.startsWith('/api/v1/learning/curation/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
-      if(req.method==='GET'&&u.pathname==='/api/v1/learning/curation')return json(res,200,learningCuration.list(ctx,{limit:Number(u.searchParams.get('limit')??50),offset:Number(u.searchParams.get('offset')??0)}));
+      if(req.method==='GET'&&u.pathname==='/api/v1/learning/curation')return json(res,200,learningCuration.list(ctx,{limit:Number(u.searchParams.get('limit')??50),offset:Number(u.searchParams.get('offset')??0),missionId:u.searchParams.get('missionId')||undefined,targetKind:u.searchParams.get('targetKind')||undefined,state:u.searchParams.get('state')||undefined}));
       if(req.method==='GET'&&u.pathname==='/api/v1/learning/curation/trace')return json(res,200,learningCuration.trace(ctx,u.searchParams.get('proposalId')));
       if(req.method==='GET'&&u.pathname==='/api/v1/learning/curation/read')return json(res,200,learningCuration.read(ctx,u.searchParams.get('proposalId')));
       if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation')return json(res,201,learningCuration.capture(ctx,await body(req)));
