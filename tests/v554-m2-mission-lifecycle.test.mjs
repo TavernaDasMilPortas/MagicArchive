@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+import { createHash } from 'node:crypto';
+import { createCoreToolCaller } from '../packages/mcp-server/core-client.mjs';
+
+const delay = ms => new Promise(r => setTimeout(r, ms));
+const sha256 = s => createHash('sha256').update(s).digest('hex');
+
+async function freePort() {
+  const s = createServer();
+  s.listen(0, '127.0.0.1');
+  await once(s, 'listening');
+  const p = s.address().port;
+  await new Promise(r => s.close(r));
+  return p;
+}
+
+test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> implemented -> user validate -> archive) and blocked null-plan recovery', { timeout: 60000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ma-m2-lifecycle-'));
+  const data = join(dir, 'data');
+  const root = join(dir, 'project');
+  mkdirSync(join(data, 'projects'), { recursive: true });
+  mkdirSync(join(root, 'Assets', 'Tools'), { recursive: true });
+
+  const git = (...args) => {
+    const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  git('init');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'core.autocrlf', 'false');
+  writeFileSync(join(root, 'Assets', 'Tools', 'Studio.cs'), 'public class StudioV1 {}\n');
+  git('add', '.');
+  git('commit', '-m', 'init');
+
+  const port = await freePort();
+  const pid = 'project-2222333344445555';
+  const token = 'd'.repeat(64);
+  const configPath = join(data, 'projects', `${pid}.json`);
+  writeFileSync(configPath, JSON.stringify({ projectId: pid, root, token, port, data }));
+
+  const env = { ...process.env, MAGICARCHIVE_DATA: data, MAGICARCHIVE_PORT: String(port), MAGICARCHIVE_CONFIG: configPath, MAGICARCHIVE_UPDATE_BOOT: '' };
+  const srv = spawn(process.execPath, ['apps/local-service/server.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  srv.stdout.on('data', d => { out += d; });
+  srv.stderr.on('data', d => { out += d; });
+
+  try {
+    for (let i = 0; i < 100 && !out.includes('http://'); i++) await delay(50);
+    assert.ok(out.includes('http://'), out);
+    const adminToken = readFileSync(join(data, 'token'), 'utf8').trim();
+    const caller = createCoreToolCaller({ projectId: pid, root, token, port, data }, { configPath, skipCwdDiagnosticCheck: true });
+    const adminCall = async (path, body, key) => {
+      const res = await fetch(`http://127.0.0.1:${port}${path}?project=${pid}`, {
+        method: body ? 'POST' : 'GET',
+        headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      return { status: res.status, body: await res.json() };
+    };
+
+    // Scenario A: Full end-to-end mission lifecycle with in-scope file edit & baseline refresh
+    const targetContent = 'public class StudioV2 {}\n';
+    const targetHash = sha256(targetContent);
+    let m = await caller.call('create_mission', {
+      objective: 'Implement Studio V2',
+      scope: { included: ['Assets/Tools'], excluded: [] },
+      idempotencyKey: 'm2-create'
+    });
+    // Idempotent retry
+    const mRetry = await caller.call('create_mission', {
+      objective: 'Implement Studio V2',
+      scope: { included: ['Assets/Tools'], excluded: [] },
+      idempotencyKey: 'm2-create'
+    });
+    assert.equal(mRetry.missionId, m.missionId);
+
+    const plan = {
+      tasks: [{
+        id: 't1',
+        title: 'Write StudioV2.cs',
+        weight: 1,
+        dependsOn: [],
+        criteria: [
+          { id: 'c-sha', description: 'Exact StudioV2 bytes', type: 'technical', check: { kind: 'file_sha256', path: 'Assets/Tools/Studio.cs', sha256: targetHash } },
+          { id: 'c-human', description: 'Manual Editor verification', type: 'human' }
+        ]
+      }]
+    };
+    m = await caller.call('revise_mission_plan', { missionId: m.missionId, expectedRevision: m.revision, expectedVersion: 0, reason: 'Initial pre-registered plan', idempotencyKey: 'm2-plan-1', plan });
+    assert.equal(m.plan.provenance.kind, 'pre_registered');
+    assert.equal(m.plan.provenance.preRegistered, true);
+
+    m = await caller.call('bind_mission_session', { missionId: m.missionId, expectedRevision: m.revision, sessionId: 'sess-a', runId: 'run-a', idempotencyKey: 'm2-bind-a' });
+    m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'executing', reason: 'Start work', idempotencyKey: 'm2-exec-1' });
+
+    // Edit file in scope
+    writeFileSync(join(root, 'Assets', 'Tools', 'Studio.cs'), targetContent);
+    m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'review', reason: 'Ready for review', idempotencyKey: 'm2-rev-1' });
+
+    const resumed = await caller.call('resume_mission', { missionId: m.missionId });
+    assert.equal(resumed.baselineChanged, true);
+    assert.ok(resumed.diagnostics.inconsistencies.some(i => i.code === 'stale_baseline'));
+    assert.ok(resumed.diagnostics.recoveryGuidance.some(g => g.tool === 'revise_mission_plan'));
+
+    // Refresh baseline cleanly and verify criterion
+    m = await caller.call('revise_mission_plan', { missionId: m.missionId, expectedRevision: m.revision, expectedVersion: 1, reason: 'Refresh baseline after in-scope edit', idempotencyKey: 'm2-plan-2', plan });
+    assert.equal(m.planVersion, 2);
+    m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'executing', reason: 'Resume verification', idempotencyKey: 'm2-exec-2' });
+    m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'review', reason: 'Check exact criterion', idempotencyKey: 'm2-rev-2' });
+
+    const chk = await caller.call('check_mission_criterion', {
+      missionId: m.missionId,
+      expectedRevision: m.revision,
+      planVersion: 2,
+      taskId: 't1',
+      criterionId: 'c-sha',
+      idempotencyKey: 'm2-chk-1'
+    });
+    assert.equal(chk.accepted, true);
+
+    // Transition to implemented (pending human homologation)
+    m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'implemented', reason: 'Implementation complete, awaiting human homologation', idempotencyKey: 'm2-impl' });
+    assert.equal(m.state, 'implemented');
+
+    // Agent cannot validate
+    await assert.rejects(
+      caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'validated', reason: 'Attempt self-validate', idempotencyKey: 'm2-spoof' }),
+      /POLICY_DENIED/
+    );
+
+    // Local user records manual homologation evidence and validates -> archives
+    const manual = await adminCall(`/api/v1/missions/${m.missionId}/manual-evidence`, {
+      expectedRevision: m.revision,
+      planVersion: 2,
+      taskId: 't1',
+      criterionId: 'c-human',
+      outcome: 'passed',
+      notes: 'Verified visually in Unity Editor',
+      evidenceRefs: ['manual-qa:unity-screenshot']
+    }, 'm2-manual-ev');
+    assert.equal(manual.status, 201);
+    m = manual.body.mission;
+
+    const valRes = await adminCall(`/api/v1/missions/${m.missionId}/validate`, {
+      expectedRevision: m.revision,
+      reason: 'All technical & manual homologation checks verified',
+      evidenceRefs: ['manual-qa:unity-screenshot']
+    }, 'm2-validate');
+    assert.equal(valRes.status, 200);
+    assert.equal(valRes.body.state, 'validated');
+
+    const archRes = await adminCall(`/api/v1/missions/${m.missionId}/transitions`, {
+      expectedRevision: valRes.body.revision,
+      targetState: 'archived',
+      reason: 'Mission closed'
+    }, 'm2-archive');
+    assert.equal(archRes.status, 200);
+    assert.equal(archRes.body.state, 'archived');
+
+    // Scenario B: Blocked mission with planVersion: null (like pilot Mission 1)
+    let b = await caller.call('create_mission', {
+      objective: 'Blocked null-plan mission',
+      scope: { included: ['Assets/Tools'], excluded: [] },
+      idempotencyKey: 'm2-b-create'
+    });
+    b = await caller.call('transition_mission', { missionId: b.missionId, expectedRevision: b.revision, targetState: 'blocked', reason: 'Blocked on schema failure', idempotencyKey: 'm2-b-block' });
+    assert.equal(b.state, 'blocked');
+    assert.equal(b.planVersion, null);
+
+    // Cross-session resume diagnoses missing plan and gives concrete recovery steps
+    const diag = await caller.call('resume_mission', { missionId: b.missionId });
+    assert.ok(diag.diagnostics.inconsistencies.some(i => i.code === 'missing_plan_version'));
+    assert.ok(diag.diagnostics.inconsistencies.some(i => i.code === 'mission_blocked'));
+    assert.deepEqual(diag.diagnostics.allowedTransitions, ['preparing']);
+    assert.equal(diag.diagnostics.recoveryGuidance[0].tool, 'transition_mission');
+    assert.equal(diag.diagnostics.recoveryGuidance[1].tool, 'revise_mission_plan');
+
+    // Follow recovery guidance: unblock -> register retrospective plan
+    b = await caller.call('transition_mission', { missionId: b.missionId, expectedRevision: b.revision, targetState: 'preparing', reason: 'Recovering in V5.5.4', idempotencyKey: 'm2-b-unblock' });
+    b = await caller.call('revise_mission_plan', {
+      missionId: b.missionId,
+      expectedRevision: b.revision,
+      expectedVersion: 0,
+      reason: 'Retrospective recovery of pilot plan',
+      retrospective: true,
+      idempotencyKey: 'm2-b-retro',
+      plan
+    });
+    assert.equal(b.planVersion, 1);
+    assert.equal(b.plan.provenance.kind, 'retrospective_recovery');
+    assert.equal(b.plan.provenance.preRegistered, false);
+    assert.equal(b.plan.provenance.historicalPreRegistrationPreservedAbsent, true);
+
+    // Cannot mark retrospective when plan already exists
+    await assert.rejects(
+      caller.call('revise_mission_plan', {
+        missionId: b.missionId,
+        expectedRevision: b.revision,
+        expectedVersion: 1,
+        reason: 'Invalid retrospective',
+        retrospective: true,
+        idempotencyKey: 'm2-b-bad-retro',
+        plan
+      }),
+      /INVALID_INPUT/
+    );
+  } finally {
+    srv.kill();
+    await once(srv, 'close').catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

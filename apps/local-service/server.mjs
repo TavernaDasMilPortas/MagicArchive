@@ -420,12 +420,13 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];
       if(u.pathname==='/api/v1/missions'&&req.method==='POST')return json(res,201,missions.create(ctx,await body(req),key));
       if(u.pathname==='/api/v1/missions'&&req.method==='GET')return json(res,200,missions.list(ctx,{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
-      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|criteria|results|strategy|handoff))?$/);
+      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|diagnose|criteria|manual-evidence|validate|results|strategy|handoff))?$/);
       if(match){
        const [,mid,action]=match;
        if(req.method==='GET'){
         if(!action)return json(res,200,missions.read(ctx,mid));
         if(action==='resume')return json(res,200,missions.resume(ctx,mid));
+        if(action==='diagnose')return json(res,200,missions.diagnose(ctx,mid));
         if(action==='handoff')return json(res,200,missions.prepareHandoff(ctx,mid));
         if(action==='results')return json(res,200,{items:missions.results(ctx,mid)});
         if(action==='strategy')return json(res,200,missions.strategyHistory(ctx,mid,{cursor:Number(u.searchParams.get('cursor')??0),limit:Number(u.searchParams.get('limit')??50)}));
@@ -439,6 +440,8 @@ const server = createServer(async (req, res) => {
         if(action==='branches')return json(res,201,missions.create(ctx,a,key,mid));
         if(action==='transitions')return json(res,200,missions.transition(ctx,mid,a,key));
         if(action==='criteria')return json(res,200,missions.checkCriterion(ctx,mid,a,key));
+        if(action==='manual-evidence')return json(res,201,missions.recordManualEvidence(ctx,mid,a,key));
+        if(action==='validate')return json(res,200,missions.validate(ctx,mid,a,key));
        }
       }
       return json(res,404,{error:{code:'NOT_FOUND',message:'Mission route not found',retryable:false},requestId:randomUUID()});

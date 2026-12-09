@@ -257,6 +257,7 @@ export const defs = {
     plan: v2MissionPlanSchema,
     reason: { ...nonEmptyStr, maxLength: 500 },
     failedDelegationId: idStr,
+    retrospective: { ...bool, description: 'Set true ONLY when recovering an existing mission that has planVersion: null; preserves absence of historical pre-registration.' },
     idempotencyKey: { ...nonEmptyStr, maxLength: 128 }
   }, ['missionId', 'expectedRevision', 'expectedVersion', 'plan', 'reason', 'idempotencyKey'], {
     examples: [{

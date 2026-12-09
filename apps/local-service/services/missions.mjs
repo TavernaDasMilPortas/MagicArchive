@@ -78,14 +78,108 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    return {delegationId:d.delegationId,taskId:d.taskId,planVersion:d.planVersion,specialistId:d.specialistId,state,revision:d.revision??null,leaseExpiresAt:d.leaseExpiresAt??null,correctionCount:d.correctionCount??0,evidenceRefs:Array.isArray(d.evidenceRefs)?d.evidenceRefs:[],requiresReconciliation:active,ownershipGranted:false};
   });
  }
+ function diagnoseRow(p,r){
+  const body=JSON.parse(r.body),cp=plan(r),live=baselineFor(p);
+  const inconsistencies=[];
+  if(!cp){
+   inconsistencies.push({
+    code:'missing_plan_version',
+    severity:r.state==='preparing'?'info':'blocking',
+    message:'Mission has no registered plan (planVersion is null).',
+    recoveryAction:'revise_mission_plan',
+    details:{expectedRevision:r.revision,expectedVersion:0,retrospective:r.state!=='preparing'||Boolean(body.resumeState)}
+   });
+  }
+  if(['blocked','suspended'].includes(r.state)){
+   const targetResume=body.resumeState??(cp?'planned':'preparing');
+   inconsistencies.push({
+    code:r.state==='blocked'?'mission_blocked':'mission_suspended',
+    severity:'blocking',
+    message:`Mission is ${r.state}; transition back to "${targetResume}" before revising plan or continuing execution.`,
+    recoveryAction:'transition_mission',
+    details:{expectedRevision:r.revision,targetState:targetResume}
+   });
+  }
+  const blockingTasks=blockers(p,r);
+  if(blockingTasks.length){
+   inconsistencies.push({
+    code:'unacknowledged_blocking_questions',
+    severity:'blocking',
+    message:`Blocking creator consultations await acknowledgement for tasks: ${blockingTasks.join(', ')}.`,
+    recoveryAction:'list_mission_answers',
+    details:{blockingTaskIds:blockingTasks}
+   });
+  }
+  const baselineMatches=Boolean(cp&&live.status==='observed'&&digest(live)===digest(cp.baseline));
+  if(cp&&!baselineMatches){
+   inconsistencies.push({
+    code:'stale_baseline',
+    severity:r.state==='executing'||r.state==='review'?'warning':'info',
+    message:'Workspace baseline differs from current plan baseline.',
+    recoveryAction:r.state==='planned'||r.state==='review'?'revise_mission_plan':'transition_mission',
+    details:{liveStatus:live.status,sameCommit:Boolean(cp.baseline?.commit&&live.commit===cp.baseline.commit),expectedRevision:r.revision,expectedVersion:cp.version}
+   });
+  }
+  const openRuns=db.prepare("SELECT session_id AS sessionId,run_id AS runId FROM mission_run_links WHERE project_id=? AND mission_id=?").all(p,r.mission_id).filter(link=>{
+   const evs=db.prepare("SELECT json_extract(body,'$.eventType') AS t FROM events WHERE project=? AND json_extract(body,'$.sessionId')=? AND json_extract(body,'$.runId')=?").all(p,link.sessionId,link.runId).map(x=>x.t);
+   return evs.includes('run.started')&&!evs.includes('run.finished')&&!evs.includes('run.failed');
+  });
+  if(openRuns.length){
+   inconsistencies.push({
+    code:'open_declared_runs',
+    severity:'warning',
+    message:`Declared V1 run(s) still open: ${openRuns.map(x=>x.runId).join(', ')}.`,
+    recoveryAction:'finish_run',
+    details:{openRuns}
+   });
+  }
+  let allowedTransitions=[];
+  if(['blocked','suspended'].includes(r.state)){
+   allowedTransitions=[body.resumeState??(cp?'planned':'preparing')];
+  }else{
+   allowedTransitions=(TRANSITIONS[r.state]??[]).filter(s=>s!=='validated');
+  }
+  const recoveryGuidance=[];
+  if(['blocked','suspended'].includes(r.state)){
+   const targetResume=body.resumeState??(cp?'planned':'preparing');
+   recoveryGuidance.push({step:1,tool:'transition_mission',reason:`Unblock mission from ${r.state} to ${targetResume}`,args:{missionId:r.mission_id,expectedRevision:r.revision,targetState:targetResume}});
+  }
+  if(!cp){
+   recoveryGuidance.push({step:recoveryGuidance.length+1,tool:'revise_mission_plan',reason:'Register mission plan (use retrospective:true if work already occurred before plan registration)',args:{missionId:r.mission_id,expectedVersion:0,retrospective:true}});
+  }else if(!baselineMatches&&['planned','review'].includes(r.state)){
+   recoveryGuidance.push({step:recoveryGuidance.length+1,tool:'revise_mission_plan',reason:'Refresh plan baseline to match current workspace before executing or checking file_sha256 criteria',args:{missionId:r.mission_id,expectedVersion:cp.version}});
+  }
+  if(blockingTasks.length){
+   recoveryGuidance.push({step:recoveryGuidance.length+1,tool:'list_mission_answers',reason:'Check and acknowledge pending blocking questions with acknowledge_mission_answer',args:{missionId:r.mission_id}});
+  }
+  if(r.state==='implemented'){
+   recoveryGuidance.push({step:recoveryGuidance.length+1,tool:'POST /api/v1/missions/:id/validate (local_user)',reason:'Mission is implemented and awaiting local user homologation before archiving'});
+  }
+  return {
+   missionId:r.mission_id,
+   state:r.state,
+   revision:r.revision,
+   planVersion:r.current_plan_version,
+   hasPlan:Boolean(cp),
+   resumeState:body.resumeState??null,
+   baselineMatches,
+   allowedTransitions,
+   inconsistencies,
+   recoveryGuidance
+  };
+ }
+ function diagnose(ctx,mid){const p=projectOf(ctx),r=mission(p,mid);return diagnoseRow(p,r);}
  function revise(ctx,mid,input,key){
-  assertShape(input,['expectedRevision','expectedVersion','plan','reason','failedDelegationId'],['expectedRevision','expectedVersion','plan','reason']);const reason=shortText(input.reason,500),p=projectOf(ctx);
+  assertShape(input,['expectedRevision','expectedVersion','plan','reason','failedDelegationId','retrospective'],['expectedRevision','expectedVersion','plan','reason']);const reason=shortText(input.reason,500),p=projectOf(ctx);
+  if(input.retrospective!==undefined&&typeof input.retrospective!=='boolean')fail('INVALID_INPUT','Invalid retrospective flag');
+  const retrospective=input.retrospective===true;
   const request={mid,...input,reason},previous=retry(ctx,'plan',key,request);if(previous)return previous;
   const baseline=baselineFor(p);
   return command(ctx,'plan',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);
    if(input.expectedVersion!==(r.current_plan_version??0))fail('REVISION_CONFLICT','Plan version changed',409,true);
    if(['archived','validated','executing','blocked','suspended'].includes(r.state))fail('INVALID_TRANSITION','Review or resume mission before revising plan',422);
+   if(retrospective&&r.current_plan_version!==null)fail('INVALID_INPUT','Retrospective registration is only valid when current planVersion is null');
    const body=JSON.parse(r.body),old=plan(r),normalized=normalizeMissionPlan(input.plan,body.scope,old);
    const leases=leaseView(pid,r);
    if(leases.some(x=>x.requiresReconciliation&&!['expired_observed'].includes(x.state)))fail('RECOVERY_REQUIRED','Release or reconcile live/unknown delegations before revising plan',409);
@@ -97,9 +191,11 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
     if(!priorTask||!nextTask||digest({title:priorTask.title,dependsOn:priorTask.dependsOn})===digest({title:nextTask.title,dependsOn:nextTask.dependsOn}))fail('INVALID_INPUT','Describe changed approach in existing task title or dependencies');
     replan={failedDelegationId:id,taskId:failure.taskId,priorPlanVersion:old.version,priorPlanHash:old.hash,declaredEvidenceRefs:failure.evidenceRefs,priorResultIds:db.prepare('SELECT result_id FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? AND task_id=? ORDER BY rowid LIMIT 200').all(pid,mid,old.version,failure.taskId).map(x=>x.result_id)};
    }
-   const version=(r.current_plan_version??0)+1,payload={...normalized,baseline,reason,createdAt:now(),...(replan?{replan}: {})},hash=digest(payload);
+   const version=(r.current_plan_version??0)+1,at=now();
+   const provenance=retrospective?{kind:'retrospective_recovery',preRegistered:false,registeredRetrospectivelyAt:at,historicalPreRegistrationPreservedAbsent:true}:{kind:'pre_registered',preRegistered:true};
+   const payload={...normalized,baseline,reason,createdAt:at,provenance,...(replan?{replan}: {})},hash=digest(payload);
    db.prepare('INSERT INTO mission_plans(project_id,mission_id,version,hash,body) VALUES(?,?,?,?,?)').run(pid,mid,version,hash,JSON.stringify(payload));
-   const next=update(r,'planned',body,version);journal(ctx,next,'plan_revised',{version,hash,revision:next.revision,previousVersion:r.current_plan_version,...(replan?{replan}: {})},events);
+   const next=update(r,'planned',body,version);journal(ctx,next,'plan_revised',{version,hash,revision:next.revision,previousVersion:r.current_plan_version,provenance,...(replan?{replan}: {})},events);
    if(old){
     const priorQuestions=db.prepare("SELECT question_id,body FROM mission_questions WHERE project_id=? AND mission_id=? AND plan_version=?").all(pid,mid,old.version);
     for(const q of priorQuestions){
@@ -142,13 +238,49 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   return command(ctx,'transition',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);const body=JSON.parse(r.body),target=input.targetState;
    if(target==='validated')fail('POLICY_DENIED','Validation cannot be declared; reviewed acceptance activation pending',403);
-   const resume=['blocked','suspended'].includes(r.state)&&body.resumeState===target;
-   if(!resume&&!TRANSITIONS[r.state].includes(target))fail('INVALID_TRANSITION','Transition not permitted',422);
+   const fallbackResume=!body.resumeState?(r.current_plan_version?'planned':'preparing'):body.resumeState;
+   const resume=['blocked','suspended'].includes(r.state)&&fallbackResume===target;
+   if(!resume&&!TRANSITIONS[r.state].includes(target))fail('INVALID_TRANSITION',`Transition from "${r.state}" to "${target}" not permitted (allowed: ${['blocked','suspended'].includes(r.state)?fallbackResume:TRANSITIONS[r.state].filter(s=>s!=='validated').join(', ')||'none'})`,422);
    if(target==='archived'&&ctx.kind!=='local_user')fail('POLICY_DENIED','Archive requires local user',403);
    if(target==='implemented'&&blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
-   if(target==='executing'&&(!plan(r)||live.status!=='observed'||digest(live)!==digest(plan(r).baseline)))fail('STALE_BASELINE','Observe matching plan baseline before execution',409);
+   if(target==='executing'&&(!plan(r)||live.status!=='observed'||digest(live)!==digest(plan(r).baseline)))fail('STALE_BASELINE','Observe matching plan baseline before execution (call revise_mission_plan with reason "refresh baseline" if workspace changed)',409);
    if(['blocked','suspended'].includes(target))body.resumeState=r.state;else if(resume)delete body.resumeState;
    const next=update(r,target,body);journal(ctx,next,'state_changed',{from:r.state,to:target,reason,revision:next.revision},events);return view(next);
+  });
+ }
+ function recordManualEvidence(ctx,mid,input,key){
+  if(ctx.kind!=='local_user')fail('POLICY_DENIED','Manual homologation evidence requires local user',403);
+  assertShape(input,['expectedRevision','planVersion','taskId','criterionId','outcome','notes','evidenceRefs'],['expectedRevision','planVersion','taskId','criterionId','outcome','notes']);
+  if(!['passed','failed'].includes(input.outcome))fail('INVALID_INPUT','Outcome must be passed or failed');
+  const notes=shortText(input.notes,2000),refs=Array.isArray(input.evidenceRefs)?input.evidenceRefs.map(x=>shortText(x,500)).slice(0,20):[];
+  return command(ctx,'manual_evidence',key,{mid,...input,notes,evidenceRefs:refs},(pid,events)=>{
+   const r=mission(pid,mid);checkRev(r,input.expectedRevision);const cp=plan(r);
+   if(!cp||cp.version!==input.planVersion)fail('REVISION_CONFLICT','Plan version mismatch',409,true);
+   const task=cp.tasks.find(t=>t.id===input.taskId),crit=task?.criteria.find(c=>c.id===input.criterionId);
+   if(!crit)fail('NOT_FOUND','Criterion not found in plan',404);
+   const evidenceId=randomUUID(),at=now();
+   const body=JSON.parse(r.body);
+   const record={evidenceId,planVersion:cp.version,taskId:task.id,criterionId:crit.id,outcome:input.outcome,notes,evidenceRefs:refs,actor:'local-user',at};
+   body.manualEvidence=[...(body.manualEvidence??[]),record];
+   const e=journal(ctx,r,'manual_evidence_recorded',record,events,[evidenceId]);
+   db.prepare('INSERT INTO evidence(evidence_id,scope_id,event_id,kind,provenance,baseline_digest,artifact_hash,coverage_json,body) VALUES(?,?,?,?,?,?,?,?,?)').run(evidenceId,r.scope_id,e.eventId,'human_homologation','local_user_manual_homologation',cp.baseline?.dirtyDigest??'0'.repeat(64),digest(record),JSON.stringify({complete:true,criterionId:crit.id}),JSON.stringify(record));
+   const next=update(r,r.state,body);
+   return {recorded:true,evidenceId,record,mission:view(next)};
+  });
+ }
+ function validateMission(ctx,mid,input,key){
+  if(ctx.kind!=='local_user')fail('POLICY_DENIED','Human homologation requires local user',403);
+  assertShape(input,['expectedRevision','reason','evidenceRefs'],['expectedRevision','reason']);
+  const reason=shortText(input.reason,1000),refs=Array.isArray(input.evidenceRefs)?input.evidenceRefs.map(x=>shortText(x,500)).slice(0,20):[];
+  return command(ctx,'validate',key,{mid,...input,reason,evidenceRefs:refs},(pid,events)=>{
+   const r=mission(pid,mid);checkRev(r,input.expectedRevision);
+   if(!['implemented','review'].includes(r.state))fail('INVALID_TRANSITION','Mission must be in implemented or review state before human validation',422);
+   if(blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
+   const body=JSON.parse(r.body);
+   body.humanHomologation={approved:true,reason,evidenceRefs:refs,actor:'local-user',at:now()};
+   const next=update(r,'validated',body);
+   journal(ctx,next,'state_changed',{from:r.state,to:'validated',reason,actor:'local-user',revision:next.revision},events,refs);
+   return view(next);
   });
  }
  function read(ctx,mid){return view(mission(projectOf(ctx),mid))}
@@ -230,7 +362,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const p=projectOf(ctx),r=mission(p,mid),m=view(r),live=baselineFor(p);
   const bindings=db.prepare('SELECT session_id AS sessionId,binding_version AS version,state FROM session_bindings WHERE project_id=? AND mission_id=? ORDER BY session_id,binding_version LIMIT 200').all(p,mid);
   const runs=db.prepare('SELECT session_id AS sessionId,run_id AS runId,attribution FROM mission_run_links WHERE project_id=? AND mission_id=? ORDER BY session_id,run_id LIMIT 200').all(p,mid);
-  return {mission:m,questions:questions(ctx,mid),blockingTaskIds:blockers(p,r),liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
+  return {mission:m,questions:questions(ctx,mid),blockingTaskIds:blockers(p,r),liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),diagnostics:diagnoseRow(p,r),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
  }
  function checkCriterion(ctx,mid,input,key){
   assertShape(input,['expectedRevision','planVersion','taskId','criterionId']);const p=projectOf(ctx);
@@ -241,7 +373,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   if(!criterion||criterion.type!=='technical'||criterion.check.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Only exact-file SHA-256 criterion supported; other checkers remain pending',503);
   // Capture the live bytes outside the SQLite transaction, then CAS the plan.
   const before=baselineFor(p);
-  if(before.status!=='observed'||digest(before)!==digest(initialPlan.baseline))fail('STALE_BASELINE','Plan baseline differs from live workspace',409);
+  if(before.status!=='observed'||digest(before)!==digest(initialPlan.baseline))fail('STALE_BASELINE','Plan baseline differs from live workspace. Revise the plan baseline via revise_mission_plan(expectedRevision, expectedVersion, plan, reason: "refresh baseline") in review/planned state before re-checking.',409);
   const observed=inspectFile(p,criterion.check.path);
   if(observed?.path!==criterion.check.path||!/^[a-f0-9]{64}$/.test(observed.sha256??''))fail('INSUFFICIENT_EVIDENCE','Invalid file observation',422);
   const after=baselineFor(p);
@@ -298,5 +430,5 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   });
  }
  function results(ctx,mid){const p=projectOf(ctx),r=mission(p,mid);return db.prepare('SELECT plan_version AS planVersion,task_id AS taskId,criterion_id AS criterionId,result_id AS resultId,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? ORDER BY rowid DESC LIMIT 200').all(p,r.mission_id).map(x=>({...JSON.parse(x.body),planVersion:x.planVersion,taskId:x.taskId,criterionId:x.criterionId,resultId:x.resultId}));}
- return {create,revise,bind,transition,read,list,resume,checkCriterion,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
+ return {create,revise,bind,transition,read,list,resume,diagnose,checkCriterion,recordManualEvidence,validate:validateMission,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
 }
