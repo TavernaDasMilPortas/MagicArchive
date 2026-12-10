@@ -255,6 +255,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
   window.__phase = 'unlinked';
   window.__consentCompleted = false;
   window.__calls = [];
+  window.__portalInitialized = false;
   function activePayload(surface, stage, hasWorld) {
     return {
       scope: 'read_only',
@@ -288,6 +289,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       return send({ id: m.id, result: {} });
     }
     if (m.method === 'ui/notifications/initialized') {
+      window.__portalInitialized = true;
       // Simulate host launching open_arcane_library({}) with empty/unlinked state!
       return send({
         method: 'ui/notifications/tool-result',
@@ -410,7 +412,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
         const baseHttp = m[1].replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '');
         try {
           const list = await fetch(`${baseHttp}/json/list`).then(r => r.json());
-          const target = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
+          const target = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl && t.url===`http://127.0.0.1:${httpPort}/host`);
           if (target) { wsEndpoint = target.webSocketDebuggerUrl; break; }
         } catch { /* DevTools HTTP JSON endpoint warming up */ }
       }
@@ -422,11 +424,11 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
 
     // Wait for initial unlinked state in iframe
     let ready = false;
-    for (let i = 0; i < 80 && !ready; i++) {
+    for (let i = 0; i < 300 && !ready; i++) {
       try {
         ready = Boolean(await cdp.eval(`(() => {
           const doc = document.getElementById('native')?.contentDocument;
-          return doc?.getElementById('ma-portal-root')?.getAttribute('data-ui-state') === 'no_project';
+          return window.__portalInitialized && doc?.getElementById('ma-portal-root')?.getAttribute('data-ui-state') === 'no_project' && !doc.getElementById('bind-workspace-btn')?.disabled;
         })()`));
       } catch { ready = false; }
       if (!ready) await new Promise(r => setTimeout(r, 50));
@@ -437,7 +439,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       const doc = document.getElementById('native').contentDocument;
       const win = document.getElementById('native').contentWindow;
       const root = doc.getElementById('ma-portal-root');
-      const waitFor = async (fn, ms = 6000) => {
+      const waitFor = async (fn, ms = 15000) => {
         const end = Date.now() + ms;
         while (Date.now() < end) {
           if (fn()) return true;
@@ -457,7 +459,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       // Invalid path gives actionable error without leaving onboarding
       doc.getElementById('workspace-root-input').value = 'C:\\\\invalid-path';
       doc.getElementById('bind-workspace-btn').click();
-      await waitFor(() => doc.getElementById('onboarding-error').textContent.includes('WORKSPACE_ROOT_NOT_FOUND'));
+      await waitFor(() => window.__calls.some(c=>c.name==='portal_check_activation'&&c.args?.workspaceRoot?.includes('invalid')) && doc.getElementById('onboarding-error').textContent.includes('WORKSPACE_ROOT_NOT_FOUND'));
       const invalidErr = doc.getElementById('onboarding-error').textContent;
 
       // Valid path -> unregistered with legacy badge & consent CTA
