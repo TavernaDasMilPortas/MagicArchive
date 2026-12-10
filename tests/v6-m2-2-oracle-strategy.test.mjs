@@ -117,3 +117,15 @@ test('M2.2: critical R3/R4 risk escalates to council_review + deep_review and st
   assert.equal(stale.flow, 'investigate_stale_baseline');
   assert.equal(stale.cacheEligible, false);
 });
+
+test('CLOSE-06: override cannot bypass missing quota, critical risk or unknown strategy names',()=>{
+ const resume=makeResume({tasks:[{id:'t1',title:'A',weight:.5,dependsOn:[],criteria:[{id:'c1',type:'human'}]},{id:'t2',title:'B',weight:.5,dependsOn:[],criteria:[{id:'c2',type:'human'}]}]});
+ const noQuota=selectAdaptiveStrategy({resume,capabilities:{parallelSupported:true},manualOverride:{topology:'parallel_independent'}});
+ assert.equal(noQuota.appliedOverride,null);
+ assert.equal(noQuota.topology,'specialist_sequential');
+ const critical=selectAdaptiveStrategy({resume,impact:{risk:'R4'},manualOverride:{topology:'single',reasoning:'standard'}});
+ assert.equal(critical.topology,'council_review');
+ assert.equal(critical.reasoning,'deep_review');
+ assert.equal(critical.appliedOverride,null);
+ assert.equal(selectAdaptiveStrategy({resume,manualOverride:{topology:'invented'}}).appliedOverride,null);
+});
