@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { id } from '../domain/index.mjs';
 import { digest, fail } from '../domain/commands.mjs';
@@ -45,7 +45,7 @@ function renderCustomAgentMarkdown({ definition, toolScope, portableRefs, hostSy
     'name: '+JSON.stringify(definition.id),
     'description: '+JSON.stringify('MagicArchive specialist '+definition.id+' for '+(definition.ownershipPaths.join(', ')||'scoped consultation')),
     'tools: '+JSON.stringify(toolScope),
-    'mainAgent: false',
+    'mainAgent: true',
     'subagent: true',
     'model: inherit',
     'commandExecutionPolicy: off',
@@ -129,7 +129,7 @@ export function previewAgentMaterialization({
     version: def.version,
     role: def.role,
     artifactKind: def.artifactKind,
-    toolScope: cleanTools,
+    toolScope: projectToHostAgentsDir?cleanTools.filter(x=>x==='read_file'):cleanTools,
     ownershipPaths: def.ownershipPaths,
     portableRefs: cleanRefs,
     hostProjection: projectToHostAgentsDir
@@ -232,6 +232,7 @@ export function applyAgentMaterialization({
   const entry = {
     materializationId: operationId??`mat-${randomUUID().replace(/-/g, '').slice(0, 16)}`,
     previewHash:preview.previewHash,
+    rootFingerprint:digest(realpathSync.native(root)),
     projectId,
     definitionId: preview.definitionId,
     version: preview.version,
@@ -282,7 +283,9 @@ export function rollbackAgentMaterialization({
   const idx = items.findIndex(x => x.materializationId === materializationId);
   if (idx < 0) fail('NOT_FOUND', 'Agent materialization record not found', 404);
   const entry = items[idx];
+  if(entry.rootFingerprint&&entry.rootFingerprint!==digest(realpathSync.native(root)))fail('SCOPE_DENIED','Projection belongs to a different workspace root',403);
   if (entry.state === 'rolled_back') return entry;
+  if(items.slice(idx+1).some(x=>x.definitionId===entry.definitionId&&x.hostProjectionSurface===entry.hostProjectionSurface&&x.state!=='rolled_back'))fail('REVISION_CONFLICT','Reconcile the latest projection first',409);
 
   const allowedPrefixes = ['docs/magicarchive/agents/', '.agents/agents/'];
   for (const f of entry.files) {
