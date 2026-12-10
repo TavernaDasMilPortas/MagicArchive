@@ -106,9 +106,16 @@ test('M2.1 / R-V6-06: versioned approvals bind targetHash/planVersion, reject ag
       operationKind: 'foundation.materialize',
       targetHash,
       planVersion: 2,
+      missionId:'m-1',
       approval: granted
     });
     assert.equal(ok.authorized, true);
+    const req={operationKind:'foundation.materialize',targetHash,planVersion:2,missionId:'m-1'};
+    assert.equal(approvals.evaluate(agentCtx,req,{approvalId:granted.approvalId}).authorized,true);
+    assert.equal(evaluateAuthorization({actor:agentCtx,...req,missionId:'another-mission',approval:granted}).authorized,false);
+    assert.equal(evaluateAuthorization({actor:agentCtx,...req,targetHash:null,approval:granted}).authorized,false);
+    assert.equal(evaluateAuthorization({actor:{kind:'project_agent',principalId:'agent:other',projectId:'other'},...req,approval:granted}).authorized,false);
+    assert.equal(evaluateAuthorization({actor:null,operationKind:'mission.plan'}).authorized,false);
 
     // Stale targetHash or planVersion rejected
     const staleHash = evaluateAuthorization({
@@ -116,6 +123,7 @@ test('M2.1 / R-V6-06: versioned approvals bind targetHash/planVersion, reject ag
       operationKind: 'foundation.materialize',
       targetHash: 'b'.repeat(64),
       planVersion: 2,
+      missionId:'m-1',
       approval: granted
     });
     assert.equal(staleHash.authorized, false);
@@ -125,6 +133,7 @@ test('M2.1 / R-V6-06: versioned approvals bind targetHash/planVersion, reject ag
       operationKind: 'foundation.materialize',
       targetHash,
       planVersion: 3,
+      missionId:'m-1',
       approval: granted
     });
     assert.equal(stalePlan.authorized, false);
@@ -141,9 +150,11 @@ test('M2.1 / R-V6-06: versioned approvals bind targetHash/planVersion, reject ag
       operationKind: 'foundation.materialize',
       targetHash,
       planVersion: 2,
+      missionId:'m-1',
       approval: revoked
     });
     assert.equal(afterRevoke.authorized, false);
+    assert.equal(approvals.evaluate(agentCtx,req,{approvalId:granted.approvalId}).authorized,false);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
