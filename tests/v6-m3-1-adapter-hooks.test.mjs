@@ -44,6 +44,14 @@ test('M3.1 / R-V6-05: isolates 2 chats and 2 missions without temporal inference
     assert.equal(s2Dup.duplicate, true);
     assert.equal(s1.event.missionId, 'mission-1');
 
+    // Explicit conflicting identity cannot be treated as a current execution.
+    const mismatched = adapter.ingestHook({projectId:pid,sessionId:'chat-A',missionId:'mission-2',hookEventName:'PreInvocation',eventId:'misbound'});
+    assert.equal(mismatched.event.attribution,'unattributed');
+    assert.equal(mismatched.event.missionId,null);
+    assert.equal(mismatched.event.observationOnly,true);
+    assert.throws(()=>adapter.ingestHook({projectId:pid,sessionId:'chat-B',hookEventName:'PreInvocation',eventId:'misbound'}),err=>err.code==='REVISION_CONFLICT');
+    assert.throws(()=>adapter.ingestHook({projectId:pid,sessionId:'chat-A',hookEventName:'Stop',eventId:'misbound'}),err=>err.code==='REVISION_CONFLICT');
+
     // 5. Offline queue when Core is unavailable -> survives restart -> flushes with dedupe
     const queued = adapter.ingestHook(
       { projectId: pid, conversationId: 'chat-B', hookEventName: 'PreToolUse', toolCall: { id: 'tc-b1', name: 'run_command' }, stepIdx: 1 },
