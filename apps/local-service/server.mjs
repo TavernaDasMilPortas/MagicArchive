@@ -54,6 +54,7 @@ import { prepareCandidate, getCandidateDiff, installCandidate, rollbackCandidate
 import {planStrategy,guardMissionLease} from '../../packages/project-kit/delegation/strategy.mjs';
 import { suggestSpecialist, openDelegations } from '../../packages/project-kit/delegation/index.mjs';
 import { openMetrics } from '../../packages/project-kit/metrics/index.mjs';
+import { buildHonestObservatoryReport } from '../../packages/project-kit/metrics/honest-observatory.mjs';
 import {inspectUnityAssets} from '../../packages/portal-unity/inspect.mjs';
 import {openPortalCapabilities} from './services/portal-capabilities.mjs';
 import {scopeAllows} from '../../packages/domain/missions.mjs';
@@ -1105,7 +1106,15 @@ const server = createServer(async (req, res) => {
       }
       const incidents = conf ? searchIncidents(conf.root, '').items : [];
       const optInParam = u.searchParams.has('optIn') ? u.searchParams.get('optIn') !== 'false' : undefined;
-      return json(res, 200, metrics.computeMetrics(project, { events, delegations: delegations.listDelegations(project), incidents, hookDiagnostics: computeHookDiagnostics(project), optIn: optInParam }));
+      const summary = metrics.computeMetrics(project, { events, delegations: delegations.listDelegations(project), incidents, hookDiagnostics: computeHookDiagnostics(project), optIn: optInParam });
+      // Additive response: older consumers retain their fields. Never send
+      // account quota snapshots to project agents or infer host verification.
+      const observation = !demo && conf ? observatory.summary(project) : null;
+      const observatoryReport = buildHonestObservatoryReport({
+        metricsSummary: summary,
+        observatorySummary: observation
+      });
+      return json(res, 200, { ...summary, observatoryReport });
     }
     if (req.method === 'POST' && u.pathname === '/api/metrics/outcome') {
       const a = await body(req);
