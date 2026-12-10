@@ -53,7 +53,7 @@ test('R-V6-02 / PE-08: 63-char packageHash is rejected at candidate.proposed, 64
   assert.doesNotThrow(() => validateLifecycle(validEvent, makeCandidateState(null)));
 });
 
-test('R-V6-02 / PE-07: baseline documents v1 activated -> v2 reproposal block before M6.1', () => {
+test('R-V6-02 / PE-07: versioned successors preserve v1 identity and reject missing or stale binding', () => {
   const reproposeEvent = {
     eventType: 'candidate.proposed',
     source: 'agent',
@@ -70,11 +70,11 @@ test('R-V6-02 / PE-07: baseline documents v1 activated -> v2 reproposal block be
   assert.doesNotThrow(() => validateLifecycle(reproposeEvent, makeCandidateState('rejected')));
   assert.doesNotThrow(() => validateLifecycle(reproposeEvent, makeCandidateState('install_failed')));
 
-  // Activated v1 currently rejects same-ID v2 proposal until M6.1 introduces versioned candidate revisions:
-  assert.throws(
-    () => validateLifecycle(reproposeEvent, makeCandidateState('activated')),
-    /Invalid candidate transition/
-  );
+  assert.throws(()=>validateLifecycle(reproposeEvent,makeCandidateState('activated')), /recorded prior activation/);
+  const active=makeCandidateState('activated',{version:1,revision:1,lastActivation:{version:1,packageHash:'a'.repeat(64)}});
+  assert.throws(()=>validateLifecycle(reproposeEvent,active), /higher, distinct staged package version/);
+  assert.throws(()=>validateLifecycle({...reproposeEvent,payload:{...reproposeEvent.payload,version:1}},active),/higher, distinct staged package version/);
+  assert.doesNotThrow(()=>validateLifecycle({...reproposeEvent,payload:{...reproposeEvent.payload,version:2}},active));
 });
 
 test('R-V6-04 / PE-11: initial record_mission_strategy requires a plan and allows omitting expectedStrategyHash only once', () => {
