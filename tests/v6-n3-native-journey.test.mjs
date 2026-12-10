@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {applyMigrations} from '../apps/local-service/migrations.mjs';
+import {openHumanIntents} from '../apps/local-service/services/human-intents.mjs';
+import {openAgentProjections} from '../apps/local-service/services/agent-projections.mjs';
+import {openNativeExecution} from '../apps/local-service/services/native-execution.mjs';
+import {workspaceInspection} from '../apps/local-service/services/workspace-inspection.mjs';
+import {openCouncil} from '../apps/local-service/services/council.mjs';
+import {corePolicyDigest,corePolicyVersion} from '../apps/local-service/services/policy.mjs';
+import {buildAgentDefinition} from '../packages/domain/mages.mjs';
+import {invokeDocumentedAgy} from '../packages/adapter-antigravity/cli-transport.mjs';
+const projectId='project-2222333344445555',agent={projectId,kind:'project_agent',principalId:'agent:'+projectId},user={projectId,kind:'local_user',principalId:'local-user'};
+const approve=(broker,i)=>{const v=broker.readForDecision(user,i.intentId);return broker.decide(user,{intentId:v.intentId,expectedRevision:v.revision,previewHash:v.previewHash,decisionNonce:v.decisionNonce,decision:'approve'})};
+function fixture(){
+ const temp=mkdtempSync(join(tmpdir(),'ma-n3-')),root=join(temp,'project'),dataDir=join(temp,'data');
+ mkdirSync(join(root,'Assets','Combat'),{recursive:true});mkdirSync(dataDir);
+ writeFileSync(join(root,'Assets','Combat','A.cs'),'class A {}');
+ const db=new DatabaseSync(':memory:');applyMigrations(db);
+ const entry={id:'mage-combat',scope:'project',projectId,role:'specialist',entityKind:'agent_definition',executionMode:'specialist_definition',paths:['Assets/Combat'],state:'active'};
+ entry.definition=buildAgentDefinition(entry,{projectId});
+ const catalogFor=()=>[entry],rootFor=()=>root,mission={missionId:'m1',projectId,revision:1,planVersion:1,state:'executing',scope:{included:['Assets/Combat'],excluded:[]},plan:{hash:'a'.repeat(64),tasks:[{id:'t1',title:'Review',dependsOn:[]}]}};
+ const missions={resume:()=>({mission,baselineChanged:false,liveBaseline:{hash:'b'.repeat(64)},acceptedTaskIds:[],blockingTaskIds:[]})};
+ const d={projectId,missionId:'m1',delegationId:'d1',taskId:'t1',specialistId:entry.id,planVersion:1,state:'reserved',revision:1,leaseId:'lease-1',fencingEpoch:1,leaseExpiresAt:Date.now()+300000,readScope:['Assets/Combat/A.cs'],writeScope:[],goal:'Read',acceptance:'Report',policyReceipt:{policyDigest:corePolicyDigest,policyVersion:corePolicyVersion,missionId:'m1',planVersion:1,targetHash:mission.plan.hash,taskAuthority:{}}};
+ db.prepare('INSERT INTO delegations VALUES(?,?,?,?,?,?,?,?,?)').run(d.delegationId,projectId,d.missionId,d.planVersion,d.taskId,d.specialistId,d.state,JSON.stringify(d),Date.now());
+ const agentProjections=openAgentProjections({rootFor,catalogFor,dataDir});
+ const council=openCouncil(db,{validateMission:()=>mission,resolveEvidence:(_,__,refs)=>refs.filter(x=>x==='e1')});
+ let revoked=false,invocations=0;
+ const nativeExecution=openNativeExecution(db,{missions,policyApprovals:{guardTaskAuthority(){if(revoked)throw Object.assign(Error('Revoked'),{code:'POLICY_DENIED'})}},rootFor,catalogFor,inspection:workspaceInspection(rootFor,{protectedRoots:[dataDir]}),dataDir,findExecutable:()=>process.execPath,invoke:async()=>{invocations++;return {state:'completed',hostExecutionVerified:true,externalRunRef:'forged-run',response:'fixture',summaryDigest:'a'.repeat(64)}}});
+ const broker=openHumanIntents(db,{missions,agentProjections,council,nativeExecution});
+ return {db,root,dataDir,broker,agentProjections,council,nativeExecution,mission,revoked:()=>{revoked=true},count:()=>invocations,close(){db.close();rmSync(temp,{recursive:true,force:true,maxRetries:5,retryDelay:50})}};
+}
+test('N3: exact projection requires a local decision; candidate is not host discovery; rollback preserves edits',()=>{
+ const f=fixture();try{
+ const input={operationKind:'mage.projection.install',targetId:'mage-combat',targetRevision:1,reason:'Install candidate',idempotencyKey:'projection'};
+ const i=f.broker.request(agent,input),path=join(f.root,'.agents','agents','mage-combat.md');
+ assert.equal(existsSync(path),false);
+ assert.throws(()=>f.agentProjections.apply(agent,i),{code:'POLICY_DENIED'});
+ const a=approve(f.broker,i);assert.equal(existsSync(path),false);
+ const effect=f.agentProjections.apply(user,a);
+ assert.equal(effect.state,'materialized');assert.equal(effect.hostDiscoveryStatus,'materialized_only');
+ assert.match(readFileSync(path,'utf8'),/name: "mage-combat"/);
+ assert.equal(f.agentProjections.apply(user,a).materializationId,effect.materializationId);
+ const roll=approve(f.broker,f.broker.request(agent,{operationKind:'mage.projection.rollback',targetId:effect.materializationId,targetRevision:1,reason:'Rollback candidate',idempotencyKey:'rollback'}));
+ writeFileSync(path,'# human customization');
+ assert.throws(()=>f.agentProjections.apply(user,roll),{code:'CUSTOMIZATION_CONFLICT'});
+ assert.equal(readFileSync(path,'utf8'),'# human customization');
+ }finally{f.close()}
+});
+test('N3: native request and injected fixture do not count as verified host; stale/revoked authority refuses start',async()=>{
+ const f=fixture();try{
+ const input={operationKind:'native.run',targetId:'d1',targetRevision:1,reason:'Read-only approved files',idempotencyKey:'native'};
+ const i=f.broker.request(agent,input);assert.equal(f.count(),0);
+ assert.equal(i.preview.nativeRun.files[0].path,'Assets/Combat/A.cs');
+ const a=approve(f.broker,i);assert.equal(f.count(),0);
+ assert.throws(()=>f.nativeExecution.start(agent,a),{code:'POLICY_DENIED'});
+ const result=f.nativeExecution.start(user,a);
+ await new Promise(resolve=>setImmediate(resolve));
+ const done=f.nativeExecution.read(agent,result.dispatchId);
+ assert.equal(done.state,'mock_completed');assert.equal(done.hostExecutionVerified,false);assert.equal(f.count(),1);
+ assert.equal(f.nativeExecution.start(user,a).dispatchId,result.dispatchId);assert.equal(f.count(),1);
+ const second=approve(f.broker,f.broker.request(agent,{...input,idempotencyKey:'second'}));
+ f.revoked();assert.throws(()=>f.nativeExecution.start(user,second),{code:'POLICY_DENIED'});
+ assert.equal(f.count(),1);
+ }finally{f.close()}
+});
+test('N3: human attestation requires distinct authenticated requester and verified Core evidence',()=>{
+ const f=fixture();try{
+ const q=f.council.openRequest(agent,{requestId:'c1',tier:'technical',missionId:'m1',taskId:'t1',requesterId:'mage-a',question:'Review evidence'});
+ const i=f.broker.request(agent,{operationKind:'council.review.attest',targetId:q.requestId,targetRevision:q.revision,reason:'Distinct local review',decision:'Evidence is sufficient for advisory conclusion',evidenceRefs:['e1'],idempotencyKey:'attest'});
+ approve(f.broker,i);
+ const opinion=f.council.readRequest(agent,q.requestId).opinions[0];
+ assert.equal(opinion.humanReviewAttested,true);assert.equal(opinion.independentEvaluation,false);
+ assert.equal(opinion.distinctAuthenticatedPrincipal,true);
+ }finally{f.close()}
+});
+test('N3: documented CLI driver verifies listing, pins explicit model, never equates fixture with live host',async()=>{
+ const calls=[];
+ const runner=async(_,args)=>{calls.push(args);return {code:0,forced:null,stdout:args[0]==='--version'?'agy 1.5.27':args[0]==='agents'?'ma-fixture':args[0]==='models'?'model-fixture':JSON.stringify({status:'SUCCESS',conversation_id:'fixture-run',response:'findings'}),stderr:''}};
+ const input={executable:process.execPath,workspace:tmpdir(),agentName:'ma-fixture',prompt:'Review fixture',runner,modelId:'model-fixture',effort:'high'};
+ const result=await invokeDocumentedAgy(input);
+ assert.equal(result.state,'completed');assert.equal(result.hostExecutionVerified,false);
+ assert(calls.at(-1).includes('--agent'));assert(calls.at(-1).includes('--effort'));
+ await assert.rejects(()=>invokeDocumentedAgy({...input,agentName:'missing'}),{code:'CAPABILITY_UNAVAILABLE'});
+});
