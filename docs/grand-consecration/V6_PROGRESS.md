@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M2.4
-currentSlice: M3.1
+lastCompletedSlice: M3.1
+currentSlice: M3.2
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -20,25 +20,21 @@ commits:
   - 2a8df5ba61dd3182119d8cdc4e96569b3fab7f19
   - a87fd7b2213e82e33834eee6e6655908a2d7b4d3
   - 27742d5945f3312a2fa8e11d4d346db877d5c027
+  - 9b70990d51c00b17004a52bff2d886435e2e02fa
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - apps/local-service/services/assisted-quota.mjs
-  - apps/dashboard/src/components/PersistentMissionsPanel.tsx
-  - tests/v6-m2-4-quota-efficiency.test.mjs
+  - packages/adapter-antigravity/adapter.mjs
+  - tests/v6-m3-1-adapter-hooks.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
-  - command: "node --test tests/v6-m2-4-quota-efficiency.test.mjs tests/assisted-quota.test.mjs tests/v554-hotfix-dashboard.test.mjs"
-    result: "pass 5/5 (exit 0, 17.45s) em 2026-12-10"
-  - command: "npm.cmd --prefix apps/dashboard run typecheck && npm.cmd --prefix apps/dashboard run build"
-    result: "pass (exit 0, tsc + vite build 78 modules) em 2026-12-10"
-  - command: "node --test tests/v6-m2-3-council-correspondence.test.mjs tests/v554-m4-council-questions.test.mjs"
-    result: "pass 3/3 (exit 0, 6.53s) em 2026-12-10"
+  - command: "node --test tests/v6-m3-1-adapter-hooks.test.mjs tests/v554-m6-hooks-telemetry.test.mjs tests/communication.test.mjs"
+    result: "pass 4/4 (exit 0, 6.84s) em 2026-12-10"
 blockers:
-  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; Gate M2 completo em fixtures locais"
-nextSlice: "M3.1 — Adaptador Antigravity: interface canônica com capabilities/receipts, bind explícito sessão/run/tarefa/instância, allowlist/dedupe/fila/replay de hooks"
-nextAction: "Inspecionar packages/adapter-antigravity/hook.mjs, queue.mjs e plugins/antigravity/scripts/observe.mjs para implementar interface canônica e pipeline resiliente de hooks"
+  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; modo runtime do host requer observação real quando conectado"
+nextSlice: "M3.2 — Despacho único e por especialista + fallback cooperativo (packages/adapter-antigravity/)"
+nextAction: "Estender adapter.mjs para despacho nativo verificado vs handoff cooperativo explícito (proibindo skill_reference_only como invocação programática) e testar ciclo completo"
 ```
 
 ## Ledger de Fatias V6
@@ -58,7 +54,8 @@ nextAction: "Inspecionar packages/adapter-antigravity/hook.mjs, queue.mjs e plug
 | **M2.1** | `implemented_tested` | `2a8df5b` | Estendido `apps/local-service/services/policy.mjs` com perfis de autonomia (`supervised`, `balanced`, `expedition`, `custom`) separados de eficiência, `computeRiskLevel`/`evaluateAuthorization` computados pelo Core (ignorando risco declarado pelo cliente e preservando gates `R3`/`R4` e BL06/A09), e `openPolicyApprovals` versionado com revogação. `7/7 pass`. Push confirmado. | Seguir para `M2.2`. |
 | **M2.2** | `implemented_tested` | `a87fd7b` | Adicionado `selectAdaptiveStrategy` em `packages/project-kit/delegation/strategy.mjs` separando `topology`, `reasoning` e `flow`, escolhendo menor custo suficiente (`deterministic_first`), exigindo capacidade verificada + cota conhecida para `parallel_independent`, degradando para sequencial com justificativa e bloqueando override sem capacidade. `10/10 pass`. Push confirmado. | Seguir para `M2.3`. |
 | **M2.3** | `implemented_tested` | `27742d5` | Criado `apps/local-service/services/council.mjs` (`openCouncil`): Conselho em 4 níveis (`consultation`, `assistance`, `technical`, `supreme`), detecção de parecer simulado, preservação de divergências/critérios, bloqueio por falta de evidência e gates não contornáveis, recurso ao Supremo, expiração por timeout sem autoaprovação e Correspondência Arcana persistente sem escrita em sistema alheio. `3/3 pass`. Push confirmado. | Seguir para `M2.4`. |
-| **M2.4** | `implemented_tested` | *(commit desta fatia)* | Adicionado `evaluateBudgetAndModelGovernor` e `openBudgetCheckpoints` em `apps/local-service/services/assisted-quota.mjs` (perfis de eficiência independentes, cota `unknown != 0`, tokens nunca derivados de bytes, pausa segura por limite de cota/disco/concorrência e bloqueio de retomada após revogação) + card de Orçamento na Mesa em `PersistentMissionsPanel.tsx`. `5/5 pass` + dashboard `typecheck`/`build` ok. | **Gate M2 atingido em fixtures!** Avançar para `M3.1` (Adaptador Antigravity). |
+| **M2.4** | `implemented_tested` | `9b70990` | Adicionado `evaluateBudgetAndModelGovernor` e `openBudgetCheckpoints` em `apps/local-service/services/assisted-quota.mjs` (perfis de eficiência independentes, cota `unknown != 0`, tokens nunca derivados de bytes, pausa segura por limite de cota/disco/concorrência e bloqueio de retomada após revogação) + card de Orçamento na Mesa em `PersistentMissionsPanel.tsx`. `5/5 pass` + dashboard `typecheck`/`build` ok. | **Gate M2 atingido em fixtures!** Avançar para `M3.1` (Adaptador Antigravity). |
+| **M3.1** | `implemented_tested` | *(commit desta fatia)* | Criado `packages/adapter-antigravity/adapter.mjs` (`createAntigravityAdapter`: `capabilities()`, `bindSessionRun()`, `ingestHook()`, `flushQueue()`, `replayBoundEvents()`, `dispatch()`, `cancel()`, tabelas `adapter_explicit_bindings` e `adapter_hook_events`, allowlist/dedupe/reordenação/fila offline e separação estrita entre modo `mock` e host real sem inferência temporal). Verificado com `tests/v6-m3-1-adapter-hooks.test.mjs`, `v554-m6-hooks-telemetry` e `communication` (`4/4 pass`). | Avançar para `M3.2` (Despacho único/especialista + fallback cooperativo). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.
