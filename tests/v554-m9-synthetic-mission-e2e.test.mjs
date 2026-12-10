@@ -97,8 +97,19 @@ test('M9: full synthetic pilot mission over live MCP stdio + Core HTTP succeeds 
   let mcpProc = null;
   let mcp = null;
   try {
-    for (let i = 0; i < 100 && !out.includes('http://'); i++) await delay(50);
-    assert.ok(out.includes('http://'), out);
+    const deadline=Date.now()+20000;
+    let ready=false,lastError='';
+    while(Date.now()<deadline){
+      if(srv.exitCode!==null||srv.signalCode!==null)throw Error('Core exited before readiness: '+out);
+      try{
+        const t=readFileSync(join(data,'token'),'utf8').trim();
+        const response=await fetch('http://127.0.0.1:'+port+'/api/health/fast',{headers:{Authorization:'Bearer '+t},signal:AbortSignal.timeout(1000)});
+        if(response.ok&&(await response.json()).identityVerified===true){ready=true;break}
+        lastError='HTTP '+response.status;
+      }catch(e){lastError=e.code??e.name}
+      await delay(100);
+    }
+    assert.ok(ready,'Core readiness failed: '+lastError+'\n'+out);
     const adminToken = readFileSync(join(data, 'token'), 'utf8').trim();
 
     mcpProc = spawn(process.execPath, [resolve('packages/mcp-server/index.mjs')], { env, cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
