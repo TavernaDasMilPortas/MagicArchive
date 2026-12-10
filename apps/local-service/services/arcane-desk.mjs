@@ -16,10 +16,12 @@ function mageRow(a){
 }
 function temporaryRow(a){
  return {...row('entity',a.temporaryId,a.temporaryId,a.effectiveState??a.state,a.role,a.missionId,null,a.state==='ascension_proposed'?1:3),
+ decisionAction:a.state==='ascension_proposed'&&Number.isSafeInteger(a.revision)?{operationKind:'mage.ascension.approve',targetRevision:a.revision}:null,
  facts:facts([['Tipo','Temporário'],['Revisão',version(a.revision)],['Papel',a.role],['Competências',strings(a.competencies)],['Ownership',strings(a.paths)],['Origem',a.genealogy?.originMissionId],['Definição ancestral',a.genealogy?.parentDefinitionId],['Expiração',a.budget?.expiresAt],['Reservas',Number.isSafeInteger(a.budget?.usedRuns)&&Number.isSafeInteger(a.budget?.maxRuns)?a.budget.usedRuns+'/'+a.budget.maxRuns:null],['Ascensão proposta',a.ascensionProposal?.targetPermanentId],['Execução','Reserva cooperativa não comprova execução nativa']])};
 }
 function councilRow(q){
  return {...row('council',q.requestId,q.title??q.question??q.problem,q.state,q.blocking?'Bloqueante':'Consulta registrada',q.missionId,q.taskId,q.blocking?0:2),
+ decisionAction:['open','opinions_recorded','blocked_insufficient_evidence'].includes(q.state)&&Number.isSafeInteger(q.revision)?{operationKind:'council.resolve',targetRevision:q.revision}:null,
  facts:facts([['Nível',q.tier],['Revisão',version(q.revision)],['Plano',version(q.planVersion)],['Prazo',q.deadlineAt],['Pareceres',Array.isArray(q.opinions)?String(q.opinions.length):null],['Divergências',Array.isArray(q.divergences)?String(q.divergences.length):null],['Evidências referenciadas',strings(q.evidenceRefs)],['Independência','Identidade declarada não comprova revisor independente'],['Decisão',q.resolution?.decision]])};
 }
 const terminal=new Set(['archived','validated','cancelled','rejected','resolved','acknowledged','closed','applied','approved']);
@@ -56,10 +58,12 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  for(const m of missions.items)if(['blocked','awaiting_creator','review','implemented'].includes(m.state))add({...m,priority:m.state==='blocked'?0:2});
  for(const q of learning.items)if(!terminal.has(q.state))add(q);
  for(const q of temporary?.items??[])if(q.state==='ascension_proposed')add(q);
+ const domainIntents=sources.domainIntents?safe(sources.domainIntents,v=>page(v,i=>({...row('intent',i.intentId,'Decisão: '+i.preview.operationKind,i.state,'Confirmação gráfica local',i.preview.missionId,null,1),domainIntent:true}),20)):null;
+ for(const i of domainIntents?.items??[])add(i);
  const inbox=[...attention.values()].sort((a,b)=>a.priority-b.priority||a.id.localeCompare(b.id));
  const knowledge=query?safe(()=>sources.knowledge(query),v=>page(v,k=>row('knowledge',k.id??k.path,k.title??k.path,k.status,k.relativePath??k.path),20)):null;
  const all=[...missions.items,...guild.items,...council.items,...learning.items,...tools.items,...guardians.items,...inbox,...(knowledge?.items??[])];
  const norm=s=>s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
  const matches=new Map();if(query)for(const x of all)if(x.kind==='knowledge'||norm([x.title,x.id,x.detail,x.kind].join(' ')).includes(norm(query)))matches.set(x.kind+':'+x.id,x);
- return {contractVersion:1,projectId:ctx.projectId,availability:'available',generatedAt:new Date().toISOString(),scope:'read_only',missions,focus,council,learning,guild,tools,foundation,unity,guardians,attention:{available:true,items:inbox.slice(0,80),truncated:inbox.length>80||missions.truncated||attentionTruncated||council.truncated||learning.truncated||Boolean(temporary?.truncated),partial:!missions.available||!council.available||!learning.available||!foundation.available||Boolean(focus&&!focus.available)||attentionPartial||Boolean(temporary&&!temporary.available),scope:'current_mission_page'},search:query?{query,items:[...matches.values()].slice(0,60),truncated:matches.size>60||missions.truncated||guild.truncated||council.truncated||learning.truncated||Boolean(knowledge?.truncated),knowledgeAvailable:knowledge?.available===true}:null,limitations:['Atenção e busca abrangem todas as missões da página consultada, não todo o acervo.','Relatos e definições não comprovam instâncias de execução.']};
+ return {contractVersion:1,projectId:ctx.projectId,availability:'available',generatedAt:new Date().toISOString(),scope:'read_only',missions,focus,council,learning,guild,tools,foundation,unity,guardians,attention:{available:true,items:inbox.slice(0,80),truncated:inbox.length>80||missions.truncated||attentionTruncated||council.truncated||learning.truncated||Boolean(temporary?.truncated)||Boolean(domainIntents?.truncated),partial:!missions.available||!council.available||!learning.available||!foundation.available||Boolean(focus&&!focus.available)||attentionPartial||Boolean(temporary&&!temporary.available)||Boolean(domainIntents&&!domainIntents.available),scope:'current_mission_page'},search:query?{query,items:[...matches.values()].slice(0,60),truncated:matches.size>60||missions.truncated||guild.truncated||council.truncated||learning.truncated||Boolean(knowledge?.truncated),knowledgeAvailable:knowledge?.available===true}:null,limitations:['Atenção e busca abrangem todas as missões da página consultada, não todo o acervo.','Relatos e definições não comprovam instâncias de execução.']};
 }
