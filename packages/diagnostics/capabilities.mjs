@@ -51,7 +51,7 @@ export function inspectCompanionMaterialization({root,installRoot}={}){
 const VERSION = /\b(\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?)\b/;
 const KNOWN = {
  git: ['status','worktree'],
- agy: ['plugin','skills','mcp','--output-format','--version'],
+ agy: ['plugin','skills','mcp','agent','agents','models','usage','acp','--agent','--model','--effort','--mode','--sandbox','--output-format','--json-schema','--version'],
  unity: ['test','recompile','commands','command','pipeline','list','project','--format','--json','--version'],
  gh: ['release','auth']
 };
@@ -76,6 +76,37 @@ export function probeCommand(name, { runner = spawnSync } = {}) {
 }
 function parseJson(path){try{if(!existsSync(path)||statSync(path).size>1024*1024)return null;return JSON.parse(readFileSync(path,'utf8'));}catch{return null;}}
 function packageVersion(pkg){return typeof pkg?.version==='string'&&/^[\w.+-]{1,64}$/.test(pkg.version)?pkg.version:null;}
+function parseSemver(v){
+ if(typeof v!=='string')return null;
+ const m=v.match(/^(\d+)\.(\d+)\.(\d+)/);
+ return m?{major:Number(m[1]),minor:Number(m[2]),patch:Number(m[3])}:null;
+}
+export function evaluateHostCompatibility({node,executables,installation}={}){
+ const reasons=[];
+ const agy=executables?.agy??null;
+ const coreVersion=installation?.coreVersion??null;
+ const companionVersion=installation?.companionVersion??null;
+ if(node&&!node.compatible)reasons.push('Node.js >= 22.13 is required');
+ if(!agy||agy.localStatus==='absent')reasons.push('Antigravity CLI (agy) not found in PATH');
+ else if(agy.localStatus!=='verified')reasons.push(`Antigravity CLI probe status is "${agy.localStatus}"`);
+ const parsedHost=parseSemver(agy?.version);
+ if(agy?.localStatus==='verified'&&(!parsedHost||parsedHost.major<1))reasons.push(`Incompatible agy CLI version: ${agy.version??'unknown'} (requires >= 1.0.0)`);
+ if(coreVersion&&companionVersion&&coreVersion!==companionVersion)reasons.push(`Core (${coreVersion}) and Companion (${companionVersion}) versions differ`);
+ let status='compatible_cli_help_only';
+ if(node&&!node.compatible)status='node_incompatible';
+ else if(!agy||agy.localStatus==='absent'||agy.localStatus!=='verified')status='host_absent';
+ else if(!parsedHost||parsedHost.major<1)status='incompatible_version';
+ else if(coreVersion&&companionVersion&&coreVersion!==companionVersion)status='version_mismatch';
+ return {
+  status,
+  compatible:status==='compatible_cli_help_only',
+  hostVersion:agy?.version??null,
+  coreVersion,
+  companionVersion,
+  runtimeExecutionVerified:false,
+  reasons
+ };
+}
 export function probeCapabilities({ root, installRoot, runner=spawnSync }={}) {
  const cmds=Object.fromEntries(Object.keys(KNOWN).map(name=>[name,probeCommand(name,{runner})]));
  const core=installRoot?parseJson(join(installRoot,'package.json')):null;
@@ -85,11 +116,14 @@ export function probeCapabilities({ root, installRoot, runner=spawnSync }={}) {
  let editorVersion=null;
  try{const p=join(root,'ProjectSettings/ProjectVersion.txt');if(statSync(p).size<=16384){const m=readFileSync(p,'utf8').match(/^m_EditorVersion:\s*([\w.+-]{1,64})/m);editorVersion=m?.[1]??null}}catch{}
  const version=process.versions.node.split('.').map(Number);
+ const nodeInfo={version:process.versions.node,compatible:version[0]>22||version[0]===22&&version[1]>=13};
+ const installation={coreVersion:packageVersion(core),companionVersion:packageVersion(companion),upmVersion:packageVersion(upm),hostDiscovery:'not_tested'};
  return {
-  schemaVersion:1, platform:process.platform, node:{version:process.versions.node,compatible:version[0]>22||version[0]===22&&version[1]>=13},
+  schemaVersion:1, platform:process.platform, node:nodeInfo,
   executables:cmds,
   companionMaterialization:inspectCompanionMaterialization({root,installRoot}),
-  installation:{coreVersion:packageVersion(core),companionVersion:packageVersion(companion),upmVersion:packageVersion(upm),hostDiscovery:'not_tested'},
+  installation,
+  hostCompatibility:evaluateHostCompatibility({node:nodeInfo,executables:cmds,installation}),
   project:{unityManifestFound:!!unityManifest,editorVersion,editorVersionSource:editorVersion?'project_file':null,upmDeclared:unityManifest?Object.hasOwn(unityManifest.dependencies??{},'com.taverna.magicarchive.editor'):null},
   limitations:['Version/help only; no real Antigravity invocation, quota query, editor operation or plugin discovery performed.','Help text is an advertisement, not a working capability or permission.','Windows shell wrappers may be reported unavailable; no shell fallback is used.']
  };
