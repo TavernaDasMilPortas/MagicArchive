@@ -286,24 +286,26 @@ function councilEvidence(ctx,request,refs=null){
   if(!request.missionId||!request.planHash)return [];
   const current=missions.resume(ctx,request.missionId),m=current.mission;
   if(!m.plan||m.planVersion!==request.planVersion||m.plan.hash!==request.planHash||current.baselineChanged||['archived','validated'].includes(m.state))return [];
-  const rows=store.db.prepare("SELECT evidence_id,task_id,criterion_id FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? ORDER BY rowid DESC LIMIT 500").all(ctx.projectId,m.missionId,m.planVersion);
+  const rows=store.db.prepare("SELECT evidence_id,task_id,criterion_id,accepted,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? ORDER BY rowid DESC LIMIT 500").all(ctx.projectId,m.missionId,m.planVersion);
   const available=new Set(),seen=new Set();
   for(const row of rows){
    const key=row.task_id+':'+row.criterion_id;
    if(seen.has(key))continue;seen.add(key);
    if(request.taskId&&row.task_id!==request.taskId)continue;
-   const receipt=store.db.prepare("SELECT kind,provenance,body FROM evidence WHERE scope_id=? AND evidence_id=?").get(m.scopeId,row.evidence_id);
+   const receipt=store.db.prepare("SELECT kind,provenance,body,baseline_digest,artifact_hash FROM evidence WHERE scope_id=? AND evidence_id=?").get(m.scopeId,row.evidence_id);
    if(!receipt||receipt.kind!=='criterion_check'||receipt.provenance!=='core_file_sha256_v1')continue;
    try{
     const b=JSON.parse(receipt.body);
-    if(b.planHash===m.plan.hash&&b.planVersion===m.planVersion&&b.missionId===m.missionId&&b.taskId===row.task_id&&b.criterionId===row.criterion_id&&b.baselineDigest===digest(m.plan.baseline))available.add(row.evidence_id);
+    const criterion=m.plan.tasks.find(t=>t.id===row.task_id)?.criteria.find(c=>c.id===row.criterion_id),result=JSON.parse(row.body);
+    if(criterion?.type!=='technical'||criterion.check?.kind!=='file_sha256')continue;
+    if(b.evidenceId===row.evidence_id&&b.scopeId===m.scopeId&&b.planHash===m.plan.hash&&b.planVersion===m.planVersion&&b.missionId===m.missionId&&b.taskId===row.task_id&&b.criterionId===row.criterion_id&&b.criterionHash===digest(criterion)&&b.baselineDigest===digest(m.plan.baseline)&&receipt.baseline_digest===b.baselineDigest&&receipt.artifact_hash===b.observedSha256&&b.issuer==='core-file-sha256-v1'&&b.trustClass==='deterministic_exact_file'&&b.coverage?.complete===true&&b.coverage?.path===criterion.check.path&&['passed','failed'].includes(b.status)&&Boolean(row.accepted)===result.accepted&&(b.observedSha256===criterion.check.sha256)===(b.status==='passed')&&Boolean(row.accepted)===(b.status==='passed'))available.add(row.evidence_id);
    }catch{}
   }
   const latestManual=new Map();
   for(const item of m.manualEvidence??[])if(item.planVersion===m.planVersion)latestManual.set(item.taskId+':'+item.criterionId,item);
   for(const item of latestManual.values())if((!request.taskId||item.taskId===request.taskId)&&item.actor==='local-user'){
-   const ev=store.db.prepare("SELECT kind,provenance,artifact_hash FROM evidence WHERE scope_id=? AND evidence_id=?").get(m.scopeId,item.evidenceId);
-   if(ev?.kind==='human_homologation'&&ev.provenance==='local_user_manual_homologation'&&ev.artifact_hash===digest(item))available.add(item.evidenceId);
+   const ev=store.db.prepare("SELECT kind,provenance,artifact_hash,baseline_digest,body FROM evidence WHERE scope_id=? AND evidence_id=?").get(m.scopeId,item.evidenceId);
+   try{if(ev?.kind==='human_homologation'&&ev.provenance==='local_user_manual_homologation'&&ev.artifact_hash===digest(item)&&ev.baseline_digest===(m.plan.baseline?.dirtyDigest??'0'.repeat(64))&&digest(JSON.parse(ev.body))===digest(item)&&m.plan.tasks.find(t=>t.id===item.taskId)?.criteria.some(c=>c.id===item.criterionId&&c.type==='human'))available.add(item.evidenceId);}catch{}
   }
   return refs===null?[...available]:refs.filter(ref=>available.has(ref));
 }

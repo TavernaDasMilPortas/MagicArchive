@@ -456,7 +456,8 @@ test('V5.5.4 Hotfix: Dashboard React components render representative data safel
           expectedRevision: 4, targetState: 'archived', reason: 'Arquivada'
         }, 'idem-3');
 
-        assert.equal(calls.length, 5);
+        await ui.dashboardApi.acceptTask('project-test','tok-admin','m-1',{expectedRevision:5,expectedPlanVersion:1,expectedPlanHash:'a'.repeat(64),taskId:'t1',reason:'Aceite de predecessora'},'idem-4');
+        assert.equal(calls.length, 6);
         assert.ok(calls[0].url.includes('/api/decision?project=project-test'));
         assert.equal(calls[0].body.eventType, 'candidate.reviewed');
         assert.ok(calls[1].url.includes('/api/foundation/evolution/reject?project=project-test'));
@@ -466,6 +467,9 @@ test('V5.5.4 Hotfix: Dashboard React components render representative data safel
         assert.ok(calls[3].url.includes('/api/v1/missions/m-1/validate?project=project-test'));
         assert.ok(calls[4].url.includes('/api/v1/missions/m-1/transitions?project=project-test'));
         assert.equal(calls[4].body.targetState, 'archived');
+        assert.ok(calls[5].url.includes('/api/v1/missions/m-1/task-acceptance?project=project-test'));
+        assert.equal(calls[5].headers['Idempotency-Key'],'idem-4');
+        assert.equal(calls[5].body.expectedPlanHash,'a'.repeat(64));
       } finally {
         globalThis.fetch = origFetch;
       }

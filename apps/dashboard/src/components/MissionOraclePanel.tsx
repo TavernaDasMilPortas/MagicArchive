@@ -3,14 +3,14 @@ import {apiFetch,type MissionView} from '../api';
 type Planning={planVersion:number|null;planHash:string|null;adaptive:{topology:string;reasoning:string;risk:string;degradedReason:string|null;flow:string};modelRecommendations?:{taskId:string;tier:string;reasoning:string;modelId:string|null;selectionMode:string;selectionAuthorized:boolean}[];governor:{concurrency:{active:number;maxAllowed:number};paused:boolean;pauseReason:string|null};team:{assignments:{taskId:string;agentId:string;selectedMode:string}[];competencyGaps:{taskId:string;reason:string}[];unknownTaskIds:string[]};hostCapabilitiesVerified:boolean;executionAuthorized:boolean};
 const tiers:Record<string,string>={economic:'Modelo rápido / leve',balanced:'Modelo equilibrado',strategic:'Modelo de raciocínio avançado'};
 const topology:Record<string,string>={single:'Agente principal',specialist_sequential:'Especialistas em sequência',parallel_independent:'Paralelo independente',council_review:'Revisão pelo Conselho'};
-export function MissionOraclePanel({project,token,mission}:{project:string;token:string;mission:MissionView}){
+export function MissionOraclePanel({project,token,mission,refreshKey}:{project:string;token:string;mission:MissionView;refreshKey?:string}){
  const [data,setData]=useState<Planning|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[refresh,setRefresh]=useState(0);
  useEffect(()=>{const c=new AbortController();setData(null);setError('');setLoading(true);
   void apiFetch<{planning:Planning}>('/api/v1/orchestration?project='+encodeURIComponent(project)+'&missionId='+encodeURIComponent(mission.missionId),token,undefined,c.signal)
    .then(v=>{if(!c.signal.aborted){if(!v.planning)throw Error('Core não fornece projeção V6');setData(v.planning)}})
    .catch(e=>{if(!c.signal.aborted)setError(String(e))}).finally(()=>{if(!c.signal.aborted)setLoading(false)});
   return()=>c.abort();
- },[project,token,mission.missionId,mission.revision,refresh]);
+ },[project,token,mission.missionId,mission.revision,refresh,refreshKey]);
  const current=data&&data.planVersion===mission.planVersion&&data.planHash===(mission.plan?.hash??null)?data:null;
  return <section className="entry" aria-label="Oráculo de execução">
   <div className="entry-head"><strong>Oráculo e modelos</strong><button disabled={loading} onClick={()=>setRefresh(n=>n+1)}>Atualizar recomendação</button></div>

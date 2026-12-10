@@ -27,6 +27,18 @@ function DecisionCard({q,project,token,onChange,onError}:{q:MissionQuestionView;
   {canAnswer&&<><label htmlFor={'notes-'+q.questionId}>Observações</label><textarea id={'notes-'+q.questionId} value={notes} maxLength={2000} onChange={e=>setNotes(e.target.value)}/><div className="btn-row"><button disabled={busy} onClick={()=>void submit('choose')}>Confirmar escolha</button><button disabled={busy} onClick={()=>void submit('defer')}>Adiar</button></div></>}
  </section>
 }
+function TaskAcceptanceForm({taskId,mission,project,token,onChange}:{taskId:string;mission:MissionView;project:string;token:string;onChange:()=>Promise<void>}){
+ const [reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const lock=useRef(false),retry=useRef<{body:string;key:string}|null>(null);
+ const submit=async()=>{
+  if(lock.current||!reason.trim()||!mission.plan||mission.planVersion===null)return;
+  const input={expectedRevision:mission.revision,expectedPlanVersion:mission.planVersion,expectedPlanHash:mission.plan.hash,taskId,reason:reason.trim()};
+  const body=JSON.stringify(input);if(retry.current?.body!==body)retry.current={body,key:crypto.randomUUID()};
+  lock.current=true;setBusy(true);setError('');
+  try{await dashboardApi.acceptTask(project,token,mission.missionId,input,retry.current.key);retry.current=null;setReason('');await onChange();}catch(e){setError(String(e));}finally{lock.current=false;setBusy(false)}
+ };
+ return <details><summary>Homologar esta tarefa</summary><p className="meta">O Core revalida todos os recibos desta tarefa. Libera dependências do plano atual, não autoriza escrita nem homologa a missão inteira.</p><label>Motivo da homologação<textarea value={reason} maxLength={1000} disabled={busy} onChange={e=>setReason(e.target.value)}/></label><button className="btn-gold" disabled={busy||!reason.trim()} onClick={()=>void submit()}>Confirmar aceite da tarefa</button>{error&&<p role="alert">{error}</p>}</details>;
+}
 export function PersistentMissionsPanel({project,token,onError}:{project:string;token:string;onError:(s:string)=>void}){
  const [items,setItems]=useState<MissionView[]>([]),[cursor,setCursor]=useState<string|null>(null);
  const [selected,setSelected]=useState<string|null>(null),[details,setDetails]=useState<MissionResume|null>(null),[results,setResults]=useState<CriterionResult[]>([]);
@@ -135,7 +147,7 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
     <p className="meta">{baselineMatches?'Baseline observado coincide com o plano.':'Baseline diferente ou desconhecido: revise antes de executar.'} ({details.liveBaseline.status}{details.liveBaseline.commit?' · '+details.liveBaseline.commit.slice(0,12):''}{details.liveBaseline.reason?' · '+details.liveBaseline.reason:''})</p>
     <p className="meta">Sessões declaradas: {details.bindings.filter(b=>b.state==='active').length} · tarefas bloqueadas: {(details.blockingTaskIds??[]).join(', ')||'nenhuma'}</p>
     {gates&&<p className="meta">Gates de encerramento: run {gates.runFinished?'encerrado':'em aberto'} · pendentes humanos {gates.pendingHumanCriteria?.length??0} · pendentes técnicos {gates.pendingTechnicalCriteria?.length??0} · falhos {(gates.failedHumanCriteria?.length??0)+(gates.failedTechnicalCriteria?.length??0)} · próxima ação: {gates.nextAction}</p>}
-    <MissionOraclePanel project={project} token={token} mission={details.mission}/>
+    <MissionOraclePanel project={project} token={token} mission={details.mission} refreshKey={JSON.stringify([details.blockingTaskIds,details.acceptedTaskIds,details.baselineChanged])}/>
     <TemporaryMagesPanel key={details.mission.missionId} project={project} token={token} mission={details.mission}/>
     {details.mission.humanHomologation?.approved&&<p className="meta">Homologação humana: aprovada por {details.mission.humanHomologation.actor} ({details.mission.humanHomologation.reason})</p>}
     {details.mission.archive&&<p className="meta">Arquivo oficial: {details.mission.archive.closureKind} (origem: {details.mission.archive.archivedFromState})</p>}
@@ -145,7 +157,11 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
      {canValidate&&pendingHumanCount>0&&<button disabled={busy} onClick={()=>void validateMission(true)}>Homologar + aceitar {pendingHumanCount} critério(s) humano(s)</button>}
      {canArchive&&<button disabled={busy} onClick={()=>void archiveMission()}>Arquivar missão</button>}
     </div>
-    {details.mission.plan?.tasks.map(t=><div key={t.id} className="entry"><strong>{t.title}</strong><p className="meta">Peso {Math.round(t.weight*100)}% · dependências: {(t.dependsOn??[]).join(', ')||'nenhuma'}</p>{t.criteria.map(c=>{
+    {details.mission.plan?.tasks.map(t=>{
+     const accepted=(details.acceptedTaskIds??[]).includes(t.id),blocked=(details.blockingTaskIds??[]).includes(t.id),predecessorsReady=t.dependsOn.every(d=>(details.acceptedTaskIds??[]).includes(d));
+     const criteriaReady=t.criteria.every(c=>c.type==='technical'?results.find(r=>r.planVersion===details.mission.planVersion&&r.taskId===t.id&&r.criterionId===c.id)?.accepted===true:(details.mission.manualEvidence??[]).filter(m=>m.planVersion===details.mission.planVersion&&m.taskId===t.id&&m.criterionId===c.id).at(-1)?.outcome==='passed');
+     const canAccept=baselineMatches&&!accepted&&!blocked&&predecessorsReady&&criteriaReady&&['review','implemented'].includes(details.mission.state);
+     return <div key={t.id} className="entry"><strong>{t.title}</strong><p className="meta">Peso {Math.round(t.weight*100)}% · dependências: {(t.dependsOn??[]).join(', ')||'nenhuma'}</p><p className="meta">{accepted?'Aceite atual verificado pelo Core':blocked?'Bloqueada por decisão pendente':!predecessorsReady?'Aguardando aceite das predecessoras':criteriaReady?'Critérios registrados; aguarda aceite do criador':'Aguardando evidências dos critérios'}</p>{t.criteria.map(c=>{
      const tech=results.find(r=>r.planVersion===details.mission.planVersion&&r.taskId===t.id&&r.criterionId===c.id);
      const manual=(details.mission.manualEvidence??[]).filter(m=>m.planVersion===details.mission.planVersion&&m.taskId===t.id&&m.criterionId===c.id);
      const lastManual=manual.at(-1);
@@ -153,14 +169,14 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
      const manualLabel=lastManual?`evidência manual: ${lastManual.outcome==='passed'?'passou':'falhou'} (${lastManual.notes})`:'sem evidência manual';
      return <div key={c.id} style={{marginTop:6}}>
       <p className="meta">{c.type==='human'?'Humano':'Técnico'}: {c.description} · {techLabel} · {manualLabel}</p>
-      {c.type==='human'&&details.mission.state!=='archived'&&details.mission.planVersion!==null&&(
+      {c.type==='human'&&!['archived','validated'].includes(details.mission.state)&&details.mission.planVersion!==null&&(
        <div className="btn-row">
         <button disabled={busy} onClick={()=>void recordManual(t.id,c.id,'passed')}>Validar critério manual (Passou)</button>
         <button disabled={busy} onClick={()=>void recordManual(t.id,c.id,'failed')}>Registrar falha manual</button>
        </div>
       )}
      </div>;
-    })}</div>)}
+    })}{canAccept&&<TaskAcceptanceForm taskId={t.id} mission={details.mission} project={project} token={token} onChange={async()=>{await Promise.all([load(details.mission.missionId),refresh()])}}/>}</div>})}
     <p className="meta">Resultados históricos não equivalem a validação da missão; promoção bloqueada até revisão independente.</p>
     <MissionCouncilPanel key={details.mission.missionId+':'+(details.mission.planVersion??0)} project={project} token={token} mission={details.mission} onMissionChange={()=>{void load(details.mission.missionId).catch(e=>onError(String(e)))}}/>
     {details.questions.items.map(q=><DecisionCard key={q.questionId+':'+q.revision} q={q} project={project} token={token} onChange={()=>load(details.mission.missionId)} onError={onError}/>)}
