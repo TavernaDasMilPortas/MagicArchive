@@ -3,7 +3,7 @@ const text=(v,max=300)=>typeof v==='string'?v.slice(0,max):null;
 const list=v=>Array.isArray(v)?v:Array.isArray(v?.items)?v.items:Array.isArray(v?.results)?v.results:[];
 const row=(kind,id,title,state,detail,missionId=null,taskId=null,priority=3)=>({kind,id:text(id,128),title:text(title)||text(id,128)||'Registro sem título',state:text(state,60),detail:text(detail,500),missionId:text(missionId,128),taskId:text(taskId,128),priority});
 function safe(fn,project){try{return {available:true,...project(fn())}}catch{return {available:false,items:[],truncated:false,reason:'source_unavailable'}}}
-const page=(v,map,limit=40)=>({items:list(v).slice(0,limit).map(map).filter(x=>x.id),truncated:Boolean(v?.nextCursor||v?.nextOffset||v?.hasMore||list(v).length>limit),nextCursor:v?.nextCursor??null});
+const page=(v,map,limit=40)=>({items:list(v).slice(0,limit).map(map).filter(x=>x.id),truncated:Boolean(v?.truncated||v?.nextCursor||v?.nextOffset||v?.hasMore||list(v).length>limit),nextCursor:v?.nextCursor??null});
 // Explicit allowlist for native Guild and Council dossiers. Do not forward raw
 // catalog entries, prompt bodies, tokens, filesystem roots or opinion payloads.
 const facts=(pairs)=>pairs.map(([label,value])=>({label,value:text(value,500)})).filter(x=>x.value);
