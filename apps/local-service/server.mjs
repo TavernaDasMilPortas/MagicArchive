@@ -23,6 +23,7 @@ import {openAssistedQuota,recommendTask} from './services/assisted-quota.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
 import {openAlchemist} from './services/alchemist.mjs';
 import {openLearning} from './services/learning.mjs';
+import {collectContinuousImprovementSignals} from './services/continuous-improvement.mjs';
 import {openLearningCuration} from './services/learning-curation.mjs';
 import {buildPilotEvidence} from './services/pilot-evidence.mjs';
 import {openContractCandidates} from './services/contract-candidates.mjs';
@@ -946,6 +947,11 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation/link-tool')return json(res,200,learningCuration.linkTool(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation/link')return json(res,200,learningCuration.linkCandidate(ctx,await body(req)));
       return json(res,404,{error:'Curation route not found'});
+    }
+    if(req.method==='GET'&&u.pathname==='/api/v1/learning/continuous-signals'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      return json(res,200,collectContinuousImprovementSignals(store.db,learning,ctx));
     }
     if(req.method==='GET'&&['/api/v1/learning','/api/v1/learning/recurrence','/api/v1/learning/classify'].includes(u.pathname)){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
