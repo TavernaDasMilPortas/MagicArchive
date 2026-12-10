@@ -88,3 +88,14 @@ test('M2.4: budget checkpoints pause cleanly and block resume when approval is r
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
+
+test('CLOSE-06: unknown quota enforces the actual effective concurrency cap',()=>{
+ const out=evaluateBudgetAndModelGovernor({efficiencyProfile:'excellence',activeConcurrency:1,quotaSnapshot:{status:'unknown',remainingPercent:90}});
+ assert.equal(out.quota.status,'unknown');
+ assert.equal(out.quota.remainingPercent,null);
+ assert.equal(out.concurrency.maxAllowed,1);
+ assert.equal(out.paused,true);
+ assert.equal(out.pauseReason,'concurrency_limit_reached');
+ assert.equal(out.storage.sufficient,null);
+ assert.equal(evaluateBudgetAndModelGovernor({quotaSnapshot:{status:'reported_current',remainingPercent:150}}).quota.status,'unknown');
+});
