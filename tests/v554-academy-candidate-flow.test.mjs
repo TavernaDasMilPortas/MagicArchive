@@ -221,27 +221,32 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
 
     // 7. Real browser E2E: human review -> approve -> transactional install
     if (existsSync(CHROME_PATH)) {
-      const cdpPort = await freePort();
+      let browserOutput = '';
       chrome = spawn(CHROME_PATH, [
         '--headless=new',
-        `--remote-debugging-port=${cdpPort}`,
+        '--remote-debugging-port=0',
         `--user-data-dir=${chromeProfile}`,
         '--no-first-run',
-        '--disable-gpu',
+        '--disable-gpu', '--no-default-browser-check', '--disable-background-timer-throttling',
         `${baseUrl}/#${adminToken}`
-      ], { stdio: 'ignore' });
+      ], { stdio: ['ignore','pipe','pipe'], windowsHide:true });
+      chrome.stderr.on('data',d=>{browserOutput=(browserOutput+d.toString()).slice(-16000)});
+      chrome.stdout.on('data',d=>{browserOutput=(browserOutput+d.toString()).slice(-16000)});
 
       let targets = [];
-      for (let i = 0; i < 60; i++) {
-        try {
-          const r = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
-          targets = await r.json();
-          if (targets.some(t => t.type === 'page' && t.webSocketDebuggerUrl)) break;
-        } catch {}
+      for (let i = 0; i < 200; i++) {
+        if(chrome.exitCode!==null)break;
+        const match=browserOutput.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if(match)try {
+          const endpoint=match[1].replace(/^ws:/,'http:').replace(/\/devtools\/browser\/.*$/,'');
+          const r=await fetch(endpoint+'/json/list',{signal:AbortSignal.timeout(1500)});
+          targets=await r.json();
+          if(targets.some(t=>t.type==='page'&&t.webSocketDebuggerUrl&&t.url.startsWith(baseUrl+'/')))break;
+        }catch{}
         await delay(100);
       }
-      const pageTarget = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
-      assert.ok(pageTarget, 'Chrome CDP page target not found');
+      const pageTarget=targets.find(t=>t.type==='page'&&t.webSocketDebuggerUrl&&t.url.startsWith(baseUrl+'/'));
+      assert.ok(pageTarget,'Chrome CDP did not expose the intended dashboard page; exit='+chrome.exitCode);
 
       const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
       await once(ws, 'open');
@@ -271,7 +276,13 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
       };
 
       await cdp('Runtime.enable');
-      await delay(1200);
+      let academyReady=false;
+      for(let i=0;i<150;i++){
+        academyReady=await evalJs(`Array.from(document.querySelectorAll('nav button')).some(b=>b.textContent.includes('Academia')&&!b.disabled)`);
+        if(academyReady)break;
+        await delay(100);
+      }
+      assert.equal(academyReady,true,'Dashboard Academy navigation did not become ready');
 
       // Stub window.prompt / window.confirm for deterministic UI clicks
       await evalJs(`(() => {
