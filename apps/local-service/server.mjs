@@ -270,7 +270,7 @@ const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evalua
 const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations,worktrees:{observePromotionVariant:(...args)=>managedWorktrees.observePromotionVariant(...args),create:(...args)=>managedWorktrees.create(...args),applyPromotionVariant:(...args)=>managedWorktrees.applyPromotionVariant(...args),observePromotionBundle:(...args)=>managedWorktrees.observePromotionBundle(...args),applyPromotionBundle:(...args)=>managedWorktrees.applyPromotionBundle(...args)},missions:{read:(...args)=>missions.read(...args)}});
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
-const missions=openMissions(store.db,{baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const missions=openMissions(store.db,{catalogFor:pid=>loadCatalog(rootFor(pid),{projectId:pid}).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 // Council decisions are advisory; they never replace acceptance gates.
 function councilEvidence(ctx,request,refs=null){
   if(!request.missionId||!request.planHash)return [];
@@ -756,8 +756,8 @@ const server = createServer(async (req, res) => {
     if(req.method==='GET'&&u.pathname==='/api/v1/orchestration'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
-      const mid=u.searchParams.get('missionId'),resume=missions.resume(ctx,mid);
-      return json(res,200,planStrategy(resume,missions.results(ctx,mid),resume.leaseReconciliation));
+      const mid=u.searchParams.get('missionId');
+      return json(res,200,missions.previewPlanning(ctx,mid));
     }
     if (req.method === 'GET' && u.pathname === '/api/delegations') {
       return json(res, 200, delegations.listDelegations(project, { state: u.searchParams.get('state') ?? undefined, missionId: u.searchParams.get('missionId') ?? undefined }));
