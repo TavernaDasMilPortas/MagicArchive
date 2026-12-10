@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {startTransferPortal} from '../scripts/library-transfer-portal.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../apps/local-service/store.mjs';
 import { openMissions } from '../apps/local-service/services/missions.mjs';
@@ -305,4 +306,34 @@ test('CLOSE-17: offline transfer CLI requires every root and exact preview, pres
   const repeated=run('import',dest,['--roots',map,'--expected-preview-hash',p.previewHash]);assert.notEqual(repeated.status,0);
   assert.equal(JSON.parse(readFileSync(join(dest,'projects',src.pid+'.json'),'utf8')).token,cfg.token);
  }finally{rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}
+});
+
+test('CLOSE-21: offline transfer portal uses exact preview, root bindings and authenticated loopback POST',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-v6-transfer-ui-'));
+ const portal=await startTransferPortal();
+ try{
+  const src=makeSourceLibrary(dir),bundle=join(dir,'bundle'),dest=join(dir,'target'),root=join(dir,'clone');
+  mkdirSync(root);
+  const base=portal.origin;
+  const send=(payload,overrides={})=>fetch(base+'/api/transfer',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+portal.token,'Origin':base,...overrides},body:JSON.stringify(payload)});
+  assert.equal((await fetch(base)).status,200);
+  assert.equal((await send({action:'export',data:src.pc1Data,bundle,confirm:true},{Authorization:'Bearer wrong'})).status,403);
+  assert.equal((await send({action:'export',data:src.pc1Data,bundle,confirm:true},{Origin:'https://example.invalid'})).status,403);
+  assert.equal(existsSync(bundle),false);
+  const exported=await send({action:'export',data:src.pc1Data,bundle,confirm:true});
+  assert.equal(exported.status,200,await exported.clone().text());
+  const missing=await send({action:'preview',data:dest,bundle,roots:{}});
+  assert.equal(missing.status,200);assert.equal((await missing.json()).ready,false);
+  const input={data:dest,bundle,roots:{[src.pid]:root}};
+  const pre=await send({action:'preview',...input});
+  assert.equal(pre.status,200);const result=await pre.json();assert.equal(result.ready,true);
+  assert.equal((await send({action:'import',...input,confirm:true,previewHash:'0'.repeat(64)})).status,409);
+  assert.equal(existsSync(dest),false);
+  const imported=await send({action:'import',...input,confirm:true,previewHash:result.previewHash});
+  assert.equal(imported.status,200,await imported.clone().text());
+  const receipt=await imported.json();assert.equal(receipt.imported,true);assert.equal(receipt.projectFilesRestored,false);
+  const config=JSON.parse(readFileSync(join(dest,'projects',src.pid+'.json'),'utf8'));
+  assert.notEqual(config.token,src.oldToken);assert.equal(JSON.stringify(receipt).includes(config.token),false);
+  assert.equal((await send({action:'import',...input,confirm:true,previewHash:result.previewHash})).status,409);
+ }finally{await portal.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}
 });

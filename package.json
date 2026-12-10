@@ -20,6 +20,7 @@
     "update:verified": "node scripts/update.mjs",
     "eval:compare": "node scripts/compare-evals.mjs",
     "backup:library": "node scripts/library-snapshot.mjs",
+    "transfer:library": "node scripts/library-transfer-portal.mjs",
     "recover": "node scripts/recover.mjs"
   }
 }
