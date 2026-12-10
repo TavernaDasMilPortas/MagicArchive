@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {mkdtempSync,readFileSync,realpathSync,rmSync,lstatSync} from 'node:fs';
 import {join,relative,isAbsolute} from 'node:path';
 import {digest,fail} from '../../../packages/domain/commands.mjs';
+import {buildAgentDefinition} from '../../../packages/domain/mages.mjs';
 import {identifier,scopeAllows} from '../../../packages/domain/missions.mjs';
 import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs';
 import {resolveSafeProjectPath,writeAtomicSafe,ensureSafeDirectory} from '../../../packages/project-kit/safe-path.mjs';
@@ -13,7 +14,7 @@ import {findAgyExecutable,invokeDocumentedAgy} from '../../../packages/adapter-a
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const liveStates=['reserved','running_declared','waiting'];
 const inside=(root,path)=>{const r=relative(root,path);return r===''||(!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+(process.platform==='win32'?'\\':'/')))};
-export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalogFor,inspection,dataDir,councilFor=null,reviewEvidenceFor=null,onReviewCompleted=null,findExecutable=findAgyExecutable,invoke=invokeDocumentedAgy,now=()=>Date.now()}){
+export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalogFor,inspection,dataDir,temporaryMages=null,councilFor=null,reviewEvidenceFor=null,onReviewCompleted=null,findExecutable=findAgyExecutable,invoke=invokeDocumentedAgy,now=()=>Date.now()}){
  const running=new Map(),clock=()=>new Date(now()).toISOString();
  function actor(ctx,admin=false){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||admin&&ctx.kind!=='local_user')fail('POLICY_DENIED','Local project authority required',403);return identifier(ctx.projectId)}
  function row(p,id){return db.prepare('SELECT * FROM adapter_dispatches WHERE project_id=? AND dispatch_id=? AND execution_mode=?').get(p,identifier(id),'native_cli_observed')}
@@ -38,8 +39,14 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.missionId!==d.missionId||d.policyReceipt?.planVersion!==m.planVersion||d.policyReceipt?.targetHash!==m.plan.hash)fail('POLICY_DENIED','Current policy receipt required',403);
   requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:d.missionId,planVersion:m.planVersion,targetHash:m.plan.hash});
   policyApprovals.guardTaskAuthority(ctx,{missionId:d.missionId,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId},d.policyReceipt.taskAuthority??{});
-  const entry=catalogFor(p).find(x=>x.id===d.specialistId&&(x.state??'active')==='active'&&x.routingEligible!==false),definition=entry?.definition;
-  if(!definition||definition.artifactKind!=='agent_definition'||!definition.executableMage||definition.scope!=='local'||definition.projectId!==p)fail('CAPABILITY_UNAVAILABLE','Native CLI requires active local permanent Custom Agent definition',503);
+  let definition;
+  if(d.temporaryMage||d.specialistId.startsWith('temp-')){
+   if(!temporaryMages)fail('CAPABILITY_UNAVAILABLE','Temporary mage service unavailable',503);
+   temporaryMages.guardLiveReservation(ctx,d);
+   const mage=temporaryMages.read(ctx,d.specialistId);
+   definition=buildAgentDefinition({id:mage.temporaryId,scope:'project',projectId:p,role:'specialist',entityKind:'agent_definition',lifecycleKind:'temporary',executionMode:'specialist_definition',version:mage.revision,paths:mage.paths,competencies:mage.competencies,expectedPermissions:['read-only']},{projectId:p});
+  }else definition=catalogFor(p).find(x=>x.id===d.specialistId&&(x.state??'active')==='active'&&x.routingEligible!==false)?.definition;
+  if(!definition||definition.artifactKind!=='agent_definition'||!definition.executableMage||definition.scope!=='local'||definition.projectId!==p)fail('CAPABILITY_UNAVAILABLE','Native CLI requires an active scoped agent definition',503);
   const scoped=inspection.validate({paths:d.readScope});
   if(scoped.paths.some(x=>/(?:^|\/)(?:\.agents|\.agent|\.gemini|\.mcp|\.git)(?:\/|$)|(?:^|\/)(?:AGENTS|GEMINI)\.md$|(?:^|\/)mcp_config\.json$/i.test(x)))fail('POLICY_DENIED','Host control files may not be copied into isolated agent context',403);
   if(scoped.paths.some(x=>!scopeAllows(m.scope,x)||!definition.ownershipPaths.some(y=>x.toLowerCase()===y.toLowerCase()||x.toLowerCase().startsWith(y.toLowerCase()+'/'))))fail('SCOPE_DENIED','Exact files outside specialist or mission scope',403);
@@ -59,7 +66,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
  }
  function read(ctx,id){return view(row(actor(ctx),id))}
  function list(ctx){const p=actor(ctx),rows=db.prepare("SELECT * FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' ORDER BY updated_at DESC LIMIT 31").all(p);
-  const candidates=db.prepare("SELECT * FROM delegations WHERE project_id=? AND state IN ('reserved','running_declared','waiting') ORDER BY delegation_id LIMIT 12").all(p).map(r=>JSON.parse(r.body)).filter(d=>d.projectId===p&&d.leaseExpiresAt>now()&&Array.isArray(d.writeScope)&&d.writeScope.length===0&&!d.temporaryMage&&!d.specialistId.startsWith('temp-')).map(d=>({delegationId:d.delegationId,missionId:d.missionId,taskId:d.taskId,specialistId:d.specialistId,revision:d.revision}));
+  const candidates=db.prepare("SELECT * FROM delegations WHERE project_id=? AND state IN ('reserved','running_declared','waiting') ORDER BY delegation_id LIMIT 12").all(p).map(r=>JSON.parse(r.body)).filter(d=>d.projectId===p&&d.leaseExpiresAt>now()&&Array.isArray(d.writeScope)&&d.writeScope.length===0&&typeof d.specialistId==='string').map(d=>({delegationId:d.delegationId,missionId:d.missionId,taskId:d.taskId,specialistId:d.specialistId,revision:d.revision}));
   return {items:rows.slice(0,30).map(view),truncated:rows.length>30,candidates};
  }
  function cancelPreview(ctx,id){
@@ -83,6 +90,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   const fresh=prepare(ctx,v.targetId,v.nativeRun.review?{requestId:v.nativeRun.review.requestId,revision:v.nativeRun.review.revision,evidenceRefs:v.nativeRun.review.evidenceRefs}:null,v.nativeRun.modelSelection);
   if(digest(fresh.binding)!==digest(v.nativeRun))fail('REVISION_CONFLICT','Native task, scope, lease or baseline changed',409);
   if(db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required') LIMIT 1").get(p))fail('RECOVERY_REQUIRED','Reconcile existing native execution before launching another',409);
+  if(db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' AND json_extract(acceptance_receipt_json,'$.binding.delegationId')=? AND json_extract(acceptance_receipt_json,'$.binding.leaseId')=? LIMIT 1").get(p,fresh.binding.delegationId,fresh.binding.leaseId))fail('REVISION_CONFLICT','A native attempt already exists for this lease; reserve a fresh lease',409);
   const root=realpathSync.native(rootFor(p)),executable=findExecutable();
   if(!executable||inside(root,executable)||inside(realpathSync.native(dataDir),executable))fail('CAPABILITY_UNAVAILABLE','Trusted Antigravity CLI not found on local PATH',503);
   const at=clock(),instanceId='inst-'+digest(id).slice(0,24),request={projectId:p,dispatchId:id,binding:fresh.binding,bindingHash:digest(fresh.binding),provenance:'core_native_dispatch_intent',hostExecutionVerified:false};
