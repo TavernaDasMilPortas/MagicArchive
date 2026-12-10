@@ -4,8 +4,8 @@
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
 lastCompletedSlice: M6.3
-currentSlice: M6.4
-status: integrated_ci_pending
+currentSlice: M6.5
+status: partial_integration_ci_pending
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
   - 903a382d4eeabe3aac256451c4c9c135e9ced172
@@ -42,6 +42,16 @@ commits:
   - 0a254242ebbf78acb9937bb6530af8ad76147804
   - ae34017baae95453392a9b3c707a407131c86e0d
   - 3a9201abba2c6074e243de68699bef53d79b61c3
+  - eead90389406cfe323c45c33f2611ab411d51160
+  - 1ffe8cc6c0f275e1366eb351d856c28cb29265c6
+  - a4d7ae2822b77becf861a28e8cacfc5442a3031e
+  - 592a929db1d59a59c741fee8e3b28e7535dc667a
+  - 7e6a718fd77c529bbb1eab929b4cd17e9339108d
+  - 3d32bebd627b8004ef3b21e6dba3ce1e551f6a91
+  - d30cae1217c9352c87a0bf6f3af5d73f9c37c2c3
+  - 0c11df9df17b404c3539c9a121ab5f87f3f11d35
+  - b95a410a131b8e090340fa1f5528bddd51938e6e
+  - ec8c13f3754f7fd2b67d851994e8ca53a1362e0e
 remotePush: confirmed
 schema: 40
 changedPaths:
@@ -56,8 +66,8 @@ tests:
     result: "pass typecheck + vite build (80 modules) + 3/3 testes (exit 0) em 2026-12-10"
 blockers:
   - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
-nextSlice: "M6.4 — confirmar CI e corrigir regressões; M6.5 — auditar importação offline antes de expor UI"
-nextAction: "Conferir CI do HEAD, depois validar manifesto allowlist, ausência de arquivos não listados, rebind, locks e rollback; mapear serviços novos sem integração de produção."
+nextSlice: "M6.5 — fechar segurança e UI de transferência; M7.1 — regressões integrais e integração canônica"
+nextAction: "Conferir CI do HEAD; investigar Chrome CDP no Windows; revisar locks e recuperação offline; fechar autoridade e recibos de Conselho/Academia/DAG antes de expor mutações; realizar testes reais autorizados."
 ```
 
 ## Ledger de Fatias V6
@@ -103,6 +113,11 @@ nextAction: "Conferir CI do HEAD, depois validar manifesto allowlist, ausência 
 - M6.4: `node --test tests/v6-m6-4-observatory.test.mjs tests/v554-m6-hooks-telemetry.test.mjs`, suíte completa, dashboard typecheck/build e browser smoke devem ser confirmados no CI. O código foi editado via GitHub; testes locais de Windows/Antigravity/Unity não executados por este executor.
 - Auditoria de integração: os novos módulos de Council, temporary-mages, DAG coordination, Academy graduation e continuous improvement não aparecem ligados ao servidor principal no HEAD inicial. Antes de expor mutações, revisar contratos, autorização, proveniência e ligação aos stores canônicos; funções testadas isoladamente não equivalem a jornada integrada. M6.3 ainda não representa toda a Mesa do Arquimago proposta nem prova UX.
 - M6.5: preservar fronteira offline de snapshot/import e revisão de segurança; não chamar funções que requerem service lock de dentro do próprio Core ativo. Não modificar instalação, Biblioteca real, main, release ou projeto do usuário.
+
+- M6.5 hardening (`eead903`, `1ffe8cc`, `a4d7ae2`, `592a929`): manifesto allowlist, validação de caminhos e arquivos não listados, cópia somente de arquivos verificados, snapshot anterior à primeira mutação, preservação de recibos/WAL/SHM e rejeição de symlinks pendentes. Rollback de exceções tratadas, não garantia de recuperação após morte abrupta do processo. Arquivos do workspace permanecem no pacote para adoção/reconciliação explícita; importação não sobrescreve clone. UI de transferência e teste real entre PCs pendentes.
+- M4.1 / M6.2 (`7e6a718`, `3d32beb`, `d30cae1`, `0c11df9`, `b95a410`, `ec8c13f`): ausência de handler não produz compensação bem-sucedida; recibos ambíguos excluídos; referências de evidência devem pertencer aos sinais atuais do projeto. Projeção read-only conectada à API e Biblioteca Viva; teste HTTP de isolamento adicionado. Nenhuma promoção ou evolução aplicada automaticamente.
+- CI [48551871952](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48551871952) no commit `3a9201a`: Ubuntu passou, Windows falhou no teste de browser da Academia com Chrome CDP page target not found; não declarar suíte verde. CI [48553748152](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48553748152) no commit `ec8c13f` em execução na consulta. Não houve teste local neste ambiente.
+- Revisão transversal ainda necessária: Conselho deve vincular identidade de autor/revisor/coordenador a autoridade e recibos canônicos (não confiar em IDs/proveniência declarados); graduação da Academia deve exigir elegibilidade e CAS vinculados à ativação/rollback canônicos; DAG precisa de handlers reais e idempotência transacional antes de expor mutações. Não liberar endpoints de escrita apenas para marcar marcos como completos. M7.2/M7.3 exigem host e dados de teste locais autorizados.
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.
