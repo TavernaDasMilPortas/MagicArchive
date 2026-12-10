@@ -28,7 +28,8 @@ function projectionRow(p){
 function councilRow(q){
  return {...row('council',q.requestId,q.title??q.question??q.problem,q.state,q.blocking?'Bloqueante':'Consulta registrada',q.missionId,q.taskId,q.blocking?0:2),
  decisionAction:['open','opinions_recorded','blocked_insufficient_evidence'].includes(q.state)&&Number.isSafeInteger(q.revision)?{operationKind:'council.resolve',targetRevision:q.revision}:null,
- facts:facts([['Nível',q.tier],['Revisão',version(q.revision)],['Plano',version(q.planVersion)],['Prazo',q.deadlineAt],['Pareceres',Array.isArray(q.opinions)?String(q.opinions.length):null],['Divergências',Array.isArray(q.divergences)?String(q.divergences.length):null],['Evidências referenciadas',strings(q.evidenceRefs)],['Independência','Identidade declarada não comprova revisor independente'],['Decisão',q.resolution?.decision]])};
+ reviewAction:q.requesterPrincipalId===('agent:'+q.projectId)&&['open','opinions_recorded','blocked_insufficient_evidence'].includes(q.state)&&Number.isSafeInteger(q.revision)?{operationKind:'council.review.attest',targetRevision:q.revision}:null,
+ facts:facts([['Nível',q.tier],['Revisão',version(q.revision)],['Plano',version(q.planVersion)],['Prazo',q.deadlineAt],['Pareceres',Array.isArray(q.opinions)?String(q.opinions.length):null],['Divergências',Array.isArray(q.divergences)?String(q.divergences.length):null],['Evidências referenciadas',strings(q.evidenceRefs)],['Pareceres humanos atestados',Array.isArray(q.opinions)?String(q.opinions.filter(o=>o.humanReviewAttested===true).length):null],['Independência','Identidade declarada não comprova revisor independente'],['Decisão',q.resolution?.decision]])};
 }
 const terminal=new Set(['archived','validated','cancelled','rejected','resolved','acknowledged','closed','applied','approved']);
 export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
