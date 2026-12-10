@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {join,relative} from 'node:path';
 import {resolveSafeProjectPath} from '../project-kit/safe-path.mjs';
+import {acquireManagedUnityExecution} from './execution-lock.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const MAX_REPORT=8*1024*1024,MAX_OUTPUT=1024*1024;
 const env=()=>{
@@ -94,7 +95,14 @@ export async function runUnityTests({root,reportPath,mode,timeoutSeconds},{probe
  if(!cliVersion||h?.status!==0||h.error||!['--mode','--output','--editor-version','--timeout','--format'].every(f=>new RegExp('(?:^|[\\s,])'+f+'(?:[\\s,=<]|$)','m').test(help)))return notExecuted('required_cli_flags_unobserved');
  if(existsSync(join(canonical,'Temp','UnityLockfile')))return notExecuted('editor_lock_detected');
  const args=['test',canonical,'--mode',mode,'--output',reportPath,'--editor-version',editorVersion,'--timeout',String(timeoutSeconds),'--format','json'];
- const proc=await execute(args,{cwd:canonical,timeoutMs:(timeoutSeconds+30)*1000});
+ // The real CLI and Editor bridge share one OS-user cooperative lock.
+ // Injected test executors do not launch Unity and use no machine lock.
+ const guard=execute===processRun?acquireManagedUnityExecution({root:canonical}):null;
+ if(guard&&!guard.acquired)return notExecuted(guard.reason);
+ let proc;
+ try{proc=await execute(args,{cwd:canonical,timeoutMs:(timeoutSeconds+30)*1000})}
+ catch(err){/* Unknown child lifetime: retain the lock. */throw err}
+ if(guard&&!proc.error&&!proc.uncertain&&!existsSync(join(canonical,'Temp','UnityLockfile')))guard.release();
  const evidence={cliVersion,editorVersion,mode,exitCode:proc.exitCode,stdoutHash:sha(proc.stdout??''),stderrHash:sha(proc.stderr??''),argsHash:sha(JSON.stringify(args)),helpHash:sha(help)};
  const bad=(reason,uncertain=false)=>({status:'infrastructure_error',reason,uncertain,evidence,report:null});
  if(proc.error||proc.uncertain)return bad(proc.error??'process_uncertain',true);

@@ -1,3 +1,4 @@
+import {acquireManagedUnityExecution} from '../../portal-unity/execution-lock.mjs';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -199,6 +200,8 @@ export async function runUnityBatchBridge(root, opts = {}) {
   if (opts.testMode) args.push('-maTestMode', String(opts.testMode));
   if (opts.includeClosedScenes === true) args.push('-maIncludeClosedScenes', 'true');
 
+  const guard=acquireManagedUnityExecution({root});
+  if(!guard.acquired)return {status:'not_executed',findings:[],limitations:['Managed Unity execution unavailable: '+guard.reason+'. No second Editor launched.']};
   let proc;
   try {
     proc = await spawnAsync(env.unityPath, args, { timeoutMs, signal: opts.signal });
@@ -206,6 +209,8 @@ export async function runUnityBatchBridge(root, opts = {}) {
     if (existsSync(reportFull)) rmSync(reportFull, { force: true });
     throw err;
   }
+
+  if(proc.status!==null&&!existsSync(join(root,'Temp','UnityLockfile')))guard.release();
 
   if (!existsSync(reportFull)) {
     return {
