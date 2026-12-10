@@ -47,7 +47,7 @@ export function openSharedAuthority(db,{identityFor,missions,learning,foundation
    case 'get_foundation_status':return foundationFor(r.project_id);
    case 'list_missions':return missions.list(ctx,page);
    case 'read_mission':return missions.read(ctx,a.missionId);
-   case 'resume_mission':{const v=missions.resume(ctx,a.missionId);return {...v,authorityBaseline:v.liveBaseline,liveBaseline:null,baselineChanged:true,remoteExecution:false,limitations:[...v.limitations,'Authority workspace is not the device clone; remote execution and ownership remain blocked.']};}
+   case 'resume_mission':{const v=missions.resume(readCtx,a.missionId);return {...v,authorityBaseline:v.liveBaseline,liveBaseline:null,baselineChanged:true,remoteExecution:false,limitations:[...v.limitations,'Authority workspace is not the device clone; remote execution and ownership remain blocked.']};}
    case 'list_mission_results':return {items:missions.results(ctx,a.missionId)};
    case 'list_mission_answers':return missions.questions(ctx,a.missionId,page);
    case 'list_learning':return learning.list(readCtx,{...page,...(a.missionId?{missionId:a.missionId}:{})});

@@ -1972,6 +1972,9 @@ const server = createServer(async (req, res) => {
       if (demo || !actor.admin) return json(res, 403, { error: 'Foundation regeneration apply requires local user token' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
+      const reviewed=getRegenerationPlan(store.db,project);
+      if(!reviewed||reviewed.planId!==a.planId)throw new CommandError('REVISION_CONFLICT','Current regeneration preview required',409);
+      requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'foundation.materialize',targetHash:reviewed.proposalHash,targetPaths:(reviewed.entityPlan??[]).map(e=>e.relativePath)});
       const result = applyFoundationRegeneration(store.db, data, project, conf.root, { planId:a.planId, conflictResolutions:a.conflictResolutions, requireSemanticReview:true, actor: 'local-user' });
       return json(res, 200, result);
     }
@@ -1992,6 +1995,8 @@ const server = createServer(async (req, res) => {
     if (u.pathname === '/api/foundation/evolution/apply' && req.method === 'POST') {
       if (demo || !actor.admin || !conf) return json(res, 403, { error: 'Incremental evolution materialization requires local user token' });
       const a = await body(req);
+      if(foundationJobs.hasActive(project))throw new CommandError('REVISION_CONFLICT','Foundation job is active',409);
+      requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'entity.materialize',targetHash:a.expectedHash});
       return json(res, 200, applyIncrementalEvolution(store.db, data, project, conf.root, {
         evolutionId: a.evolutionId,
         expectedHash: a.expectedHash,

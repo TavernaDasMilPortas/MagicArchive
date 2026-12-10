@@ -63,9 +63,9 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
  function read(ctx,intentId){
   const b=view(row(principal(ctx),intentId)),v=publicView(b);
   if(b.state==='approved'){
-   const m=missions.resume(ctx,b.preview.missionId).mission;
+   const resumed=missions.resume(ctx,b.preview.missionId),m=resumed.mission;
    const authority=m.plan&&m.plan.tasks.some(t=>t.id===b.preview.taskId)?policyApprovals.taskAuthority(ctx,{missionId:m.missionId,taskId:b.preview.taskId,planVersion:m.planVersion,planHash:m.plan.hash}):null;
-   v.currentGrant=Boolean(authority?.authorized&&authority.approvalId===b.receipt?.approvalId&&authority.approvalHash===b.receipt?.approvalHash&&!['archived','validated','cancelled'].includes(m.state));
+   v.currentGrant=Boolean(!resumed.baselineChanged&&authority?.authorized&&authority.approvalId===b.receipt?.approvalId&&authority.approvalHash===b.receipt?.approvalHash&&!['archived','validated','cancelled'].includes(m.state));
   }
   return v;
  }
@@ -80,7 +80,7 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
   const p=principal(ctx),m=resumed.mission;if(!m.plan)return [];
   const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND json_extract(body,'$.preview.missionId')=? AND json_extract(body,'$.preview.planHash')=? ORDER BY rowid DESC LIMIT 512").all(p,m.missionId,m.plan.hash);
   const seen=new Set(),items=[];
-  for(const row of rows){const b=view(row),taskId=b.preview.taskId;if(seen.has(taskId)||!m.plan.tasks.some(t=>t.id===taskId))continue;seen.add(taskId);const v=publicView(b);const a=resumed.taskAuthorities?.find(t=>t.taskId===taskId);items.push({taskId,intentId:v.intentId,state:v.state,planVersion:v.preview.planVersion,currentGrant:v.state==='approved'?Boolean(a?.authorized&&a.approvalId===v.receipt?.approvalId&&a.approvalHash===v.receipt?.approvalHash):null,approvalId:v.receipt?.approvalId??null});}
+  for(const row of rows){const b=view(row),taskId=b.preview.taskId;if(seen.has(taskId)||!m.plan.tasks.some(t=>t.id===taskId))continue;seen.add(taskId);const v=publicView(b);const a=resumed.taskAuthorities?.find(t=>t.taskId===taskId);items.push({taskId,intentId:v.intentId,state:v.state,planVersion:v.preview.planVersion,currentGrant:v.state==='approved'?Boolean(!resumed.baselineChanged&&!['archived','validated','cancelled'].includes(m.state)&&a?.authorized&&a.approvalId===v.receipt?.approvalId&&a.approvalHash===v.receipt?.approvalHash):null,approvalId:v.receipt?.approvalId??null});}
   return items;
  }
  function readForDecision(ctx,intentId){const b=view(row(principal(ctx,true),intentId));const v=publicView(b);return {...v,decisionNonce:v.decisionAllowed?b.decisionNonce??null:null};}

@@ -26,8 +26,8 @@ export function mountTaskAuthorityCard({transport,projectId,missionId,taskId,tit
  const reopen=document.createElement('button');reopen.textContent='Reabrir confirmação gráfica';reopen.hidden=true;
  const status=document.createElement('p');status.className='muted';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  card.append(heading,desc,reason,request,refresh,reopen,status);
- let intent:IntentView|null=null,busy=false,requestKey:string|null=null,requestReason='';
- function update(){request.disabled=busy||!reason.value.trim()||intent?.state==='pending'||(intent?.state==='approved'&&intent.currentGrant!==false);reason.disabled=busy||requestKey!==null;refresh.disabled=busy;reopen.disabled=busy}
+ let intent:IntentView|null=null,busy=false,requestKey:string|null=null,requestReason='',hydrating=Boolean(initialIntent?.state==='pending'||(initialIntent?.state==='approved'&&initialIntent.currentGrant));
+ function update(){request.disabled=busy||hydrating||!reason.value.trim()||intent?.state==='pending'||(intent?.state==='approved'&&intent.currentGrant!==false);reason.disabled=busy||requestKey!==null;refresh.disabled=busy;reopen.disabled=busy}
  reason.addEventListener('input',update);update();
  function render(v:IntentView){
   if(v.projectId!==projectId||v.preview.missionId!==missionId||v.preview.taskId!==taskId)throw Error('Intenção de outro projeto ou tarefa recusada.');
@@ -56,7 +56,7 @@ export function mountTaskAuthorityCard({transport,projectId,missionId,taskId,tit
     render(payload.intent);
    }else render(value(raw));
   }catch(e){if(stillCurrent()&&card.isConnected){status.textContent=(e instanceof Error?e.message:'Operação indisponível')+' · Consulte ou repita a mesma solicitação, sem aprovar pelo chat.';if(name==='portal_request_task_authority')queueMicrotask(()=>{if(stillCurrent()&&card.isConnected)void action('portal_get_current_task_intent',{missionId,taskId});});}}
-  finally{busy=false;update();if(intent?.state==='pending'&&stillCurrent()&&card.isConnected)schedulePoll();}
+  finally{busy=false;hydrating=false;update();if(intent?.state==='pending'&&stillCurrent()&&card.isConnected)schedulePoll();}
  }
  let poll:ReturnType<typeof setTimeout>|null=null;
  function schedulePoll(){if(poll!==null)return;poll=setTimeout(()=>{poll=null;if(card.isConnected&&stillCurrent()&&intent?.state==='pending'&&!busy)void action('portal_get_current_task_intent',{missionId,taskId});},4000);}
@@ -68,7 +68,7 @@ export function mountTaskAuthorityCard({transport,projectId,missionId,taskId,tit
  reopen.addEventListener('click',()=>{if(intent)void action('portal_open_human_intent',{intentId:intent.intentId})});
  if(initialIntent){
   // The room already carries one bounded Core projection, so reload needs no fan-out.
-  if(initialIntent.state==='pending'){status.textContent='Aguardando decisão humana · recuperando solicitação...';queueMicrotask(()=>{if(card.isConnected&&stillCurrent())void action('portal_get_current_task_intent',{missionId,taskId});});}
+  if(initialIntent.state==='pending'||(initialIntent.state==='approved'&&initialIntent.currentGrant)){status.textContent='Recuperando decisão do Core...';queueMicrotask(()=>{if(card.isConnected&&stillCurrent())void action('portal_get_current_task_intent',{missionId,taskId});});}
   else if(initialIntent.state==='approved')status.textContent=initialIntent.currentGrant?'Autorização registrada no Core · recibo '+initialIntent.approvalId:'Recibo histórico: a autorização não está mais vigente.';
   else status.textContent=initialIntent.state==='declined'?'Solicitação recusada.':'Solicitação expirada.';
  }
