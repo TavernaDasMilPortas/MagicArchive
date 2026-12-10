@@ -5,7 +5,7 @@ import {openSharedAuthority,readSharedListenerConfig,createSharedListener} from 
 import {sharedPeerExists,readSharedPeer,importSharedPeer,requestShared} from '../../packages/adapter-antigravity/shared-client.mjs';
 import {openPortableProjectIdentities} from '../../packages/project-kit/project-identity.mjs';
 import {openFoundationGuidance} from '../../packages/project-kit/foundation/guidance.mjs';
-import {proposeIncrementalEvolution,listIncrementalEvolutions,applyIncrementalEvolution,rejectIncrementalEvolution} from '../../packages/project-kit/foundation/incremental-evolution.mjs';
+import {proposeIncrementalEvolution,listIncrementalEvolutions,applyIncrementalEvolution,rejectIncrementalEvolution,previewIncrementalEvolution,rollbackIncrementalEvolution} from '../../packages/project-kit/foundation/incremental-evolution.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
@@ -2156,6 +2156,15 @@ const server = createServer(async (req, res) => {
         offset: Number(u.searchParams.get('offset') ?? 0)
       }));
     }
+    if (u.pathname === '/api/foundation/evolution/preview' && req.method === 'POST') {
+      if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Registered local project required',403);
+      return json(res,200,previewIncrementalEvolution(store.db,project,conf.root,await body(req)));
+    }
+    if (u.pathname === '/api/foundation/evolution/rollback' && req.method === 'POST') {
+      if(demo||!actor.admin||!conf||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen||foundationJobs.hasActive(project))throw new CommandError('POLICY_DENIED','Active creator authority required',403);
+      const a=await body(req);requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'entity.materialize',targetHash:a.expectedHash});
+      return json(res,200,rollbackIncrementalEvolution(store.db,project,conf.root,{...a,actor:'local-user'}));
+    }
     if (u.pathname === '/api/foundation/evolution/apply' && req.method === 'POST') {
       if (demo || !actor.admin || !conf) return json(res, 403, { error: 'Incremental evolution materialization requires local user token' });
       const a = await body(req);
@@ -2165,6 +2174,7 @@ const server = createServer(async (req, res) => {
         evolutionId: a.evolutionId,
         expectedHash: a.expectedHash,
         selectedStrategy: a.selectedStrategy ?? null,
+        expectedPreviewHash:a.expectedPreviewHash??null,
         actor: 'local-user'
       }));
     }

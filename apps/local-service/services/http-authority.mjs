@@ -38,6 +38,7 @@ const groups=[
       "/api/foundation/activate",
       "/api/foundation/regenerate/apply",
       "/api/foundation/evolution/apply",
+      "/api/foundation/evolution/rollback",
       "/api/foundation/evolution/reject",
       "/api/v1/temporary-mages/ascension/approve",
       "/api/v1/tool-forge/disposition",
@@ -136,7 +137,8 @@ const groups=[
       "/api/foundation/regenerate/plan",
       "/api/foundation/regenerate/review-learning",
       "/api/foundation/previous-review",
-      "/api/foundation/evolution/propose"
+      "/api/foundation/evolution/propose",
+      "/api/foundation/evolution/preview"
     ]
   },
   {

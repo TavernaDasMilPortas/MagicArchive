@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync, unlinkSync, lstatSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash, id } from '../../domain/index.mjs';
@@ -26,6 +26,7 @@ function ensureTable(db) {
       PRIMARY KEY (project_id, evolution_id)
     );
   `);
+  db.exec(`CREATE TABLE IF NOT EXISTS foundation_incremental_journals(project_id TEXT NOT NULL,evolution_id TEXT NOT NULL,state TEXT NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(project_id,evolution_id))`);
 }
 
 function writeAtomic(targetPath, content) {
@@ -207,7 +208,7 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
   const reason = String(opts.reason ?? 'Detected unmapped domain or incremental subsystem growth').trim().slice(0, 1000);
   const missionId = opts.missionId ? id(opts.missionId, 'missionId') : null;
 
-  const status = getFoundationStatus(db, projectId, { root: absRoot });
+  const status = getFoundationStatus(db, projectId, { root: absRoot,recover:false });
   const catalog = loadCatalog(absRoot);
   const existingAgents = (catalog.agents ?? []).filter(a => a.entityKind !== 'skill_only' && !['superseded', 'historical'].includes(a.lifecycleState));
 
@@ -518,10 +519,13 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
   const effectiveRecommendation = alternatives.find(a => a.recommended)?.strategy ?? 'create_dedicated_specialist';
 
   const existingSpecialistsCount = existingAgents.length;
+  const managedPaths=[...new Set(['docs/magicarchive/guild-catalog.json','docs/magicarchive/architecture-map.json',...alternatives.flatMap(a=>a.deltaFiles.map(f=>f.path)),...existingAgents.filter(a=>a.id===closest?.id&&a.dossier).map(a=>a.dossier)])].sort();
+  const baseline={rootHash:digest(absRoot),files:managedPaths.map(path=>({path,sha256:fileHash(absRoot,path,true)})),source:sourceManifest(absRoot,targetPaths),foundationHash:status.session?.proposal?.proposalHash??null};
   const evolutionId = `evo-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
   const at = new Date().toISOString();
   const proposalBody = {
-    schemaVersion: 1,
+    schemaVersion: 2,
+    baseline,
     evolutionId,
     projectId,
     missionId,
@@ -586,9 +590,9 @@ export function listIncrementalEvolutions(db, projectId, { state = null, mission
   id(projectId, 'projectId');
   const lim = Math.min(100, Math.max(1, Number(limit) || 50));
   const off = Math.max(0, Number(offset) || 0);
-  const rows = db.prepare('SELECT body FROM foundation_incremental_proposals WHERE project_id=? ORDER BY created_at DESC, evolution_id ASC').all(projectId);
+  const rows = db.prepare('SELECT * FROM foundation_incremental_proposals WHERE project_id=? ORDER BY created_at DESC, evolution_id ASC').all(projectId);
   const items = rows
-    .map(r => JSON.parse(r.body))
+    .map(r => ({...verifiedEvolutionProposal(r),journalState:journalRead(db,projectId,r.evolution_id)?.state??null}))
     .filter(item => (!state || item.state === state) && (!missionId || item.missionId === missionId));
   return {
     items: items.slice(off, off + lim),
@@ -619,168 +623,89 @@ function requireEvolutionHash(expectedHash) {
   }
 }
 
-export function applyIncrementalEvolution(db, _dataDir, projectId, root, { evolutionId, expectedHash, selectedStrategy = null, actor = 'agent' } = {}) {
-  ensureTable(db);
-  id(projectId, 'projectId');
-  if (actor !== 'local-user') {
-    fail('POLICY_DENIED', 'Incremental evolution materialization requires explicit local user approval', 403);
-  }
-  const absRoot = realpathSync(root);
-  const row = db.prepare('SELECT * FROM foundation_incremental_proposals WHERE project_id=? AND evolution_id=?').get(projectId, id(evolutionId, 'evolutionId'));
-  if (!row) fail('NOT_FOUND', 'Incremental evolution proposal not found', 404);
-  if (row.state !== 'proposed') fail('INVALID_TRANSITION', `Evolution proposal is already in state "${row.state}"`, 422);
-  requireEvolutionHash(expectedHash);
-  if (row.proposal_hash !== expectedHash) {
-    fail('REVISION_CONFLICT', 'Evolution proposal hash mismatch', 409, true);
-  }
-
-  const proposal = verifiedEvolutionProposal(row);
-  const strategy = selectedStrategy ?? proposal.recommendedStrategy;
-  const chosen = proposal.alternatives.find(a => a.strategy === strategy);
-  if (!chosen) fail('INVALID_INPUT', `Unknown evolution strategy "${strategy}"`);
-
-  const appliedFiles = [];
-  for (const df of chosen.deltaFiles ?? []) {
-    const safeTarget = resolveSafeProjectPath(absRoot, df.path, { allowedPrefixes: ['.agents/', 'docs/magicarchive/'] }).fullPath;
-    writeAtomic(safeTarget, df.content);
-    appliedFiles.push({ path: df.path, action: df.action, sha256: hash(df.content) });
-  }
-
-  // Update docs/magicarchive/guild-catalog.json incrementally without modifying unrelated agents
-  const catalogPath = join(absRoot, 'docs', 'magicarchive', 'guild-catalog.json');
-  const catalog = existsSync(catalogPath) ? JSON.parse(readFileSync(catalogPath, 'utf8')) : { schemaVersion: 1, agents: [] };
-  if (!Array.isArray(catalog.agents)) catalog.agents = [];
-  const untouchedAgentsCount = catalog.agents.length;
-
-  if (strategy === 'create_dedicated_specialist') {
-    const resolvedDossier = chosen.dossierPath ?? `docs/magicarchive/dossiers/${slugifyDomain(proposal.targetPaths)}.md`;
-    if (!existsSync(resolveSafeProjectPath(absRoot, resolvedDossier, { allowedPrefixes: ['docs/magicarchive/'] }).fullPath)) {
-      fail('MISSING_DOSSIER_REFERENCE', `Cannot materialize specialist referencing missing dossier: ${resolvedDossier}`, 422);
-    }
-    const slug = slugifyDomain(proposal.targetPaths);
-    const existsIdx = catalog.agents.findIndex(a => a.id === chosen.proposedSpecialistId);
-    const entry = {
-      id: chosen.proposedSpecialistId,
-      title: slug.split('-').map(w => w[0]?.toUpperCase() + w.slice(1)).join(' '),
-      role: 'builder',
-      family: 'artifice',
-      paths: chosen.ownershipScope?.include ?? proposal.targetPaths,
-      exclusions: chosen.ownershipScope?.exclude ?? [],
-      systems: [slug],
-      dossier: resolvedDossier,
-      skillPath: `.agents/skills/${chosen.proposedSpecialistId}/SKILL.md`,
-      triggers: chosen.routingTriggers ?? proposal.targetPaths,
-      lifecycleState: 'active'
-    };
-    if (existsIdx >= 0) catalog.agents[existsIdx] = entry;
-    else catalog.agents.push(entry);
-  } else if (strategy === 'expand_existing_specialist') {
-    const existing = catalog.agents.find(a => a.id === chosen.targetSpecialistId);
-    if (existing) {
-      existing.paths = [...new Set([...(existing.paths ?? []), ...(chosen.addedPaths ?? proposal.targetPaths)])];
-      if (existing.dossier && !existsSync(join(absRoot, existing.dossier))) {
-        const stubPath = resolveSafeProjectPath(absRoot, existing.dossier, { allowedPrefixes: ['docs/magicarchive/'] }).fullPath;
-        const stub = buildDossierMarkdown({
-          domainSlug: existing.id.replace(/^artifice-/, ''),
-          title: existing.title ?? existing.id,
-          targetPaths: existing.paths,
-          systems: [],
-          fileCount: proposal.investigation?.authoredFilesCount ?? 0,
-          runtimeFiles: proposal.investigation?.runtimeFilesCount ?? 0,
-          editorFiles: proposal.investigation?.editorFilesCount ?? 0,
-          dependencies: proposal.investigation?.dependencies ?? [],
-          reason: `Dossiê mínimo fundamentado criado ao expandir ${existing.id}`
-        });
-        writeAtomic(stubPath, stub);
-        appliedFiles.push({ path: existing.dossier, action: 'create', sha256: hash(stub) });
-      }
-    }
-  }
-  writeAtomic(catalogPath, JSON.stringify(catalog, null, 2) + '\n');
-  appliedFiles.push({ path: 'docs/magicarchive/guild-catalog.json', action: 'update', sha256: hash(readFileSync(catalogPath, 'utf8')) });
-
-  // Update docs/magicarchive/architecture-map.json incrementally if present (or create)
-  const archPath = join(absRoot, 'docs', 'magicarchive', 'architecture-map.json');
-  const archMap = existsSync(archPath) ? JSON.parse(readFileSync(archPath, 'utf8')) : { schemaVersion: 1, nodes: [], edges: [] };
-  if (!Array.isArray(archMap.nodes)) archMap.nodes = [];
-  for (const tp of proposal.targetPaths) {
-    const slug = slugifyDomain([tp]);
-    if (!archMap.nodes.some(n => n.rootPath === tp || n.id === slug)) {
-      archMap.nodes.push({
-        id: slug,
-        rootPath: tp,
-        ownerId: strategy === 'create_dedicated_specialist' ? chosen.proposedSpecialistId : chosen.targetSpecialistId,
-        evolutionId: proposal.evolutionId
-      });
-    }
-  }
-  writeAtomic(archPath, JSON.stringify(archMap, null, 2) + '\n');
-  appliedFiles.push({ path: 'docs/magicarchive/architecture-map.json', action: 'update', sha256: hash(readFileSync(archPath, 'utf8')) });
-
-  // Update active foundation_sessions discovery/proposal incrementally if one exists
-  const sessRow = db.prepare('SELECT stage, body FROM foundation_sessions WHERE project_id=?').get(projectId);
-  if (sessRow) {
-    const sess = JSON.parse(sessRow.body);
-    if (sess.discovery) {
-      sess.discovery.systems ??= [];
-      for (const tp of proposal.targetPaths) {
-        const slug = slugifyDomain([tp]);
-        if (!sess.discovery.systems.some(s => inside(tp, s.rootPath) || inside(s.rootPath, tp))) {
-          sess.discovery.systems.push({
-            id: slug,
-            rootPath: tp,
-            files: [],
-            dependencies: proposal.investigation.dependencies ?? []
-          });
-        }
-      }
-    }
-    if (sess.proposal) {
-      sess.proposal.proposedSpecialists ??= [];
-      if (strategy === 'create_dedicated_specialist' && !sess.proposal.proposedSpecialists.some(s => s.id === chosen.proposedSpecialistId)) {
-        sess.proposal.proposedSpecialists.push({
-          id: chosen.proposedSpecialistId,
-          role: 'builder',
-          paths: proposal.targetPaths,
-          executionMode: 'skill_reference_only'
-        });
-      }
-    }
-    if (sess.materialization?.materializedDefinitions && strategy === 'create_dedicated_specialist') {
-      const skillFile = appliedFiles.find(f => f.path.endsWith('SKILL.md'));
-      sess.materialization.materializedDefinitions.push({
-        id: chosen.proposedSpecialistId,
-        version: 1,
-        packageHash: skillFile?.sha256 ?? hash(chosen.proposedSpecialistId),
-        targetKind: 'skill'
-      });
-    }
-    db.prepare('UPDATE foundation_sessions SET body=?, updated_at=? WHERE project_id=?')
-      .run(JSON.stringify(sess), new Date().toISOString(), projectId);
-  }
-
-  const at = new Date().toISOString();
-  const {proposalHash: _previousProposalHash, ...proposalBody} = proposal;
-  const updated = {
-    ...proposalBody,
-    state: 'applied',
-    revision: proposal.revision + 1,
-    selectedStrategy: strategy,
-    appliedFiles,
-    untouchedAgentsCount,
-    appliedBy: actor,
-    appliedAt: at,
-    updatedAt: at
-  };
-  const nextHash = digest(updated);
-  const full = { ...updated, proposalHash: nextHash };
-
-  db.prepare('UPDATE foundation_incremental_proposals SET state=?, revision=?, proposal_hash=?, body=?, updated_at=? WHERE project_id=? AND evolution_id=?')
-    .run('applied', full.revision, nextHash, JSON.stringify(full), at, projectId, proposal.evolutionId);
-
-  return full;
+const managedPrefixes=['.agents/','docs/magicarchive/'];
+function fileBytes(root,path,managed=false){
+ const target=resolveSafeProjectPath(root,path,managed?{allowedPrefixes:managedPrefixes}:{}).fullPath;
+ if(!existsSync(target))return null;
+ const st=lstatSync(target);
+ if(!st.isFile()||st.isSymbolicLink())fail('SCOPE_DENIED','Expected safe regular file: '+path,403);
+ if(st.size>16*1024*1024)fail('EVIDENCE_LIMIT','File exceeds exact incremental evidence budget: '+path,422);
+ return readFileSync(target);
 }
-
+function fileHash(root,path,managed=false){const b=fileBytes(root,path,managed);return b===null?null:hash(b);}
+function sourceManifest(root,targetPaths){
+ const paths=scanTargetSubtree(root,targetPaths,251).filter(p=>!THIRD_PARTY_RE.test(p));
+ if(paths.length>250)fail('EVIDENCE_LIMIT','Narrow incremental scope to 250 authored files',422);
+ let total=0;const files=paths.map(path=>{const b=fileBytes(root,path);if(b===null)fail('REVISION_CONFLICT','Source disappeared: '+path,409);total+=b.length;if(total>32*1024*1024)fail('EVIDENCE_LIMIT','Narrow incremental scope to 32 MiB authored bytes',422);return {path,sha256:hash(b)};});
+ return {files,manifestHash:digest(files)};
+}
+function getExact(db,p,e,h,state){requireEvolutionHash(h);const row=db.prepare('SELECT * FROM foundation_incremental_proposals WHERE project_id=? AND evolution_id=?').get(p,id(e,'evolutionId'));if(!row)fail('NOT_FOUND','Evolution not found',404);if(row.proposal_hash!==h)fail('REVISION_CONFLICT','Evolution proposal hash mismatch',409,true);const proposal=verifiedEvolutionProposal(row);if(state&&proposal.state!==state)fail('INVALID_TRANSITION','Evolution is '+proposal.state,422);return proposal;}
+function jsonFile(root,path,fallback){const b=fileBytes(root,path,true);if(b===null)return fallback;let parsed;try{parsed=JSON.parse(b.toString('utf8'))}catch{fail('INTEGRITY_FAILED','Invalid managed JSON: '+path,422)}if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))fail('INTEGRITY_FAILED','Invalid managed object: '+path,422);return parsed;}
+function buildDelta(db,p,root,proposal,strategy){
+ const b=proposal.baseline;if(!b||proposal.schemaVersion!==2)fail('REPLAN_REQUIRED','Legacy proposal lacks workspace baseline; prepare a new proposal',409);
+ if(b.rootHash!==digest(root)||b.foundationHash!==(getFoundationStatus(db,p,{recover:false}).session?.proposal?.proposalHash??null))fail('REVISION_CONFLICT','Workspace or Foundation changed',409);
+ if(sourceManifest(root,proposal.targetPaths).manifestHash!==b.source.manifestHash)fail('REVISION_CONFLICT','Authored source changed since proposal',409);
+ if(proposal.investigation?.qualityGate?.passed!==true)fail('QUALITY_GATE_BLOCKED','Composition quality failed',422);
+ for(const f of b.files)if(fileHash(root,f.path,true)!==f.sha256)fail('REVISION_CONFLICT','Managed baseline changed: '+f.path,409);
+ const chosen=proposal.alternatives.find(a=>a.strategy===strategy);if(!chosen)fail('INVALID_INPUT','Unknown evolution strategy');
+ const cp='docs/magicarchive/guild-catalog.json',ap='docs/magicarchive/architecture-map.json',catalog=jsonFile(root,cp,{schemaVersion:1,agents:[]}),arch=jsonFile(root,ap,{schemaVersion:1,nodes:[],edges:[]});
+ if(!Array.isArray(catalog.agents)||!Array.isArray(arch.nodes)||new Set(catalog.agents.map(a=>a.id)).size!==catalog.agents.length)fail('INTEGRITY_FAILED','Invalid or duplicate catalog ownership',422);
+ const writes=new Map(),owner=strategy==='create_dedicated_specialist'?chosen.proposedSpecialistId:chosen.targetSpecialistId,others=catalog.agents.filter(a=>a.id!==owner);
+ const owned=strategy==='create_dedicated_specialist'?chosen.ownershipScope?.include??proposal.targetPaths:chosen.addedPaths??proposal.targetPaths;
+ const overlap=others.filter(a=>!['superseded','historical'].includes(a.lifecycleState)&&a.entityKind!=='skill_only'&&(a.paths??[]).some(ap=>owned.some(tp=>inside(tp,ap)||inside(ap,tp))));
+ if(overlap.length)fail('OWNERSHIP_CONFLICT','Review existing ownership: '+overlap.map(a=>a.id).join(', '),409);
+ for(const f of chosen.deltaFiles??[]){if(typeof f.content!=='string'||!b.files.some(x=>x.path===f.path))fail('INTEGRITY_FAILED','Unbound delta',422);if(f.action==='update'&&fileHash(root,f.path,true)!==hash(f.content))fail('CUSTOMIZATION_CONFLICT','Existing artifact requires Academy successor: '+f.path,409);writes.set(f.path,f.content);}
+ if(strategy==='create_dedicated_specialist'){
+  if(catalog.agents.some(a=>a.id===owner))fail('OWNERSHIP_CONFLICT','Specialist ID already exists',409);
+  const dossier=chosen.dossierPath,skill='.agents/skills/'+owner+'/SKILL.md';if(!writes.has(dossier)||!writes.has(skill))fail('MISSING_DOSSIER_REFERENCE','Complete skill and dossier required',422);
+  const slug=slugifyDomain(proposal.targetPaths);
+  catalog.agents.push({id:owner,title:slug.split('-').map(w=>w[0]?.toUpperCase()+w.slice(1)).join(' '),role:'builder',family:'artifice',paths:owned,exclusions:chosen.ownershipScope?.exclude??[],systems:[slug],dossier,skillPath:skill,triggers:chosen.routingTriggers??proposal.targetPaths,lifecycleState:'active'});
+ }else{
+  const existing=catalog.agents.find(a=>a.id===owner);if(!existing)fail('OWNERSHIP_CONFLICT','Existing specialist not found',409);
+  existing.paths=[...new Set([...(existing.paths??[]),...owned])];
+  if(existing.dossier&&!writes.has(existing.dossier)&&fileHash(root,existing.dossier,true)===null)fail('MISSING_DOSSIER_REFERENCE','Existing specialist dossier missing; prepare separate repair',422);
+ }
+ for(const tp of proposal.targetPaths){const slug=slugifyDomain([tp]),node=arch.nodes.find(n=>n.rootPath===tp||n.id===slug);if(node&&(node.rootPath!==tp||node.ownerId&&node.ownerId!==owner))fail('OWNERSHIP_CONFLICT','Architecture node requires explicit reassignment',409);if(!node)arch.nodes.push({id:slug,rootPath:tp,ownerId:owner,evolutionId:proposal.evolutionId});}
+ writes.set(cp,JSON.stringify(catalog,null,2)+'\n');writes.set(ap,JSON.stringify(arch,null,2)+'\n');
+ const files=[...writes].map(([path,content])=>{const before=fileBytes(root,path,true),expected=b.files.find(f=>f.path===path);if(!expected||expected.sha256!==(before===null?null:hash(before)))fail('REVISION_CONFLICT','Unbound write: '+path,409);return {path,before:before===null?null:before.toString('base64'),beforeHash:expected.sha256,after:content,afterHash:hash(content)};}).filter(f=>f.beforeHash!==f.afterHash);
+ if(!files.length)fail('INVALID_TRANSITION','No localized changes',422);
+ return {strategy,owner,files,untouchedAgentsCount:others.length,foundationHash:b.foundationHash};
+}
+function journalRead(db,p,e){const row=db.prepare('SELECT * FROM foundation_incremental_journals WHERE project_id=? AND evolution_id=?').get(p,e);if(!row)return null;const b=JSON.parse(row.body);if(digest(b)!==row.body_hash||b.projectId!==p||b.evolutionId!==e)fail('INTEGRITY_FAILED','Incremental journal changed',422);return {...row,journal:b};}
+function setJournal(db,p,e,state){db.prepare('UPDATE foundation_incremental_journals SET state=?,updated_at=? WHERE project_id=? AND evolution_id=?').run(state,new Date().toISOString(),p,e);}
+function links(db,p,e,state){if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='foundation_academy_links'").get())db.prepare('UPDATE foundation_academy_links SET status=? WHERE project_id=? AND evolution_id=?').run(state,p,e);}
+function restore(root,files,{interrupted=false}={}){
+ for(const f of files){const h=fileHash(root,f.path,true);if(h!==f.afterHash&&(!interrupted||h!==f.beforeHash))fail('ROLLBACK_CONFLICT','Preserve intervening edit: '+f.path,409);if(f.before!==null&&hash(Buffer.from(f.before,'base64'))!==f.beforeHash)fail('INTEGRITY_FAILED','Journal backup changed',422);}
+ for(const f of [...files].reverse()){const h=fileHash(root,f.path,true);if(h===f.beforeHash)continue;if(h!==f.afterHash)fail('ROLLBACK_CONFLICT','File changed during rollback: '+f.path,409);const target=resolveSafeProjectPath(root,f.path,{allowedPrefixes:managedPrefixes}).fullPath;if(f.before===null)unlinkSync(target);else writeAtomic(target,Buffer.from(f.before,'base64'));if(fileHash(root,f.path,true)!==f.beforeHash)fail('INTEGRITY_FAILED','Rollback verification failed',422);}
+}
+function persistState(db,p,proposal,extra){const {proposalHash:prev,...body}=proposal,at=new Date().toISOString(),next={...body,...extra,revision:proposal.revision+1,updatedAt:at},full={...next,proposalHash:digest(next)};if(db.prepare('UPDATE foundation_incremental_proposals SET state=?,revision=?,proposal_hash=?,body=?,updated_at=? WHERE project_id=? AND evolution_id=? AND proposal_hash=?').run(full.state,full.revision,full.proposalHash,JSON.stringify(full),at,p,proposal.evolutionId,prev).changes!==1)fail('REVISION_CONFLICT','Evolution changed during decision',409);links(db,p,proposal.evolutionId,full.state);return full;}
+export function previewIncrementalEvolution(db,projectId,root,{evolutionId,expectedHash,selectedStrategy=null}={}){
+ ensureTable(db);const p=getExact(db,projectId,evolutionId,expectedHash,'proposed'),plan=buildDelta(db,projectId,realpathSync(root),p,selectedStrategy??p.recommendedStrategy);
+ return {projectId,evolutionId,proposalHash:p.proposalHash,strategy:plan.strategy,owner:plan.owner,files:plan.files.map(f=>({path:f.path,baseHash:f.beforeHash,nextHash:f.afterHash,action:f.before===null?'create':'update'})),untouchedAgentsCount:plan.untouchedAgentsCount,previewHash:digest(plan),approvalRequired:true};
+}
+export function applyIncrementalEvolution(db,_dataDir,projectId,root,{evolutionId,expectedHash,selectedStrategy=null,expectedPreviewHash=null,actor='agent'}={}){
+ ensureTable(db);if(actor!=='local-user')fail('POLICY_DENIED','Incremental evolution requires local creator',403);
+ const absRoot=realpathSync(root),p=getExact(db,projectId,evolutionId,expectedHash,'proposed');
+ if(db.prepare("SELECT 1 FROM foundation_incremental_journals WHERE project_id=? AND state IN ('prepared','rolling_back','rollback_conflict')").get(projectId))fail('RECOVERY_REQUIRED','Resolve interrupted evolution journal first',409);
+ const plan=buildDelta(db,projectId,absRoot,p,selectedStrategy??p.recommendedStrategy),previewHash=digest(plan);
+ if(expectedPreviewHash!==null&&expectedPreviewHash!==previewHash)fail('REVISION_CONFLICT','Evolution preview changed',409);
+ const journal={projectId,evolutionId,proposalHash:p.proposalHash,rootHash:digest(absRoot),previewHash,...plan};
+ db.prepare('INSERT INTO foundation_incremental_journals(project_id,evolution_id,state,body,body_hash,updated_at) VALUES(?,?,?,?,?,?)').run(projectId,evolutionId,'prepared',JSON.stringify(journal),digest(journal),new Date().toISOString());
+ try{
+  for(const f of plan.files){if(fileHash(absRoot,f.path,true)!==f.beforeHash)fail('REVISION_CONFLICT','File changed before apply: '+f.path,409);writeAtomic(resolveSafeProjectPath(absRoot,f.path,{allowedPrefixes:managedPrefixes}).fullPath,f.after);if(fileHash(absRoot,f.path,true)!==f.afterHash)fail('INTEGRITY_FAILED','Evolution write verification failed',422);}
+  db.exec('BEGIN IMMEDIATE');try{const full=persistState(db,projectId,p,{state:'applied',selectedStrategy:plan.strategy,appliedFiles:plan.files.map(f=>({path:f.path,action:f.before===null?'create':'update',sha256:f.afterHash})),untouchedAgentsCount:plan.untouchedAgentsCount,appliedBy:actor,appliedAt:new Date().toISOString(),previewHash,baselineFoundationPreserved:true,hostDiscoveryVerified:false});setJournal(db,projectId,evolutionId,'applied');db.exec('COMMIT');return full;}catch(err){db.exec('ROLLBACK');throw err;}
+ }catch(err){try{restore(absRoot,plan.files,{interrupted:true});db.prepare("DELETE FROM foundation_incremental_journals WHERE project_id=? AND evolution_id=?").run(projectId,evolutionId);}catch{setJournal(db,projectId,evolutionId,'rollback_conflict');}throw err;}
+}
+export function rollbackIncrementalEvolution(db,projectId,root,{evolutionId,expectedHash,reason,actor='agent'}={}){
+ ensureTable(db);if(actor!=='local-user')fail('POLICY_DENIED','Creator rollback required',403);if(typeof reason!=='string'||!reason.trim()||reason.length>1000)fail('INVALID_INPUT','Rollback reason required');
+ const p=getExact(db,projectId,evolutionId,expectedHash),j=journalRead(db,projectId,evolutionId),absRoot=realpathSync(root);
+ if(!j||!['applied','prepared','rolling_back','rollback_conflict'].includes(j.state)||j.journal.rootHash!==digest(absRoot))fail('RECOVERY_REQUIRED','Exact evolution journal unavailable',409);
+ if(!['applied','proposed'].includes(p.state))fail('INVALID_TRANSITION','Evolution cannot be rolled back',422);
+ const interrupted=j.state!=='applied';if(!interrupted&&p.state!=='applied')fail('INTEGRITY_FAILED','Journal/proposal state mismatch',422);
+ for(const f of j.journal.files){const h=fileHash(absRoot,f.path,true);if(h!==f.afterHash&&(!interrupted||h!==f.beforeHash))fail('ROLLBACK_CONFLICT','Current bytes differ: '+f.path,409);}
+ setJournal(db,projectId,evolutionId,'rolling_back');
+ try{restore(absRoot,j.journal.files,{interrupted:true});db.exec('BEGIN IMMEDIATE');try{const next=persistState(db,projectId,p,{state:'rolled_back',rollbackReason:reason.trim(),rolledBackAt:new Date().toISOString(),rolledBackBy:actor,restoredFiles:j.journal.files.map(f=>({path:f.path,sha256:f.beforeHash}))});setJournal(db,projectId,evolutionId,'rolled_back');db.exec('COMMIT');return next;}catch(err){db.exec('ROLLBACK');throw err;}}catch(err){setJournal(db,projectId,evolutionId,'rollback_conflict');throw err;}
+}
 export function rejectIncrementalEvolution(db, projectId, { evolutionId, expectedHash, reason, actor = 'agent' } = {}) {
   ensureTable(db);
   id(projectId, 'projectId');
@@ -821,6 +746,6 @@ export function rejectIncrementalEvolution(db, projectId, { evolutionId, expecte
 
   db.prepare('UPDATE foundation_incremental_proposals SET state=?, revision=?, proposal_hash=?, body=?, updated_at=? WHERE project_id=? AND evolution_id=?')
     .run('rejected', full.revision, nextHash, JSON.stringify(full), at, projectId, proposal.evolutionId);
-
+  links(db,projectId,proposal.evolutionId,'rejected');
   return full;
 }
