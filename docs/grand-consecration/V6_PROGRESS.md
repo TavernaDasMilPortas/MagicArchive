@@ -5,7 +5,7 @@ branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
 lastCompletedSlice: M6.3
 currentSlice: M6.4
-status: implemented_tested
+status: integrated_ci_pending
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
   - 903a382d4eeabe3aac256451c4c9c135e9ced172
@@ -35,6 +35,13 @@ commits:
   - 3b307c58f28d2bd5f3623f2be2b67a224419b4fc
   - 3c106d21cca7fdb69fe283f1af1e9c48eeeae10c
   - 7a54d85b8eb8a7aeb06be42695584e2992d8b19d
+  - e88ca298676e9af120c2befef4394258440f50d4
+  - 5f04d3e2a28cf00f4c5de95b0dc3592370eee3cd
+  - 9ba88cb4eb4fd5ac64dd587fd384af4a9fa938ba
+  - abf6ba967b70696272441a8d24ebe79e4224cdde
+  - 0a254242ebbf78acb9937bb6530af8ad76147804
+  - ae34017baae95453392a9b3c707a407131c86e0d
+  - 3a9201abba2c6074e243de68699bef53d79b61c3
 remotePush: confirmed
 schema: 40
 changedPaths:
@@ -49,8 +56,8 @@ tests:
     result: "pass typecheck + vite build (80 modules) + 3/3 testes (exit 0) em 2026-12-10"
 blockers:
   - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
-nextSlice: "M6.4 — Observatório e Métricas honestas (apps/local-service/services/observatory.mjs, packages/project-kit/metrics/)"
-nextAction: "Inspecionar observatory.mjs e packages/project-kit/metrics/ para separar unavailable vs 0, leituras internas vs contexto retornado, e vetar token sintético de bytes"
+nextSlice: "M6.4 — confirmar CI e corrigir regressões; M6.5 — auditar importação offline antes de expor UI"
+nextAction: "Conferir CI do HEAD, depois validar manifesto allowlist, ausência de arquivos não listados, rebind, locks e rollback; mapear serviços novos sem integração de produção."
 ```
 
 ## Ledger de Fatias V6
@@ -86,6 +93,16 @@ nextAction: "Inspecionar observatory.mjs e packages/project-kit/metrics/ para se
 | **M6.1** | `implemented_tested` | `3c106d2` | Criado `apps/local-service/services/academy-graduation.mjs` (`openAcademyGraduation`, tabela `academy_graduations`): progressão controlada `v1 -> v2+`, bloqueio automático em regressão ou falha crítica, verificação independente anti-simulação, aprovação humana obrigatória e rollback transacional (`rollbackGraduation`) com genealogia preservada. Verificado com `v6-m6-1`, `v6-m5-2` e `evaluations` (`3/3 pass`). | Avançar para `M6.2` (Integração Fundação + Academia). |
 | **M6.2** | `implemented_tested` | `7a54d85` | Criado `apps/local-service/services/continuous-improvement.mjs` (`openContinuousImprovement`: `collectSignals`, `proposeFoundationFromSignals`, tabela `foundation_academy_links`) conectando falhas recorrentes e compensações DAG reais à evolução incremental da Fundação sem auto-aplicação (`local-user` obrigatório). Verificado com `v6-m6-2` e `v6-m1-2` (`3/3 pass`). | Avançar para `M6.3` (Reformulação visual UI/UX Dashboard). |
 | **M6.3** | `implemented_tested` | *(commit desta fatia)* | Criados `apps/dashboard/src/v6Labels.ts` (tradução integral PT-BR de estados/perfis V6, `formatActionError` para remediação de erros e `buildActionButtonState` contra botões placebo) e `ActionCenterBanner.tsx`, integrados em `App.tsx`. Verificado com `tsc`, `vite build` (80 módulos) e `v6-m6-3` + `v554-hotfix-dashboard` (`3/3 pass`). | Avançar para `M6.4` (Observatório & Métricas honestas). |
+
+| **M6.4** | `integrated_ci_pending` | `e88ca29` → `3a9201a` | Agregador endurecido para consentimento, valores numéricos válidos e proveniência; conectado à API existente `GET /api/metrics` via campo aditivo `observatoryReport`, consumido em `ObservatoryPanel.tsx` com fallback legado, escopo de projeto e distinção de cota assistida. Adicionados testes unitários e de HTTP real/isolamento. | CI pendente; nenhum contador real de cota ou host verificado inventado. |
+
+## Retomada após interrupção da cota — 10/12/2026
+
+- HEAD recebido `e88ca298676e9af120c2befef4394258440f50d4`: WIP M6.4 sem teste. CI anterior [48550397696](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48550397696): Windows passou; Ubuntu 391 pass / 2 fail / 2 skip. As duas falhas eram no teste da Academia que dependia de caminho fixo do Chrome Windows (sem executar instalação no Linux) e no teste de hook que esperava LOCALAPPDATA também em POSIX.
+- Commits `ae34017`, `3a9201a`: teste de fallback usa HOME isolado em POSIX e LOCALAPPDATA em Windows; teste de Academia usa HTTP real quando o browser não está disponível, mantendo a verificação do arquivo instalado e estado persistido. Não declarar browser E2E quando não executado.
+- M6.4: `node --test tests/v6-m6-4-observatory.test.mjs tests/v554-m6-hooks-telemetry.test.mjs`, suíte completa, dashboard typecheck/build e browser smoke devem ser confirmados no CI. O código foi editado via GitHub; testes locais de Windows/Antigravity/Unity não executados por este executor.
+- Auditoria de integração: os novos módulos de Council, temporary-mages, DAG coordination, Academy graduation e continuous improvement não aparecem ligados ao servidor principal no HEAD inicial. Antes de expor mutações, revisar contratos, autorização, proveniência e ligação aos stores canônicos; funções testadas isoladamente não equivalem a jornada integrada. M6.3 ainda não representa toda a Mesa do Arquimago proposta nem prova UX.
+- M6.5: preservar fronteira offline de snapshot/import e revisão de segurança; não chamar funções que requerem service lock de dentro do próprio Core ativo. Não modificar instalação, Biblioteca real, main, release ou projeto do usuário.
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.
