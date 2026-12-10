@@ -6,7 +6,7 @@ import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
 import {planStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
 import {buildMissionPlanningProjection} from './mission-planning.mjs';
 import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
-export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],taskAuthorityFor=null}={}){
+export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],taskAuthorityFor=null,expeditionArtifact=null,expeditionFile=null,expeditionFinal=null}={}){
  const get=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id=?');
  const current=db.prepare('SELECT * FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?');
  const event=db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)');
@@ -87,7 +87,13 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   if(live.status!=='observed'||digest(live)!==digest(cp.baseline))fail('STALE_BASELINE','Live workspace differs from reviewed plan; refresh and recheck before validation',409);
   const latest=db.prepare('SELECT evidence_id,accepted,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? AND task_id=? AND criterion_id=? ORDER BY rowid DESC LIMIT 1');
   const evidence=db.prepare('SELECT kind,provenance,baseline_digest,artifact_hash,body FROM evidence WHERE scope_id=? AND evidence_id=?');
-  const verified=[];
+  const verified=[],artifacts=[];
+  for(const t of tasks){
+   if(t.work?.mode==='contribution'){
+    if(!expeditionArtifact)fail('CAPABILITY_UNAVAILABLE','Contribution verifier unavailable',503);
+    artifacts.push(expeditionArtifact(p,view(r),t.id).binding);
+   }
+  }
   for(const t of tasks)for(const c of t.criteria){
    if(c.type==='human'){
     const item=(body.manualEvidence??[]).filter(x=>x.planVersion===cp.version&&x.taskId===t.id&&x.criterionId===c.id).at(-1);
@@ -101,11 +107,11 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const receipt=JSON.parse(row.body),recorded=JSON.parse(result.body);
    const acceptance=evaluateAcceptance({criterion:c,planHash:cp.hash,planVersion:cp.version,missionId:r.mission_id,taskId:t.id,baseline:cp.baseline,liveBaseline:live,receipt,scopeId:r.scope_id});
    if(!acceptance.accepted||digest(acceptance)!==digest(recorded)||receipt.evidenceId!==result.evidence_id||row.baseline_digest!==receipt.baselineDigest||row.artifact_hash!==receipt.observedSha256)fail('INTEGRITY_FAILED','Technical criterion receipt invalid: '+c.id,422);
-   const observed=inspectFile(p,c.check.path);
-   if(observed?.path!==c.check.path||observed.sha256!==receipt.observedSha256)fail('STALE_BASELINE','Criterion bytes changed after review: '+c.id,409);
+   const observed=t.work?.mode==='contribution'?expeditionFile(p,view(r),t.id,c.check.path):inspectFile(p,c.check.path);
+   if((t.work?.mode==='contribution'&&digest(receipt.artifact??null)!==digest(observed.artifact))||observed?.path!==c.check.path||observed.sha256!==receipt.observedSha256)fail('STALE_BASELINE','Criterion bytes changed after review: '+c.id,409);
    verified.push({taskId:t.id,criterionId:c.id,evidenceId:receipt.evidenceId,kind:'criterion_check'});
   }
-  return {baselineDigest:digest(live),verified};
+  return {baselineDigest:digest(live),verified,...(artifacts.length?{artifacts}:{})};
  }
  function verifyClosureReceipts(p,r,body,cp,tasks=cp.tasks){
   const live=baselineFor(p,{scope:body.scope}),receipt=verifyCriterionReceipts(p,r,body,cp,tasks,live);
@@ -484,6 +490,12 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(gates.pendingTechnicalCriteria.length)fail('INVALID_TRANSITION',`Missing technical evidence blocks validation: ${gates.pendingTechnicalCriteria.map(x=>x.criterionId).join(', ')}`,422);
    if(gates.pendingHumanCriteria.length)fail('INVALID_TRANSITION',`Pending human criteria block validation: ${gates.pendingHumanCriteria.map(x=>x.criterionId).join(', ')}`,422);
    const closureEvidence=verifyClosureReceipts(pid,r,body,cp);
+   const explicit=cp.tasks.some(t=>t.work);
+   if(explicit&&currentTaskAcceptances(pid,r,body,cp,baselineFor(pid,{scope:body.scope}),blockers(pid,r)).length!==cp.tasks.length)fail('INSUFFICIENT_EVIDENCE','Every explicit Expedition task needs current individual acceptance',422);
+   if(cp.tasks.some(t=>t.work?.mode==='contribution')){
+    if(!expeditionFinal)fail('CAPABILITY_UNAVAILABLE','Integration verifier unavailable',503);
+    closureEvidence.integration=expeditionFinal(pid,view(r));
+   }
    body.humanHomologation={approved:true,planVersion:cp.version,planHash:cp.hash,missionRevision:r.revision+1,reason,evidenceRefs:refs,groupedAcceptedCriteria,closureEvidence,actor:'local-user',at:now()};
    const next=update(r,'validated',body);
    journal(ctx,next,'state_changed',{from:r.state,to:'validated',reason,planVersion:cp.version,planHash:cp.hash,actor:'local-user',revision:next.revision},events,refs);
@@ -599,7 +611,8 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const extra=before.status==='unknown'?` [liveBaseline.status=unknown, reason=${before.reason??'unknown'}${before.diagnostics?.hint?`: ${before.diagnostics.hint}`:''}]`:'';
    fail('STALE_BASELINE',`Plan baseline differs from live workspace. Revise the plan baseline via revise_mission_plan(expectedRevision, expectedVersion, plan, reason: "refresh baseline") in review/planned state before re-checking.${extra}`,409);
   }
-  const observed=inspectFile(p,criterion.check.path);
+  const task=initialPlan.tasks.find(t=>t.id===input.taskId);
+  const observed=task.work?.mode==='contribution'?expeditionFile(p,view(initial),task.id,criterion.check.path):inspectFile(p,criterion.check.path);
   if(observed?.path!==criterion.check.path||!/^[a-f0-9]{64}$/.test(observed.sha256??''))fail('INSUFFICIENT_EVIDENCE','Invalid file observation',422);
   const after=baselineFor(p,{scope:JSON.parse(initial.body).scope});
   return command(ctx,'check',key,request,(pid,events)=>{
@@ -608,7 +621,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    assertNoUnsettledEffects(pid,mid,input.taskId);
    if(r.state==='executing'&&leaseView(pid,r).some(d=>d.taskId===input.taskId&&d.requiresReconciliation&&!['expired_observed'].includes(d.state)))fail('RECOVERY_REQUIRED','Release task lease before evaluating criterion',409);
    const evidenceId=randomUUID(),resultId=randomUUID();
-   const receipt={evidenceId,scopeId:r.scope_id,missionId:mid,planVersion:cp.version,planHash:cp.hash,taskId:input.taskId,criterionId:criterion.id,criterionHash:digest(criterion),baselineDigest:digest(before),observedSha256:observed.sha256,issuer:'core-file-sha256-v1',trustClass:'deterministic_exact_file',coverage:{complete:true,path:criterion.check.path},status:observed.sha256===criterion.check.sha256?'passed':'failed',capturedAt:now()};
+   const receipt={evidenceId,scopeId:r.scope_id,missionId:mid,planVersion:cp.version,planHash:cp.hash,taskId:input.taskId,criterionId:criterion.id,criterionHash:digest(criterion),baselineDigest:digest(before),observedSha256:observed.sha256,...(observed.artifact?{artifact:observed.artifact}:{}),issuer:'core-file-sha256-v1',trustClass:'deterministic_exact_file',coverage:{complete:true,path:criterion.check.path},status:observed.sha256===criterion.check.sha256?'passed':'failed',capturedAt:now()};
    const acceptance=evaluateAcceptance({criterion,planHash:cp.hash,planVersion:cp.version,missionId:mid,taskId:input.taskId,baseline:cp.baseline,liveBaseline:after,receipt,scopeId:r.scope_id});
    const e=journal(ctx,r,'criterion_evaluated',{planVersion:cp.version,taskId:input.taskId,criterionId:criterion.id,resultId,accepted:acceptance.accepted,gateVersion},events,[evidenceId]);
    db.prepare('INSERT INTO evidence(evidence_id,scope_id,event_id,kind,provenance,baseline_digest,artifact_hash,coverage_json,body) VALUES(?,?,?,?,?,?,?,?,?)').run(evidenceId,r.scope_id,e.eventId,'criterion_check','core_file_sha256_v1',receipt.baselineDigest,receipt.observedSha256,JSON.stringify(receipt.coverage),JSON.stringify(receipt));

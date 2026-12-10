@@ -8,7 +8,8 @@ import {requireCoreAction} from './policy.mjs';
 import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath,writeAtomicSafe} from '../../../packages/project-kit/safe-path.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {workspaceInspection} from './workspace-inspection.mjs';
-import {runUnityTests} from '../../../packages/portal-unity/test-runner.mjs';
+import {runUnityTests,readNUnitSummary} from '../../../packages/portal-unity/test-runner.mjs';
+import {auditUnityMetaPairing} from '../../../packages/portal-unity/coordination.mjs';
 import {promotionBundle} from '../../../packages/project-kit/academy/promotion-paths.mjs';
 const canonical=p=>realpathSync.native(p);
 const same=(a,b)=>relative(a,b)==='';
@@ -318,6 +319,62 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    return next(pending,result.uncertain||stale?'recovery_required':'created',{testResult:{...evidence,baselineCommit:old.commit,planHash:old.planHash,stale,missionAcceptance:false,authority:'local_user_authorized_cli_observation',limitations:['Trusted committed project code only, not OS sandbox. Original project not opened. Generated files preserved.','No automatic merge, rerun or criterion acceptance. Child process tree isolation not established.']},testFinishedAt:now()});
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'UNITY_TEST_EXECUTION_UNCERTAIN'})}
  }
+ // Internal Core observation, never accepts caller-declared hashes or paths.
+ function expeditionArtifact(projectId,mission,taskId){
+  const p=identifier(projectId),plan=mission.plan;
+  if(!plan||mission.projectId!==p)fail('SCOPE_DENIED','Current mission required',403);
+  const d=db.prepare("SELECT * FROM delegations WHERE project_id=? AND mission_id=? AND plan_version=? AND task_id=? ORDER BY updated_at DESC,delegation_id DESC LIMIT 1").get(p,mission.missionId,plan.version,taskId);
+  if(!d||d.state!=='review')fail('INSUFFICIENT_EVIDENCE','Settled reviewed contribution required',422);
+  const delegation=JSON.parse(d.body);
+  if(delegation.delegationId!==d.delegation_id||delegation.state!==d.state||delegation.managedBinding?.planHash!==plan.hash||delegation.managedBinding?.mode!=='contribution')fail('INTEGRITY_FAILED','Contribution reservation identity changed',422);
+  const rows=db.prepare("SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.delegationId')=? AND json_extract(a.body,'$.missionId')=?").all(p,d.delegation_id,mission.missionId).map(view).filter(b=>b.state==='created'&&b.contribution?.observed===true);
+  if(rows.length!==1)fail('INSUFFICIENT_EVIDENCE','Exactly one settled contribution artifact required',422);
+  const b=rows[0],s=source(p,b.resourceId),owned=inspectOwned(b,s);
+  if(b.planHash!==plan.hash||b.taskId!==taskId||b.contribution.commit!==b.commit||b.worktreeRootHash!==owned.rootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Contribution artifact changed',409);
+  const files=b.contribution.files;
+  if(!Array.isArray(files)||!files.length||files.some(f=>!scopeAllows(mission.scope,f.path)))fail('INTEGRITY_FAILED','Contribution file manifest invalid',422);
+  const parent=b.contribution.parentCommit??b.baseCommit;
+  if(owned.run(['rev-list','--parents','-n','1',b.commit]).trim()!==b.commit+' '+parent)fail('INTEGRITY_FAILED','Contribution parent changed',422);
+  const names=owned.run(['diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',parent,b.commit]).split('\0').filter(Boolean).sort();
+  if(digest(names)!==digest(files.map(f=>f.path).sort()))fail('INTEGRITY_FAILED','Contribution path set changed',422);
+  for(const f of files){
+   const path=resolveSafeProjectPath(owned.target,f.path).fullPath;
+   const actual=existsSync(path)?createHash('sha256').update(readFileSync(path)).digest('hex'):null;
+   if(actual!==f.nextHash)fail('STALE_BASELINE','Contribution content changed',409);
+  }
+  const binding={resourceId:b.resourceId,commit:b.commit,proposalHash:b.contribution.proposalHash,rootHash:owned.rootHash,planHash:plan.hash,taskId,delegationId:d.delegation_id};
+  return {binding,root:owned.target,run:owned.run,files};
+ }
+ function expeditionFile(projectId,mission,taskId,path){
+  const artifact=expeditionArtifact(projectId,mission,taskId),inspection=workspaceInspection(()=>artifact.root),ctx={projectId},binding=inspection.bind(ctx);
+  const observed=inspection.run(inspection.validate({paths:[path]}),{...ctx,binding}).files[0];
+  return {...observed,artifact:artifact.binding};
+ }
+ function expeditionFinal(projectId,mission){
+  const p=identifier(projectId),plan=mission.plan,required=plan.tasks.filter(t=>t.work?.mode==='contribution').map(t=>expeditionArtifact(p,mission,t.id));
+  if(!required.length)return null;
+  const rows=db.prepare("SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.missionId')=?").all(p,mission.missionId).map(view);
+  const candidates=rows.filter(b=>b.state==='created'&&b.planHash===plan.hash&&Array.isArray(b.expeditionReceipts)&&b.expeditionReceipts.length===required.length&&required.every(a=>b.expeditionReceipts.some(x=>x.resourceId===a.binding.resourceId&&x.commit===a.binding.commit)));
+  for(const b of candidates){
+   const s=source(p,b.resourceId),owned=inspectOwned(b,s);
+   if(owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))continue;
+   for(const a of required)owned.run(['merge-base','--is-ancestor',a.binding.commit,b.commit]);
+   const checks=[];
+   for(const t of plan.tasks)for(const c of t.criteria)if(c.type==='technical'){
+    if(c.check?.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Required integration checker not implemented: '+c.id,422);
+    const path=resolveSafeProjectPath(owned.target,c.check.path,{allowMissingLeaf:false}).fullPath,st=lstatSync(path);
+    if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)fail('INSUFFICIENT_EVIDENCE','Invalid integration criterion file',422);
+    const hash=createHash('sha256').update(readFileSync(path)).digest('hex');
+    if(hash!==c.check.sha256)fail('CHECK_FAILED','Integration criterion mismatch: '+c.id,422);
+    checks.push({taskId:t.id,criterionId:c.id,sha256:hash});
+   }
+   const unity=existsSync(join(owned.target,'ProjectSettings','ProjectVersion.txt'))?auditUnityMetaPairing(owned.target,{maxFiles:50000}):null;
+   if(unity&&(!unity.scanned||unity.complete!==true||!unity.healthy))fail('CHECK_FAILED','Unity global meta/GUID audit incomplete or failed',422);
+   if(owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Integration changed during verification',409);
+   return {resourceId:b.resourceId,commit:b.commit,planHash:plan.hash,checks,unity:unity?{visited:unity.visited,healthy:unity.healthy,complete:unity.complete}:null,sourceMerged:false};
+  }
+  fail('INSUFFICIENT_EVIDENCE','Create a current integration worktree containing all accepted contributions',422);
+ }
  function observeExperimentCondition(ctx,input){
   const p=user(ctx);assertShape(input,['resourceId','expectedManifestHash','skill','arm','initial']);
   if(!['control','treatment'].includes(input.arm)||typeof input.initial!=='boolean')fail('INVALID_INPUT','Invalid experiment condition');
@@ -459,5 +516,5 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
  }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
+ return {expeditionArtifact,expeditionFile,expeditionFinal,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
 }

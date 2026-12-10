@@ -148,6 +148,7 @@ export function auditUnityMetaPairing(projectRoot, { maxFiles = 4000 } = {}) {
 
   const allEntries = new Set();
   const metaFiles = [];
+  let incomplete=false; const invalidMetas=[];
   const guidMap = new Map();
   const stack = ['Assets'];
   let visited = 0;
@@ -156,8 +157,8 @@ export function auditUnityMetaPairing(projectRoot, { maxFiles = 4000 } = {}) {
     const rel = stack.pop();
     const full = resolveSafeProjectPath(root, rel, { allowedPrefixes: ['Assets'], allowMissingLeaf: false }).fullPath;
     for (const entry of readdirSync(full, { withFileTypes: true })) {
-      if (++visited > maxFiles) break;
-      if (entry.isSymbolicLink()) continue;
+      if (++visited > maxFiles) {incomplete=true;break;}
+      if (entry.isSymbolicLink()) {incomplete=true;continue;}
       const childRel = `${rel}/${entry.name}`;
       allEntries.add(childRel);
       if (entry.isDirectory()) {
@@ -165,15 +166,18 @@ export function auditUnityMetaPairing(projectRoot, { maxFiles = 4000 } = {}) {
       } else if (entry.isFile() && entry.name.endsWith('.meta')) {
         metaFiles.push(childRel);
         try {
-          const text = readFileSync(join(root, childRel), 'utf8');
-          const guid = text.match(/^guid:\s*([a-f0-9]{32})\s*$/m)?.[1];
+          const file=resolveSafeProjectPath(root,childRel,{allowMissingLeaf:false}).fullPath;
+          const st=lstatSync(file);if(!st.isFile()||st.nlink!==1||st.size>1024*1024){incomplete=true;continue;}
+          const text = readFileSync(file, 'utf8');
+          const guid = text.match(/^guid:\s*([a-f0-9]{32})\s*$/mi)?.[1]?.toLowerCase();
+          if(!guid)invalidMetas.push(childRel);
           if (guid) {
             const list = guidMap.get(guid) ?? [];
             list.push(childRel);
             guidMap.set(guid, list);
           }
         } catch {
-          // ignore unreadable meta during bounded static audit
+          incomplete=true; // unreadable data is not a passing audit
         }
       }
     }
@@ -204,10 +208,12 @@ export function auditUnityMetaPairing(projectRoot, { maxFiles = 4000 } = {}) {
   return {
     scanned: true,
     visited,
+    complete:!incomplete&&stack.length===0,
+    invalidMetas:invalidMetas.sort(),
     orphanMetas: orphanMetas.sort(),
     missingMetas: missingMetas.sort(),
     duplicateGuids,
-    healthy: orphanMetas.length === 0 && missingMetas.length === 0 && duplicateGuids.length === 0,
+    healthy: !incomplete&&stack.length===0&&invalidMetas.length===0&&orphanMetas.length === 0 && missingMetas.length === 0 && duplicateGuids.length === 0,
     editorVerified: false
   };
 }
