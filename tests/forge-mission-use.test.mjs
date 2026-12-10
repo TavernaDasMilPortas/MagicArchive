@@ -34,6 +34,6 @@ test('P11: exact trial, one-use independent approval, two mission receipts and q
  const three=svc.review(user,review(propose('three','m3')));
  forge.setDisposition(user,{toolId:'pure',version:1,expectedPackageHash:t.packageHash,expectedRevision:0,action:'quarantine',reason:'regression'});
  await assert.rejects(()=>svc.execute(user,execute(three)),{code:'POLICY_DENIED'});
- assert.equal(calls,4);assert.throws(()=>svc.read({...agent,projectId:'q'},'one'),{code:'NOT_FOUND'});
+ assert.equal(calls,4);assert.throws(()=>svc.read({...agent,projectId:'q'},'one'),{code:'POLICY_DENIED'});assert.throws(()=>svc.read({...agent,projectId:'q',principalId:'agent:q'},'one'),{code:'NOT_FOUND'});
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });

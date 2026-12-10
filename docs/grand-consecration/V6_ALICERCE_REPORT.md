@@ -80,3 +80,7 @@ Não confundir o default deny HTTP com fechamento de todos os comandos de domín
 6. A Consagração da V6 (22–24).
 
 O agrupamento mantém todos os 24 gates e seus critérios originais. Só considerar Grande Marco 1 integralmente encerrado quando os quatro CLOSE tiverem evidência suficiente. Não usar o número de commits ou quantidade de linhas como percentual de completude.
+
+## Adendo — regressões observadas após registro
+
+Workflow 48597813827, Ubuntu: três falhas de fixtures (P11 e P09 usavam principal de projeto p com projectId q; O09 não tinha scope no mock de missão). Fixtures corrigidas: negar principal conflitante, manter negativa de isolamento com identidade válida de q, declarar escopo exato dos três arquivos na integração. Nenhuma redução dos gates e nenhum teste excluído. CI do novo SHA precisa confirmar a correção. Na consulta posterior cf64853 passou Windows/Ubuntu e package estava em execução.

@@ -116,3 +116,5 @@ Marcos ainda não integralmente encerrados: auditoria arquitetura e migrações/
 ## Grande Marco 1 — O Alicerce Arcano
 
 Rodada de 10/12/2026: oito commits de código/testes publicados, base `baf303f`, SHA de código `7d08d8c`. Relatório, matriz, critérios restantes e CI por SHA em [V6_ALICERCE_REPORT.md](./V6_ALICERCE_REPORT.md). Cinco workflows intermediários aprovados integralmente na consulta; último workflow de código `48598233546` em execução. CLOSE-01/02/03/05 ainda não integralmente homologados; não declarar conclusão nem avançar formalmente ao Grande Marco 2. Cotas excluídas, main/release/instalação/Fragmentos/dados reais preservados.
+
+Adendo: CI Ubuntu de `6420637` encontrou três regressões de fixture de identidade/escopo (P09, P11, O09). Fixtures corrigidas preservando negativas de segurança e teste de integração real. Novo CI necessário; não declarar verde.

@@ -12,7 +12,7 @@ const a=file('index.mjs','export const inspect=()=>({});'),b=file('test.mjs','ex
 const request={expectedVersion:0,manifest:{toolId:'inspector',title:'Inspector',purpose:'Inspect data',runtime:'node',entrypoint:a.path,origin:'fixture',license:'MIT',dependencies:[],permissions:{readPaths:['Assets'],writePaths:[],network:false},risk:'R0',timeoutMs:1000,maxMemoryMiB:64,inputSchema:schema,outputSchema:schema,tests:[b.path]},files:[a,b]};
 test('P09: immutable project-scoped tool staging verifies source and never grants execution',()=>{
  const dir=mkdtempSync(join(tmpdir(),'ma-engineering-tool-'));let store=openStore(join(dir,'db'));
- const agent={kind:'project_agent',principalId:'agent:p',projectId:'p'},user={kind:'local_user',principalId:'local-user',projectId:'p'},other={...agent,projectId:'q'};
+ const agent={kind:'project_agent',principalId:'agent:p',projectId:'p'},user={kind:'local_user',principalId:'local-user',projectId:'p'},other={...agent,projectId:'q',principalId:'agent:q'};
  try{
   let forge=openToolForge(store.db);const first=forge.stage(agent,request);
   assert.equal(first.version,1);assert.equal(first.executionAuthorized,false);assert.deepEqual(first.effectivePermissions,{readPaths:[],writePaths:[],network:false});
@@ -24,6 +24,7 @@ test('P09: immutable project-scoped tool staging verifies source and never grant
   assert.throws(()=>forge.stage(agent,{...request,manifest:{...request.manifest,title:'Changed'}}),{code:'REVISION_CONFLICT'});
   const second=forge.stage(agent,{...request,expectedVersion:1,manifest:{...request.manifest,title:'Changed'}});
   assert.equal(second.version,2);assert.notEqual(second.packageHash,first.packageHash);
+  assert.throws(()=>forge.list({...agent,projectId:'q'}),{code:'POLICY_DENIED'});
   assert.equal(forge.list(other).items.length,0);assert.throws(()=>forge.read(other,'inspector',1),{code:'NOT_FOUND'});
   assert.throws(()=>forge.source(agent,'inspector',1,'index.mjs'),{code:'POLICY_DENIED'});
   assert.equal(forge.source(user,'inspector',1,'index.mjs').content,a.content);

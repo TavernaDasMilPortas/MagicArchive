@@ -19,7 +19,7 @@ test('O09: real merge of three dependent contributions, fixed criteria and CAS l
  const contributions=['a','b','c'].map(taskId=>{git('switch','--detach',base);writeFileSync(join(root,taskId+'.txt'),'new-'+taskId);git('add','.');git('commit','-m',taskId);return {taskId,commit:git('rev-parse','HEAD')}});
  git('switch','main');
  const plan={version:1,hash:'a'.repeat(64),baseline:{status:'observed',commit:base},tasks:['a','b','c'].map((id,i)=>({id,dependsOn:i?['a','b'][i-1].split(','):[],criteria:[{id:'fixed-'+id,type:'technical',check:{kind:'file_sha256',path:id+'.txt',sha256:sha('new-'+id)}}]}))};
- const user={projectId:'p',kind:'local_user',principalId:'local-user'},agent={...user,kind:'project_agent',principalId:'agent:p'},missions={read:()=>({plan,state:'planned'})};
+ const user={projectId:'p',kind:'local_user',principalId:'local-user'},agent={...user,kind:'project_agent',principalId:'agent:p'},missions={read:()=>({plan,state:'planned',scope:{included:['a.txt','b.txt','c.txt'],excluded:[]}})};
  const config={rootFor:()=>root,missions};let svc=openManagedWorktrees(st.db,data,config);
  const req={resourceId:'integration',missionId:'mission',planVersion:1,planHash:plan.hash,contributions,confirmTrustedCommits:true};
  assert.throws(()=>svc.createIntegration(agent,req),{code:'POLICY_DENIED'});
