@@ -17,7 +17,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createLibrarySnapshot } from '../../../scripts/library-snapshot.mjs';
 import { sha256File } from '../../../scripts/backup.mjs';
-import {IMPORT_RECOVERY_MARKER,LIBRARY_IMPORT_PATHS,writeLibraryImportJournal,clearLibraryImportJournal} from '../../../scripts/library-import-recovery.mjs';
+import {IMPORT_RECOVERY_MARKER,LIBRARY_IMPORT_PATHS,writeLibraryImportJournal,clearLibraryImportJournal,verifyLibraryImportRollback} from '../../../scripts/library-import-recovery.mjs';
 import { assertServiceStopped, acquireServiceLock } from '../../../scripts/service-lock.mjs';
 import { LATEST_SCHEMA_VERSION } from '../../../apps/local-service/migrations.mjs';
 import { resolveSafeProjectPath, normalizeSafeRelPath, ensureSafeDirectory } from '../safe-path.mjs';
@@ -194,6 +194,7 @@ export function exportLibraryBundle({
 } = {}) {
   if (!dataDir || !targetDir) bundleFail('INVALID_INPUT', 'dataDir and targetDir are required');
   const absData = realpathSync(resolve(dataDir));
+  if(existsSync(join(absData,IMPORT_RECOVERY_MARKER)))bundleFail('RECOVERY_REQUIRED','Recover interrupted library import before exporting');
   const absTarget = resolve(targetDir);
   const snap = createLibrarySnapshot({ dataDir: absData, targetDir: absTarget, installRoot });
 
@@ -552,7 +553,7 @@ export function importLibraryBundle({
           if(existsSync(targetP))rmSync(targetP,{recursive:true,force:true});
           if(existsSync(savedP))cpSync(savedP,targetP,{recursive:true,errorOnExist:true,force:false});
         }
-        if(journalHash){clearLibraryImportJournal(absData,journalHash);journalHash=null;}
+        if(journalHash){verifyLibraryImportRollback(absData,journalHash);clearLibraryImportJournal(absData,journalHash);journalHash=null;}
       }catch(rollbackError){
         retainRollback=true;
         const failure=new Error('Transfer failed and rollback is incomplete; preserve the private recovery copy at '+rollbackDir,{cause:rollbackError});
@@ -564,6 +565,6 @@ export function importLibraryBundle({
   } finally {
     demoLock?.release();
     realLock.release();
-    if(rollbackCreated&&!retainRollback&&!journalHash)rmSync(rollbackDir,{recursive:true,force:true,maxRetries:10,retryDelay:50});
+    if(rollbackCreated&&!retainRollback&&!journalHash&&!existsSync(join(absData,IMPORT_RECOVERY_MARKER)))rmSync(rollbackDir,{recursive:true,force:true,maxRetries:10,retryDelay:50});
   }
 }

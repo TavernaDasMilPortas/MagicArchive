@@ -1,4 +1,4 @@
-import {existsSync,lstatSync,realpathSync,readFileSync,writeFileSync,readdirSync,cpSync,rmSync,mkdirSync} from 'node:fs';
+import {existsSync,lstatSync,realpathSync,readFileSync,writeFileSync,readdirSync,cpSync,rmSync,mkdirSync,linkSync} from 'node:fs';
 import {join,resolve,dirname,basename} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {sha256File} from './backup.mjs';
@@ -24,7 +24,9 @@ export function writeLibraryImportJournal(dataDir,snapshotDir){
  if(fingerprint(original)!==fingerprint(current))throw Error('Snapshot does not match destination before import');
  const raw=JSON.stringify({schemaVersion:1,dataDir:data,snapshotDir:snapshot,original,createdAt:new Date().toISOString()});
  const marker=join(data,IMPORT_RECOVERY_MARKER);
- writeFileSync(marker,raw,{flag:'wx',mode:0o600,flush:true});
+ const temp=join(data,'.ma-import-journal-'+randomUUID());
+ try{writeFileSync(temp,raw,{flag:'wx',mode:0o600,flush:true});linkSync(temp,marker);}
+ finally{if(existsSync(temp))rmSync(temp);}
  return hash(raw);
 }
 function inspect(dataDir){
@@ -41,6 +43,11 @@ function inspect(dataDir){
 export function inspectLibraryImportRecovery(dataDir){
  const p=inspect(dataDir);if(!p)return {present:false,canRecover:false};
  return {present:true,canRecover:true,previewHash:p.previewHash,changed:p.current.filter((x,i)=>fingerprint(x)!==fingerprint(p.original[i])).map(x=>x.name),originalSnapshotPreserved:true,requiresStoppedCore:true};
+}
+export function verifyLibraryImportRollback(dataDir,expectedHash){
+ const p=inspect(dataDir);
+ if(!p||p.markerHash!==expectedHash||fingerprint(p.current)!==fingerprint(p.original))throw Error('Rollback not verified; preserve recovery journal and snapshot');
+ return true;
 }
 export function clearLibraryImportJournal(dataDir,expectedHash){
  const marker=join(dataDir,IMPORT_RECOVERY_MARKER),s=stat(marker);
