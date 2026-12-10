@@ -35,6 +35,10 @@ const R3_OPS=new Set(['contract.modify','scope.expand','budget.increase','candid
 const R2_OPS=new Set(['temporary_mage.spawn','foundation.reorganize','delegation.reserve','task.replan']);
 const R1_OPS=new Set(['mission.plan','mission.strategy','context.pack','checker.run','experience.capture']);
 
+// Keep the legacy broker digest stable; the V6 decision gate has its own
+// fingerprint covering risk rules, profiles and authorization semantics.
+export const corePolicyVersion=2;
+export const corePolicyDigest=digest({version:corePolicyVersion,profiles:AUTONOMY_PROFILES,efficiency:EFFICIENCY_PROFILES,r4Paths:R4_PATH_RE.source,r3Paths:R3_PATH_RE.source,r4Operations:[...R4_OPS],r3Operations:[...R3_OPS],r2Operations:[...R2_OPS],r1Operations:[...R1_OPS],unknownRisk:'R3',independentReviewRisk:'R4',approvalBinding:'project-mission-plan-target-risk-policy'});
 export function computeRiskLevel({operationKind,targetPaths=[],scopeChanged=false,budgetChanged=false}={}){
  let paths;
  try{if(!Array.isArray(targetPaths))return 'R4';paths=targetPaths.map(normalizeSafeRelPath);}catch{return 'R4';}
@@ -81,7 +85,7 @@ export function evaluateAuthorization({
  const requiresIndependentReview=computedRisk==='R4';
  const hasValidApproval=Boolean(
   approval&&
-  authenticated&&approval.state==='approved'&&approval.grantedBy==='local-user'&&
+  authenticated&&approval.state==='approved'&&approval.grantedBy==='local-user'&&approval.policyDigest===corePolicyDigest&&approval.policyVersion===corePolicyVersion&&
   approval.projectId===actor.projectId&&approval.computedRisk===computedRisk&&
   approval.operationKind===operationKind&&/^[a-f0-9]{64}$/.test(targetHash??'')&&approval.targetHash===targetHash&&
   (approval.missionId??null)===missionId&&(approval.planVersion??null)===planVersion
@@ -116,6 +120,8 @@ export function evaluateAuthorization({
 
  return {
   authorized,
+  policyVersion:corePolicyVersion,
+  policyDigest:corePolicyDigest,
   computedRisk,
   clientDeclaredRiskIgnored:clientDeclaredRisk!==null&&clientDeclaredRisk!==undefined&&clientDeclaredRisk!==computedRisk,
   autonomyProfile,
@@ -141,7 +147,7 @@ export function evaluateAuthorization({
 export function requireCoreAction(ctx,{operationKind,targetPaths=[],targetHash=null,missionId=null,planVersion=null}={}){
  const decision=evaluateAuthorization({actor:ctx,operationKind,targetPaths,targetHash,missionId,planVersion,autonomyProfile:'balanced',efficiencyProfile:'balanced',independentReviewSatisfied:false});
  if(!decision.authorized)fail('POLICY_DENIED',decision.reason,403);
- return {policyDigest,computedRisk:decision.computedRisk,authority:ctx.principalId,requiresApproval:decision.requiresApproval,requiresIndependentReview:decision.requiresIndependentReview,targetHash,missionId,planVersion};
+ return {policyDigest:corePolicyDigest,policyVersion:corePolicyVersion,computedRisk:decision.computedRisk,authority:ctx.principalId,requiresApproval:decision.requiresApproval,requiresIndependentReview:decision.requiresIndependentReview,targetHash,missionId,planVersion};
 }
 
 export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
@@ -180,7 +186,7 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   const at=now();
   return tx(()=>{
    ensureProjectScope(db,p);
-   const body={schemaVersion:1,projectId:p,approvalId,operationKind:shortText(operationKind,100),targetHash,planVersion,missionId:missionId?identifier(missionId):null,computedRisk,state:'approved',revision:1,grantedBy:'local-user',reason:cleanReason,revokedAt:null,revokeReason:null,createdAt:at,updatedAt:at};
+   const body={schemaVersion:1,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,projectId:p,approvalId,operationKind:shortText(operationKind,100),targetHash,planVersion,missionId:missionId?identifier(missionId):null,computedRisk,state:'approved',revision:1,grantedBy:'local-user',reason:cleanReason,revokedAt:null,revokeReason:null,createdAt:at,updatedAt:at};
    db.prepare('INSERT INTO policy_approvals VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(p,approvalId,body.operationKind,targetHash,planVersion,1,'approved',JSON.stringify(body),digest(body),at,at);
    return view(db.prepare('SELECT * FROM policy_approvals WHERE project_id=? AND approval_id=?').get(p,approvalId));
   });

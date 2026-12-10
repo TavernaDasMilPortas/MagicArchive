@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
-import {requireCoreAction} from './services/policy.mjs';
+import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './services/policy.mjs';
 import {openTemporaryMages} from './services/temporary-mages.mjs';
 import {openDagCoordination} from './services/dag-coordination.mjs';
 import {openCouncil} from './services/council.mjs';
@@ -816,13 +816,15 @@ const server = createServer(async (req, res) => {
       // the existing stronger independent-review gate below.
       const writePaths=a.writeScope??a.paths??[];
       if(!Array.isArray(writePaths)||writePaths.length>100||writePaths.some(p=>typeof p!=='string'))throw new CommandError('INVALID_INPUT','Invalid delegation write scope',400);
-      const policyReceipt=requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:writePaths});
+      let planBinding={};
       const durable=a.missionId?store.db.prepare('SELECT project_id FROM missions WHERE mission_id=?').get(a.missionId):null;
       if(durable){
         if(durable.project_id!==project)throw new CommandError('SCOPE_DENIED','Mission belongs to another project',403);
         const resume=missions.resume(ctx,a.missionId);
         guardMissionLease(resume,a,planStrategy(resume,missions.results(ctx,a.missionId),resume.leaseReconciliation));
+        planBinding={missionId:resume.mission.missionId,planVersion:resume.mission.planVersion,targetHash:resume.mission.plan.hash};
       }
+      const policyReceipt=requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:writePaths,...planBinding});
       const isTemporary=typeof a.specialistId==='string'&&(a.specialistId.startsWith('temp-')||Boolean(store.db.prepare('SELECT 1 FROM temporary_mages WHERE project_id=? AND temporary_id=?').get(project,a.specialistId)));
       if(isTemporary&&!durable)throw new CommandError('POLICY_DENIED','Temporary definitions require a durable mission',403);
       const beforePersist=record=>{
@@ -845,6 +847,7 @@ const server = createServer(async (req, res) => {
       if(d.planVersion!==m.planVersion||d.leaseId!==a.leaseId||d.fencingEpoch!==a.fencingEpoch||d.revision!==a.expectedRevision||!['reserved','running_declared','waiting'].includes(d.state)||!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt<=Date.now())throw new CommandError('REVISION_CONFLICT','Current live reservation required',409);
       if(!m.plan.tasks.some(t=>t.id===d.taskId)||resume.blockingTaskIds.includes(d.taskId)||!Array.isArray(d.writeScope)||d.writeScope.length!==0)throw new CommandError('POLICY_DENIED','Task blocked or write execution not authorized',403);
       if(!store.db.prepare("SELECT 1 FROM session_bindings WHERE project_id=? AND mission_id=? AND session_id=? AND state='active' AND is_primary=1").get(project,mid,session)||!store.db.prepare('SELECT 1 FROM mission_run_links WHERE project_id=? AND mission_id=? AND session_id=? AND run_id=?').get(project,mid,session,run)||(d.parentRunId&&d.parentRunId!==run))throw new CommandError('SCOPE_DENIED','Explicit current mission/session/run binding required',403);
+      if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.missionId!==mid||d.policyReceipt?.planVersion!==m.planVersion||d.policyReceipt?.targetHash!==m.plan.hash)throw new CommandError('POLICY_DENIED','Reservation has no current plan-bound policy receipt; release and reserve again',403);
       requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.writeScope,missionId:mid,planVersion:m.planVersion,targetHash:m.plan.hash});
       const isTemporary=Boolean(d.temporaryMage)||d.specialistId.startsWith('temp-');
       let artifactKind,definitionHash;

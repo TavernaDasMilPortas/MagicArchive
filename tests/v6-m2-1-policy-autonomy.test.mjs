@@ -8,7 +8,7 @@ import {
   authorizeOperation,
   computeRiskLevel,
   evaluateAuthorization,
-  openPolicyApprovals, requireCoreAction
+  openPolicyApprovals, requireCoreAction, corePolicyDigest, corePolicyVersion
 } from '../apps/local-service/services/policy.mjs';
 
 test('M2.1 / R-V6-06: Core computes R1-R4 risk independently and ignores clientDeclaredRisk escalation bypass', () => {
@@ -99,6 +99,8 @@ test('M2.1 / R-V6-06: versioned approvals bind targetHash/planVersion, reject ag
       computedRisk: 'R3'
     });
     assert.equal(granted.state, 'approved');
+    assert.equal(granted.policyDigest,corePolicyDigest);
+    assert.equal(granted.policyVersion,corePolicyVersion);
 
     // Valid matching approval authorizes R3
     const ok = evaluateAuthorization({
@@ -110,6 +112,7 @@ test('M2.1 / R-V6-06: versioned approvals bind targetHash/planVersion, reject ag
       approval: granted
     });
     assert.equal(ok.authorized, true);
+    assert.equal(evaluateAuthorization({actor:agentCtx,operationKind:'foundation.materialize',targetHash,planVersion:2,missionId:'m-1',approval:{...granted,policyDigest:'legacy'}}).authorized,false);
     const req={operationKind:'foundation.materialize',targetHash,planVersion:2,missionId:'m-1'};
     assert.equal(approvals.evaluate(agentCtx,req,{approvalId:granted.approvalId}).authorized,true);
     assert.equal(evaluateAuthorization({actor:agentCtx,...req,missionId:'another-mission',approval:granted}).authorized,false);
