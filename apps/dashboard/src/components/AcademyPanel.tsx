@@ -46,9 +46,10 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
       const hostDefinitionId = eventType === 'candidate.activated' ? window.prompt('ID da definição descoberta no Antigravity') : null;
       if (eventType === 'candidate.activated' && !hostDefinitionId?.trim()) return;
 
+      const candidate=candidates.find(x=>x.candidateId===candidateId);
       await dashboardApi.decision(project, token, {
         eventType,
-        payload: { candidateId, reason, ...extra, ...(hostDefinitionId ? { hostDefinitionId } : {}) },
+        payload: { candidateId, reason, ...extra, ...(candidate?.successorOf?{expectedCandidateRevision:candidate.revision,version:candidate.version,packageHash:candidate.packageHash}:{}), ...(hostDefinitionId ? { hostDefinitionId } : {}) },
         evidenceRefs: evidence ? [evidence] : []
       });
       await onRefresh();
@@ -85,6 +86,7 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
             <span className="badge">{c.state}{c.revision && c.revision > 1 ? ` · rev ${c.revision}` : ''}</span>
           </div>
           <p className="meta">{c.reason ?? 'Sem motivo informado'}</p>
+          {c.successorOf&&<p className="meta">Sucessora v{c.version} · última ativação registrada v{c.lastActivation?.version??'—'} (relato local) · pacote instalado registrado v{c.installedRecord?.version??'não confirmado'}. A proposta não altera os arquivos.</p>}
           {effectiveHash && <p className="meta">Hash pacote: <code>{effectiveHash.slice(0, 16)}…</code>{st?.exists ? (st.integrityOk && st.matchesProposed !== false ? ' · integridade verificada' : ' · divergência/corrupção em staging') : ''}</p>}
           {stagingBroken && (
             <p className="meta" role="alert">
@@ -107,7 +109,7 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
               type="button"
               onClick={async () => {
                 try {
-                  const d = await dashboardApi.academyDiff(project, c.candidateId, token);
+                  const d = await dashboardApi.academyDiff(project, c.candidateId, token,c.version??undefined);
                   setDiffPreview(JSON.stringify(d, null, 2));
                 } catch (e) {
                   onError(e instanceof Error ? e.message : String(e));
@@ -149,7 +151,7 @@ export const AcademyPanel: React.FC<AcademyPanelProps> = ({
                       const selected=matches[0];if(!window.confirm('Instalar a versão exata com recibo comportamental '+selected.gateId+'? O Core revalidará a prova; não confirma ativação no host.'))return;
                       gate={gateId:selected.gateId,gateHash:selected.gateHash};
                     }
-                    await dashboardApi.academyInstall(project, c.candidateId, effectiveHash, token,gate);
+                    await dashboardApi.academyInstall(project, c.candidateId, effectiveHash, token,gate,c.successorOf&&c.version&&c.revision?{version:c.version,expectedCandidateRevision:c.revision}:undefined);
                     await onRefresh();
                   } catch (e) {
                     reportError(e);
