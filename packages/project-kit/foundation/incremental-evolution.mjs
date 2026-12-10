@@ -678,7 +678,8 @@ function restore(root,files,{interrupted=false}={}){
  for(const f of files){const h=fileHash(root,f.path,true);if(h!==f.afterHash&&(!interrupted||h!==f.beforeHash))fail('ROLLBACK_CONFLICT','Preserve intervening edit: '+f.path,409);if(f.before!==null&&hash(Buffer.from(f.before,'base64'))!==f.beforeHash)fail('INTEGRITY_FAILED','Journal backup changed',422);}
  for(const f of [...files].reverse()){const h=fileHash(root,f.path,true);if(h===f.beforeHash)continue;if(h!==f.afterHash)fail('ROLLBACK_CONFLICT','File changed during rollback: '+f.path,409);const target=resolveSafeProjectPath(root,f.path,{allowedPrefixes:managedPrefixes}).fullPath;if(f.before===null)unlinkSync(target);else writeAtomic(target,Buffer.from(f.before,'base64'));if(fileHash(root,f.path,true)!==f.beforeHash)fail('INTEGRITY_FAILED','Rollback verification failed',422);}
 }
-function persistState(db,p,proposal,extra){const {proposalHash:prev,...body}=proposal,at=new Date().toISOString(),next={...body,...extra,revision:proposal.revision+1,updatedAt:at},full={...next,proposalHash:digest(next)};if(db.prepare('UPDATE foundation_incremental_proposals SET state=?,revision=?,proposal_hash=?,body=?,updated_at=? WHERE project_id=? AND evolution_id=? AND proposal_hash=?').run(full.state,full.revision,full.proposalHash,JSON.stringify(full),at,p,proposal.evolutionId,prev).changes!==1)fail('REVISION_CONFLICT','Evolution changed during decision',409);links(db,p,proposal.evolutionId,full.state);return full;}
+function persistState(db,p,proposal,extra){const {proposalHash:prev,...body}=proposal,at=new Date().toISOString(),next={...body,...extra,decisionSourceHash:prev,revision:proposal.revision+1,updatedAt:at},full={...next,proposalHash:digest(next)};if(db.prepare('UPDATE foundation_incremental_proposals SET state=?,revision=?,proposal_hash=?,body=?,updated_at=? WHERE project_id=? AND evolution_id=? AND proposal_hash=?').run(full.state,full.revision,full.proposalHash,JSON.stringify(full),at,p,proposal.evolutionId,prev).changes!==1)fail('REVISION_CONFLICT','Evolution changed during decision',409);links(db,p,proposal.evolutionId,full.state);return full;}
+export function readIncrementalEvolution(db,projectId,evolutionId){ensureTable(db);const row=db.prepare('SELECT * FROM foundation_incremental_proposals WHERE project_id=? AND evolution_id=?').get(projectId,id(evolutionId,'evolutionId'));if(!row)fail('NOT_FOUND','Evolution not found',404);return {...verifiedEvolutionProposal(row),journalState:journalRead(db,projectId,evolutionId)?.state??null};}
 export function previewIncrementalEvolution(db,projectId,root,{evolutionId,expectedHash,selectedStrategy=null}={}){
  ensureTable(db);const p=getExact(db,projectId,evolutionId,expectedHash,'proposed'),plan=buildDelta(db,projectId,realpathSync(root),p,selectedStrategy??p.recommendedStrategy);
  return {projectId,evolutionId,proposalHash:p.proposalHash,strategy:plan.strategy,owner:plan.owner,files:plan.files.map(f=>({path:f.path,baseHash:f.beforeHash,nextHash:f.afterHash,action:f.before===null?'create':'update'})),untouchedAgentsCount:plan.untouchedAgentsCount,previewHash:digest(plan),approvalRequired:true};
@@ -730,12 +731,14 @@ export function rejectIncrementalEvolution(db, projectId, { evolutionId, expecte
   }
 
   const proposal = verifiedEvolutionProposal(row);
+  if(['prepared','rolling_back','rollback_conflict'].includes(journalRead(db,projectId,evolutionId)?.state))fail('RECOVERY_REQUIRED','Resolve interrupted evolution before rejecting',409);
   const at = new Date().toISOString();
   const { proposalHash: _prevHash, ...withoutHash } = proposal;
   const updated = {
     ...withoutHash,
     state: 'rejected',
     revision: proposal.revision + 1,
+    decisionSourceHash:proposal.proposalHash,
     rejectedBy: actor,
     rejectedAt: at,
     rejectionReason: cleanReason,

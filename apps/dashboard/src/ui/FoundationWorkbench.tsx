@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import type {PortalTransport} from '../transport/index';
 import {unwrap} from './model';
 import {Button,Panel,Notice} from './components';
+import {FoundationEvolutionPanel} from './FoundationEvolutionPanel';
 type R=Record<string,any>;
 const key=()=> 'ui-foundation-'+Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,'0')).join('');
 export function FoundationWorkbench({projectId,transport}:{projectId:string;transport:PortalTransport}){
@@ -22,7 +23,7 @@ export function FoundationWorkbench({projectId,transport}:{projectId:string;tran
  <p>Os trabalhos são duráveis no Core. Decisões protegidas exigem confirmação local independente do chat.</p>
  {error&&<Notice>{error}</Notice>}
  <div className="aa-actions"><Button disabled={busy||active} onClick={()=>void execute('begin',{requireGuildPlan:true,requireQualityRubric:true})}>Inventário / retomar</Button><Button disabled={busy||active||!gi||!gh} onClick={()=>void queue('investigation',{guidanceId:gi,expectedGuidanceHash:gh},{expectedGuidanceHash:gh})}>Investigar</Button><Button disabled={busy||active||!gi||!gh} onClick={()=>void execute('guildPrepare',{guidanceId:gi,expectedGuidanceHash:gh})}>Preparar guilda</Button><Button disabled={busy||active||!gi||!gh} onClick={()=>void queue('composition',{guidanceId:gi,guidanceHash:gh},{expectedGuidanceHash:gh})}>Compor proposta</Button></div>
- <details><summary>Inventário, escopo e evidências da guilda</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify({guidance:g,guildPlanning:v?.guildPlanning},null,2)}</pre><Button disabled={offset===0} onClick={()=>setOffset(Math.max(0,offset-20))}>Anterior</Button><Button disabled={!(g.nextCursor!=null||v?.guildPlanning?.nextOffset!=null)} onClick={()=>setOffset(offset+20)}>Próxima página</Button></details>
+ <details><summary>Inventário, escopo e evidências da guilda</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify({guidance:g,guildPlanning:v?.guildPlanning},null,2)}</pre><Button disabled={offset===0} onClick={()=>setOffset(Math.max(0,offset-20))}>Anterior</Button><Button disabled={!(g.pagination?.nextCursor!=null||v?.guildPlanning?.nextOffset!=null)} onClick={()=>setOffset(offset+20)}>Próxima página</Button></details>
  <label>Operação de proposta <select value={action} onChange={e=>{setAction(e.target.value);setDraft('')}}><option value="scope">Classificar escopo</option><option value="guildSubmit">Submeter plano da guilda</option><option value="revision">Revisar proposta (schema do Core)</option><option value="reconcile">Conciliar revisões anteriores</option></select></label>
  <p>Insira os dados estruturados da operação; a identidade e os hashes de orientação são vinculados pelo painel. A validação do Core continua obrigatória.</p>
  <textarea aria-label="Dados estruturados da Fundação" rows={7} value={draft} onChange={e=>setDraft(e.target.value)} placeholder={action==='scope'?'{"rootScopes":[],"focusPaths":[],"summary":"..."}':action==='guildSubmit'?'{"groups":[]}':'{}'}/>
@@ -35,5 +36,6 @@ export function FoundationWorkbench({projectId,transport}:{projectId:string;tran
  {intent&&<><p>Intenção: {intent.intentId} · {intent.state} · {intent.dialog?.launched?'janela solicitada':'confirmação não aberta automaticamente'}</p><Button disabled={busy} onClick={()=>void run(async()=>setIntent(unwrap<R>(await transport.callTool('portal_get_human_intent',{expectedProjectId:projectId,intentId:intent.intentId}))))}>Consultar decisão</Button><pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(intent.effect??intent.receipt??{},null,2)}</pre></>}
  <h3>Trabalhos da Fundação</h3>{(v?.jobs?.items??[]).map((j:R)=><div key={j.jobId}><p>{j.jobKind} · {j.state} · {j.phase??''}</p><Button disabled={busy} onClick={()=>void execute('job',{jobId:j.jobId,includeResult:true})}>Ver recibo</Button>{j.state==='queued'&&<Button disabled={busy} onClick={()=>void execute('cancel',{jobId:j.jobId})}>Cancelar fila</Button>}</div>)}
  {result&&<details><summary>Último resultado do Core</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(result,null,2)}</pre></details>}
+ <FoundationEvolutionPanel projectId={projectId} transport={transport}/>
  </Panel>
 }
