@@ -140,11 +140,13 @@ test('M4: Council tracks single-agent vs distinct-agent provenance, preserves di
     assert.equal(hr.opinions[0].independentEvaluation, false);
     assert.equal(hr.opinions[0].effectiveProvenanceKind, 'simulated_by_primary_agent');
     assert.ok(hr.opinions[0].provenanceWarning);
-    assert.equal(hr.opinions[1].independentEvaluation, true);
-    assert.equal(hr.opinions[1].effectiveProvenanceKind, 'distinct_agent_opinion');
+    assert.equal(hr.opinions[1].independentEvaluation, false);
+    assert.equal(hr.opinions[1].effectiveProvenanceKind, 'reported_unverified');
     assert.equal(hr.divergences.length, 1);
     assert.equal(hr.resolution.preservedDivergencesCount, 1);
-    assert.equal(hr.resolution.independentOpinionsCount, 1);
+    assert.equal(hr.resolution.independentOpinionsCount, 0);
+    assert.equal(hr.resolution.unverifiedOpinionsCount, 1);
+    assert.equal(hr.resolution.acceptanceAuthorized,false);
     assert.equal(hr.resolution.simulatedOpinionsCount, 1);
 
     // 2. Blocking question across session interruption & resume

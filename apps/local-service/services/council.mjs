@@ -42,7 +42,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
   function viewReq(row) {
     if (!row) fail('NOT_FOUND', 'Council request not found', 404);
     const b = JSON.parse(row.body);
-    if (digest(b) !== row.body_hash || b.projectId !== row.project_id || b.requestId !== row.request_id) {
+    if (digest(b) !== row.body_hash || b.projectId !== row.project_id || b.requestId !== row.request_id || b.state!==row.state || b.revision!==row.revision || b.tier!==row.tier) {
       fail('INTEGRITY_FAILED', 'Council request integrity failed', 422);
     }
     return { ...b, requestHash: row.body_hash };

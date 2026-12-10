@@ -130,7 +130,7 @@ export const InboxPanel: React.FC<InboxPanelProps> = ({
       {helpRequests.length > 0 && (
         <>
           <h3 style={{ fontSize: '0.95rem', color: 'var(--accent-gold)', marginTop: '0.9rem' }}>
-            Pedidos de Ajuda e Conselho ({helpRequests.length})
+            Relatos de ajuda legados ({helpRequests.length})
           </h3>
           {helpRequests.map(h => (
             <div key={h.helpId} className="entry">
@@ -140,10 +140,10 @@ export const InboxPanel: React.FC<InboxPanelProps> = ({
               </div>
               <p className="meta">Especialista sugerido: {h.suggestedSpecialist ?? 'n/d'} · Risco: {h.risk ?? 'medium'}</p>
               {h.opinions.map((op, i) => (
-                <p key={i} className="meta">Parecer ({op.author}): {op.recommendation}{op.divergence ? ` · Divergência: ${op.divergence}` : ''}</p>
+                <p key={i} className="meta">Parecer relatado ({op.author}): {op.recommendation}{op.divergence ? ` · Divergência: ${op.divergence}` : ''}</p>
               ))}
               {h.resolution && (
-                <p className="meta"><strong>Decisão final ({h.resolution.author}):</strong> {h.resolution.decision} — {h.resolution.reason}</p>
+                <p className="meta"><strong>Resolução relatada ({h.resolution.author}):</strong> {h.resolution.decision} — {h.resolution.reason}</p>
               )}
               {!readOnly && h.state !== 'resolved' && (
                 <div className="btn-row">
