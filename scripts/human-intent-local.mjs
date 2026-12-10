@@ -6,6 +6,7 @@ import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readLiveServiceLock} from './service-lock.mjs';
 import {computeRuntimeFingerprint} from './setup-runtime.mjs';
+import {verifyLocalPilotCore} from './pilot-workspace-autostart.mjs';
 const runtime=realpathSync.native(fileURLToPath(new URL('..',import.meta.url)));
 function safeFile(path,max){
  const st=lstatSync(path);
@@ -19,6 +20,7 @@ export async function localHumanIntent({dataDir,projectId,intentId,decision=null
  const cfg=JSON.parse(safeFile(join(data,'projects',projectId+'.json'),65536));
  const lock=readLiveServiceLock(data);
  if(cfg.projectId!==projectId||typeof cfg.root!=='string'||!lock||lock.status!=='live'||lock.demo||!Number.isInteger(lock.port)||lock.port<1||lock.port>65535||(cfg.port??47831)!==lock.port||typeof lock.bootId!=='string')throw Error('CORE_IDENTITY_UNVERIFIED');
+ if(!await verifyLocalPilotCore({...cfg,port:lock.port,sourceCommit:cfg.sourceCommit??'activated'},lock))throw Error('CORE_IDENTITY_UNVERIFIED');
  const token=safeFile(join(data,'token'),256).trim();
  if(!/^[a-f0-9]{64}$/.test(token))throw Error('LOCAL_AUTHORITY_UNAVAILABLE');
  const base='http://127.0.0.1:'+lock.port;

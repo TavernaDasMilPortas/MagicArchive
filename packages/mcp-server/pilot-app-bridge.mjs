@@ -6,7 +6,11 @@
 // V5.5: Live runtime uses async non-blocking Core HTTP calls via createCoreToolCaller.
 import { createInterface } from 'node:readline';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import {createHash} from 'node:crypto';
+import {readLiveServiceLock} from '../../scripts/service-lock.mjs';
+import {verifyLocalPilotCore} from '../../scripts/pilot-workspace-autostart.mjs';
+import {selectPilotPort} from '../../scripts/pilot-port.mjs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defs } from './definitions.mjs';
@@ -19,7 +23,7 @@ import {
   requestProjectConsentForWorkspace,
   resolveAuthorizedProject
 } from '../../scripts/project-bootstrap.mjs';
-import { ensureCoreStartedAndVerified } from '../../scripts/setup-runtime.mjs';
+import { computeRuntimeFingerprint } from '../../scripts/setup-runtime.mjs';
 import {
   portalTools,
   appOnlyPortalTools,
@@ -241,11 +245,12 @@ export function bridgeCall(name, args, {
 const callerCache = new Map();
 function getCachedCaller(pilot) {
   const key = `${pilot.projectId}:${pilot.config}`;
-  const cached = callerCache.get(key);
-  if (cached && cached.port === pilot.port) return cached.caller;
   const configObj = readPilotJson(pilot.config);
+  const configHash=createHash('sha256').update(JSON.stringify(configObj)).digest('hex');
+  const cached = callerCache.get(key);
+  if (cached && cached.port === pilot.port&&cached.configHash===configHash) return cached.caller;
   const caller = createCoreToolCaller(configObj, { configPath: pilot.config, rootPkg, skipCwdDiagnosticCheck: true });
-  callerCache.set(key, { port: pilot.port, caller });
+  callerCache.set(key, { port: pilot.port, configHash, caller });
   return caller;
 }
 
@@ -391,36 +396,42 @@ function validateAppOnlyToolArgs(name, args) {
 
 const coreBootInFlight = new Map();
 
-async function ensureActivatedCoreReady({ installRoot, dataDir, port = 47831 }) {
-  const baseUrl = `http://127.0.0.1:${port}`;
-  try {
-    const res = await fetch(`${baseUrl}/api/health/fast`, { signal: AbortSignal.timeout(1200) });
-    if (res.ok) return { ok: true, alreadyRunning: true };
-  } catch {
-    // Core is not responding on the expected loopback port yet
+// Project-secret challenge precedes sending a bearer. Never load the admin token
+// in the MCP bridge. A valid activation is already checked by resolveAuthorizedProject.
+async function ensureActivatedCoreReady({ installRoot, dataDir, port = 47831,config }) {
+  const cfg=readPilotJson(config);
+  const c={...cfg,port,sourceCommit:cfg.sourceCommit??'activated'};
+  if(cfg.port!==undefined&&cfg.port!==port)return {ok:false,error:'CORE_PORT_MISMATCH'};
+  const root=realpathSync.native(installRoot);
+  const fingerprint=computeRuntimeFingerprint(root);
+  async function verified(){
+    const lock=readLiveServiceLock(dataDir);
+    if(!await verifyLocalPilotCore(c,lock))return false;
+    try{
+      const h=await fetch('http://127.0.0.1:'+port+'/api/health/fast',{headers:{Authorization:'Bearer '+c.token},redirect:'error',signal:AbortSignal.timeout(1500)}).then(res=>res.ok?res.json():null);
+      return Boolean(h?.identityVerified===true&&h.bootId===lock.bootId&&h.runtimeFingerprint===fingerprint&&realpathSync.native(h.installRoot)===root);
+    }catch{return false;}
   }
-  if (process.env.MAGICARCHIVE_NO_AUTOSTART_CORE === '1') {
-    return { ok: false, error: `CORE_OFFLINE: Core local offline na porta ${port} (autostart desabilitado).` };
-  }
-  if (!dataDir || !installRoot || !existsSync(join(installRoot, 'apps', 'local-service', 'server.mjs'))) {
-    return { ok: false, error: 'CORE_RUNTIME_MISSING: runtime do Core local não encontrado.' };
-  }
-  const key = `${resolve(dataDir)}:${port}`;
-  let pending = coreBootInFlight.get(key);
-  if (!pending) {
-    pending = (async () => {
-      try {
-        const started = await ensureCoreStartedAndVerified({ runtimeDir: installRoot, dataDir, port });
-        return { ok: Boolean(started?.verified), started };
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : 'CORE_STARTUP_FAILED' };
-      } finally {
-        coreBootInFlight.delete(key);
-      }
+  if(await verified())return {ok:true,alreadyRunning:true};
+  if(readLiveServiceLock(dataDir))return {ok:false,error:'CORE_IDENTITY_UNVERIFIED: existing instance not replaced'};
+  if(process.env.MAGICARCHIVE_NO_AUTOSTART_CORE==='1')return {ok:false,error:'CORE_OFFLINE: autostart disabled'};
+  const key=resolve(dataDir)+':'+port;
+  let pending=coreBootInFlight.get(key);
+  if(!pending){
+    pending=(async()=>{
+      try{
+        await selectPilotPort(port,{allowAlternative:false});
+        const child=spawn(process.execPath,[join(root,'apps/local-service/server.mjs')],{cwd:root,env:{...process.env,MAGICARCHIVE_DATA:dataDir,MAGICARCHIVE_PORT:String(port),MAGICARCHIVE_CONFIG:config},detached:true,stdio:'ignore',windowsHide:true,shell:false});
+        let failed=false;child.once('error',()=>{failed=true});child.unref();
+        for(let i=0;i<60&&!failed;i++){if(await verified())return {ok:true};await new Promise(r=>setTimeout(r,250));}
+        return {ok:false,error:'CORE_STARTUP_NOT_VERIFIED'};
+      }catch(e){return {ok:false,error:e instanceof Error?e.message:'CORE_STARTUP_FAILED'}}
+      finally{coreBootInFlight.delete(key)}
     })();
-    coreBootInFlight.set(key, pending);
+    coreBootInFlight.set(key,pending);
   }
-  return pending;
+  await pending;
+  return await verified()?{ok:true}:{ok:false,error:'CORE_IDENTITY_UNVERIFIED'};
 }
 
 function buildCoreOfflinePortalPayload({ surface = 'open_arcane_library', summary, port = 47831, coreError = null, installRoot = install, dataDir = null } = {}) {
@@ -459,7 +470,8 @@ async function loadActivatedPortalSnapshot({ surface, summary, verified, snapArg
   const coreReady = await ensureActivatedCoreReady({
     installRoot: opts.installRoot,
     dataDir,
-    port: verified.port
+    port: verified.port,
+    config:verified.config
   });
   if (!coreReady.ok) {
     return buildCoreOfflinePortalPayload({
@@ -785,7 +797,7 @@ export async function bridgeCallAsync(name, args, {
   if (!Object.hasOwn(defs, name)) throw Error('UNKNOWN_TOOL');
   const { pilot, params } = resolvePilotAuth(args, { dataParent, installRoot, verify, persistentReceipt, bootstrapDataDir });
   if (bootstrapDataDir && !persistentReceipt) {
-    const coreReady = await ensureActivatedCoreReady({ installRoot, dataDir: bootstrapDataDir, port: pilot.port });
+    const coreReady = await ensureActivatedCoreReady({ installRoot, dataDir: bootstrapDataDir, port: pilot.port,config:pilot.config });
     if (!coreReady.ok) {
       throw Error(coreReady.error || `CORE_OFFLINE: Core local indisponível na porta ${pilot.port}`);
     }
