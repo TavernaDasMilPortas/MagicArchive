@@ -341,7 +341,7 @@ const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCata
 const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,guardManaged:(ctx,mid,did)=>expedition.guardManaged(ctx,mid,did),onManagedCompleted:(ctx,binding,id)=>expedition.finishManagedAttempt(ctx,binding.missionId,binding.delegationId,'native:'+id),councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
 const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,temporaryMages,council,dagCoordination,dependencyBaseFor:(...args)=>managedWorktrees.expeditionDependencyBase(...args),dependencyRootFor:(...args)=>managedWorktrees.expeditionDependencyRoot(...args)});
-const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
+const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,unityPathFor:pid=>configs().find(c=>c.projectId===pid)?.unityPath??null,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const expeditionContributions=openExpeditionContributions(store.db,{expedition,worktrees:managedWorktrees,rootFor,missions,policyApprovals});
 const expeditionControl=openExpeditionControl(store.db,{expedition,missions,delegations,worktrees:managedWorktrees,dagCoordination});
 const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions,expeditionControl});
@@ -1104,7 +1104,7 @@ const server = createServer(async (req, res) => {
       const preFingerprint = fingerprintAssociatedPaths(conf.root, fpScope);
 
       // Unity Editor execution path and authorization come ONLY from persisted project config (never MCP client payload)
-      const authorizedByUserConfig = Boolean(conf.unityPath && conf.allowUnityBatchmode === true);
+      const authorizedByUserConfig = Boolean(actor.admin && conf.unityPath && conf.allowUnityBatchmode === true);
       const result = await runChecker(conf.root, a.id, {
         projectId: project,
         scope,

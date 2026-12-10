@@ -17,7 +17,7 @@ export function expeditionDesk(ctx,mid,{missions,expedition,contributions,worktr
  const resources=raw.slice(0,100).map(r=>{
   const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==p||b.missionId!==mid)fail('INTEGRITY_FAILED','Worktree projection altered',422);
   const modes=[];
-  if(b.state==='created'&&m.plan?.hash===b.planHash)for(const mode of ['EditMode','PlayMode'])try{worktrees.unityPreview(ctx,b.resourceId,mode);modes.push(mode)}catch{}
+  if(b.state==='created'&&m.plan?.hash===b.planHash)for(const mode of ['EditMode','PlayMode','Compile'])try{worktrees.unityPreview(ctx,b.resourceId,mode);modes.push(mode)}catch{}
   return {resourceId:b.resourceId,taskId:b.taskId??null,state:b.state,revision:b.revision,commit:b.commit,manifestHash:r.body_hash,kind:b.contribution?'contribution':b.expeditionReceipts?'integration':'worktree',unityModes:modes,testHistory:(b.testHistory??[]).slice(-4).map(t=>({mode:t.mode,status:t.result.status,reason:t.result.reason??null,summary:t.result.report?.summary??null})),files:(b.contribution?.files??[]).map(f=>({path:f.path,action:f.action,baseHash:f.baseHash,nextHash:f.nextHash}))};
  });
  const proposed=db.prepare("SELECT body,input_hash FROM operations WHERE scope_id=? AND kind='expedition.contribution.proposal' AND json_extract(body,'$.missionId')=? ORDER BY rowid DESC LIMIT 51").all('project:'+p,mid);

@@ -1,11 +1,11 @@
 import {digest,fail} from '../../../packages/domain/commands.mjs';
 import {corePolicyVersion,corePolicyDigest} from './policy.mjs';
-const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive']);
+const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.unity.compile','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive']);
 export function openExpeditionControl(db,{expedition,missions,delegations,worktrees,dagCoordination,now=()=>Date.now()}){
  function preview(ctx,a){
   if(!kinds.has(a.operationKind))fail('INVALID_INPUT','Unknown expedition control operation');
   const reviewKinds=new Set(['expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive']);
-  const control=reviewKinds.has(a.operationKind)?{...missions.previewExpeditionDecision(ctx,a.targetId,a.operationKind,a.taskId??a.control?.taskId??null,a.criterionId??a.control?.criterionId??null),targetId:a.targetId,targetRevision:a.targetRevision,operation:a.operationKind}:a.operationKind.startsWith('expedition.unity.')?(()=>{const u=worktrees.unityPreview(ctx,a.targetId,a.operationKind.endsWith('editmode')?'EditMode':'PlayMode');return {...u,targetRevision:u.revision,targetId:u.resourceId,operation:a.operationKind};})():expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
+  const control=reviewKinds.has(a.operationKind)?{...missions.previewExpeditionDecision(ctx,a.targetId,a.operationKind,a.taskId??a.control?.taskId??null,a.criterionId??a.control?.criterionId??null),targetId:a.targetId,targetRevision:a.targetRevision,operation:a.operationKind}:a.operationKind.startsWith('expedition.unity.')?(()=>{const u=worktrees.unityPreview(ctx,a.targetId,a.operationKind.endsWith('compile')?'Compile':a.operationKind.endsWith('editmode')?'EditMode':'PlayMode');return {...u,targetRevision:u.revision,targetId:u.resourceId,operation:a.operationKind};})():expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
   if(control.targetRevision!==a.targetRevision||reviewKinds.has(a.operationKind)&&control.missionRevision!==a.targetRevision)fail('REVISION_CONFLICT','Control target changed',409);
   return control;
  }

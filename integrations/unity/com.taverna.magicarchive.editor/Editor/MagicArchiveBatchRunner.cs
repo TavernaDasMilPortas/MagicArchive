@@ -32,13 +32,13 @@ namespace MagicArchive.Editor
             {
                 schemaVersion = 2,
                 checkerId = GetArg("-maCheckerId", "unity-editor-compile"),
-                status = EditorUtility.scriptCompilationFailed ? "failed" : "passed",
+                status = EditorApplication.isCompiling || EditorApplication.isUpdating || EditorApplication.isPlayingOrWillChangePlaymode ? "not_executed" : EditorUtility.scriptCompilationFailed ? "failed" : "passed",
                 unityVersion = Application.unityVersion,
                 testFilter = testFilter,
                 testResultsXmlPath = testXmlPath
             };
             StampMetadata(report, report.checkerId);
-            report.exitCode = report.status == "failed" ? 2 : 0;
+            report.exitCode = report.status == "failed" ? 2 : report.status == "not_executed" ? 3 : 0;
             report.coverage.isCompleteProjectValidation = false;
             if (string.IsNullOrEmpty(testXmlPath))
             {

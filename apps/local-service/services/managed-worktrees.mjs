@@ -8,6 +8,7 @@ import {requireCoreAction} from './policy.mjs';
 import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath,writeAtomicSafe} from '../../../packages/project-kit/safe-path.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {workspaceInspection} from './workspace-inspection.mjs';
+import {runUnityBatchBridge,inspectUnityEnvironment,validateBridgeReport} from '../../../packages/project-kit/checkers/unity-bridge.mjs';
 import {runUnityTests,readNUnitSummary} from '../../../packages/portal-unity/test-runner.mjs';
 import {observeExpeditionGuardian} from '../../../packages/project-kit/checkers/expedition-static.mjs';
 import {auditUnityMetaPairing} from '../../../packages/portal-unity/coordination.mjs';
@@ -55,7 +56,7 @@ function inspectTree(run,commit){
 function worktreeEntries(run){
  return run(['worktree','list','--porcelain','-z']).split('\0\0').filter(Boolean).map(block=>{const lines=block.split('\0').filter(Boolean);return {path:lines.find(x=>x.startsWith('worktree '))?.slice(9),head:lines.find(x=>x.startsWith('HEAD '))?.slice(5),detached:lines.includes('detached'),locked:lines.some(x=>x==='locked'||x.startsWith('locked ')),prunable:lines.some(x=>x==='prunable'||x.startsWith('prunable '))}})
 }
-export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,unityTests=runUnityTests,allowUnityTests=()=>false,now=()=>new Date().toISOString()}={}){
+export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,unityTests=runUnityTests,unityCompile=runUnityBatchBridge,unityPathFor=()=>null,allowUnityTests=()=>false,now=()=>new Date().toISOString()}={}){
  const runningUnityTests=new Set(),guardianCache=new Map();
  const unityTestKey=(p,id)=>p+':'+id;
  function isUnityTesting(p,id){return runningUnityTests.has(unityTestKey(p,id));}
@@ -309,11 +310,12 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
  }
  function unityPreview(ctx,resourceId,mode){
   const p=identifier(ctx.projectId),b=view(row(p,resourceId)),m=missions.read(ctx,b.missionId);
-  if(!allowUnityTests(p)||!['EditMode','PlayMode'].includes(mode)||b.state!=='created'||!m.plan||m.plan.hash!==b.planHash||['archived','validated'].includes(m.state))fail('POLICY_DENIED','Local Unity execution configuration and current clean worktree required',403);
+  if(!allowUnityTests(p)||!['EditMode','PlayMode','Compile'].includes(mode)||b.state!=='created'||!m.plan||m.plan.hash!==b.planHash||['archived','validated'].includes(m.state))fail('POLICY_DENIED','Local Unity execution configuration and current clean worktree required',403);
   const s=source(p,b.resourceId),owned=inspectOwned(b,s);
   if(owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all'])||existsSync(join(s.root,'Temp','UnityLockfile'))||existsSync(join(owned.target,'Temp','UnityLockfile')))fail('RECOVERY_REQUIRED','Source/target Editor open or worktree changed; no additional Editor launched',409);
   if(!existsSync(join(owned.target,'ProjectSettings','ProjectVersion.txt')))fail('CAPABILITY_UNAVAILABLE','Unity project absent',422);
-  return {resourceId:b.resourceId,missionId:b.missionId,revision:b.revision,manifestHash:b.manifestHash,planHash:b.planHash,commit:b.commit,mode,timeoutSeconds:300,rootHash:owned.rootHash,executionAuthorized:false};
+  if(mode==='Compile'){const e=inspectUnityEnvironment(owned.target,unityPathFor(p));if(!e.validBinaryName||!e.installedPackage)fail('CAPABILITY_UNAVAILABLE','Configured Unity Editor and installed UPM bridge required for compilation',422);}
+  return {resourceId:b.resourceId,missionId:b.missionId,revision:b.revision,manifestHash:b.manifestHash,planHash:b.planHash,commit:b.commit,mode,backend:mode==='Compile'?'explicit_upm_batch_compile':'unity_cli_test',timeoutSeconds:300,rootHash:owned.rootHash,executionAuthorized:false};
  }
  function unityEvidence(projectId,mission,resourceId,mode,minTests=1){
   const b=view(row(projectId,resourceId)),s=source(projectId,resourceId),owned=inspectOwned(b,s);
@@ -323,7 +325,13 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(!r||r.observedByCore!==true||r.status!=='passed'||r.stale||r.uncertain||r.baselineCommit!==b.commit||r.planHash!==b.planHash||r.evidence?.mode!==mode||!r.report)fail('INSUFFICIENT_EVIDENCE','No current successful Unity '+mode+' observation',422);
   const path=resolveSafeProjectPath(s.dataRoot,latest.reportRel,{allowMissingLeaf:false,allowedPrefixes:['artifacts/unity-tests']}).fullPath,st=lstatSync(path);
   if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)fail('INTEGRITY_FAILED','Invalid NUnit artifact',422);
-  const bytes=readFileSync(path),sha=createHash('sha256').update(bytes).digest('hex'),summary=readNUnitSummary(bytes);
+  const bytes=readFileSync(path),sha=createHash('sha256').update(bytes).digest('hex');
+  if(mode==='Compile'){
+   const parsed=JSON.parse(bytes.toString('utf8')),e=r.evidence;
+   if(sha!==r.report.sha256||!validateBridgeReport(parsed,{nonce:e.nonce,checkerId:'unity-editor-compile',revision:b.commit,fingerprint:b.planHash,exitCode:e.exitCode})||parsed.status!=='passed'||parsed.exitCode!==0||!parsed.unityVersion)fail('CHECK_FAILED','Compile report invalid or stale',422);
+   return {resourceId,commit:b.commit,planHash:b.planHash,mode,reportHash:sha,unityVersion:parsed.unityVersion,coverage:'observed_upm_batch_compile_only',authority:'local_user_authorized_cli_observation'};
+  }
+  const summary=readNUnitSummary(bytes);
   if(sha!==r.report.sha256||digest(summary)!==digest(r.report.summary)||summary.total<minTests||summary.total!==summary.passed||summary.verdict!=='Passed')fail('CHECK_FAILED','NUnit evidence failed, stale or incomplete',422);
   return {resourceId,commit:b.commit,planHash:b.planHash,mode,reportHash:sha,summary,minimumTests:minTests,coverage:'all_reported_cases_not_full_behavior',authority:'local_user_authorized_cli_observation'};
  }
@@ -331,7 +339,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const p=user(ctx);assertShape(input,['resourceId','expectedRevision','expectedManifestHash','mode','timeoutSeconds','confirmTrustedCommittedCode']);
   assertRevision(input.expectedRevision);hashValue(input.expectedManifestHash);
   if(input.confirmTrustedCommittedCode!==true||!allowUnityTests(p))fail('POLICY_DENIED','Explicit local config and trusted committed code confirmation required',403);
-  if(!['EditMode','PlayMode'].includes(input.mode)||!Number.isInteger(input.timeoutSeconds)||input.timeoutSeconds<30||input.timeoutSeconds>900)fail('INVALID_INPUT','Explicit mode and bounded timeout required');
+  if(!['EditMode','PlayMode','Compile'].includes(input.mode)||!Number.isInteger(input.timeoutSeconds)||input.timeoutSeconds<30||input.timeoutSeconds>900)fail('INVALID_INPUT','Explicit mode and bounded timeout required');
   const old=view(row(p,input.resourceId)),requestHash=digest(input);
   if(old.testRequestHash===requestHash||(old.testHistory??[]).some(x=>x.requestHash===requestHash))return old;
   if(old.revision!==input.expectedRevision||old.manifestHash!==input.expectedManifestHash||old.state!=='created')fail('REVISION_CONFLICT','Current dedicated worktree required',409);
@@ -340,7 +348,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const s=source(p,old.resourceId),owned=inspectOwned(old,s);
   if(owned.run(['status','--porcelain=v1','-z','--untracked-files=all'])||owned.rootHash!==old.worktreeRootHash||existsSync(join(s.root,'Temp','UnityLockfile'))||existsSync(join(owned.target,'Temp','UnityLockfile')))fail('DIRTY_WORKTREE','Tests require clean owned committed-only worktree and closed Editors',422);
   const rel='artifacts/unity-tests/'+digest({p,resourceId:old.resourceId,requestHash});
-  const outputRel=rel+'/results.xml';
+  const outputRel=rel+(input.mode==='Compile'?'/compile.json':'/results.xml');
   const testPolicyReceipt=requireCoreAction(ctx,{operationKind:'worktree.unity_test',missionId:old.missionId,planVersion:old.planVersion,targetHash:old.manifestHash});
   const pending=next(old,'testing',{testRequestHash:requestHash,testMode:input.mode,testReportRel:outputRel,testPolicyReceipt});
   const runningKey=unityTestKey(p,old.resourceId);runningUnityTests.add(runningKey);
@@ -352,13 +360,17 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    const target=inspectOwned(pending,s);
    if(target.run(['status','--porcelain=v1','-z','--untracked-files=all'])||target.rootHash!==old.worktreeRootHash||existsSync(join(s.root,'Temp','UnityLockfile'))||existsSync(join(target.target,'Temp','UnityLockfile')))fail('DIRTY_WORKTREE','Worktree changed or Editor opened before execution',422);
    const reportPath=resolveSafeProjectPath(s.dataRoot,outputRel).fullPath;
-   const result=await unityTests({root:target.target,reportPath,mode:input.mode,timeoutSeconds:input.timeoutSeconds});
+   let result;
+   if(input.mode==='Compile'){
+    const r=await unityCompile(target.target,{unityPath:unityPathFor(p),authorizedByUserConfig:true,allowEditorSideEffects:true,batchMethod:'MagicArchive.Editor.MagicArchiveBatchRunner.RunSelectedTests',def:{checkerId:'unity-editor-compile'},revision:old.commit,fingerprint:old.planHash,timeoutMs:120000,reportSink:bytes=>{writeAtomicSafe(s.dataRoot,outputRel,bytes.toString('utf8'));}});
+    result={status:r.status,reason:r.status==='passed'?'compile_runner_observed':(r.limitations??[])[0]??r.status,uncertain:r.status==='infrastructure_error',evidence:{mode:'Compile',...r.meta},report:r.meta?.reportHash?{sha256:r.meta.reportHash}:null};
+   }else result=await unityTests({root:target.target,reportPath,mode:input.mode,timeoutSeconds:input.timeoutSeconds});
    const final=inspectOwned(pending,s);
    const plan=missions.read(ctx,old.missionId).plan;
    const stale=existsSync(join(s.root,'Temp','UnityLockfile'))||!plan||plan.hash!==old.planHash||plan.version!==old.planVersion||final.rootHash!==old.worktreeRootHash||final.run(['status','--porcelain=v1','-z','--untracked-files=all']).length!==0;
    // An import or concurrent edit of tracked/nonignored content invalidates the committed-only evidence.
    const evidence=stale?{...result,reportedStatus:result.status,status:'infrastructure_error',reason:'committed_baseline_changed'}:result;
-   const testResult={...evidence,observedByCore:unityTests===runUnityTests,baselineCommit:old.commit,planHash:old.planHash,stale,missionAcceptance:false,authority:'local_user_authorized_cli_observation',limitations:['Trusted committed project code only, not OS sandbox. Original project not opened. Generated files preserved.','No automatic merge, rerun or criterion acceptance. Child process tree isolation not established.']};
+   const testResult={...evidence,observedByCore:input.mode==='Compile'?unityCompile===runUnityBatchBridge:unityTests===runUnityTests,baselineCommit:old.commit,planHash:old.planHash,stale,missionAcceptance:false,authority:'local_user_authorized_cli_observation',limitations:['Trusted committed project code only, not OS sandbox. Original project not opened. Generated files preserved.','No automatic merge, rerun or criterion acceptance. Child process tree isolation not established.']};
    return next(pending,result.uncertain||stale?'recovery_required':'created',{testResult,testHistory:[...(old.testHistory??[]),{requestHash,mode:input.mode,reportRel:outputRel,result:testResult}].slice(-20),testFinishedAt:now()});
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'UNITY_TEST_EXECUTION_UNCERTAIN'})}finally{runningUnityTests.delete(runningKey)}
  }
@@ -441,7 +453,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    const common={criterionId:c.id,criterionHash:digest(c),type:c.type};
    if(c.type==='human')return {...common,status:'human_review_required'};
    if(c.check?.kind==='pending_checker')try{const g=observeExpeditionGuardian(owned.target,c.check,{cache:guardianCache});return {...common,status:g.report.status,evidence:g};}catch(e){return {...common,status:'not_executed',reason:e.code??'UNAVAILABLE'};}
-   if(c.check?.kind==='unity_test')try{return {...common,status:'passed',evidence:unityEvidence(projectId,mission,resourceId,c.check.mode,c.check.minimumTests)}}catch(e){return {...common,status:e.code==='CHECK_FAILED'?'failed':'not_executed',reason:e.code??'UNAVAILABLE'};}
+   if(['unity_test','unity_compile'].includes(c.check?.kind))try{return {...common,status:'passed',evidence:unityEvidence(projectId,mission,resourceId,c.check.kind==='unity_compile'?'Compile':c.check.mode,c.check.minimumTests??1)}}catch(e){return {...common,status:e.code==='CHECK_FAILED'?'failed':'not_executed',reason:e.code??'UNAVAILABLE'};}
    if(c.check?.kind!=='file_sha256')return {...common,status:'not_executed'};
    try{const f=resolveSafeProjectPath(owned.target,c.check.path,{allowMissingLeaf:false}).fullPath,st=lstatSync(f);if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)throw Error('Invalid file');const sha256=createHash('sha256').update(readFileSync(f)).digest('hex');return {...common,status:sha256===c.check.sha256?'passed':'failed',sha256};}catch{return {...common,status:'not_executed'};}
   });
@@ -455,7 +467,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return {artifact:a.binding,sha256:result.reportHash,guardian:result.report};
  }
  function expeditionUnity(projectId,mission,taskId,criterion){
-  const a=expeditionArtifact(projectId,mission,taskId),proof=unityEvidence(projectId,mission,a.binding.resourceId,criterion.check.mode,criterion.check.minimumTests);
+  const a=expeditionArtifact(projectId,mission,taskId),proof=unityEvidence(projectId,mission,a.binding.resourceId,criterion.check.kind==='unity_compile'?'Compile':criterion.check.mode,criterion.check.minimumTests??1);
   return {artifact:a.binding,sha256:proof.reportHash,unity:proof};
  }
  function expeditionFinal(projectId,mission){
@@ -470,7 +482,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    const checks=[];
    for(const t of plan.tasks)for(const c of t.criteria)if(c.type==='technical'){
     if(c.check?.kind==='pending_checker'){const g=observeExpeditionGuardian(owned.target,c.check,{cache:guardianCache});if(g.report.status!=='passed')fail('CHECK_FAILED','Integration guardian failed: '+c.id,422);checks.push({taskId:t.id,criterionId:c.id,guardian:g});continue;}
-    if(c.check?.kind==='unity_test'){checks.push({taskId:t.id,criterionId:c.id,unity:unityEvidence(p,mission,b.resourceId,c.check.mode,c.check.minimumTests)});continue;}
+    if(['unity_test','unity_compile'].includes(c.check?.kind)){checks.push({taskId:t.id,criterionId:c.id,unity:unityEvidence(p,mission,b.resourceId,c.check.kind==='unity_compile'?'Compile':c.check.mode,c.check.minimumTests??1)});continue;}
     if(c.check?.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Required integration checker not implemented: '+c.id,422);
     const path=resolveSafeProjectPath(owned.target,c.check.path,{allowMissingLeaf:false}).fullPath,st=lstatSync(path);
     if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)fail('INSUFFICIENT_EVIDENCE','Invalid integration criterion file',422);

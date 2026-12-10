@@ -23,6 +23,7 @@ function criterion(c,scope){
   const p=path(c.check.path);if(!scopeAllows(scope,p))fail('SCOPE_DENIED','Criterion file outside mission scope',403);
   return {...common,check:{kind:'file_sha256',path:p,sha256:hashValue(c.check.sha256)}};
  }
+ if(c.check.kind==='unity_compile'){assertShape(c.check,['kind']);return {...common,check:{kind:'unity_compile'}};}
  if(c.check.kind==='unity_test'){
   assertShape(c.check,['kind','mode','minimumTests']);
   if(!['EditMode','PlayMode'].includes(c.check.mode)||!Number.isSafeInteger(c.check.minimumTests)||c.check.minimumTests<1||c.check.minimumTests>100000)fail('INVALID_INPUT','Unity test mode and minimum reported tests required');
@@ -49,7 +50,7 @@ export function normalizeMissionPlan(input,scope,prior=null){
    if([...readScope,...writeScope].some(p=>!scopeAllows(scope,p)||scope.excluded.some(e=>within(e,p))))fail('SCOPE_DENIED','Task work scope outside mission scope',403);
    work={specialistId:identifier(t.work.specialistId),mode:t.work.mode,readScope,writeScope};
   }
-  if(criteria.some(c=>c.check?.kind==='unity_test')&&work?.mode!=='contribution')fail('INVALID_INPUT','Unity test criterion requires contribution worktree');
+  if(criteria.some(c=>['unity_test','unity_compile'].includes(c.check?.kind))&&work?.mode!=='contribution')fail('INVALID_INPUT','Unity test criterion requires contribution worktree');
   return {id:identifier(t.id),title:shortText(t.title,300),weight:t.weight,dependsOn:unique(array(t.dependsOn,100).map(identifier)).sort(),criteria,...(work?{work}:{})};
  });
  unique(tasks.map(t=>t.id));

@@ -1,5 +1,6 @@
 import {acquireManagedUnityExecution} from '../../portal-unity/execution-lock.mjs';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, rmSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -57,7 +58,9 @@ function spawnAsync(command, args, { timeoutMs, signal }) {
       reject(Object.assign(new Error('Unity batchmode cancelled'), { code: 'CHECKER_CANCELLED' }));
       return;
     }
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const allowed=new Set(['path','pathext','systemroot','windir','comspec','home','userprofile','localappdata','appdata','temp','tmp','tmpdir','lang','lc_all','programfiles','programfiles(x86)','programdata','systemdrive','xdg_config_home','xdg_data_home','xdg_cache_home']);
+    const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>allowed.has(k.toLowerCase())));
+    const child = spawn(command, args, { env,shell:false,windowsHide:true,stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let timedOut = false;
@@ -227,9 +230,10 @@ export async function runUnityBatchBridge(root, opts = {}) {
     };
   }
 
-  let parsed;
+  let parsed,bytes;
   try {
-    parsed = JSON.parse(readFileSync(reportFull, 'utf8'));
+    const st=lstatSync(reportFull);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>8*1024*1024)throw Error('Unsafe Unity report');
+    bytes=readFileSync(reportFull);parsed = JSON.parse(bytes.toString('utf8'));
   } finally {
     rmSync(reportFull, { force: true });
   }
@@ -265,13 +269,14 @@ export async function runUnityBatchBridge(root, opts = {}) {
     };
   }
 
+  if(opts.reportSink)opts.reportSink(bytes);
   return {
     status: parsed.status,
     findings: Array.isArray(parsed.findings) ? parsed.findings : [],
     limitations: Array.isArray(parsed.limitations) ? parsed.limitations : [],
     ...(parsed.coverage ? { coverage: parsed.coverage } : {}),
     meta: {
-      nonce: parsed.nonce,
+      reportHash:createHash('sha256').update(bytes).digest('hex'),exitCode:proc.status,checkerId,nonce: parsed.nonce,
       unityVersion: parsed.unityVersion ?? env.projectVersion,
       revision: parsed.revision ?? opts.revision,
       fingerprint: parsed.fingerprint ?? opts.fingerprint,

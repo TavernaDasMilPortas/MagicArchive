@@ -103,11 +103,11 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
     continue;
    }
    const result=latest.get(p,r.mission_id,cp.version,t.id,c.id),row=result&&evidence.get(r.scope_id,result.evidence_id);
-   if(!result||result.accepted!==1||!row||row.kind!=='criterion_check'||row.provenance!==(c.check?.kind==='unity_test'?'core_unity_nunit_v1':c.check?.kind==='pending_checker'?'core_static_guardian_v1':'core_file_sha256_v1'))fail('INTEGRITY_FAILED','Technical criterion receipt missing: '+c.id,422);
+   if(!result||result.accepted!==1||!row||row.kind!=='criterion_check'||row.provenance!==(['unity_test','unity_compile'].includes(c.check?.kind)?'core_unity_nunit_v1':c.check?.kind==='pending_checker'?'core_static_guardian_v1':'core_file_sha256_v1'))fail('INTEGRITY_FAILED','Technical criterion receipt missing: '+c.id,422);
    const receipt=JSON.parse(row.body),recorded=JSON.parse(result.body);
    const acceptance=evaluateAcceptance({criterion:c,planHash:cp.hash,planVersion:cp.version,missionId:r.mission_id,taskId:t.id,baseline:cp.baseline,liveBaseline:live,receipt,scopeId:r.scope_id});
    if(!acceptance.accepted||digest(acceptance)!==digest(recorded)||receipt.evidenceId!==result.evidence_id||row.baseline_digest!==receipt.baselineDigest||row.artifact_hash!==receipt.observedSha256)fail('INTEGRITY_FAILED','Technical criterion receipt invalid: '+c.id,422);
-   const unity=c.check?.kind==='unity_test',guardian=c.check?.kind==='pending_checker';
+   const unity=['unity_test','unity_compile'].includes(c.check?.kind),guardian=c.check?.kind==='pending_checker';
    const observed=guardian?expeditionGuardian(p,view(r),t.id,c):unity?expeditionUnity(p,view(r),t.id,c):t.work?.mode==='contribution'?expeditionFile(p,view(r),t.id,c.check.path):(t.work&&expeditionReadFile?expeditionReadFile(p,view(r),t.id,c.check.path,receipt.artifact??null):null)??inspectFile(p,c.check.path);
    if((t.work&&digest(receipt.artifact??null)!==digest(observed.artifact??null))||(guardian?digest(receipt.guardian)!==digest(observed.guardian):unity?digest(receipt.unity)!==digest(observed.unity):observed?.path!==c.check.path)||observed.sha256!==receipt.observedSha256)fail('STALE_BASELINE','Criterion bytes changed after review: '+c.id,409);
    verified.push({taskId:t.id,criterionId:c.id,evidenceId:receipt.evidenceId,kind:'criterion_check'});
@@ -633,7 +633,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   if(initial.state==='executing'&&leaseView(p,initial).some(d=>d.taskId===input.taskId&&d.requiresReconciliation&&!['expired_observed'].includes(d.state)))fail('RECOVERY_REQUIRED','Release task lease before evaluating criterion',409);
   if(initialPlan.version!==input.planVersion)fail('REVISION_CONFLICT','Plan version changed',409,true);
   const criterion=initialPlan.tasks.find(t=>t.id===input.taskId)?.criteria.find(c=>c.id===input.criterionId);
-  if(!criterion||criterion.type!=='technical'||!['file_sha256','unity_test','pending_checker'].includes(criterion.check.kind))fail('CAPABILITY_UNAVAILABLE','Only exact-file SHA-256 and observed Unity NUnit criteria supported; other checkers remain pending',503);
+  if(!criterion||criterion.type!=='technical'||!['file_sha256','unity_test','unity_compile','pending_checker'].includes(criterion.check.kind))fail('CAPABILITY_UNAVAILABLE','Only exact-file SHA-256 and observed Unity NUnit criteria supported; other checkers remain pending',503);
   // Capture the live bytes outside the SQLite transaction, then CAS the plan.
   const before=baselineFor(p,{scope:JSON.parse(initial.body).scope});
   if(before.status!=='observed'||digest(before)!==digest(initialPlan.baseline)){
@@ -641,7 +641,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    fail('STALE_BASELINE',`Plan baseline differs from live workspace. Revise the plan baseline via revise_mission_plan(expectedRevision, expectedVersion, plan, reason: "refresh baseline") in review/planned state before re-checking.${extra}`,409);
   }
   const task=initialPlan.tasks.find(t=>t.id===input.taskId);
-  const unity=criterion.check.kind==='unity_test',guardian=criterion.check.kind==='pending_checker';
+  const unity=['unity_test','unity_compile'].includes(criterion.check.kind),guardian=criterion.check.kind==='pending_checker';
   if(guardian&&task.work?.mode!=='contribution')fail('CAPABILITY_UNAVAILABLE','Guardian requires owned contribution artifact',422);
   const observed=guardian?expeditionGuardian(p,view(initial),task.id,criterion):unity?expeditionUnity(p,view(initial),task.id,criterion):task.work?.mode==='contribution'?expeditionFile(p,view(initial),task.id,criterion.check.path):(task.work&&expeditionReadFile?expeditionReadFile(p,view(initial),task.id,criterion.check.path):null)??inspectFile(p,criterion.check.path);
   if((!unity&&!guardian&&observed?.path!==criterion.check.path)||!/^[a-f0-9]{64}$/.test(observed.sha256??''))fail('INSUFFICIENT_EVIDENCE','Invalid file observation',422);
