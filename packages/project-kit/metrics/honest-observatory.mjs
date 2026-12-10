@@ -1,10 +1,9 @@
 /**
- * M6.4 / AC09-AC13 / BL03 / R-V6-12:
- * Unified honest Observatory + Metrics aggregator.
- * Never equates unavailable (null) with observed zero (0).
- * Never derives synthetic token counts from bytes or character lengths.
- * Always separates internal Core reads from context bytes returned to agents.
+ * M6.4: combine project counters without upgrading claims into host evidence.
+ * The caller supplies project-scoped summaries from the existing Core services.
+ * Account quota reports remain separate (no aggregation across model groups).
  */
+const count = value => Number.isSafeInteger(value) && value >= 0;
 export function buildHonestObservatoryReport({
   observatorySummary = null,
   metricsSummary = null,
@@ -13,74 +12,73 @@ export function buildHonestObservatoryReport({
 } = {}) {
   const unavailableFields = [];
   const observedZeroFields = [];
-
-  const metricField = (name, val) => {
-    if (val === null || val === undefined) {
+  const metricsEnabled = metricsSummary?.optIn === true;
+  const invocationEnabled = observatorySummary?.enabled === true;
+  const isMockHost = adapterCapabilities?.isMock === true;
+  const hostVerified = adapterCapabilities?.hostExecutionVerified === true && adapterCapabilities?.isMock === false;
+  const metricField = (name, value, enabled, provenance) => {
+    if (!enabled || !count(value)) {
       unavailableFields.push(name);
-      return { status: 'unavailable', value: null };
+      return {status: 'unavailable', value: null};
     }
-    if (val === 0) observedZeroFields.push(name);
-    return { status: 'observed', value: val };
+    if (value === 0) observedZeroFields.push(name);
+    return {status: 'observed', value, provenance};
   };
+  const metric = (name, value) => metricField(name, value, metricsEnabled, 'project_recorded_counters');
+  const invocation = (name, value) => metricField(name, value, invocationEnabled, 'hook_payload_local_unverified');
 
-  const internalCoreBytesRead = metricsSummary?.internalCoreBytesRead ?? null;
-  const contextBytesReturned = metricsSummary?.contextBytesReturned ?? null;
+  // Legacy outcome claims are not verified host counters. Unknown, mock,
+  // synthetic, invalid and unproven sources cannot become numeric evidence.
+  const rawTokens = metricsEnabled ? metricsSummary.tokens : null;
+  const tokenValue = rawTokens?.value;
+  const legacyTokens = rawTokens?.status === 'reported_unverified'
+    && rawTokens?.provenance === 'legacy_outcome_claims_not_verified_host_counters';
+  const realTokens = hostVerified && rawTokens?.status === 'observed'
+    && rawTokens?.provenance === 'host_verified_counter';
+  const tokens = !isMockHost && rawTokens?.derivedFromBytes !== true && count(tokenValue)
+    && (legacyTokens || realTokens)
+    ? {status: rawTokens.status, value: tokenValue, provenance: rawTokens.provenance}
+    : {status: 'unavailable', value: null, reason: 'Sem contador verificável; bytes não são tokens.'};
+  if (tokens.status === 'unavailable') unavailableFields.push('tokens');
 
-  // Reject any synthetic byte-derived token estimates
-  const rawTokens = metricsSummary?.tokens ?? null;
-  const tokensHonest =
-    rawTokens && rawTokens.derivedFromBytes !== true && rawTokens.status && rawTokens.status !== 'unavailable'
-      ? { status: rawTokens.status, value: rawTokens.value ?? null, provenance: rawTokens.provenance ?? 'host_reported' }
-      : {
-          status: 'unavailable',
-          value: null,
-          reason: 'Sem contadores reais do host; MagicArchive nunca deriva tokens de bytes/caracteres.'
-        };
-  if (tokensHonest.status === 'unavailable') unavailableFields.push('tokens');
-
-  const rawQuota = quotaStatus ?? metricsSummary?.quota ?? null;
-  const quotaHonest =
-    rawQuota && rawQuota.status && rawQuota.status !== 'unavailable' && rawQuota.remaining !== undefined && rawQuota.remaining !== null
-      ? { status: rawQuota.status, remaining: rawQuota.remaining, unit: rawQuota.unit ?? 'provider_units' }
-      : {
-          status: 'unavailable',
-          remaining: null,
-          reason: 'Cota real do provedor não informada; indisponível != zero.'
-        };
-  if (quotaHonest.status === 'unavailable') unavailableFields.push('quota');
-
-  const optIn = metricsSummary?.optIn ?? observatorySummary?.enabled ?? null;
-  const isMockHost = Boolean(adapterCapabilities?.isMock);
+  // Only a current, independently verified provider observation can be used
+  // here. The existing assisted-quota service is explicitly not such a source.
+  const rawQuota = quotaStatus ?? (metricsEnabled ? metricsSummary.quota : null);
+  const quota = hostVerified && rawQuota?.status === 'observed'
+    && rawQuota?.provenance === 'host_verified_counter'
+    && Number.isFinite(rawQuota.remaining) && rawQuota.remaining >= 0
+    && typeof rawQuota.unit === 'string' && rawQuota.unit.length > 0
+    ? {status: 'observed', remaining: rawQuota.remaining, unit: rawQuota.unit,
+        provenance: rawQuota.provenance}
+    : {status: 'unavailable', remaining: null, reason: 'Sem cota verificada do provedor; consulte os registros assistidos por grupo.'};
+  if (quota.status === 'unavailable') unavailableFields.push('quota');
 
   return {
     schemaVersion: 1,
-    telemetryOptIn: optIn,
-    hostVerified: Boolean(adapterCapabilities?.hostExecutionVerified === true && !isMockHost),
+    scope: 'project_history_not_mission_attribution',
+    telemetryOptIn: metricsSummary?.optIn ?? null,
+    invocationOptIn: observatorySummary?.enabled ?? null,
+    hostVerified,
     isMockAdapter: isMockHost,
     contextEconomy: {
-      internalCoreBytesRead: metricField('internalCoreBytesRead', internalCoreBytesRead),
-      contextBytesReturned: metricField('contextBytesReturned', contextBytesReturned),
-      redundantRetrievals: metricField('redundantRetrievals', metricsSummary?.contextBreakdown?.redundantRetrievals ?? null)
+      internalCoreBytesRead: metric('internalCoreBytesRead', metricsSummary?.internalCoreBytesRead),
+      contextBytesReturned: metric('contextBytesReturned', metricsSummary?.contextBytesReturned),
+      redundantRetrievals: metric('redundantRetrievals', metricsSummary?.contextBreakdown?.redundantRetrievals)
     },
     executionAndCorrections: {
-      delegationCount: metricField('delegationCount', metricsSummary?.delegationCount ?? null),
-      replanCount: metricField('replanCount', metricsSummary?.replanCount ?? null),
-      correctionsTotal: metricField('correctionsTotal', metricsSummary?.correctionsTotal ?? null),
-      checkerRuns: metricField('checkerRuns', metricsSummary?.checkerRuns ?? null),
-      checkerFailures: metricField('checkerFailures', metricsSummary?.checkerFailures ?? null)
+      delegationCount: metric('delegationCount', metricsSummary?.delegationCount),
+      replanCount: metric('replanCount', metricsSummary?.replanCount),
+      correctionsTotal: metric('correctionsTotal', metricsSummary?.correctionsTotal),
+      checkerRuns: metric('checkerRuns', metricsSummary?.checkerRuns),
+      checkerFailures: metric('checkerFailures', metricsSummary?.checkerFailures)
     },
     invocations: {
-      totalObservations: observatorySummary ? metricField('observations', observatorySummary.observations) : metricField('observations', null),
-      identifiedInvocations: observatorySummary ? metricField('identifiedInvocations', observatorySummary.identifiedInvocations) : metricField('identifiedInvocations', null),
-      unidentifiedObservations: observatorySummary ? metricField('unidentifiedObservations', observatorySummary.unidentifiedObservations) : metricField('unidentifiedObservations', null)
+      totalObservations: invocation('observations', observatorySummary?.observations),
+      identifiedInvocations: invocation('identifiedInvocations', observatorySummary?.identifiedInvocations),
+      unidentifiedObservations: invocation('unidentifiedObservations', observatorySummary?.unidentifiedObservations)
     },
-    tokens: tokensHonest,
-    quota: quotaHonest,
-    honestyAudit: {
-      unavailableNeverCoercedToZero: true,
-      tokensNeverDerivedFromBytes: true,
-      unavailableFields: [...new Set(unavailableFields)],
-      observedZeroFields: [...new Set(observedZeroFields)]
-    }
+    tokens,
+    quota,
+    honestyAudit: {unavailableFields, observedZeroFields}
   };
 }
