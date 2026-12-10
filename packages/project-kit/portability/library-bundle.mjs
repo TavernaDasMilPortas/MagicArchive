@@ -126,6 +126,11 @@ function validateInventory(root, bundle, library) {
   if (projectIds.size && !allowed.has('sqlite/events.sqlite')) bundleFail('BUNDLE_INVALID','Project bindings require events.sqlite');
   // Reject every extra file, symlink, junction, hardlink and case collision.
   // No unmanifested payload can reach the copy stage.
+  const allowedDirs=new Set();
+  for(const file of allowed){
+    const parts=file.split('/');
+    for(let i=1;i<parts.length;i++)allowedDirs.add(parts.slice(0,i).join('/'));
+  }
   let scanned=0;
   function walk(dir,prefix='') {
     for (const name of readdirSync(dir)) {
@@ -135,7 +140,7 @@ function validateInventory(root, bundle, library) {
       const full=join(dir,name),stat=lstatSync(full);
       if (stat.isSymbolicLink()) bundleFail('BUNDLE_PATH_UNSAFE','Symbolic link or junction in bundle');
       if (stat.isDirectory()) {
-        if (![...allowed].some(p=>p.startsWith(rel+'/'))) bundleFail('BUNDLE_UNLISTED_FILE','Unexpected directory in bundle: '+rel);
+        if (!allowedDirs.has(rel)) bundleFail('BUNDLE_UNLISTED_FILE','Unexpected directory in bundle: '+rel);
         walk(full,rel);
       } else if (!stat.isFile() || stat.nlink !== 1 || !allowed.has(rel)) {
         bundleFail('BUNDLE_UNLISTED_FILE','Unexpected or unsafe file in bundle: '+rel);
@@ -240,6 +245,7 @@ export function exportLibraryBundle({
     appVersion: snap.manifest.versions?.core ?? null,
     schemaVersion: maxSchema,
     credentialsExcluded: true,
+    contentSecretScan: false,
     createdAt: new Date().toISOString(),
     libraryManifestSha256: sha256File(libraryManifestPath),
     pendingQueueCount: countPendingQueue(join(absTarget, 'local')),
@@ -271,8 +277,8 @@ export function importLibraryBundle({
 
   const bundleManifest = readManifest(srcDir, 'bundle-manifest.json');
   const libManifest = readManifest(srcDir, 'library-manifest.json');
-  if (bundleManifest.bundleFormatVersion !== BUNDLE_FORMAT_VERSION) {
-    bundleFail('BUNDLE_UNSUPPORTED', `Unsupported bundleFormatVersion: ${bundleManifest.bundleFormatVersion}`);
+  if (!bundleManifest || bundleManifest.bundleFormatVersion !== BUNDLE_FORMAT_VERSION) {
+    bundleFail('BUNDLE_UNSUPPORTED', `Unsupported bundleFormatVersion: ${bundleManifest?.bundleFormatVersion}`);
   }
   if (sha256File(libManifestPath) !== bundleManifest.libraryManifestSha256) {
     bundleFail('BUNDLE_TAMPERED', 'library-manifest.json checksum mismatch');
@@ -287,6 +293,7 @@ export function importLibraryBundle({
   const conflicts = [];
   const warnings = [];
   let bundleMaxSchema = Number(bundleManifest.schemaVersion ?? 0);
+  if (!Number.isSafeInteger(bundleMaxSchema) || bundleMaxSchema < 0 || bundleMaxSchema > LATEST_SCHEMA_VERSION) bundleFail('SCHEMA_UNSUPPORTED','Unsupported declared bundle schema');
   for (const dbEntry of libManifest.databases ?? []) {
     const safeName = validateRelativeSafe(`sqlite/${dbEntry.name}`);
     const { fullPath: srcDb } = resolveSafeProjectPath(srcDir, safeName, { allowMissingLeaf: false });
@@ -359,6 +366,10 @@ export function importLibraryBundle({
         continue;
       }
       const realRoot = realpathSync(resolvedRoot);
+      if(overlaps(realRoot,realpathSync(srcDir)) || overlaps(realRoot,canonicalCandidate(dataDir))){
+        conflicts.push({code:'ROOT_COLLISION',projectId:binding.projectId,message:'Project root overlaps bundle or destination data directory'});
+        continue;
+      }
       const normKey = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
       if (claimedRoots.has(normKey)) {
         conflicts.push({ code: 'ROOT_COLLISION', projectId: binding.projectId, message: `Multiple projects map to the same root: ${realRoot}` });
@@ -370,13 +381,18 @@ export function importLibraryBundle({
         conflicts.push({ code: 'PROJECT_IDENTITY_CONFLICT', projectId: binding.projectId, message: `Target root UUID (${diskId.projectUuid}) conflicts with bundle projectUuid (${binding.projectUuid})` });
         continue;
       }
+      if (!diskId && binding.projectUuid) warnings.push('Project '+binding.projectId+' has no portable identity file in the clone; the DB/config binding will be restored, but review/adopt the project identity separately.');
       rebinds.push({ projectId: binding.projectId, newRoot: realRoot, projectUuid: binding.projectUuid ?? diskId?.projectUuid ?? null, legacyRootAliases: binding.legacyRootAliases ?? [] });
     } else {
       warnings.push(`Project ${binding.projectId} has no rootOverride; rebind required before opening locally if source root differs.`);
     }
   }
 
+  const projectFilesCount=libManifest.files.filter(e=>e.scope!=='local_data').length;
+  if(projectFilesCount) warnings.push('Project artifacts remain in the bundle for explicit reconciliation with the Git checkout; import does not overwrite project files.');
   const preview = {
+    projectFilesCount,
+    projectFilesRestored:false,
     imported: false,
     dryRun: true,
     ready: conflicts.length === 0,
@@ -403,22 +419,35 @@ export function importLibraryBundle({
   mkdirSync(absData, { recursive: true });
   const realLock = acquireServiceLock(absData, { port: null });
   let demoLock = null;
-  const rollbackDir = join(dirname(absData), `.ma-import-rollback-${randomUUID().slice(0, 8)}`);
+  const rollbackDir = join(dirname(absData), `.ma-import-rollback-${randomUUID()}`);
+  let rollbackCreated=false, mutationStarted=false, retainRollback=false;
+  const snapshotNames = [...DATABASE_NAMES,...[...DATABASE_NAMES].flatMap(n=>[n+'-wal',n+'-shm']),
+    'token','demo-token','projects','last-library-import.json',...DATA_SUBDIRS];
+  function safeExistingTree(path){
+    const st=lstatSync(path);
+    if(st.isSymbolicLink() || (st.isFile() && st.nlink!==1)) bundleFail('BUNDLE_PATH_UNSAFE','Unsafe destination link: '+basename(path));
+    if(st.isDirectory()) for(const child of readdirSync(path)) safeExistingTree(join(path,child));
+    else if(!st.isFile()) bundleFail('BUNDLE_PATH_UNSAFE','Unsupported destination file type');
+  }
 
   try {
     demoLock = acquireServiceLock(absData, { demo: true, port: null });
-    // Snapshot existing files for atomic rollback if overwrite was authorized
-    mkdirSync(rollbackDir, { recursive: true });
-    const snapshotNames = ['events.sqlite', 'knowledge.sqlite', 'demo.sqlite', 'demo-knowledge.sqlite', 'token', 'demo-token', 'projects', ...DATA_SUBDIRS];
+    // Snapshot every touched path before the first write. A failure during
+    // snapshot creation must NOT enter the destructive restore path.
+    if (!allowOverwrite && (existsSync(targetEvents) || (existsSync(targetProjectsDir)&&readdirSync(targetProjectsDir).some(n=>PROJECT_ID_RE.test(n.slice(0,-5)))))) bundleFail('TARGET_LIBRARY_OCCUPIED','Destination changed since preview');
+    mkdirSync(rollbackDir, { mode:0o700 });
+    rollbackCreated=true;
     for (const name of snapshotNames) {
-      const p = join(absData, name);
-      if (existsSync(p)) cpSync(p, join(rollbackDir, name), { recursive: true });
+      const p=join(absData,name);
+      if(existsSync(p)){safeExistingTree(p);cpSync(p,join(rollbackDir,name),{recursive:true,errorOnExist:true,force:false});}
     }
+    mutationStarted=true;
 
     // 1. Copy SQLite DBs cleanly
     for (const dbEntry of libManifest.databases ?? []) {
-      const srcDb = join(srcDir, 'sqlite', dbEntry.name);
-      const destDb = join(absData, dbEntry.name);
+      const {full:srcDb,stat}=checkedFile(srcDir,'sqlite/'+dbEntry.name);
+      if(stat.size!==dbEntry.bytes || sha256File(srcDb)!==dbEntry.sha256) bundleFail('BUNDLE_TAMPERED','Database changed since validation');
+      const destDb=resolveSafeProjectPath(absData,dbEntry.name).fullPath;
       for (const sidecar of ['-wal', '-shm']) {
         if (existsSync(destDb + sidecar)) rmSync(destDb + sidecar, { force: true });
       }
@@ -472,6 +501,9 @@ export function importLibraryBundle({
               expectedProjectUuid: binding.projectUuid,
               legacyRootAlias: binding.legacyRootAliases?.[0] ?? null,
               rotateToken: true,
+              // Keep workspace files outside the import transaction. The
+              // portable identity manifest is reviewed/adopted separately.
+              materializeManifest: false,
               port: binding.port
             });
             appliedRebinds.push(res);
@@ -501,25 +533,31 @@ export function importLibraryBundle({
       databasesCount: preview.databasesCount,
       filesCount: preview.filesCount,
       pendingQueueCount: preview.pendingQueueCount,
+      projectFilesCount,
+      projectFilesRestored:false,
+      warnings,
       rebinds: appliedRebinds,
       transferReceipt
     };
   } catch (err) {
-    // Rollback to exact pre-import state
-    const restoreNames = ['events.sqlite', 'knowledge.sqlite', 'demo.sqlite', 'demo-knowledge.sqlite', 'token', 'demo-token', 'projects', 'last-library-import.json', ...DATA_SUBDIRS];
-    for (const name of restoreNames) {
-      const targetP = join(absData, name);
-      if (existsSync(targetP)) rmSync(targetP, { recursive: true, force: true });
-      for (const sidecar of ['-wal', '-shm']) {
-        if (name.endsWith('.sqlite') && existsSync(targetP + sidecar)) rmSync(targetP + sidecar, { force: true });
+    if(mutationStarted){
+      try{
+        for(const name of snapshotNames){
+          const targetP=join(absData,name),savedP=join(rollbackDir,name);
+          if(existsSync(targetP))rmSync(targetP,{recursive:true,force:true});
+          if(existsSync(savedP))cpSync(savedP,targetP,{recursive:true,errorOnExist:true,force:false});
+        }
+      }catch(rollbackError){
+        retainRollback=true;
+        const failure=new Error('Transfer failed and rollback is incomplete; preserve the private recovery copy at '+rollbackDir,{cause:rollbackError});
+        failure.code='ROLLBACK_INCOMPLETE';
+        throw failure;
       }
-      const savedP = join(rollbackDir, name);
-      if (existsSync(savedP)) cpSync(savedP, targetP, { recursive: true });
     }
     throw err;
   } finally {
     demoLock?.release();
     realLock.release();
-    rmSync(rollbackDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    if(rollbackCreated&&!retainRollback)rmSync(rollbackDir,{recursive:true,force:true,maxRetries:10,retryDelay:50});
   }
 }
