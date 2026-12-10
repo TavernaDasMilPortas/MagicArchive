@@ -177,3 +177,30 @@ test('cooperative leases enforce max 2 workers, overlapping write/compound asset
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('CLOSE-10: canonical reservation rejects unsafe aliases, paired links and invalid scope inputs',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-close10-')),root=join(dir,'workspace');
+ mkdirSync(join(root,'Assets','UI'),{recursive:true});
+ writeFileSync(join(root,'Assets','UI','HUD.PREFAB'),'fixture');
+ const del=openDelegations(join(dir,'leases.sqlite'));
+ const base={projectId:'project-close10',missionId:'mission-close10',taskId:'task-close10',specialistId:'mage-close10',goal:'Read fixture',acceptance:'Review'};
+ try{
+  for(const path of ['Assets/UI/NUL.cs','Assets/UI/HUD.PREFAB:stream','Assets/UI/PROGRA~1/a.cs','Assets/UI/trailing.','../outside']){
+   assert.throws(()=>del.reserveTask(root,{...base,paths:[path]}),/Unsafe delegation path/);
+  }
+  assert.throws(()=>del.reserveTask(root,{...base,readScope:'Assets/UI'}),/Invalid bounded delegation/);
+  assert.throws(()=>del.reserveTask(root,{...base,paths:Array.from({length:101},(_,i)=>`Assets/UI/file${i}.cs`)}),/Invalid bounded delegation/);
+  assert.deepEqual(expandCompoundAssetPaths('Assets/UI/HUD.PREFAB'),['Assets/UI/HUD.PREFAB','Assets/UI/HUD.PREFAB.meta']);
+  assert.deepEqual(expandCompoundAssetPaths('Assets/UI/HUD.PREFAB.META'),['Assets/UI/HUD.PREFAB.META','Assets/UI/HUD.PREFAB']);
+  try{
+   symlinkSync(join(dir,'absent-outside'),join(root,'Assets','UI','HUD.PREFAB.meta'),'file');
+  }catch(e){
+   if(!['EPERM','EACCES','ENOSYS','ENOTSUP'].includes(e?.code))throw e;
+   t.diagnostic('Paired dangling-link fixture unavailable: '+e.code);
+   return;
+  }
+  assert.throws(()=>del.reserveTask(root,{...base,paths:['Assets/UI/HUD.PREFAB'],writeScope:[]}),/Symlink detected/);
+  assert.equal(del.listDelegations(base.projectId).length,0);
+ }finally{del.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:50});}
+});
