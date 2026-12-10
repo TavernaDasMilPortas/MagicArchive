@@ -1415,6 +1415,22 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/foundation/telemetry') {
       return json(res, 200, readFoundationTelemetrySummary(store.db, project, { limit: Number(u.searchParams.get('limit') ?? 50) }));
     }
+    // The two job APIs and direct revision/recovery APIs share the same
+    // privilege boundary. Worker payload flags are not creator authority.
+    function guardFoundationJob(input,{legacy=false}={}){
+      const payload=legacy?input?.revision:input?.payload??{};
+      const kind=legacy?'revision':input?.jobKind;
+      const dryRun=input?.dryRun===true||payload?.dryRun===true;
+      const protectedRecovery=kind==='recovery'&&(payload?.allowMaterialized===true||payload?.invalidateApproval===true||Object.hasOwn(payload??{},'historicalProjectIds'));
+      const st=getFoundationStatus(store.db,project).session;
+      const protectedRevision=kind==='revision'&&!dryRun&&(Boolean(st?.approval)||st?.stage==='approval');
+      if(protectedRecovery||protectedRevision){
+        if(!actor.admin)throw new CommandError('POLICY_DENIED','Local creator authority required to invalidate approval, recover materialized state or access historical projects',403);
+        const expected=input?.expectedProposalHash??payload?.baseProposalHash??payload?.expectedProposalHash;
+        if(!st?.proposal?.proposalHash||expected!==st.proposal.proposalHash)throw new CommandError('REVISION_CONFLICT','Protected Foundation change requires exact current proposal hash',409);
+        requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'foundation.recover_protected',targetHash:expected});
+      }
+    }
     if (req.method === 'POST' && u.pathname === '/api/foundation/recover-session') {
       if (demo || !conf) return json(res, 403, { error: 'Registered real project required' });
       const a = await body(req);
@@ -1432,14 +1448,16 @@ const server = createServer(async (req, res) => {
       const requestKey = typeof a?.requestKey === 'string' && a.requestKey.trim()
         ? a.requestKey.trim()
         : `rec-${hash(JSON.stringify({ expectedProposalHash, dryRun, dryRunReceiptId, payload })).slice(0, 24)}`;
-      const job = foundationJobs.submitJob(project, {
+      const jobInput={
         jobKind: 'recovery',
         requestKey,
         payload,
         dryRun,
         expectedProposalHash,
         ...(dryRunReceiptId ? { dryRunReceiptId } : {})
-      });
+      };
+      guardFoundationJob(jobInput);
+      const job=foundationJobs.submitJob(project,jobInput);
       return json(res, 202, {
         queued: true,
         async: true,
@@ -1555,6 +1573,7 @@ const server = createServer(async (req, res) => {
       if (req.method === 'POST') {
         const a = await body(req);
         if (u.pathname.endsWith('/cancel')) return json(res, 200, foundationJobs.cancelJob(project, a.jobId));
+        guardFoundationJob(a);
         return json(res, 202, foundationJobs.submitJob(project, a));
       }
       return json(res, 404, { error: 'Foundation job action unavailable' });
@@ -1562,7 +1581,7 @@ const server = createServer(async (req, res) => {
     if(u.pathname==='/api/foundation/revision-jobs'||u.pathname==='/api/foundation/revision-jobs/cancel'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       if(req.method==='GET'&&u.pathname==='/api/foundation/revision-jobs')return json(res,200,foundationJobs.get(project,u.searchParams.get('jobId'),u.searchParams.get('includeResult')==='true'));
-      if(req.method==='POST'){const a=await body(req);return json(res,u.pathname.endsWith('/cancel')?200:202,u.pathname.endsWith('/cancel')?foundationJobs.cancel(project,a.jobId):foundationJobs.submit(project,a));}
+      if(req.method==='POST'){const a=await body(req);if(u.pathname.endsWith('/cancel'))return json(res,200,foundationJobs.cancel(project,a.jobId));guardFoundationJob(a,{legacy:true});return json(res,202,foundationJobs.submit(project,a));}
       return json(res,404,{error:'Revision job action unavailable'});
     }
     if(req.method==='POST'&&['/api/foundation/guidance','/api/foundation/guidance/plan','/api/foundation/guidance/investigate','/api/foundation/guidance/guild/prepare','/api/foundation/guidance/guild/submit','/api/foundation/propose','/api/foundation/revise','/api/foundation/approve','/api/foundation/decision','/api/foundation/materialize','/api/foundation/activate','/api/foundation/regenerate/plan','/api/foundation/regenerate/apply','/api/foundation/regenerate/review-learning','/api/foundation/previous-review'].includes(u.pathname)&&foundationJobs.hasActive(project))return json(res,409,{error:'A Foundation revision job is queued or running; inspect its receipt before changing the proposal',code:'FOUNDATION_JOB_ACTIVE'});
@@ -1820,6 +1839,7 @@ const server = createServer(async (req, res) => {
       if (demo) return json(res, 403, { error: 'Demo mode cannot revise project foundation' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
+      guardFoundationJob({revision:a},{legacy:true});
       const session = a.regenerationPlanId
         ? reviseRegenerationPlan(store.db,data,project,conf.root,a)
         : reviseFoundationProposal(store.db, project, conf.root, a);

@@ -45,6 +45,7 @@ try {
 
   setPhase('revalidating_preconditions');
   const current = getFoundationStatus(db, projectId);
+  if(current.session?.projectRoot&&realpathSync(current.session.projectRoot)!==absRoot)throw Error('Foundation root mismatch');
   if (body.expectedProposalHash && current.session?.proposal?.proposalHash !== body.expectedProposalHash) {
     const err = new Error('Proposal changed before worker execution');
     err.code = 'PROPOSAL_HASH_MISMATCH';
@@ -113,7 +114,9 @@ try {
     }
     case 'revision': {
       setPhase('revising_proposal');
-      const revised = reviseFoundationProposal(db, projectId, absRoot, payload, {
+      // The persisted envelope, not only the nested payload, defines dry-run.
+      const revision={...payload,dryRun:body.dryRun===true||payload.dryRun===true};
+      const revised = reviseFoundationProposal(db, projectId, absRoot, revision, {
         onProgress: p => setPhase(p?.phase ?? 'revising_proposal', p),
         commitRevision: (resObj, persist) => {
           commitPersist = persist;
@@ -125,7 +128,7 @@ try {
         receiptId: `rcpt-rev-${hash(`${jobId}:${result?.proposalHash ?? ''}`).slice(0, 16)}`,
         ...(result?.revisionReceipt ?? {}),
         jobKind: 'revision',
-        dryRun: payload.dryRun === true,
+        dryRun: revision.dryRun === true,
         inputHash: row.input_hash,
         proposalHash: result?.proposalHash ?? null,
         previewHash: result?.preview?.previewHash ?? null

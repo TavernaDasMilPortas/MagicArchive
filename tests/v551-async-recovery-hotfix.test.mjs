@@ -124,6 +124,15 @@ test('Async Recovery Hotfix: >20s worker stays non-blocking, supports dryRun-bou
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const caller = createCoreToolCaller({ port, projectId: pid, token, root, data, pilot: false }, { skipCwdDiagnosticCheck: true });
 
+    // Protected recovery flags cannot be smuggled through either HTTP route.
+    for(const [path,payload] of [
+      ['/api/foundation/recover-session',{expectedProposalHash:v3Hash,dryRun:false,invalidateApproval:true}],
+      ['/api/foundation/jobs',{jobKind:'recovery',requestKey:'unauthorized-protected',expectedProposalHash:v3Hash,payload:{allowMaterialized:true},dryRun:false}],
+      ['/api/foundation/jobs',{jobKind:'recovery',requestKey:'unauthorized-history',expectedProposalHash:v3Hash,payload:{historicalProjectIds:['project-other']},dryRun:true}]
+    ]){
+      const denied=await fetch(base+path+'?project='+pid,{method:'POST',headers,body:JSON.stringify(payload)});
+      assert.equal(denied.status,403,await denied.clone().text());
+    }
     // 1. Enqueue dryRun recovery via MCP caller -> must return in < 2s with jobId
     const tQueueStart = performance.now();
     const drySubmit = await caller.call('recover_foundation_session', {
@@ -376,4 +385,22 @@ test('Async Recovery guards: cancellation, committing protection, Core interrupt
     if (srv) await new Promise(resolve => srv.close(resolve));
     rmSync(busyData, { recursive: true, force: true });
   }
+});
+
+test('CLOSE-02/05: general revision worker respects top-level dryRun without a nested flag',async()=>{
+ const data=mkdtempSync(join(tmpdir(),'ma-revision-envelope-data-')),root=mkdtempSync(join(tmpdir(),'ma-revision-envelope-root-'));
+ const pid='project-abc123abc123abcd',dbFile=join(data,'events.sqlite');
+ createSampleUnityWorkspace(root);const db=new DatabaseSync(dbFile);
+ try{
+  applyMigrations(db);startOrResumeFoundation(db,data,pid,root,{forceRefresh:true});
+  const before=getFoundationStatus(db,pid).session,expectedProposalHash=before.proposal.proposalHash;
+  const jobs=openFoundationJobs(db,{dbFile,rootFor:()=>root});
+  const j=jobs.submitJob(pid,{jobKind:'revision',requestKey:'envelope-only-dry-run',dryRun:true,expectedProposalHash,payload:{baseProposalHash:expectedProposalHash,baseProposalVersion:before.proposal.proposalVersion,summary:'Preview-only semantic revision',evidenceRefs:['Assets/Scripts/Player/PlayerMove.cs']}});
+  assert.equal(j.dryRun,true);
+  await jobs.workOnce();
+  const result=jobs.getJob(pid,j.jobId,true);
+  assert.equal(result.state,'succeeded',JSON.stringify(result.error));assert.equal(result.receipt.dryRun,true);
+  const after=getFoundationStatus(db,pid).session;
+  assert.equal(after.proposal.proposalHash,expectedProposalHash);assert.equal(after.proposal.proposalVersion,before.proposal.proposalVersion);
+ }finally{db.close();rmSync(data,{recursive:true,force:true,maxRetries:10,retryDelay:50});rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:50})}
 });
