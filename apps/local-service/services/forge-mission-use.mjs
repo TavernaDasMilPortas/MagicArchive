@@ -14,7 +14,7 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
  function next(old,state,extra){return tx(()=>{const r=latest(old.projectId,old.useId);if(r.body_hash!==old.useHash)fail('REVISION_CONFLICT','Mission use changed',409);return put({...JSON.parse(r.body),...extra,state,revision:old.revision+1,previousHash:r.body_hash,updatedAt:now()})})}
  function current(ctx,b){
   const m=missions.read(ctx,b.missionId),plan=m.plan;
-  if(!plan||plan.hash!==b.planHash||plan.version!==b.planVersion||plan.baseline?.commit!==b.commit||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Mission plan changed',409);
+  if(!plan||plan.hash!==b.planHash||plan.version!==b.planVersion||plan.baseline?.commit!==b.commit||['archived','validated','cancelled'].includes(m.state))fail('REVISION_CONFLICT','Mission plan changed',409);
   const t=forge.read(ctx,b.toolId,b.toolVersion);
   if(t.packageHash!==b.packageHash||t.state!=='staged_review_only'||t.disposition.revision!==b.dispositionRevision)fail('POLICY_DENIED','Exact staged version no longer available',403);
   return t;
@@ -23,7 +23,7 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
   const p=project(ctx);assertShape(input,['useId','missionId','planVersion','planHash','toolId','toolVersion','packageHash','input','purpose']);
   const useId=identifier(input.useId),missionId=identifier(input.missionId),planHash=hashValue(input.planHash),packageHash=hashValue(input.packageHash);
   const m=missions.read(ctx,missionId),plan=m.plan,t=forge.read(ctx,input.toolId,input.toolVersion);
-  if(!plan||plan.hash!==planHash||plan.version!==input.planVersion||plan.baseline?.status!=='observed'||!plan.baseline.commit||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Current observed plan required',409);
+  if(!plan||plan.hash!==planHash||plan.version!==input.planVersion||plan.baseline?.status!=='observed'||!plan.baseline.commit||['archived','validated','cancelled'].includes(m.state))fail('REVISION_CONFLICT','Current observed plan required',409);
   if(t.packageHash!==packageHash||t.state!=='staged_review_only'||!schemaMatches(t.manifest.inputSchema,input.input)||Buffer.byteLength(JSON.stringify(input.input))>32768)fail('INVALID_INPUT','Exact available package and bounded input required');
   const spec={projectId:p,useId,missionId,planVersion:plan.version,planHash,commit:plan.baseline.commit,toolId:t.toolId,toolVersion:t.version,packageHash,dispositionRevision:t.disposition.revision,input:input.input,purpose:shortText(input.purpose,1000),proposedBy:ctx.kind,policyHash:digest(POLICY)};
   const requestHash=digest(spec);
@@ -78,7 +78,7 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
    const rows=db.prepare('SELECT * FROM forge_mission_uses WHERE project_id=? AND use_id=? ORDER BY revision').all(p,x.useId),chain=rows.map(view);
    if(chain.length!==4||chain.some((r,i)=>r.revision!==i+1||r.previousHash!==(i?chain[i-1].useHash:null)||r.requestHash!==x.requestHash)||chain.map(r=>r.state).join(',')!=='proposed,approved_once,running,completed')return false;
    const a=x.approval;
-   if(!a||a.corePolicyReceipt?.policyDigest!==corePolicyDigest||a.corePolicyReceipt?.policyVersion!==corePolicyVersion||a.corePolicyReceipt?.targetHash!==chain[0].useHash||a.corePolicyReceipt?.missionId!==x.missionId||a.corePolicyReceipt?.planVersion!==x.planVersion||a.corePolicyReceipt?.authority!=='local-user'||a.reviewer!=='local-user'||a.policyHash!==digest(POLICY)||a.inputHash!==digest(x.input)||digest(chain[1].approval)!==digest(a)||digest(chain[2].approval)!==digest(a)||chain[2].executeHash!==x.executeHash||x.result?.isolationVerified===false||x.result?.evidence?.environmentHash!==a.environmentHash||!schemaMatches(t.manifest.outputSchema,x.result.output))return false;
+   if(!a||a.corePolicyReceipt?.policyDigest!==corePolicyDigest||a.corePolicyReceipt?.policyVersion!==corePolicyVersion||a.corePolicyReceipt?.targetHash!==chain[0].useHash||a.corePolicyReceipt?.missionId!==x.missionId||a.corePolicyReceipt?.planVersion!==x.planVersion||a.corePolicyReceipt?.authority!=='local-user'||a.reviewer!=='local-user'||a.policyHash!==digest(POLICY)||a.inputHash!==digest(x.input)||digest(chain[1].approval)!==digest(a)||digest(chain[2].approval)!==digest(a)||chain[2].executeHash!==x.executeHash||x.result?.isolationVerified!==true||x.result?.evidence?.environmentHash!==a.environmentHash||!schemaMatches(t.manifest.outputSchema,x.result.output))return false;
    const trial=trials.verifyReceipt(p,a.trialId,a.trialHash);
    return trial.toolId===x.toolId&&trial.toolVersion===x.toolVersion&&trial.packageHash===x.packageHash&&trial.environmentHash===a.environmentHash;
   }catch{return false}

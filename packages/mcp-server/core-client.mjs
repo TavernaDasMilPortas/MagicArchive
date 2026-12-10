@@ -163,6 +163,7 @@ export function createCoreToolCaller(config, {
       case 'read_engineering_tool_use': return api('/api/v1/tool-forge/use' + projectQuery + '&useId=' + encodeURIComponent(a.useId));
       case 'list_engineering_tool_reuse': return api('/api/v1/tool-forge/reuse' + projectQuery + '&toolId=' + encodeURIComponent(a.toolId) + '&version=' + encodeURIComponent(a.version) + '&packageHash=' + encodeURIComponent(a.packageHash));
       case 'read_adopted_global_summary': return api('/api/v1/global-guild/summary' + projectQuery + '&globalId=' + encodeURIComponent(a.globalId) + '&version=' + encodeURIComponent(a.version));
+      case 'search_engineering_arsenal': return api('/api/v1/tool-forge/search'+projectQuery+'&query='+encodeURIComponent(a.query)+'&limit='+encodeURIComponent(a.limit??20));
       case 'list_engineering_tools': return api('/api/v1/tool-forge' + projectQuery);
       case 'stage_engineering_tool': return api('/api/v1/tool-forge' + projectQuery, a);
       case 'read_engineering_tool': return api('/api/v1/tool-forge/version' + projectQuery + '&toolId=' + encodeURIComponent(a.toolId) + '&version=' + encodeURIComponent(a.version));

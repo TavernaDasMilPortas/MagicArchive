@@ -193,9 +193,11 @@ export const defs = {
   read_engineering_tool_use: [object({ useId: idStr }, ['useId']), 'Read exact mission tool request and receipt; no execution authority'],
   list_engineering_tool_reuse: [object({ toolId: idStr, version: intGe1, packageHash: sha256Str }, ['toolId', 'version', 'packageHash']), 'List exact-version observed use receipts; no host invocation inference'],
   read_adopted_global_summary: [object({ globalId: idStr, version: intGe1 }, ['globalId', 'version']), 'Read only an explicitly adopted, non-revoked generalized advisory summary; never raw origin or executable instructions'],
+  search_engineering_arsenal: [object({query:{...nonEmptyStr,maxLength:1000},limit:{type:'integer',minimum:1,maximum:50}},['query']),'Consult existing reusable tool versions before staging; lexical discovery only, no execution authority.'],
   list_engineering_tools: [object({}, []), 'List staged engineering tool versions; no execution authorization'],
   stage_engineering_tool: [object({
     expectedVersion: intGe0,
+    reuseReview:object({query:nonEmptyStr,searchHash:sha256Str,reason:nonEmptyStr},['query','searchHash','reason']),
     manifest: object({
       toolId: idStr,
       title: { ...nonEmptyStr, maxLength: 120 },

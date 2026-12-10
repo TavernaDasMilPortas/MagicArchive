@@ -51,6 +51,7 @@ import {openEntityEvolution} from './services/entity-evolution.mjs';
 import {openGlobalGuild} from './services/global-guild.mjs';
 import {openForgeMissionUse} from './services/forge-mission-use.mjs';
 import {openForgeTrials} from './services/forge-trials.mjs';
+import {openArsenal} from './services/arsenal.mjs';
 import {openToolForge} from './services/tool-forge.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
 import {openScriptorium} from '../../packages/scriptorium/index.mjs';
@@ -351,6 +352,7 @@ const expeditionControl=openExpeditionControl(store.db,{expedition,missions,dele
 const foundationWorkbench=openFoundationWorkbench(store.db,{rootFor,guidance:foundationGuidance,jobs:foundationJobs,inspection:missionInspection});
 const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions,expeditionControl,foundationWorkbench});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
+const arsenal=openArsenal(store.db,{forge:toolForge,uses:forgeMissionUse,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
@@ -1220,6 +1222,10 @@ const server = createServer(async (req, res) => {
     if(u.pathname==='/api/v1/tool-forge'||u.pathname.startsWith('/api/v1/tool-forge/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(u.pathname==='/api/v1/tool-forge/search'&&req.method==='GET')return json(res,200,arsenal.search(ctx,{query:u.searchParams.get('query'),limit:Number(u.searchParams.get('limit')??20)}));
+      if(u.pathname==='/api/v1/tool-forge/arsenal-status'&&req.method==='GET')return json(res,200,arsenal.status(ctx,{toolId:u.searchParams.get('toolId'),version:Number(u.searchParams.get('version'))}));
+      if(u.pathname==='/api/v1/tool-forge/arsenal-preview'&&req.method==='POST')return json(res,200,arsenal.preview(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/arsenal-promote'&&req.method==='POST'){if(forgeTrials.hasUnsettled()||forgeMissionUse.hasUnsettled())throw new CommandError('RECOVERY_REQUIRED','Unsettled sandbox operation',409);return json(res,200,await arsenal.promote(ctx,await body(req)));}
       if(u.pathname==='/api/v1/tool-forge'&&req.method==='GET')return json(res,200,toolForge.list(ctx));
       if(u.pathname==='/api/v1/tool-forge'&&req.method==='POST')return json(res,201,toolForge.stage(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/version'&&req.method==='GET')return json(res,200,toolForge.read(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
