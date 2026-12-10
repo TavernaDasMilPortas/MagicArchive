@@ -10,7 +10,7 @@ import {openMissions} from '../apps/local-service/services/missions.mjs';
 import {captureMissionBaseline} from '../apps/local-service/services/mission-baseline.mjs';
 import {openLearning} from '../apps/local-service/services/learning.mjs';
 import {openDelegations} from '../packages/project-kit/delegation/index.mjs';
-import {planStrategy} from '../packages/project-kit/delegation/strategy.mjs';
+import {planStrategy,guardMissionLease} from '../packages/project-kit/delegation/strategy.mjs';
 import {evaluateAcceptance} from '../apps/local-service/services/acceptance.mjs';
 const ctx=p=>({projectId:p,kind:'project_agent',principalId:'agent:'+p});
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -188,4 +188,19 @@ test('CLOSE-11/13: exact creator task acceptance releases only current DAG prede
   const question=svc.openQuestion(agent,{missionId:mid,planVersion:1,taskId:'t',context:'Reopen predecessor decision',options:[{id:'a',label:'A',impact:'A'},{id:'b',label:'B',impact:'B'}],recommendation:'a',blocking:true},'question');
   assert.ok(question.questionId);assert.deepEqual(svc.resume(agent,mid).acceptedTaskIds,[]);
  }finally{st.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:50})}
+});
+
+test('CLOSE-06/09: sequential cooperative governor is enforced, not just a recommendation',()=>{
+ const m={missionId:'m',projectId:'p',state:'executing',revision:1,scope,plan:{version:1,hash:'a'.repeat(64),tasks:[{...plan.tasks[0],weight:.5},{id:'other',title:'Other',weight:.5,dependsOn:[],criteria:[{id:'manual',type:'human',description:'Review'}]}]}};
+ const d={delegationId:'d',taskId:'t',planVersion:1,state:'reserved'};
+ const resume={mission:m,baselineChanged:false,blockingTaskIds:[],acceptedTaskIds:[],leaseReconciliation:[d]};
+ const contract={planVersion:1,taskId:'other',readScope:['Assets/Player.cs'],writeScope:[]};
+ let strategy=planStrategy(resume,[],[d]);
+ assert.equal(strategy.cooperativeCapacity.activeOrUnreconciled,1);
+ assert.equal(strategy.tasks.find(t=>t.taskId==='other').state,'awaiting_cooperative_slot');
+ assert.throws(()=>guardMissionLease(resume,contract,strategy),error('POLICY_DENIED'));
+ const released={...d,state:'cancelled'},next={...resume,leaseReconciliation:[released]};
+ strategy=planStrategy(next,[],[released]);
+ assert.equal(strategy.tasks.find(t=>t.taskId==='other').state,'available_for_preparation');
+ assert.equal(guardMissionLease(next,contract,strategy),true);
 });

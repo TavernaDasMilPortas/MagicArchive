@@ -1,4 +1,4 @@
-import {selectAdaptiveStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
+import {selectAdaptiveStrategy,COOPERATIVE_MISSION_MAX_RESERVATIONS} from '../../../packages/project-kit/delegation/strategy.mjs';
 import {assembleDynamicTeam} from '../../../packages/domain/mages.mjs';
 import {computeRiskLevel} from './policy.mjs';
 import {evaluateBudgetAndModelGovernor} from './assisted-quota.mjs';
@@ -11,10 +11,10 @@ export function buildMissionPlanningProjection(resume,results=[],delegations=[],
  const risk=computeRiskLevel({operationKind:'mission.plan',targetPaths:m.scope?.included??[]});
  const adaptive=selectAdaptiveStrategy({resume,results,delegations,impact:{risk},
    capabilities:{parallelSupported:false,parallelAuthorized:false},efficiencyProfile:'balanced',quotaManagementEnabled:false});
- const liveLeases=delegations.filter(d=>d.planVersion===plan?.version&&['reserved','running_declared','waiting'].includes(d.state)).length;
+ const liveLeases=delegations.filter(d=>['reserved','running_declared','waiting','stale_plan_live_lease','reconciliation_required'].includes(d.state)).length;
  // The host's parallel execution remains unverified. One cooperative
  // reservation at a time is a policy decision, not a quota estimate.
- const governor={...evaluateBudgetAndModelGovernor({activeConcurrency:liveLeases,maxConcurrency:1,quotaSnapshot:null,
+ const governor={...evaluateBudgetAndModelGovernor({activeConcurrency:liveLeases,maxConcurrency:COOPERATIVE_MISSION_MAX_RESERVATIONS,quotaSnapshot:null,
    hostModelSwitchSupported:false,efficiencyProfile:'balanced',autonomyProfile:'balanced'}),quotaManagementEnabled:false,
    concurrencyPolicySource:'unverified_host_sequential_policy'};
  const modelRecommendations=(plan?.tasks??[]).map(task=>{
