@@ -17,6 +17,7 @@ import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
 import {requireCoreAction} from './services/policy.mjs';
 import {openTemporaryMages} from './services/temporary-mages.mjs';
+import {openDagCoordination} from './services/dag-coordination.mjs';
 import {openCouncil} from './services/council.mjs';
 import {openManagedWorktrees} from './services/managed-worktrees.mjs';
 import {openControlledExperiments} from './services/controlled-experiments.mjs';
@@ -126,6 +127,7 @@ const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { de
 const foundationGuidance=openFoundationGuidance(store.db);
 const portableIdentities=openPortableProjectIdentities(store.db);
 const delegations = openDelegations(store.db);
+const dagCoordination=openDagCoordination(store.db);
 const metrics = openMetrics(store.db);
 const observatory=openObservatory(store.db,data);
 const assistedQuota=openAssistedQuota(store.db);
@@ -568,7 +570,7 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];
       if(u.pathname==='/api/v1/missions'&&req.method==='POST')return json(res,201,missions.create(ctx,await body(req),key));
       if(u.pathname==='/api/v1/missions'&&req.method==='GET')return json(res,200,missions.list(ctx,{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
-      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|diagnose|criteria|manual-evidence|validate|results|strategy|handoff))?$/);
+      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|diagnose|criteria|manual-evidence|validate|results|strategy|handoff|compensations))?$/);
       if(match){
        const [,mid,action]=match;
        if(req.method==='GET'){
@@ -577,6 +579,7 @@ const server = createServer(async (req, res) => {
         if(action==='diagnose')return json(res,200,missions.diagnose(ctx,mid));
         if(action==='handoff')return json(res,200,missions.prepareHandoff(ctx,mid));
         if(action==='results')return json(res,200,{items:missions.results(ctx,mid)});
+        if(action==='compensations')return json(res,200,{items:dagCoordination.listCompensations(ctx,mid,{missions})});
         if(action==='strategy')return json(res,200,missions.strategyHistory(ctx,mid,{cursor:Number(u.searchParams.get('cursor')??0),limit:Number(u.searchParams.get('limit')??50)}));
        }
        if(req.method==='POST'){
@@ -590,6 +593,7 @@ const server = createServer(async (req, res) => {
         if(action==='criteria')return json(res,200,missions.checkCriterion(ctx,mid,a,key));
         if(action==='manual-evidence')return json(res,201,missions.recordManualEvidence(ctx,mid,a,key));
         if(action==='validate')return json(res,200,missions.validate(ctx,mid,a,key));
+        if(action==='compensations')return json(res,200,dagCoordination.releaseReservation(ctx,mid,a,{missions,delegations}));
        }
       }
       return json(res,404,{error:{code:'NOT_FOUND',message:'Mission route not found',retryable:false},requestId:randomUUID()});

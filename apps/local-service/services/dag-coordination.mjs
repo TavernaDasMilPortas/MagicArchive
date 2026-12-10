@@ -2,6 +2,8 @@ import { ensureV6SchemaGroup } from '../migration-v41.mjs';
 import { randomUUID } from 'node:crypto';
 import { digest, fail } from '../../../packages/domain/commands.mjs';
 import { id } from '../../../packages/domain/index.mjs';
+import { assertShape, assertRevision } from '../../../packages/domain/commands.mjs';
+import { shortText } from '../../../packages/domain/missions.mjs';
 import { replanDagOnFailure } from '../../../packages/project-kit/delegation/dag-replan.mjs';
 
 export function ensureDagCoordinationTables(db) {
@@ -129,8 +131,41 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
     };
   }
 
+  // Local human reconciliation of an actual cooperative reservation. No
+  // arbitrary callback/path from the caller, no OS process termination, and
+  // no claim that cancellation has reverted workspace edits.
+  function releaseReservation(ctx,mid,input,{missions,delegations}){
+    if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Compensation release requires local user',403);
+    const p=id(ctx.projectId,'projectId'),m=id(mid,'missionId');
+    assertShape(input,['delegationId','leaseId','fencingEpoch','expectedRevision','reason']);
+    assertRevision(input.expectedRevision);
+    const delegationId=id(input.delegationId,'delegationId'),leaseId=id(input.leaseId,'leaseId');
+    if(!Number.isSafeInteger(input.fencingEpoch)||input.fencingEpoch<1)fail('INVALID_INPUT','Fencing epoch required');
+    const reason=shortText(input.reason,500);
+    const mission=missions.read(ctx,m);
+    const row=db.prepare("SELECT body FROM delegations WHERE project_id=? AND delegation_id=? AND mission_id=?").get(p,delegationId,m);
+    if(!row)fail('NOT_FOUND','Mission reservation not found',404);
+    const d=JSON.parse(row.body);
+    if(d.projectId!==p||d.missionId!==m||d.delegationId!==delegationId)fail('INTEGRITY_FAILED','Reservation binding changed',422);
+    const key='release:'+digest({p,m,delegationId,leaseId,fencingEpoch:input.fencingEpoch,expectedRevision:input.expectedRevision,reason});
+    const existing=db.prepare('SELECT 1 FROM mission_compensations WHERE project_id=? AND mission_id=? AND idempotency_key=?').get(p,m,key);
+    if(!existing&&(d.leaseId!==leaseId||d.fencingEpoch!==input.fencingEpoch||d.revision!==input.expectedRevision||!['reserved','running_declared','waiting'].includes(d.state)))fail('REVISION_CONFLICT','Reservation changed; refresh before reconciliation',409);
+    if(!existing&&(!mission.plan||d.planVersion!==mission.plan.version||['archived','validated'].includes(mission.state)))fail('REVISION_CONFLICT','Mission no longer has this live plan',409);
+    return executeCompensation({projectId:p,missionId:m,taskId:d.taskId,planVersion:d.planVersion,idempotencyKey:key,actionKind:'release_lease',compensateFn:()=>{
+      const released=delegations.releaseTask(p,delegationId,leaseId,{state:'cancelled',reason,fencingEpoch:input.fencingEpoch,expectedRevision:input.expectedRevision});
+      return {ok:released.state==='cancelled'&&released.leaseExpiresAt===null,delegationId,taskId:released.taskId,state:released.state,revision:released.revision,cooperativeReservationReleased:true,workspaceReverted:false,hostCancelled:false};
+    }});
+  }
+  function listCompensations(ctx,mid,{missions}){
+    const p=id(ctx.projectId,'projectId'),m=id(mid,'missionId');missions.read(ctx,m);
+    return db.prepare('SELECT compensation_id,task_id,plan_version,action_kind,status,receipt_json,created_at,updated_at FROM mission_compensations WHERE project_id=? AND mission_id=? ORDER BY created_at DESC LIMIT 200').all(p,m).map(row=>({
+      compensationId:row.compensation_id,taskId:row.task_id,planVersion:row.plan_version,actionKind:row.action_kind,status:row.status==='intent_recorded'?'recovery_required':row.status,receipt:JSON.parse(row.receipt_json),createdAt:row.created_at,updatedAt:row.updated_at
+    }));
+  }
   return {
     executeCompensation,
-    applyFailoverAndCompensate
+    applyFailoverAndCompensate,
+    releaseReservation,
+    listCompensations
   };
 }
