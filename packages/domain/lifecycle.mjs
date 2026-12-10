@@ -47,6 +47,7 @@ export function validateLifecycle(e,s){
   if(type==='candidate.proposed'&&p.packageHash!==undefined&&p.packageHash!==null&&!isSha256(p.packageHash))throw Error('Candidate packageHash must be a valid 64-character SHA-256 hex digest');
   const successor=type==='candidate.proposed'&&c?.state==='activated';
   const priorActivation=c?.lastActivation??null;
+  if(successor&&!priorActivation)throw Error('Successor requires a recorded prior activation with version and package hash');
   if(type==='candidate.proposed'&&priorActivation){
    if(!Number.isSafeInteger(priorActivation.version)||!Number.isSafeInteger(p.version)||p.version<=priorActivation.version||!isSha256(p.packageHash)||p.packageHash===priorActivation.packageHash)throw Error('Successor must identify a higher, distinct staged package version');
    if(Number.isSafeInteger(c.version)&&p.version<c.version)throw Error('Successor version cannot move backwards');
