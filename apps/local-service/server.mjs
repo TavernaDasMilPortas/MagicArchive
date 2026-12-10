@@ -7,7 +7,8 @@ import {openPortableProjectIdentities} from '../../packages/project-kit/project-
 import {openFoundationGuidance} from '../../packages/project-kit/foundation/guidance.mjs';
 import {proposeIncrementalEvolution,listIncrementalEvolutions,applyIncrementalEvolution,rejectIncrementalEvolution} from '../../packages/project-kit/foundation/incremental-evolution.mjs';
 import { createServer } from 'node:http';
-import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep, extname, basename } from 'node:path';
@@ -189,12 +190,6 @@ const json = (res, status, v) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(v));
 };
-const equal = (v, t) => {
-  const a = Buffer.from(v ?? '');
-  const b = Buffer.from('Bearer ' + t);
-  return a.length === b.length && timingSafeEqual(a, b);
-};
-
 function configs() {
   const dir = join(data, 'projects');
   if (demo || !existsSync(dir)) return [];
@@ -210,12 +205,7 @@ function configs() {
     });
 }
 
-const auth = req => {
-  const v = req.headers.authorization ?? '';
-  if (equal(v, token)) return { admin: true };
-  const c = configs().find(c => typeof c.token === 'string' && c.token.length === 64 && equal(v, c.token));
-  return c ? { admin: false, project: c.projectId } : null;
-};
+const auth=req=>authenticateHttpPrincipal(req.headers.authorization,token,configs());
 
 const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
 const hosts = new Set(['127.0.0.1:' + port, 'localhost:' + port]);
@@ -411,6 +401,7 @@ const server = createServer(async (req, res) => {
     }
     const actor = auth(req);
     if (!actor) return json(res, 401, { error: 'Unauthorized' });
+    authorizeMutation(actor,req.method,u.pathname);
 
     const maintenance=maintenanceState(data);
     if(!demo&&(closingForUpdate||maintenance.frozen)&&!(['/api/status','/api/update/status'].includes(u.pathname)&&req.method==='GET'))return json(res,503,{error:'Maintenance epoch: service mutations and cache-producing reads paused'});
