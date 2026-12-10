@@ -5,7 +5,6 @@ import {expandCompoundAssetPaths} from '../../../packages/project-kit/delegation
 import {validateDagTopology} from '../../../packages/project-kit/delegation/dag-replan.mjs';
 import {computeRiskLevel,requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
 const active=new Set(['reserved','running_declared','waiting']);
-const terminalFailure=new Set(['failed','expired']);
 const uncertain=new Set(['dispatch_intent','running','cancel_intent','recovery_required']);
 const uncertainWorktree=new Set(['creating','writing_contribution','integrating','publishing','removing','testing','recovery_required']);
 const fold=p=>String(p).toLowerCase();
@@ -145,7 +144,7 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
    return binding;
   }
   if(operation==='expedition.replan'){
-   if(!['review','planned','implemented','awaiting_creator'].includes(m.state)||!(['failed','expired'].includes(d.state)||active.has(d.state)&&Number.isFinite(d.leaseExpiresAt)&&d.leaseExpiresAt<=now())||s.tasks.some(t=>t.state==='recovery_required'||t.activeDelegationIds.length))fail('RECOVERY_REQUIRED','Replanning requires settled mission and failed attempt',409);
+   if(!['review','planned','implemented','awaiting_creator'].includes(m.state)||!(['failed','expired','cancelled'].includes(d.state)||active.has(d.state)&&Number.isFinite(d.leaseExpiresAt)&&d.leaseExpiresAt<=now())||s.tasks.some(t=>t.state==='recovery_required'||t.activeDelegationIds.length))fail('RECOVERY_REQUIRED','Replanning requires settled mission and failed attempt',409);
    const prior=m.plan.tasks.find(t=>t.id===d.taskId);
    if(!prior?.work)fail('INVALID_INPUT','Explicit task work contract required');
    const alternatives=catalogFor(p).filter(e=>e.id!==d.specialistId&&(e.state??'active')==='active'&&e.routingEligible!==false&&e.definition?.artifactKind==='agent_definition').sort((a,b)=>a.id.localeCompare(b.id)).filter(e=>{try{return !!workContract(ctx,m,{...prior,work:{...prior.work,specialistId:e.id}})}catch{return false}});

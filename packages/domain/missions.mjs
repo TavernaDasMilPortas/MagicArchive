@@ -39,6 +39,7 @@ export function normalizeMissionPlan(input,scope,prior=null){
    assertShape(t.work,['specialistId','mode','readScope','writeScope']);
    if(!['consultation','contribution','direct'].includes(t.work.mode))fail('INVALID_INPUT','Unknown task work mode');
    const readScope=unique(array(t.work.readScope,32).map(path)).sort(),writeScope=unique(array(t.work.writeScope,32).map(path)).sort();
+   unique(readScope.map(x=>x.toLowerCase()));unique(writeScope.map(x=>x.toLowerCase()));
    if(t.work.mode==='contribution'?!writeScope.length:writeScope.length!==0)fail('INVALID_INPUT','Only contributions may declare write scope');
    if([...readScope,...writeScope].some(p=>!scopeAllows(scope,p)||scope.excluded.some(e=>within(e,p))))fail('SCOPE_DENIED','Task work scope outside mission scope',403);
    work={specialistId:identifier(t.work.specialistId),mode:t.work.mode,readScope,writeScope};
