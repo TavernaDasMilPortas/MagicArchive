@@ -244,7 +244,7 @@ export const defs = {
     runId: idStr,
     sessionId: idStr,
     targetKind: { type: 'string', enum: ['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree'] },
-    epistemicStatus: { type: 'string', enum: ['fact', 'hypothesis'], description: 'Use "fact" (with evidenceRefs) or "hypothesis"; validated_learning cannot be declared by agents.' },
+    epistemicStatus: { type: 'string', enum: ['fact', 'hypothesis'], description: 'Use "fact" for a reported observation (with evidenceRefs) or "hypothesis"; references are not proof, and validated_learning cannot be declared by agents.' },
     title: { ...nonEmptyStr, maxLength: 300 },
     summary: { ...nonEmptyStr, maxLength: 2000 },
     attempt: { ...nonEmptyStr, maxLength: 2000 },

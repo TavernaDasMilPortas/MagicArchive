@@ -1,4 +1,4 @@
-import { assertShape, assertRevision, digest, fail } from '../../../packages/domain/commands.mjs';
+import { assertShape, assertRevision, assertKey, digest, fail } from '../../../packages/domain/commands.mjs';
 import { identifier, hashValue, shortText } from '../../../packages/domain/missions.mjs';
 import { randomUUID } from 'node:crypto';
 
@@ -77,7 +77,7 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
     return b;
   }
 
-  function formatExpRow(row, extra = {}) {
+  function expCore(row) {
     if (!row) fail('NOT_FOUND', 'Curation item not found', 404);
     const entityIds = JSON.parse(row.entity_ids_json);
     const evidenceRefs = JSON.parse(row.evidence_refs_json);
@@ -112,8 +112,19 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       createdAt: row.created_at,
       updatedAt: row.updated_at
     };
+    return core;
+  }
+
+  function formatExpRow(row, extra = {}) {
+    const core = expCore(row);
+    if (digest(core) !== row.body_hash) fail('INTEGRITY_FAILED', 'Experience record changed', 422);
+    const evidenceRefs = core.evidenceRefs;
+    const epistemic = core.provenance?.evidenceAssessment ?? { binding: 'legacy_unverified', receipts: [], unresolvedRefs: evidenceRefs };
     return {
       ...core,
+      knowledgeState: core.epistemicStatus === 'hypothesis' ? 'hypothesis' : 'reported_observation',
+      evidenceAssessment: epistemic,
+      validatedLearning: false,
       recordHash: row.body_hash,
       source: { missionId: row.mission_id, runId: row.run_id, sessionId: row.session_id, kind: row.source_kind, evidenceId: evidenceRefs[0] ?? null },
       proposal: { proposalId: row.proposal_id, destination: row.target_kind, title: row.title, summary: row.summary, reason: row.summary, path: null, required: [] },
@@ -173,9 +184,23 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
     if (input.epistemicStatus === 'fact' && input.evidenceRefs.length === 0) {
       fail('INVALID_INPUT', 'Facts require at least one evidenceRef; use epistemicStatus: "hypothesis" if unverified');
     }
-    const entityIds = Array.isArray(input.entityIds) ? [...new Set(input.entityIds.map(x => identifier(x)))].slice(0, 32) : [];
+    if(input.entityIds!==undefined&&(!Array.isArray(input.entityIds)||input.entityIds.length>32))fail('INVALID_INPUT','entityIds must be an array with at most 32 entries');
+    const entityIds = Array.isArray(input.entityIds) ? [...new Set(input.entityIds.map(x => identifier(x)))].sort() : [];
+    const evidenceRefs = [...new Set(input.evidenceRefs.map(x=>shortText(x,500)))].sort();
+    const idempotencyKey = input.idempotencyKey === undefined ? null : assertKey(input.idempotencyKey);
     const norm = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    // Grouping is not identity. The same signal in different missions or with
+    // different evidence is a distinct experience and must remain discoverable.
     const fingerprint = digest({ targetKind: input.targetKind, title: norm(title), rootCause: norm(rootCause) });
+    const claim={missionId,runId,sessionId,targetKind:input.targetKind,epistemicStatus:input.epistemicStatus,title:norm(title),summary,attempt,errorObserved,rootCause,fixApplied,reproduction,entityIds,evidenceRefs};
+    const requestHash=digest(claim);
+    const sameObservation = row => {
+      const v=expCore(row);
+      return v.missionId===missionId&&v.epistemicStatus===input.epistemicStatus&&
+        digest([...new Set(v.evidenceRefs)].sort())===digest(evidenceRefs)&&
+        digest([...new Set(v.entityIds)].sort())===digest(entityIds)&&
+        ['attempt','errorObserved','rootCause','fixApplied','reproduction'].every(k=>(v[k]??null)===claim[k]);
+    };
 
     return tx(() => {
       if (missionId && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='missions'").get()) {
@@ -183,19 +208,35 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
         if (!mRow) fail('NOT_FOUND', 'Mission not found in project', 404);
       }
 
+      if(idempotencyKey){
+        const keyed=db.prepare("SELECT * FROM learning_experience_proposals WHERE project_id=? AND json_extract(provenance_json,'$.idempotencyKey')=?").all(p,idempotencyKey);
+        if(keyed.length){
+          if(keyed.length!==1||formatExpRow(keyed[0]).provenance.requestHash!==requestHash||(input.proposalId&&keyed[0].proposal_id!==input.proposalId))fail('IDEMPOTENCY_CONFLICT','Experience idempotency key reused with different or legacy unverified input',409);
+          return formatExpRow(keyed[0],{duplicate:true});
+        }
+      }
       if (input.proposalId) {
         const existingById = getExp(p, input.proposalId);
         if (existingById) {
-          if (existingById.fingerprint !== fingerprint) {
-            fail('REVISION_CONFLICT', 'Existing experience proposalId has different content fingerprint', 409);
-          }
+          if(formatExpRow(existingById).provenance.requestHash!==requestHash)fail('REVISION_CONFLICT','Existing experience proposalId has different content',409);
           return formatExpRow(existingById, { duplicate: true });
         }
       }
 
-      const existingByFp = db.prepare('SELECT * FROM learning_experience_proposals WHERE project_id=? AND fingerprint=? LIMIT 1').get(p, fingerprint);
+      // Preserve explicit new IDs/keys and distinct evidence. For legacy
+      // unkeyed duplicate reports, retain an exact hash of the restatement in
+      // provenance rather than silently discarding its contents.
+      const matches = !input.proposalId&&!idempotencyKey ? db.prepare('SELECT * FROM learning_experience_proposals WHERE project_id=? AND fingerprint=? ORDER BY created_at,proposal_id').all(p, fingerprint) : [];
+      const existingByFp=matches.find(row=>sameObservation(row)&&['awaiting_review','deferred'].includes(row.state));
       if (existingByFp) {
-        return formatExpRow(existingByFp, { duplicate: true });
+        const old=formatExpRow(existingByFp);
+        const reports=old.provenance.restatements??[];
+        if(old.provenance.requestHash===requestHash||reports.some(r=>r.requestHash===requestHash))return {...old,duplicate:true};
+        if(reports.length>=32)fail('CAPACITY_EXCEEDED','Experience restatement capacity reached; submit a separately keyed report',409);
+        const provenance={...old.provenance,restatements:[...reports,{requestHash,claim,actorKind:ctx.kind,actorPrincipal:ctx.principalId,capturedAt:now()}]};
+        const next={...existingByFp,revision:existingByFp.revision+1,provenance_json:JSON.stringify(provenance),updated_at:now()};
+        db.prepare('UPDATE learning_experience_proposals SET provenance_json=?,revision=?,updated_at=?,body_hash=? WHERE project_id=? AND proposal_id=? AND revision=?').run(next.provenance_json,next.revision,next.updated_at,digest(expCore(next)),p,existingByFp.proposal_id,existingByFp.revision);
+        return formatExpRow(getExp(p,existingByFp.proposal_id),{duplicate:true});
       }
 
       const count = db.prepare('SELECT COUNT(*) AS n FROM learning_experience_proposals WHERE project_id=?').get(p).n;
@@ -203,15 +244,24 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
 
       const proposalId = input.proposalId ? identifier(input.proposalId) : `exp-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
       const at = now();
+      const receipts=[],unresolvedRefs=[];
+      for(const ref of evidenceRefs){
+        let receipt=null;
+        try{if(missionId&&typeof learning?.resolveEvidence==='function')receipt=learning.resolveEvidence(ctx,missionId,ref)}catch{/* A declared reference is not proof. */}
+        if(receipt)receipts.push(receipt);else unresolvedRefs.push(ref);
+      }
+      const evidenceAssessment={binding:receipts.length===0?'reported_unverified':unresolvedRefs.length?'partially_bound_receipts':'bound_observation_receipts',receipts,unresolvedRefs};
       const provenance = {
         kind: 'mission_experience',
+        requestHash,
+        evidenceAssessment,
         actorKind: ctx.kind,
         actorPrincipal: ctx.principalId,
         missionId,
         runId,
         sessionId,
         entityIds,
-        idempotencyKey: input.idempotencyKey ?? null,
+        idempotencyKey,
         capturedAt: at
       };
       const coreForHash = {
@@ -232,7 +282,7 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
         fixApplied,
         reproduction,
         entityIds,
-        evidenceRefs: input.evidenceRefs,
+        evidenceRefs,
         fingerprint,
         state: 'awaiting_review',
         revision: 1,
@@ -253,7 +303,7 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       `).run(
         p, proposalId, missionId, runId, sessionId, 'mission_experience', input.epistemicStatus,
         input.targetKind, title, summary, attempt, errorObserved, rootCause, fixApplied, reproduction,
-        JSON.stringify(entityIds), JSON.stringify(input.evidenceRefs), fingerprint, 'awaiting_review', 1,
+        JSON.stringify(entityIds), JSON.stringify(evidenceRefs), fingerprint, 'awaiting_review', 1,
         JSON.stringify(provenance), null, null, bodyHash, at, at
       );
       return formatExpRow(getExp(p, proposalId), { duplicate: false });
@@ -350,15 +400,8 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       const nextRevision = exp.revision + 1;
       const decision = { kind: input.decision, reason, at: now(), actor: 'local-user' };
       const updatedAt = now();
-      const formatted = formatExpRow({
-        ...exp,
-        state,
-        revision: nextRevision,
-        decision_json: JSON.stringify(decision),
-        updated_at: updatedAt
-      });
-      const { recordHash: _rh, source: _s, proposal: _pr, promotionAuthorized: _pa, autoPromoted: _ap, behavioralProof: _bp, executionAuthorized: _ea, ...core } = formatted;
-      const nextHash = digest(core);
+      formatExpRow(exp);
+      const nextHash = digest(expCore({...exp,state,revision:nextRevision,decision_json:JSON.stringify(decision),updated_at:updatedAt}));
       db.prepare('UPDATE learning_experience_proposals SET state=?, revision=?, decision_json=?, body_hash=?, updated_at=? WHERE project_id=? AND proposal_id=? AND revision=?')
         .run(state, nextRevision, JSON.stringify(decision), nextHash, updatedAt, p, exp.proposal_id, exp.revision);
       return formatExpRow(getExp(p, exp.proposal_id));
@@ -394,15 +437,8 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       const nextRevision = exp.revision + 1;
       const updatedAt = now();
       const candidate = { entityId: a.entityId, version: a.version, snapshotHash: a.snapshotHash, packageHash: a.packageHash, linkedAt: updatedAt };
-      const formatted = formatExpRow({
-        ...exp,
-        state: 'candidate_linked',
-        revision: nextRevision,
-        candidate_json: JSON.stringify(candidate),
-        updated_at: updatedAt
-      });
-      const { recordHash: _rh, source: _s, proposal: _pr, promotionAuthorized: _pa, autoPromoted: _ap, behavioralProof: _bp, executionAuthorized: _ea, ...core } = formatted;
-      const nextHash = digest(core);
+      formatExpRow(exp);
+      const nextHash=digest(expCore({...exp,state:'candidate_linked',revision:nextRevision,candidate_json:JSON.stringify(candidate),updated_at:updatedAt}));
       db.prepare('UPDATE learning_experience_proposals SET state=?, revision=?, candidate_json=?, body_hash=?, updated_at=? WHERE project_id=? AND proposal_id=? AND revision=?')
         .run('candidate_linked', nextRevision, JSON.stringify(candidate), nextHash, updatedAt, p, exp.proposal_id, exp.revision);
       return formatExpRow(getExp(p, exp.proposal_id));
@@ -491,7 +527,8 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
         proposalId: formatted.proposalId,
         revision: formatted.revision,
         state: formatted.state,
-        sourceCurrent: true,
+        sourceCurrent: false,
+        sourceStatus: formatted.evidenceAssessment.binding,
         sourceMissionId: formatted.missionId,
         candidate: formatted.candidate,
         recordedGates: [],

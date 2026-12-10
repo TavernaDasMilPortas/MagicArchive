@@ -61,5 +61,13 @@ export function openLearning(db){
   if(!proposal)fail('REVISION_CONFLICT','Learning proposal no longer supported by current observations',409);
   return {proposal,observation};
  }
- return {list,recurrence,classify,resolveProposal};
+ // Resolve only receipt-backed observations in the exact mission/project.
+ function resolveEvidence(ctx,missionId,evidenceId){
+  const p=project(ctx);identifier(missionId);identifier(evidenceId);
+  const rows=db.prepare(select+` WHERE r.project_id=? AND ev.project=? AND r.mission_id=? AND r.evidence_id=? LIMIT 2`).all(p,p,missionId,evidenceId);
+  if(rows.length!==1)return null;
+  const e=projectObservation(rows[0],p);
+  return e.provenance==='core_exact_file_receipt'?{evidenceId:e.evidenceId,experienceId:e.experienceId,sourceHash:e.sourceHash,missionId:e.missionId,planVersion:e.planVersion,outcome:e.outcome,baselineDigest:e.baselineDigest,versionState:e.versionState}:null;
+ }
+ return {list,recurrence,classify,resolveProposal,resolveEvidence};
 }
