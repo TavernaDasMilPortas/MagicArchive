@@ -1,6 +1,6 @@
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync,lstatSync,realpathSync} from 'node:fs';
+import {existsSync,lstatSync,realpathSync,readFileSync,unlinkSync} from 'node:fs';
 import {dirname,join,resolve,relative,isAbsolute,sep} from 'node:path';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,scopeAllows} from '../../../packages/domain/missions.mjs';
@@ -49,7 +49,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
  function row(p,id){return db.prepare('SELECT * FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1').get(p,identifier(id))}
  function decode(r){if(!r)fail('NOT_FOUND','Worktree resource not found',404);const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==r.project_id||b.resourceId!==r.resource_id||b.revision!==r.revision)fail('INTEGRITY_FAILED','Worktree manifest changed',422);return b}
- function view(r){const b=decode(r);return {...b,manifestHash:r.body_hash,effectiveState:['creating','removing','testing','integrating','publishing'].includes(b.state)?'recovery_required':b.state,executionAuthorized:false,limitations:['Git worktree isolation is cooperative, not OS sandboxing. No candidate code executed.','No automatic recovery deletion, no force, no stash/reset; external changes and races are not prevented.']}}
+ function view(r){const b=decode(r);return {...b,manifestHash:r.body_hash,effectiveState:['creating','removing','testing','integrating','publishing','writing_contribution'].includes(b.state)?'recovery_required':b.state,executionAuthorized:false,limitations:['Git worktree isolation is cooperative, not OS sandboxing. No candidate code executed.','No automatic recovery deletion, no force, no stash/reset; external changes and races are not prevented.']}}
  function insert(b){db.prepare('INSERT INTO managed_worktree_revisions VALUES(?,?,?,?,?)').run(b.projectId,b.resourceId,b.revision,JSON.stringify(b),digest(b));return view(row(b.projectId,b.resourceId))}
  function next(old,state,extra={}){return tx(()=>{const r=row(old.projectId,old.resourceId),b=decode(r);if(r.body_hash!==old.manifestHash)fail('REVISION_CONFLICT','Worktree manifest changed',409);return insert({...b,...extra,revision:b.revision+1,state,updatedAt:now(),previousHash:r.body_hash})})}
  function location(p,id){
@@ -103,6 +103,47 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    if(!owned.clean||s.run(['rev-parse','HEAD']).trim()!==head||s.run(['status','--porcelain=v1','-z','--untracked-files=all'])!==status)fail('RECOVERY_REQUIRED','Source or new worktree changed during creation',409);
    return next(pending,'created',{worktreeRootHash:owned.rootHash});
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'WORKTREE_CREATION_UNCERTAIN'});}
+ }
+ // Called only by the supervised contribution broker after exact preview approval.
+ function applyExpeditionContribution(ctx,input,guard){
+  const p=user(ctx);assertShape(input,['resourceId','expectedRevision','expectedManifestHash','contribution']);assertRevision(input.expectedRevision);hashValue(input.expectedManifestHash);
+  const old=view(row(p,input.resourceId)),c=input.contribution;
+  if(old.contribution?.proposalHash===c.proposalHash&&old.state==='created')return old;
+  if(old.state!=='created'||old.contribution||old.baseCommit||old.revision!==input.expectedRevision||old.manifestHash!==input.expectedManifestHash||old.missionId!==c.missionId||old.planHash!==c.planHash||typeof guard!=='function')fail('REVISION_CONFLICT','Current dedicated managed worktree required',409);
+  const m=missions.read(ctx,c.missionId),plan=m.plan;
+  if(!plan||plan.hash!==c.planHash||plan.version!==c.planVersion||plan.baseline.commit!==old.commit)fail('REVISION_CONFLICT','Contribution baseline changed',409);
+  const s=source(p,old.resourceId),owned=inspectOwned(old,s),base=old.commit;
+  if(!owned.clean||owned.rootHash!==old.worktreeRootHash||s.run(['rev-parse','HEAD']).trim()!==base||s.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('DIRTY_WORKTREE','Clean source and dedicated worktree required; preserve external changes',409);
+  if(digest(guard())!==digest(c.binding))fail('REVISION_CONFLICT','Lease binding changed',409);
+  const sha=v=>createHash('sha256').update(v).digest('hex'),paths=c.files.map(f=>normalizeSafeRelPath(f.path));
+  if(!paths.length||paths.length>16||new Set(paths.map(x=>x.toLowerCase())).size!==paths.length||paths.some(x=>!scopeAllows(m.scope,x)))fail('SCOPE_DENIED','Contribution paths outside approved mission scope',403);
+  const preimage=f=>{const path=resolveSafeProjectPath(owned.target,f.path).fullPath;if(!existsSync(path))return null;const st=lstatSync(path);if(!st.isFile()||st.nlink!==1||st.size>32768)fail('POLICY_DENIED','Unsafe worktree file',403);return sha(readFileSync(path));};
+  for(const f of c.files)if(preimage(f)!==f.baseHash||(f.content===null?null:sha(f.content))!==f.nextHash)fail('STALE_BASELINE','Worktree bytes differ from approved contribution',409);
+  const policyReceipt=requireCoreAction(ctx,{operationKind:'worktree.integrate',missionId:c.missionId,planVersion:c.planVersion,targetHash:c.proposalHash,targetPaths:paths});
+  const contribution={proposalId:c.proposalId,proposalHash:c.proposalHash,taskId:c.taskId,bindingHash:digest(c.binding),files:c.files.map(({before,content,...f})=>f),policyReceipt};
+  const pending=next(old,'writing_contribution',{baseCommit:base,taskId:c.taskId,delegationId:c.binding.delegationId,contribution});
+  try{
+   // The intent and exact file hashes are durable before the first write.
+   for(const f of c.files){
+    if(digest(guard())!==digest(c.binding)||preimage(f)!==f.baseHash)fail('REVISION_CONFLICT','Authority or file changed during contribution',409);
+    if(f.content===null)unlinkSync(resolveSafeProjectPath(owned.target,f.path,{allowMissingLeaf:false}).fullPath);
+    else writeAtomicSafe(owned.target,f.path,f.content);
+   }
+   if(digest(guard())!==digest(c.binding))fail('REVISION_CONFLICT','Authority changed before commit',409);
+   owned.run(['--literal-pathspecs','add','--',...paths]);
+   const changed=owned.run(['diff','--cached','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z']).split('\0').filter(Boolean).sort();
+   if(digest(changed)!==digest([...paths].sort()))fail('INTEGRITY_FAILED','Staged paths differ from approved files',422);
+   const tree=owned.run(['write-tree']).trim();
+   const commit=owned.run(['-c','user.name=MagicArchive Contribution','-c','user.email=contribution@magicarchive.invalid','-c','commit.gpgsign=false','commit-tree',tree,'-p',base,'-m','MagicArchive contribution '+c.proposalId]).trim();
+   if(!commitHash(commit)||owned.run(['rev-list','--parents','-n','1',commit]).trim()!==commit+' '+base)fail('RECOVERY_REQUIRED','Contribution commit identity not observed',409);
+   inspectTree(owned.run,commit);
+   for(const f of c.files)if(f.content!==null&&sha(owned.run(['cat-file','blob',commit+':'+f.path]))!==f.nextHash)fail('INTEGRITY_FAILED','Git transformed approved text bytes; review line endings/attributes',422);
+   if(digest(guard())!==digest(c.binding))fail('REVISION_CONFLICT','Authority changed before detached HEAD publication',409);
+   owned.run(['update-ref','HEAD',commit,base]);
+   const final=inspectOwned({...pending,commit},s);
+   if(!final.clean||final.rootHash!==old.worktreeRootHash||s.run(['rev-parse','HEAD']).trim()!==base||s.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('RECOVERY_REQUIRED','Contribution or source changed; preserve worktree',409);
+   return next(pending,'created',{commit,contribution:{...contribution,commit,tree,observed:true,accepted:false},integrationAcceptance:false,mergeIntoSourceAuthorized:false});
+  }catch(e){return next(pending,'recovery_required',{failure:e.code??'CONTRIBUTION_EFFECT_UNCERTAIN'});}
  }
  function createIntegration(ctx,input){
   const p=user(ctx);assertShape(input,['resourceId','missionId','planVersion','planHash','contributions','confirmTrustedCommits']);
@@ -408,5 +449,5 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
  }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,createIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','recovery_required') LIMIT 1").get()};
+ return {create,applyExpeditionContribution,createIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
 }

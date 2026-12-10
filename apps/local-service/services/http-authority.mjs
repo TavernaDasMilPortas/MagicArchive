@@ -18,7 +18,8 @@ const groups=[
       "/api/v1/human-intents/decide",
       "/api/v1/human-intents/apply-projection",
       "/api/v1/human-intents/apply-native",
-      "/api/v1/expedition/release"
+      "/api/v1/expedition/release",
+      "/api/v1/human-intents/apply-contribution"
     ]
   },
   {
@@ -145,6 +146,7 @@ const groups=[
       "/api/delegations/result",
       "/api/v1/delegation-handoff",
       "/api/v1/expedition/advance",
+      "/api/v1/expedition/contribution",
       "/api/v1/expedition/checkpoint",
       "/api/v1/expedition/escalate",
       "/api/foundation/recover-session",

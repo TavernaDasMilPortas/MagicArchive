@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
 import {openHumanIntents} from './services/human-intents.mjs';
+import {openExpeditionContributions} from './services/expedition-contributions.mjs';
 import {openExpedition} from './services/expedition.mjs';
 import {openNativeExecution} from './services/native-execution.mjs';
 import {openAgentProjections} from './services/agent-projections.mjs';
@@ -337,9 +338,10 @@ function canonicalCatalog(root,pid){
 const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,dataDir:data});
 const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
-const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution});
 const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,temporaryMages,council,dagCoordination});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
+const expeditionContributions=openExpeditionContributions(store.db,{expedition,worktrees:managedWorktrees,rootFor});
+const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
 const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
@@ -556,6 +558,11 @@ const server = createServer(async (req, res) => {
         knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
       },{cursor,query:query.trim()}));
     }
+    if(u.pathname==='/api/v1/human-intents/apply-contribution'&&req.method==='POST'){
+      if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);
+      return json(res,200,expeditionContributions.apply(ctx,humanIntents.read(ctx,a.intentId)));
+    }
     if(u.pathname==='/api/v1/human-intents/apply-native'&&req.method==='POST'){
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);
@@ -579,7 +586,7 @@ const server = createServer(async (req, res) => {
         if(u.searchParams.get('decisionPreview')==='1')return json(res,200,humanIntents.readForDecision(ctx,u.searchParams.get('intentId')));
         if(u.searchParams.has('missionId')&&u.searchParams.has('taskId'))return json(res,200,{intent:humanIntents.current(ctx,u.searchParams.get('missionId'),u.searchParams.get('taskId'))});
         const intent=humanIntents.read(ctx,u.searchParams.get('intentId'));
-        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:{})});
+        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:intent.preview.operationKind==='expedition.contribution'?{effect:expeditionContributions.effect(ctx,intent)}:{})});
       }
       if(req.method==='POST')return json(res,201,humanIntents.request(ctx,await body(req)));
       return json(res,405,{error:'Method not allowed'});
@@ -670,6 +677,7 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'){
        if(closingForUpdate||maintenanceState(data).frozen)throw new CommandError('RECOVERY_REQUIRED','Maintenance active',503);
        const a=await body(req),{missionId,...input}=a;
+       if(u.pathname==='/api/v1/expedition/contribution')return json(res,201,expeditionContributions.stage(ctx,missionId,input));
        if(u.pathname==='/api/v1/expedition/advance')return json(res,201,expedition.reserve(ctx,missionId,input));
        if(u.pathname==='/api/v1/expedition/checkpoint')return json(res,200,expedition.checkpoint(ctx,missionId,input,req.headers['idempotency-key']));
        if(u.pathname==='/api/v1/expedition/release')return json(res,200,expedition.release(ctx,missionId,input));
