@@ -519,7 +519,7 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'&&u.pathname.endsWith('/revoke')){
         const a=assertShape(await body(req),['approvalId','expectedRevision','reason']);
         const old=policyApprovals.read(ctx,a.approvalId);
-        if(old.operationKind!=='delegation.reserve'||!old.missionId)throw new CommandError('POLICY_DENIED','Only task approvals can be revoked on this route',403);
+        if(old.operationKind!=='delegation.reserve'||!old.missionId||!old.taskBinding)throw new CommandError('POLICY_DENIED','Only task approvals can be revoked on this route',403);
         return json(res,200,policyApprovals.revoke(ctx,a));
       }
       if(u.pathname.endsWith('/revoke'))return json(res,404,{error:'Not found'});

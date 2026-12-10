@@ -175,7 +175,7 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   return {...b,approvalHash:row.body_hash};
  }
 
- function grant(ctx,{operationKind,targetHash,planVersion=null,missionId=null,reason,computedRisk,expectedCurrentApprovalId=undefined}){
+ function grant(ctx,{operationKind,targetHash,planVersion=null,missionId=null,reason,computedRisk,expectedCurrentApprovalId=undefined,taskBindingRecord=null}){
   const p=userOf(ctx);
   if(!['R1','R2','R3','R4'].includes(computedRisk))fail('INVALID_INPUT','Valid computedRisk (R1..R4) required');
   hashValue(targetHash);
@@ -187,10 +187,10 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   return tx(()=>{
    ensureProjectScope(db,p);
    if(expectedCurrentApprovalId!==undefined){
-    const latest=latestApproval(p,operationKind,targetHash,missionId,planVersion);
-    if((latest?.approvalId??null)!==expectedCurrentApprovalId||latest?.state==='approved')fail('REVISION_CONFLICT','Current approval changed or remains active; revoke before regranting',409);
+    const latest=taskBindingRecord?latestTaskGrant(p,taskBindingRecord):latestApproval(p,operationKind,targetHash,missionId,planVersion);
+    if((latest?.approvalId??null)!==expectedCurrentApprovalId||(latest?.state==='approved'&&latest.targetHash===targetHash))fail('REVISION_CONFLICT','Current approval changed or remains active; revoke before regranting',409);
    }
-   const body={schemaVersion:1,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,projectId:p,approvalId,operationKind:shortText(operationKind,100),targetHash,planVersion,missionId:missionId?identifier(missionId):null,computedRisk,state:'approved',revision:1,grantedBy:'local-user',reason:cleanReason,revokedAt:null,revokeReason:null,createdAt:at,updatedAt:at};
+   const body={schemaVersion:1,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,projectId:p,approvalId,operationKind:shortText(operationKind,100),targetHash,planVersion,missionId:missionId?identifier(missionId):null,computedRisk,...(taskBindingRecord?{taskBinding:taskBindingRecord}:{}),state:'approved',revision:1,grantedBy:'local-user',reason:cleanReason,revokedAt:null,revokeReason:null,createdAt:at,updatedAt:at};
    db.prepare('INSERT INTO policy_approvals VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(p,approvalId,body.operationKind,targetHash,planVersion,1,'approved',JSON.stringify(body),digest(body),at,at);
    return view(db.prepare('SELECT * FROM policy_approvals WHERE project_id=? AND approval_id=?').get(p,approvalId));
   });
@@ -226,17 +226,24 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   const binding={projectId,missionId:identifier(missionId),planVersion,planHash:hashValue(planHash),taskId:identifier(taskId)};
   return {...binding,targetHash:digest({kind:'cooperative_task_authority_v1',...binding})};
  }
+ function latestTaskGrant(p,b){
+  const rows=db.prepare("SELECT * FROM policy_approvals WHERE project_id=? AND operation_kind='delegation.reserve' AND json_extract(body,'$.taskBinding.missionId')=? AND json_extract(body,'$.taskBinding.taskId')=? ORDER BY rowid DESC LIMIT 1").all(p,b.missionId,b.taskId);
+  if(!rows.length)return latestApproval(p,'delegation.reserve',b.targetHash,b.missionId,b.planVersion); // compatibility for pre-binding records
+  const a=view(rows[0]),x=a.taskBinding;
+  if(!x||x.projectId!==p||x.missionId!==b.missionId||x.taskId!==b.taskId||x.planVersion!==a.planVersion||x.missionId!==a.missionId||taskBinding({projectId:p,kind:'local_user',principalId:'local-user'},x).targetHash!==a.targetHash||x.targetHash!==a.targetHash)fail('INTEGRITY_FAILED','Task approval binding integrity failed',422);
+  return a;
+ }
  function taskAuthority(ctx,input){
-  const b=taskBinding(ctx,input),a=latestApproval(b.projectId,'delegation.reserve',b.targetHash,b.missionId,b.planVersion);
+  const b=taskBinding(ctx,input),a=latestTaskGrant(b.projectId,b);
   if(!a)return {mode:'balanced_default',approvalId:null,approvalHash:null,targetHash:b.targetHash,authorized:true};
   const decision=evaluateAuthorization({actor:ctx,operationKind:'delegation.reserve',targetHash:b.targetHash,missionId:b.missionId,planVersion:b.planVersion,approval:a});
-  return {mode:'explicit_task_authority',approvalId:a.approvalId,approvalHash:a.approvalHash,targetHash:b.targetHash,authorized:decision.authorized,state:a.state,revision:a.revision};
+  return {mode:'explicit_task_authority',approvalId:a.approvalId,approvalHash:a.approvalHash,targetHash:b.targetHash,authorized:decision.authorized,state:a.targetHash===b.targetHash?a.state:'stale_plan_requires_creator',revision:a.revision};
  }
  function grantTask(ctx,input){
   userOf(ctx);
   const b=taskBinding(ctx,input);
   if(input.expectedCurrentApprovalId!==null&&typeof input.expectedCurrentApprovalId!=='string')fail('INVALID_INPUT','Exact prior approval ID or null required');
-  return grant(ctx,{operationKind:'delegation.reserve',targetHash:b.targetHash,missionId:b.missionId,planVersion:b.planVersion,computedRisk:'R2',reason:input.reason,expectedCurrentApprovalId:input.expectedCurrentApprovalId});
+  return grant(ctx,{operationKind:'delegation.reserve',targetHash:b.targetHash,missionId:b.missionId,planVersion:b.planVersion,computedRisk:'R2',reason:input.reason,expectedCurrentApprovalId:input.expectedCurrentApprovalId,taskBindingRecord:b});
  }
  function guardTaskAuthority(ctx,input,prior=null){
   const current=taskAuthority(ctx,input);

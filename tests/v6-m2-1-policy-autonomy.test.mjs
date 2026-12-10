@@ -185,10 +185,18 @@ test('CLOSE-03/05: task grants are exact, revocable, isolated and never revive a
   assert.throws(()=>svc.guardTaskAuthority(a,b),{code:'POLICY_DENIED'});
   assert.throws(()=>svc.guardTaskAuthority(a,b,current),{code:'POLICY_DENIED'});
   assert.equal(svc.guardTaskAuthority(a,{...b,taskId:'other'}).authorized,true);
+  const revised={...b,planVersion:2,planHash:'b'.repeat(64)};
+  assert.equal(svc.taskAuthority(a,revised).state,'stale_plan_requires_creator');
+  assert.throws(()=>svc.guardTaskAuthority(a,revised),{code:'POLICY_DENIED'});
+  assert.throws(()=>svc.grantTask(u,{...revised,reason:'bypass stale',expectedCurrentApprovalId:null}),{code:'REVISION_CONFLICT'});
   assert.equal(svc.guardTaskAuthority({kind:'project_agent',principalId:'agent:q',projectId:'q'},b).approvalId,null);
   const next=svc.grantTask(u,{...b,reason:'resume',expectedCurrentApprovalId:grant.approvalId});
   assert.notEqual(next.approvalId,grant.approvalId);
   assert.throws(()=>svc.guardTaskAuthority(a,b,current),{code:'POLICY_DENIED'});
   assert.equal(svc.guardTaskAuthority(a,b).approvalId,next.approvalId);
+  assert.throws(()=>svc.guardTaskAuthority(a,revised),{code:'POLICY_DENIED'});
+  const renewed=svc.grantTask(u,{...revised,reason:'review new plan',expectedCurrentApprovalId:next.approvalId});
+  assert.equal(svc.guardTaskAuthority(a,revised).approvalId,renewed.approvalId);
+  assert.throws(()=>svc.guardTaskAuthority(a,b),{code:'POLICY_DENIED'});
  }finally{st.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:50})}
 });

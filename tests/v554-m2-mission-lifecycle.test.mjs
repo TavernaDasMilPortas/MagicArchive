@@ -140,6 +140,10 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
     // Refresh baseline cleanly and verify criterion
     m = await caller.call('revise_mission_plan', { missionId: m.missionId, expectedRevision: m.revision, expectedVersion: 1, reason: 'Refresh baseline after in-scope edit', idempotencyKey: 'm2-plan-2', plan });
     assert.equal(m.planVersion, 2);
+    const held=await adminCall('/api/v1/policy/task-authorizations',{missionId:m.missionId,planVersion:2,planHash:m.plan.hash,taskId:'t1',reason:'Attempt bypass by new plan',expectedCurrentApprovalId:null});
+    assert.equal(held.status,409);
+    const renewedGrant=await adminCall('/api/v1/policy/task-authorizations',{missionId:m.missionId,planVersion:2,planHash:m.plan.hash,taskId:'t1',reason:'Explicit approval of reviewed new plan',expectedCurrentApprovalId:grantResponse.body.approvalId});
+    assert.equal(renewedGrant.status,201,JSON.stringify(renewedGrant.body));
     const councilList=await caller.call('list_council_requests',{missionId:m.missionId});
     const reissued=councilList.items.find(q=>q.planVersion===2&&q.supersedesRequestId===advisory.requestId);
     assert.ok(reissued,'Blocking consultation survives replan');
