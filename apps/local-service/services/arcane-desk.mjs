@@ -72,7 +72,7 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
   for(const q of result.intents.items)add(q);
  }
  for(const q of council.items)if(!terminal.has(q.state))add(q);
- for(const m of missions.items)if(['blocked','awaiting_creator','review','implemented'].includes(m.state))add({...m,priority:m.state==='blocked'?0:2});
+ for(const m of missions.items)if(['blocked','suspended','awaiting_creator','review','implemented','validated'].includes(m.state))add({...m,priority:['blocked','suspended'].includes(m.state)?0:2,detail:m.state==='validated'?'Homologada; arquivo é decisão separada':m.detail});
  for(const q of learning.items)if(!terminal.has(q.state))add(q);
  for(const q of temporary?.items??[])if(['ascension_proposed','ascension_approved'].includes(q.state))add(q);
  for(const q of nativeRuns?.items??[])if(['dispatch_intent','running','cancel_intent','recovery_required'].includes(q.state))add(q);
