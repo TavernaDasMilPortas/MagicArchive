@@ -35,8 +35,8 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
   current(ctx,b);
   const cfg=configFor(b.projectId),pkg=forge.packageForTrial(ctx,b.toolId,b.toolVersion);
   if(!cfg||cfg.enabled!==true||!sandboxEligible(pkg))fail('POLICY_DENIED','Approved sandbox and supported pure package required',403);
-  const t=trials.read(ctx,trialId);
-  if(t.trialHash!==hashValue(trialHash)||t.packageHash!==b.packageHash||t.toolId!==b.toolId||t.toolVersion!==b.toolVersion||t.status!=='observed'||t.allCasesPassed!==true||!t.environmentHash||!t.cases.some(c=>c.split==='heldout'&&c.critical)||t.cases.some(c=>c.passed!==true||c.environmentHash!==t.environmentHash))fail('POLICY_DENIED','Complete exact-version sandbox suite with passing reserved cases required',403);
+  const t=trials.verifyReceipt(b.projectId,trialId,trialHash);
+  if(t.packageHash!==b.packageHash||t.toolId!==b.toolId||t.toolVersion!==b.toolVersion)fail('POLICY_DENIED','Exact package trial required',403);
   return {cfg,pkg,trial:t};
  }
  function review(ctx,input){
@@ -65,19 +65,31 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
    if(result.status==='recovery_required')return next(pending,'recovery_required',{result:{status:result.status,reason:result.reason??null,evidence:result.evidence??null}});
    let stable=true;try{evidence(ctx,old,a.trialId,a.trialHash);stable=digest(configFor(p))===a.configHash}catch{stable=false}
    const passed=stable&&result.status==='observed'&&result.isolationVerified===true&&result.evidence?.environmentHash===a.environmentHash&&schemaMatches(pkg.manifest.outputSchema,result.output);
-   return next(pending,passed?'completed':'not_executed_or_failed',{result:{status:passed?'observed':result.status,reason:passed?null:!stable?'authorization_changed':result.reason??'environment_or_output_mismatch',output:passed?result.output:null,evidence:result.evidence??null,at:now()},hostInvocationVerified:false});
+   return next(pending,passed?'completed':'not_executed_or_failed',{result:{status:passed?'observed':result.status==='observed'?'not_verified':result.status,isolationVerified:passed,reason:passed?null:!stable?'authorization_changed':result.reason??'environment_or_output_mismatch',output:passed?result.output:null,evidence:result.evidence??null,at:now()},hostInvocationVerified:false});
   }catch{return next(pending,'recovery_required',{result:{status:'recovery_required',reason:'execution_uncertain'}})}
  }
  function read(ctx,id){return view(latest(project(ctx),id))}
+ function verifiedUse(p,x,t){
+  try{
+   const rows=db.prepare('SELECT * FROM forge_mission_uses WHERE project_id=? AND use_id=? ORDER BY revision').all(p,x.useId),chain=rows.map(view);
+   if(chain.length!==4||chain.some((r,i)=>r.revision!==i+1||r.previousHash!==(i?chain[i-1].useHash:null)||r.requestHash!==x.requestHash)||chain.map(r=>r.state).join(',')!=='proposed,approved_once,running,completed')return false;
+   const a=x.approval;
+   if(!a||a.reviewer!=='local-user'||a.policyHash!==digest(POLICY)||a.inputHash!==digest(x.input)||digest(chain[1].approval)!==digest(a)||digest(chain[2].approval)!==digest(a)||chain[2].executeHash!==x.executeHash||x.result?.isolationVerified===false||x.result?.evidence?.environmentHash!==a.environmentHash||!schemaMatches(t.manifest.outputSchema,x.result.output))return false;
+   const trial=trials.verifyReceipt(p,a.trialId,a.trialHash);
+   return trial.toolId===x.toolId&&trial.toolVersion===x.toolVersion&&trial.packageHash===x.packageHash&&trial.environmentHash===a.environmentHash;
+  }catch{return false}
+ }
  function reuse(ctx,toolId,toolVersion,packageHash){
   const p=project(ctx),t=forge.read(ctx,toolId,toolVersion);
   if(t.packageHash!==hashValue(packageHash))fail('REVISION_CONFLICT','Package changed',409);
-  const uses=db.prepare('SELECT a.* FROM forge_mission_uses a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM forge_mission_uses b WHERE b.project_id=a.project_id AND b.use_id=a.use_id) ORDER BY a.use_id LIMIT 200').all(p).map(view).filter(x=>x.packageHash===packageHash&&x.toolId===toolId&&x.toolVersion===toolVersion&&x.state==='completed'&&x.result?.status==='observed');
-  return {toolId,toolVersion,packageHash,successfulUses:uses.length,distinctMissions:new Set(uses.map(x=>x.missionId)).size,receipts:uses.map(x=>({useId:x.useId,missionId:x.missionId,useHash:x.useHash,environmentHash:x.result.evidence?.environmentHash??null})),currentDisposition:t.state,hostInvocationVerified:false,promotionAuthorized:false};
+  const candidates=db.prepare('SELECT a.* FROM forge_mission_uses a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM forge_mission_uses b WHERE b.project_id=a.project_id AND b.use_id=a.use_id) ORDER BY a.use_id LIMIT 200').all(p).map(view).filter(x=>x.packageHash===packageHash&&x.toolId===toolId&&x.toolVersion===toolVersion&&x.state==='completed'&&x.result?.status==='observed');
+  const uses=candidates.filter(x=>verifiedUse(p,x,t));
+  return {toolId,toolVersion,packageHash,successfulUses:uses.length,unverifiedUses:candidates.length-uses.length,distinctMissions:new Set(uses.map(x=>x.missionId)).size,receipts:uses.map(x=>({useId:x.useId,missionId:x.missionId,useHash:x.useHash,environmentHash:x.result.evidence?.environmentHash??null})),currentDisposition:t.state,hostInvocationVerified:false,promotionAuthorized:false};
  }
  function recommendArsenalPromotion(ctx,input){
   const p=user(ctx);assertShape(input,['toolId','toolVersion','expectedPackageHash','minDistinctMissions'],['toolId','toolVersion','expectedPackageHash']);
-  const minMissions=Number.isSafeInteger(input.minDistinctMissions)&&input.minDistinctMissions>=1?input.minDistinctMissions:2;
+  const minMissions=input.minDistinctMissions??2;
+  if(!Number.isSafeInteger(minMissions)||minMissions<2||minMissions>200)fail('INVALID_INPUT','At least two distinct missions required');
   const gate=forge.verifyPackageGate(ctx,{toolId:input.toolId,version:input.toolVersion,expectedPackageHash:input.expectedPackageHash});
   const stats=reuse(ctx,input.toolId,input.toolVersion,input.expectedPackageHash);
   const eligibleForHumanPromotion=gate.integrityVerified&&gate.state==='staged_review_only'&&stats.distinctMissions>=minMissions;

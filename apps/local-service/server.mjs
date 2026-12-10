@@ -1037,6 +1037,7 @@ const server = createServer(async (req, res) => {
       if(u.pathname==='/api/v1/tool-forge/use'&&req.method==='GET')return json(res,200,forgeMissionUse.read(ctx,u.searchParams.get('useId')));
       if(u.pathname==='/api/v1/tool-forge/use/review'&&req.method==='POST')return json(res,200,forgeMissionUse.review(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/use/execute'&&req.method==='POST')return json(res,200,await forgeMissionUse.execute(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/arsenal-review'&&req.method==='POST')return json(res,200,forgeMissionUse.recommendArsenalPromotion(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/reuse'&&req.method==='GET')return json(res,200,forgeMissionUse.reuse(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version')),u.searchParams.get('packageHash')));
       if(u.pathname==='/api/v1/tool-forge/trial'&&req.method==='GET')return json(res,200,forgeTrials.read(ctx,u.searchParams.get('trialId')));
       if(u.pathname==='/api/v1/tool-forge/trials'&&req.method==='GET')return json(res,200,forgeTrials.list(ctx));

@@ -60,7 +60,13 @@ export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>ope
   const b={...pending,status:terminal,cases:results,environmentHash,finishedAt:now(),allCasesPassed:terminal==='observed'&&results.length===s.cases.length&&results.every(c=>c.passed),independentReviewRequired:true,authority:'core_sandbox_trial_local_user',limitations:['Only pure JSON Node tools, no project filesystem. Expected outputs remain outside the container.','No independent security certification, automatic promotion, host execution or Windows isolation proof.']};
   return tx(()=>{const old=trialRow(p,id);if(old.body_hash!==digest(pending))fail('RECOVERY_REQUIRED','Trial intent changed',409);db.prepare('UPDATE forge_sandbox_trials SET body=?,body_hash=? WHERE project_id=? AND trial_id=?').run(JSON.stringify(b),digest(b),p,id);return view(trialRow(p,id))});
  }
+ // Internal receipt validation: never returns reserved case inputs or outputs.
+ function verifyReceipt(projectId,id,expectedHash){
+  const p=identifier(projectId),t=view(trialRow(p,identifier(id))),s=suite(p,t.suiteId,t.suiteVersion);
+  if(t.trialHash!==hashValue(expectedHash)||t.suiteHash!==digest(s)||t.toolId!==s.toolId||t.toolVersion!==s.toolVersion||t.packageHash!==s.packageHash||t.authority!=='core_sandbox_trial_local_user'||t.status!=='observed'||t.allCasesPassed!==true||!t.environmentHash||!Array.isArray(t.cases)||t.cases.length!==s.cases.length||!s.cases.some(c=>c.split==='heldout'&&c.critical)||!s.cases.every((c,i)=>{const r=t.cases[i];return r.caseId===c.id&&r.caseHash===digest(c)&&r.split===c.split&&r.critical===c.critical&&r.status==='observed'&&r.passed===true&&r.environmentHash===t.environmentHash&&r.evidence?.environmentHash===t.environmentHash}))fail('POLICY_DENIED','Complete exact-version sandbox receipt required',403);
+  return {trialId:t.trialId,trialHash:t.trialHash,toolId:t.toolId,toolVersion:t.toolVersion,packageHash:t.packageHash,environmentHash:t.environmentHash};
+ }
  function read(ctx,id){return view(trialRow(user(ctx),identifier(id)))}
  function list(ctx){return {items:db.prepare('SELECT * FROM forge_sandbox_trials WHERE project_id=? ORDER BY rowid DESC LIMIT 100').all(user(ctx)).map(view)}}
- return {prepare,run,read,list,hasUnsettled:()=>!!db.prepare("SELECT 1 FROM forge_sandbox_trials WHERE json_extract(body,'$.status') IN ('running','recovery_required') LIMIT 1").get()};
+ return {prepare,run,read,list,verifyReceipt,hasUnsettled:()=>!!db.prepare("SELECT 1 FROM forge_sandbox_trials WHERE json_extract(body,'$.status') IN ('running','recovery_required') LIMIT 1").get()};
 }

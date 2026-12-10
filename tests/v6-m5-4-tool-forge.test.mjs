@@ -128,6 +128,7 @@ test('M5.4 / P07-P11 / BL01 / R-V6-09: Tool Forge verifyPackageGate & recommendA
     assert.equal(recOne.distinctMissions, 1);
     assert.equal(recOne.eligibleForHumanPromotion, false);
     assert.equal(recOne.promotionAuthorized, false);
+    assert.throws(()=>svc.recommendArsenalPromotion(user,{toolId:'pure_add',toolVersion:1,expectedPackageHash:t.packageHash,minDistinctMissions:1}),{code:'INVALID_INPUT'});
 
     // 2nd distinct mission -> eligibleForHumanPromotion=true, still promotionAuthorized=false
     const useTwo = svc.propose(agent, {
@@ -163,6 +164,11 @@ test('M5.4 / P07-P11 / BL01 / R-V6-09: Tool Forge verifyPackageGate & recommendA
     assert.equal(recTwo.promotionAuthorized, false);
     assert.equal(recTwo.automaticPromotionBlocked, true);
     assert.equal(recTwo.requiresLocalUserApproval, true);
+
+    // A missing intermediate receipt cannot count as verified reuse.
+    st.db.prepare('DELETE FROM forge_mission_uses WHERE project_id=? AND use_id=? AND revision=?').run(user.projectId,'u2',3);
+    const broken=svc.recommendArsenalPromotion(user,{toolId:'pure_add',toolVersion:1,expectedPackageHash:t.packageHash});
+    assert.equal(broken.distinctMissions,1);assert.equal(broken.unverifiedUses,1);assert.equal(broken.eligibleForHumanPromotion,false);
 
     // Quarantine blocks gate and Arsenal recommendation
     forge.setDisposition(user, {
