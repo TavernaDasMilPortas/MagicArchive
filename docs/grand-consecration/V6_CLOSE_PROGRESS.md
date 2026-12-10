@@ -139,3 +139,7 @@ O desdobramento aprovado das cinco subetapas do N5 em N5.1–N5.12 preserva CLOS
 
 ## N5.5–N5.8 — checkpoint de implementação (10/12/2026)
 Código publicado para avaliação/graduação, instalação/rollback, Fundação nativa e evolução incremental. Ver [relatório N5.5–8](V6_N5_5_8_IMPLEMENTATION_CHECKPOINT.md). Não declarar PASS/aceite: CI final e homologação do host pendentes; duas regressões do primeiro N5.8 corrigidas em `4fe48b3` e aguardam CI. O Chromium legado ainda falha. Nenhuma instalação real, alteração de projeto do usuário ou merge na main. N5.9 ainda não iniciado.
+
+
+## N5.9–N5.12 — checkpoint de desenvolvimento (10/12/2026)
+[Relatório N5 completo](V6_N5_IMPLEMENTATION_CLOSE.md). Arsenal, Forja, workbenches nativos, confirmação local, journals de recuperação e migração 43 publicados. CLOSE-14/15/16: implementação entregue, aceite pendente N7; nenhuma suíte executada nesta rodada por decisão do criador. BL01/BL06 e Chromium anterior permanecem pendentes. Próximo marco: N6; transportar novos recibos/journals no planejamento da biblioteca portátil, preservando a confidencialidade e a identidade de workspace. Não declarar PASS ou release.
