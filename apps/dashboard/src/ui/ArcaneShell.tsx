@@ -69,9 +69,9 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
    {groups.map(g=><nav aria-label={g.title} key={g.title}><p className="aa-nav-label">{g.title}</p>{g.pages.map(p=><button key={p.id} type="button" aria-current={p.id===loc.page?'page':undefined} disabled={!active&&p.id!=='home'&&p.id!=='settings'&&p.id!=='diagnostics'} onClick={()=>go({page:p.id})}><span aria-hidden="true">{p.symbol}</span><span>{p.label}</span>{p.id==='inbox'&&desk&&<small>{desk.attention.items.length}{desk.attention.truncated?'+':''}</small>}</button>)}</nav>)}
    <p className="aa-foot">{provided||!token?'Antigravity · MCP Apps':'Contingência HTTP local'}<br/>Autoridade humana separada</p>
   </aside>
-  <main className="aa-main">
+  <main className="aa-main" aria-label="Mesa do Arquimago">
    <header className="aa-top"><div className="aa-actions"><button type="button" className="aa-menu" aria-label="Abrir navegação" aria-expanded={navOpen} onClick={()=>setNavOpen(v=>!v)}>☰</button><button type="button" disabled={!navHistory.current.length} aria-label="Voltar" onClick={()=>{const prev=navHistory.current.pop();if(prev)go(prev,true)}}>←</button><span className="aa-crumb">MagicArchive / <strong>{current.label}</strong></span></div><div className="aa-actions"><Button onClick={()=>setSearchOpen(true)} disabled={!active}>Buscar <kbd>Ctrl K</kbd></Button><Button onClick={refresh}>Atualizar mesa</Button><span className="aa-connection" role="status">{connection==='ready'&&active?'Core consultável':connection==='busy'?'Consultando…':active?'Conexão degradada':'Sem confirmação de conexão'}</span></div></header>
-   <div className="aa-content">
+   <div className="aa-content" role="region" aria-label="Mesa do Arquimago">
     <div className="aa-page-head"><p className="aa-eyebrow">{groups.find(g=>g.pages.some(p=>p.id===loc.page))?.title}</p><h1 ref={heading} tabIndex={-1}>{current.label}</h1><p className="aa-muted">Estado persistido no Core · {pin??'nenhum projeto selecionado'}</p></div>
     {!active&&<Notice kind="warn">Vincule um projeto autorizado ou recupere a conexão abaixo. Nenhuma operação de agente ou decisão humana é inferida desta tela.</Notice>}
     {active&&loading&&<Notice>Consultando dados reais do Core…</Notice>}

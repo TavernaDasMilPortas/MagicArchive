@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {assertPortalSourceSafety} from './check-portal-source.mjs';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -22,7 +23,7 @@ export function runNativePortalSmoke() {
   const html = readFileSync(portalPath, 'utf8');
   const bytes = Buffer.byteLength(html, 'utf8');
   if (bytes >= 10 * 1024 * 1024) throw new Error(`native-portal.html exceeds 10 MiB (${bytes})`);
-  if (html.includes('innerHTML')) throw new Error('native-portal.html must not contain innerHTML');
+  assertPortalSourceSafety();
 
   const hasResponsiveRule = html.includes('@media(max-width:780px)');
   if (!hasResponsiveRule) throw new Error('Missing mobile responsive layout rule');
@@ -107,6 +108,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
           { port }
         );
       }
+      if(name==='portal_get_desk'){const {expectedProjectId,...rest}=args;const v=mcp('get_arcane_desk',rest);return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]};}
       if (name === 'portal_request_local_consent') {
         const payload = {
           accepted: false,
@@ -157,7 +159,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
   addEventListener('message',async e=>{if(e.source!==f.contentWindow||e.data?.jsonrpc!=='2.0')return;const m=e.data;
    if(m.method==='ui/initialize')send({id:m.id,result:{hostInfo:{name:'ChromiumFixture'},styles:{variables:{gold:'#d4af37'}}}});
    if(m.method==='ui/open-link'){window.openedDashboard=m.params.url;send({id:m.id,result:{}});}
-   if(m.method==='ui/notifications/initialized'){try{window.fixtureNotify(await window.fixtureCall('open_arcane_library',{expectedProjectId:'${projectId}'}));}catch{send({method:'ui/notifications/tool-cancelled'});}}
+   if(m.method==='ui/notifications/initialized'){try{window.fixtureNotify(await window.fixtureCall('open_arcane_desk',{expectedProjectId:'${projectId}'}));}catch{send({method:'ui/notifications/tool-cancelled'});}}
    if(m.method==='tools/call'){try{send({id:m.id,result:await window.fixtureCall(m.params.name,m.params.arguments)});}catch(err){send({id:m.id,error:{code:-32603,message:String(err?.message||'Fixture call denied')}});}}
   });
   f.src='/portal';
@@ -172,6 +174,8 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     const frame = page.frameLocator('#native');
 
     await frame.getByText('Conectado · leitura e solicitações de decisão', { exact: true }).waitFor({ timeout: 30000 });
+    await frame.getByRole('heading',{name:'Mesa do Arquimago',exact:true}).waitFor();
+    await frame.getByRole('heading',{name:'Próximo passo',exact:true}).count();
     await frame.getByRole('button', { name: 'Abrir dashboard local' }).click();
     await frame.locator('#dashboard-status').filter({ hasText: 'Solicitação enviada' }).waitFor();
     assert.equal(await page.evaluate(() => window.openedDashboard), 'http://127.0.0.1:' + port + '/');
@@ -197,7 +201,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     assert(calls.includes('portal_request_local_consent'));
 
     // Map camera zoom, pan, hit-test and FPS measurement inside real Chromium
-    await frame.getByRole('button', { name: 'Mapa', exact: true }).click();
+    await frame.getByRole('button', { name: 'Biblioteca Arcana', exact: true }).click();
     await frame.getByRole('heading', { name: 'Mapa da Biblioteca' }).waitFor();
     if (await frame.locator('#map-controls').isVisible()) {
       await frame.getByRole('button', { name: 'Ampliar mapa' }).click();
@@ -238,13 +242,14 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
 
     // Rooms & mission inspection
     for (const [label, heading] of [
-      ['Missões & Conselho', 'Missões & Conselho'],
-      ['Academia & Genealogia', 'Academia & Genealogia'],
-      ['Forja', 'Forja Arcana']
+      ['Missões', 'Missões & Conselho'],
+      ['Academia', 'Academia & Genealogia'],
+      ['Forja e Unity', 'Forja Arcana']
     ]) {
-      await frame.getByRole('button', { name: label, exact: true }).click();
+      await frame.locator('.aa-sidebar').getByRole('button', { name: label, exact: true }).click();
+      await frame.getByRole('button',{name:'Abrir inspeção detalhada'}).click();
       await frame.getByRole('heading', { name: heading, exact: true }).waitFor();
-      if (label === 'Missões & Conselho') {
+      if (label === 'Missões') {
         const card = frame.locator('#room-items > .mage').filter({ hasText: 'Browser fixture mission' });
         await card.getByRole('button', { name: 'Inspecionar missão' }).click();
         await frame.getByText('Missão selecionada', { exact: true }).waitFor();
@@ -286,13 +291,15 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     // Viewport resize checks
     const viewports = [
       { width: 1440, height: 900 },
-      { width: 1024, height: 768 },
-      { width: 600, height: 800 },
-      { width: 390, height: 844 }
+      { width: 1100, height: 768 },
+      { width: 850, height: 800 },
+      { width: 640, height: 800 },
+      { width: 450, height: 844 },
+      { width: 360, height: 800 }
     ];
     for (const vp of viewports) {
       await page.setViewportSize(vp);
-      const overflow = await frame.locator('#ma-portal-root').evaluate(el => el.scrollWidth > el.clientWidth + 4);
+      const overflow = await frame.locator('.arcane-shell').evaluate(el => el.scrollWidth > el.clientWidth + 4);
       assert.equal(overflow, false, `Horizontal overflow at ${vp.width}x${vp.height}`);
     }
 

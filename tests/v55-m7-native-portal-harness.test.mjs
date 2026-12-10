@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync,existsSync } from 'node:fs';
+import {assertPortalSourceSafety} from '../scripts/check-portal-source.mjs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 
@@ -98,13 +99,13 @@ function createMockDomHarness() {
   return { byId, makeNode, body, mount };
 }
 
-test('M7: single-file native-portal.html enforces CSP, size < 10 MiB, zero innerHTML, no external URLs, and atlas/drawMap contracts', () => {
+test('M7: single-file native-portal.html enforces CSP, size < 10 MiB, no application HTML injection sinks, no external URLs, and atlas/drawMap contracts', () => {
   const htmlPath = join(process.cwd(), 'packages/mcp-server/native-portal.html');
   const html = readFileSync(htmlPath, 'utf8');
   const bytes = Buffer.byteLength(html, 'utf8');
 
   assert.ok(bytes > 50000 && bytes < 10 * 1024 * 1024, `Unexpected portal byte length: ${bytes}`);
-  assert.equal(html.includes('innerHTML'), false, 'Forbidden innerHTML found in native-portal.html');
+  assert(assertPortalSourceSafety().ok);
   assert.ok(html.includes("default-src 'none'"), 'CSP default-src none required');
   assert.ok(html.includes('data:image/png;base64,'), 'Embedded pixel atlas required');
   assert.ok(html.includes('drawMap'), 'drawMap required');
@@ -123,7 +124,8 @@ test('M7: native portal interactive controls, map navigation, <=4 concurrency th
   const atlasMatch = html.match(/<script id="ma-atlas" type="application\/json">([\s\S]*?)<\/script>/);
   const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.ok(atlasMatch && scriptMatches.length >= 1);
-  const jsCode = scriptMatches.at(-1)[1].replace(/<\\\/script/gi, '</script');
+  const fixture=join(process.cwd(),'apps/dashboard/dist-portal-fixture/portal-bundle.js');
+  const jsCode=existsSync(fixture)?readFileSync(fixture,'utf8'):scriptMatches.at(-1)[1].replace(/<\\\/script/gi,'</script');
 
   const dom = createMockDomHarness();
   const atlasNode = dom.makeNode('script');

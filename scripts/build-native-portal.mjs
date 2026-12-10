@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync,readdirSync } from 'node:fs';
+import {assertPortalSourceSafety} from './check-portal-source.mjs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,7 @@ function buildEmbeddedAtlasPayload() {
 }
 
 export function buildNativePortal({ runVite = true, outputPath = outHtmlPath } = {}) {
+  assertPortalSourceSafety();
   if (runVite) {
     const viteBin = [
       join(dashboardDir, 'node_modules/vite/bin/vite.js'),
@@ -48,6 +50,8 @@ export function buildNativePortal({ runVite = true, outputPath = outHtmlPath } =
     if (build.status !== 0) {
       throw new Error(`Portal Vite build failed (${build.status}): ${build.error?.message || build.stderr || build.stdout}`);
     }
+    // Keep the old low-level VM tests on the room engine, not on a fake React DOM.
+    if(resolve(outputPath)===outHtmlPath&&viteBin){const fixture=spawnSync(process.execPath,[viteBin,'build','--config','vite.config.portal-fixture.ts'],{cwd:dashboardDir,encoding:'utf8',windowsHide:true});if(fixture.status!==0)throw Error(fixture.stderr||fixture.stdout||'Room fixture build failed');}
   }
 
   const jsPath = join(dashboardDir, 'dist-portal/portal-bundle.js');
@@ -55,9 +59,8 @@ export function buildNativePortal({ runVite = true, outputPath = outHtmlPath } =
     throw new Error(`Missing built portal bundle at ${jsPath}`);
   }
   let jsCode = readFileSync(jsPath, 'utf8');
-  if (jsCode.includes('innerHTML')) {
-    throw new Error('SECURITY_INVARIANT_VIOLATION: portal bundle contains forbidden innerHTML reference');
-  }
+  // React's pinned renderer contains internal DOM sinks. Application source is
+  // checked above; no untrusted HTML is passed to the renderer.
   // Escape </script> defensively if present in literals
   jsCode = jsCode.replace(/<\/script/gi, '<\\/script');
 
@@ -132,6 +135,8 @@ export function buildNativePortal({ runVite = true, outputPath = outHtmlPath } =
     '@media(max-width:480px){.ma-portal{padding:8px}.onboarding-stage{padding:14px}}',
     '@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}'
   ].join('');
+  const compiledCss=readdirSync(join(dashboardDir,'dist-portal')).filter(x=>x.endsWith('.css')).sort().map(x=>readFileSync(join(dashboardDir,'dist-portal',x),'utf8')).join('\n');
+  if(!compiledCss.includes('.arcane-shell'))throw Error('Missing shared Arcane stylesheet');
 
   const html = [
     '<!doctype html>',
@@ -139,16 +144,14 @@ export function buildNativePortal({ runVite = true, outputPath = outHtmlPath } =
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:;">',
     '<title>MagicArchive · Biblioteca Arcana</title>',
-    `<style>${css}</style></head><body>`,
+    `<style>${css}\n${compiledCss.replace(/<\/style/gi,'<\\/style')}</style></head><body>`,
     '<div id="ma-mount"></div>',
     `<script id="ma-atlas" type="application/json">${atlasJson}</script>`,
     `<script>${jsCode}</script>`,
     '</body></html>\n'
   ].join('');
 
-  if (html.includes('innerHTML')) {
-    throw new Error('SECURITY_INVARIANT_VIOLATION: emitted native-portal.html contains innerHTML');
-  }
+  if(/<script[^>]+src=|<link[^>]+href=/i.test(html))throw Error('Portal must be self-contained');
   const bytes = Buffer.byteLength(html, 'utf8');
   if (bytes >= 10 * 1024 * 1024) {
     throw new Error(`MCP_APP_CAP_EXCEEDED: native-portal.html is ${bytes} bytes (>= 10 MiB)`);
