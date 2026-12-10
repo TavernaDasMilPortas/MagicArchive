@@ -20,7 +20,7 @@ async function freePort() {
   return p;
 }
 
-test('Academy candidate flow: invalid hash, staging mismatch, auto-hash, reject, versioned re-proposal, human review, approve, and transactional install (real browser E2E)', { timeout: 90000 }, async () => {
+test('Academy candidate flow: hash, reproposal, review, approval and transactional install (Core on all platforms; browser where available)', { timeout: 90000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-cand-flow-'));
   const data = join(dir, 'data');
   const root = join(dir, 'project');
@@ -313,6 +313,26 @@ test('Academy candidate flow: invalid hash, staging mismatch, auto-hash, reject,
 
       assert.equal(pageErrors.length, 0, 'Unexpected page errors: ' + pageErrors.join('; '));
       ws.close();
+      t.diagnostic('Browser click-through executed via Chromium CDP.');
+    } else {
+      // Chrome is not installed at the Windows fixture path on Linux.
+      // Exercise the same real Core decisions and install gates via HTTP,
+      // without pretending that a browser click-through ran.
+      t.diagnostic('Browser click-through not executed (Chrome unavailable); exercising the full Core HTTP lifecycle.');
+      const reviewed = await api('/api/decision', {method:'POST',body:{
+        eventType:'candidate.reviewed',
+        payload:{candidateId:'artifice-pixel-art-studio',reviewer:'local-user',decision:'recommend_approve',reason:'Synthetic fixture: review exact staged package'},
+        evidenceRefs:['staging:'+stagedHash]
+      }});
+      assert.equal(reviewed.status,200,JSON.stringify(reviewed.json));
+      const approved = await api('/api/decision',{method:'POST',body:{
+        eventType:'candidate.approved',
+        payload:{candidateId:'artifice-pixel-art-studio',packageHash:stagedHash,reason:'Synthetic fixture: approve exact reviewed package'},
+        evidenceRefs:['staging:'+stagedHash]
+      }});
+      assert.equal(approved.status,200,JSON.stringify(approved.json));
+      const installed=await api('/api/academy/install',{method:'POST',body:{candidateId:'artifice-pixel-art-studio',expectedHash:stagedHash}});
+      assert.equal(installed.status,200,JSON.stringify(installed.json));
     }
 
     // Verify file materialized on disk in temp project
