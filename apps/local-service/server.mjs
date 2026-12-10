@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
 import {openHumanIntents} from './services/human-intents.mjs';
+import {openExpeditionControl} from './services/expedition-control.mjs';
 import {openExpeditionContributions} from './services/expedition-contributions.mjs';
 import {openExpedition} from './services/expedition.mjs';
 import {openNativeExecution} from './services/native-execution.mjs';
@@ -336,12 +337,13 @@ function canonicalCatalog(root,pid){
  return {...base,agents,conflicts};
 }
 const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,dataDir:data});
-const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,guardManaged:(ctx,mid,did)=>expedition.guardManaged(ctx,mid,did),councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
+const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,guardManaged:(ctx,mid,did)=>expedition.guardManaged(ctx,mid,did),onManagedCompleted:(ctx,binding,id)=>expedition.finishManagedAttempt(ctx,binding.missionId,binding.delegationId,'native:'+id),councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
 const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,temporaryMages,council,dagCoordination});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const expeditionContributions=openExpeditionContributions(store.db,{expedition,worktrees:managedWorktrees,rootFor,missions,policyApprovals});
-const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions});
+const expeditionControl=openExpeditionControl(store.db,{expedition,missions,delegations,worktrees:managedWorktrees,dagCoordination});
+const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions,expeditionControl});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
 const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
@@ -562,7 +564,7 @@ const server = createServer(async (req, res) => {
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);
       const intent=humanIntents.read(ctx,a.intentId);
-      return json(res,200,intent.preview.operationKind==='expedition.integration'?expeditionContributions.applyIntegration(ctx,intent):expeditionContributions.apply(ctx,intent));
+      return json(res,200,intent.preview.operationKind==='expedition.integration'?expeditionContributions.applyIntegration(ctx,intent):intent.preview.operationKind==='expedition.contribution'?expeditionContributions.apply(ctx,intent):expeditionControl.apply(ctx,intent));
     }
     if(u.pathname==='/api/v1/human-intents/apply-native'&&req.method==='POST'){
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
@@ -587,7 +589,7 @@ const server = createServer(async (req, res) => {
         if(u.searchParams.get('decisionPreview')==='1')return json(res,200,humanIntents.readForDecision(ctx,u.searchParams.get('intentId')));
         if(u.searchParams.has('missionId')&&u.searchParams.has('taskId'))return json(res,200,{intent:humanIntents.current(ctx,u.searchParams.get('missionId'),u.searchParams.get('taskId'))});
         const intent=humanIntents.read(ctx,u.searchParams.get('intentId'));
-        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:['expedition.contribution','expedition.integration'].includes(intent.preview.operationKind)?{effect:expeditionContributions.effect(ctx,intent)}:{})});
+        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:['expedition.contribution','expedition.integration'].includes(intent.preview.operationKind)?{effect:expeditionContributions.effect(ctx,intent)}:intent.preview.operationKind.startsWith('expedition.')?{effect:expeditionControl.effect(ctx,intent)}:{})});
       }
       if(req.method==='POST')return json(res,201,humanIntents.request(ctx,await body(req)));
       return json(res,405,{error:'Method not allowed'});

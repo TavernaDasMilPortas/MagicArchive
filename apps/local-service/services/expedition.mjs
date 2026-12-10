@@ -71,7 +71,7 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
    const unknown=taskRuns.some(x=>uncertain.has(x.state))||taskWorktrees.some(x=>['creating','writing_contribution','recovery_required','integrating','publishing','removing'].includes(x.state));
    const own=live.filter(d=>d.missionId===mid&&d.taskId===id);
    const scopeConflict=work&&live.some(d=>d.taskId!==id||d.missionId!==mid ? conflicts(work.writeScope,[...(d.readScope??[]),...(d.writeScope??[])])||conflicts(work.readScope,d.writeScope??[]):false);
-   const review=taskWorktrees.some(x=>x.kind==='contribution'&&x.state==='created')||taskRuns.some(x=>x.hostObserved)||latest?.state==='review';
+   const review=latest&&!terminalFailure.has(latest.state)&&(taskWorktrees.some(x=>x.delegationId===latest.delegationId&&x.kind==='contribution'&&x.state==='created')||taskRuns.some(x=>x.delegationId===latest.delegationId&&x.hostObserved)||latest.state==='review');
    const state=accepted.has(id)?'accepted':unknown?'recovery_required':r.baselineChanged?'stale_baseline':blocked.has(id)?'awaiting_decision':authorityBlocked.has(id)?'awaiting_creator_authority':own.length?'reserved':review?'review_pending':failures>=3?'replan_required':unmet.length?'awaiting_predecessors':contractError?'contract_blocked':!work?'needs_work_contract':m.state!=='executing'?'mission_not_executing':scopeConflict?'scope_conflict':live.length>=2?'awaiting_slot':'ready';
    return {taskId:id,title:t.title,weight:t.weight,dependsOn:t.dependsOn,wave:i,criticalDepth:lengths.get(id),state,unmetPredecessors:unmet,work,contractError,correctionCount:Math.min(2,failures),latestDelegationId:latest?.delegationId??null,latestDelegationState:latest?.state??null,activeDelegationIds:own.map(d=>d.delegationId),runs:taskRuns,worktrees:taskWorktrees};
   }));
@@ -108,6 +108,51 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   return {mission:m,task:t,work:w,reservation:d,binding:{projectId:p,missionId:mid,planHash:m.plan.hash,planVersion:m.planVersion,taskId:t.id,delegationId:d.delegationId,leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,revision:d.revision,leaseExpiresAt:d.leaseExpiresAt,definitionHash:w.definitionHash,contractHash:d.managedBinding.contractHash,baselineHash:digest(r.liveBaseline)}};
  }
  function guardContribution(ctx,mid,delegationId){return guardManaged(ctx,mid,delegationId,{contributionOnly:true});}
+ function finishManagedAttempt(ctx,mid,delegationId,evidenceRef){
+  const g=guardManaged(ctx,mid,delegationId),d=g.reservation;
+  if(typeof evidenceRef!=='string'||!evidenceRef.trim()||evidenceRef.length>500)fail('INVALID_INPUT','Exact Core receipt reference required');
+  return delegations.recordTaskResult(ctx.projectId,d.delegationId,{leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,expectedRevision:d.revision,state:'review',evidenceRefs:[evidenceRef],summary:'Core observed output; independent review and acceptance still required'},{now:now()});
+ }
+ function controlPreview(ctx,operation,targetId,reason){
+  const p=actor(ctx),id=identifier(targetId);
+  if(operation==='expedition.resume'){
+   const m=missions.read(ctx,id),s=inspect(ctx,id);
+   if(!['suspended','blocked'].includes(m.state)||s.tasks.some(t=>t.state==='recovery_required')||managed(p,id).some(w=>['creating','writing_contribution','integrating','publishing','removing','recovery_required'].includes(w.state)))fail('RECOVERY_REQUIRED','Mission must be paused and uncertain effects reconciled',409);
+   return {operation,targetId:id,targetRevision:m.revision,missionId:id,taskId:'mission-control',planVersion:m.planVersion??1,snapshotHash:s.snapshotHash,targetState:m.resumeState??(m.plan?'planned':'preparing')};
+  }
+  if(operation==='expedition.preserve'){
+   const row=db.prepare('SELECT body,body_hash FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1').get(p,id);
+   if(!row)fail('NOT_FOUND','Managed worktree not found',404);
+   const b=JSON.parse(row.body);
+   if(digest(b)!==row.body_hash||b.projectId!==p||b.resourceId!==id)fail('INTEGRITY_FAILED','Worktree manifest changed',422);
+   if(!['creating','writing_contribution','integrating','publishing','removing','testing','recovery_required'].includes(b.state))fail('INVALID_TRANSITION','Interrupted worktree required',422);
+   return {operation,targetId:id,targetRevision:b.revision,missionId:b.missionId,taskId:b.taskId??'mission-control',planVersion:b.planVersion,manifestHash:row.body_hash,decision:'preserve_for_inspection',workspaceReverted:false};
+  }
+  const d=records(p).find(x=>x.delegationId===id);
+  if(!d||d.managedBinding?.kind!=='expedition_task_contract')fail('NOT_FOUND','Managed task reservation not found',404);
+  const m=missions.read(ctx,d.missionId),s=inspect(ctx,d.missionId),task=s.tasks.find(t=>t.taskId===d.taskId);
+  if(!m.plan||m.planVersion!==d.planVersion||m.plan.hash!==d.managedBinding.planHash||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Current mission plan required',409);
+  const binding={operation,targetId:id,targetRevision:d.revision,missionId:d.missionId,taskId:d.taskId,planVersion:m.planVersion,planHash:m.plan.hash,missionRevision:m.revision,leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,state:d.state,snapshotHash:s.snapshotHash};
+  if(operation==='expedition.release'){
+   if(!active.has(d.state)||d.leaseExpiresAt<=now()||task?.runs.some(r=>uncertain.has(r.state)))fail('RECOVERY_REQUIRED','Reconcile native execution before releasing live lease',409);
+   return binding;
+  }
+  if(operation==='expedition.reject'){
+   if(d.state!=='review'||task?.runs.some(r=>uncertain.has(r.state))||task?.worktrees.some(w=>['writing_contribution','recovery_required'].includes(w.state)))fail('INVALID_TRANSITION','Settled review attempt required',422);
+   return binding;
+  }
+  if(operation==='expedition.replan'){
+   if(!['review','planned','implemented','awaiting_creator'].includes(m.state)||!['failed','expired'].includes(d.state)||s.tasks.some(t=>t.state==='recovery_required'||t.activeDelegationIds.length))fail('RECOVERY_REQUIRED','Replanning requires settled mission and failed attempt',409);
+   const prior=m.plan.tasks.find(t=>t.id===d.taskId);
+   if(!prior?.work)fail('INVALID_INPUT','Explicit task work contract required');
+   const alternatives=catalogFor(p).filter(e=>e.id!==d.specialistId&&(e.state??'active')==='active'&&e.routingEligible!==false&&e.definition?.artifactKind==='agent_definition').sort((a,b)=>a.id.localeCompare(b.id)).filter(e=>{try{return !!workContract(ctx,m,{...prior,work:{...prior.work,specialistId:e.id}})}catch{return false}});
+   const replacement=alternatives[0]?.id??prior.work.specialistId;
+   const title=(prior.title.slice(0,180)+' [replan: '+shortText(reason,500).slice(0,95)+']').slice(0,300);
+   const tasks=m.plan.tasks.map(t=>t.id===prior.id?{...t,title,work:{...t.work,specialistId:replacement}}:t);
+   return {...binding,replacementSpecialistId:replacement,alternatives:alternatives.slice(0,5).map(x=>x.id),plan:{tasks},reason:shortText(reason,500),priorEvidencePreserved:true,priorGrantsAutomaticallyReused:false};
+  }
+  fail('INVALID_INPUT','Unknown expedition control operation');
+ }
  function checkpoint(ctx,mid,input,key){
   const p=actor(ctx);assertShape(input,['expectedSnapshotHash','action','reason'],['expectedSnapshotHash','action','reason']);assertKey(key);
   const reason=shortText(input.reason,500),snap=inspect(ctx,mid);
@@ -134,5 +179,5 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   if(old){const q=council.readRequest(ctx,id);if(q.missionId!==mid||q.taskId!==task.taskId||q.planHash!==snap.planHash)fail('IDEMPOTENCY_CONFLICT','Council ID reused',409);return q;}
   return council.openRequest(ctx,{requestId:id,tier:'technical',missionId:mid,taskId:task.taskId,requesterId:'guild.archmage',question:shortText(input.reason,1200),blocking:true});
  }
- return {inspect,reserve,guardManaged,guardContribution,checkpoint,release,escalation};
+ return {inspect,reserve,guardManaged,guardContribution,finishManagedAttempt,controlPreview,checkpoint,release,escalation};
 }

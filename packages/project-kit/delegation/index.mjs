@@ -391,6 +391,23 @@ export function openDelegations(dbOrPath) {
     }
   }
 
+  // Internal, local-reviewed disposition of a settled managed attempt.
+  // No historical result or workspace content is erased.
+  function rejectReviewedTask(projectId,delegationId,{expectedRevision,reason,now=Date.now()}={}){
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const row=selOne.get(id(projectId,'projectId'),id(delegationId,'delegationId'));
+      if(!row)throw Error('Unknown delegation');
+      const d=JSON.parse(row.body),m=db.prepare('SELECT project_id,current_plan_version,state FROM missions WHERE mission_id=?').get(d.missionId);
+      if(d.managedBinding?.kind!=='expedition_task_contract'||d.state!=='review'||d.revision!==expectedRevision||!m||m.project_id!==projectId||m.current_plan_version!==d.planVersion||!['executing','review','suspended','blocked'].includes(m.state))throw Error('Current reviewed managed attempt required');
+      if(typeof reason!=='string'||!reason.trim()||reason.length>500)throw Error('Review rejection reason required');
+      d.state='failed';d.leaseExpiresAt=null;nextRevision(d);d.updatedAt=now;
+      d.rejection={kind:'local_creator_disposition',reason,at:new Date(now).toISOString(),authority:'local-user',workspaceReverted:false,technicalFailureClaimed:false};
+      upsert.run(d.delegationId,d.projectId,d.missionId,d.planVersion,d.taskId,d.specialistId,d.state,JSON.stringify(d),now);
+      db.exec('COMMIT');return d;
+    }catch(e){db.exec('ROLLBACK');throw e;}
+  }
+
   function buildClosureReport(projectId, missionId, roles = {}) {
     const items = listDelegations(projectId, { missionId });
     const hasHighRisk = items.some(d => d.risk === 'high');
@@ -422,6 +439,7 @@ export function openDelegations(dbOrPath) {
     renewLease,
     releaseTask,
     recordTaskResult,
+    rejectReviewedTask,
     expireStaleLeases,
     listDelegations,
     buildClosureReport,

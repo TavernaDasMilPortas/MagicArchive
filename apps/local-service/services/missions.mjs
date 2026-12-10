@@ -319,7 +319,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
     const id=identifier(input.failedDelegationId),failure=leases.find(x=>x.delegationId===id);
     if(!old||!failure||failure.planVersion!==old.version||!['failed','expired','expired_observed'].includes(failure.state))fail('INVALID_INPUT','Replan requires a failed or expired delegation of current plan');
     const priorTask=old.tasks.find(t=>t.id===failure.taskId),nextTask=normalized.tasks.find(t=>t.id===failure.taskId);
-    if(!priorTask||!nextTask||digest({title:priorTask.title,dependsOn:priorTask.dependsOn})===digest({title:nextTask.title,dependsOn:nextTask.dependsOn}))fail('INVALID_INPUT','Describe changed approach in existing task title or dependencies');
+    if(!priorTask||!nextTask||digest({title:priorTask.title,dependsOn:priorTask.dependsOn,work:priorTask.work??null})===digest({title:nextTask.title,dependsOn:nextTask.dependsOn,work:nextTask.work??null}))fail('INVALID_INPUT','Describe changed approach in existing task title or dependencies');
     replan={failedDelegationId:id,taskId:failure.taskId,priorPlanVersion:old.version,priorPlanHash:old.hash,declaredEvidenceRefs:failure.evidenceRefs,priorResultIds:db.prepare('SELECT result_id FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? AND task_id=? ORDER BY rowid LIMIT 200').all(pid,mid,old.version,failure.taskId).map(x=>x.result_id)};
    }
    const version=(r.current_plan_version??0)+1,at=now();

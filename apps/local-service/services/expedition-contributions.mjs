@@ -137,9 +137,12 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,mis
   requireCoreAction(ctx,{operationKind:'worktree.integrate',missionId:fresh.missionId,planVersion:fresh.planVersion,targetHash:fresh.proposalHash,targetPaths:fresh.files.map(f=>f.path)});
   const prepared=worktrees.create(ctx,{resourceId:fresh.resourceId,missionId:fresh.missionId,planVersion:fresh.planVersion,planHash:fresh.planHash,allowDirtySource:false});
   if(prepared.state!=='created'||prepared.contribution)return effect(ctx,intent);
-  worktrees.applyExpeditionContribution(ctx,{resourceId:prepared.resourceId,expectedRevision:prepared.revision,expectedManifestHash:prepared.manifestHash,contribution:fresh},()=>{
+  const applied=worktrees.applyExpeditionContribution(ctx,{resourceId:prepared.resourceId,expectedRevision:prepared.revision,expectedManifestHash:prepared.manifestHash,contribution:fresh},()=>{
    const next=preview(ctx,v.targetId);if(digest(next)!==digest(fresh))fail('REVISION_CONFLICT','Live contribution authorization changed',409);return next.binding;
   });
+  if(applied.state==='created'&&applied.contribution?.observed===true){
+   try{expedition.finishManagedAttempt(ctx,fresh.missionId,fresh.binding.delegationId,'worktree:'+applied.resourceId+':'+applied.manifestHash)}catch{/* Committed artifact is retained. Lease may require explicit release. */}
+  }
   return effect(ctx,intent);
  }
  return {stage,read,preview,apply,effect,integrationPreview,applyIntegration};
