@@ -16,7 +16,8 @@ const groups=[
       "/api/v1/policy/task-authorizations",
       "/api/v1/policy/task-authorizations/revoke",
       "/api/v1/human-intents/decide",
-      "/api/v1/human-intents/apply-projection"
+      "/api/v1/human-intents/apply-projection",
+      "/api/v1/human-intents/apply-native"
     ]
   },
   {
