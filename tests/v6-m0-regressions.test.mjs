@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { validateLifecycle } from '../packages/domain/lifecycle.mjs';
+import { openStore } from '../apps/local-service/store.mjs';
+import { openLearningCuration } from '../apps/local-service/services/learning-curation.mjs';
+import { openMissions } from '../apps/local-service/services/missions.mjs';
+
+function makeCandidateState(state = 'proposed', overrides = {}) {
+  return {
+    candidates: state
+      ? [{
+          candidateId: 'artifice-pixel-art-studio',
+          state,
+          proposer: 'guild.archmage',
+          packageHash: 'a'.repeat(64),
+          approvedHash: state === 'approved' || state === 'installed' || state === 'activated' ? 'a'.repeat(64) : undefined,
+          decision: state === 'reviewed' || state === 'approved' ? 'recommend_approve' : undefined,
+          ...overrides
+        }]
+      : [],
+    questions: [],
+    runs: [],
+    helpRequests: [],
+    decrees: []
+  };
+}
+
+test('R-V6-02 / PE-08: 63-char packageHash is rejected at candidate.proposed, 64-char hex succeeds', () => {
+  const baseEvent = {
+    eventType: 'candidate.proposed',
+    source: 'agent',
+    agentDefinitionId: 'guild.archmage',
+    payload: {
+      candidateId: 'artifice-pixel-art-studio',
+      title: 'Artifice Pixel Art Studio',
+      reason: 'Synthetic pilot regression check',
+      alternatives: ['artifice-editor-visual-tooling'],
+      packageHash: 'a'.repeat(63)
+    }
+  };
+  assert.throws(
+    () => validateLifecycle(baseEvent, makeCandidateState(null)),
+    /64-character SHA-256 hex digest/
+  );
+
+  const validEvent = {
+    ...baseEvent,
+    payload: { ...baseEvent.payload, packageHash: 'b'.repeat(64) }
+  };
+  assert.doesNotThrow(() => validateLifecycle(validEvent, makeCandidateState(null)));
+});
+
+test('R-V6-02 / PE-07: baseline documents v1 activated -> v2 reproposal block before M6.1', () => {
+  const reproposeEvent = {
+    eventType: 'candidate.proposed',
+    source: 'agent',
+    agentDefinitionId: 'guild.archmage',
+    payload: {
+      candidateId: 'artifice-pixel-art-studio',
+      title: 'Artifice Pixel Art Studio v2',
+      reason: 'Evolve v1 skill to v2 with updated workflow',
+      alternatives: 'Keep v1 only',
+      packageHash: 'c'.repeat(64)
+    }
+  };
+
+  assert.doesNotThrow(() => validateLifecycle(reproposeEvent, makeCandidateState('rejected')));
+  assert.doesNotThrow(() => validateLifecycle(reproposeEvent, makeCandidateState('install_failed')));
+
+  // Activated v1 currently rejects same-ID v2 proposal until M6.1 introduces versioned candidate revisions:
+  assert.throws(
+    () => validateLifecycle(reproposeEvent, makeCandidateState('activated')),
+    /Invalid candidate transition/
+  );
+});
+
+test('R-V6-04 / PE-11: baseline documents initial record_mission_strategy CAS friction before M0.3', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ma-v6-m0-'));
+  const data = join(dir, 'data');
+  mkdirSync(data, { recursive: true });
+
+  const store = openStore(join(data, 'magicarchive.db'));
+  try {
+    const pid = 'project-v6m0fixture01';
+    const missions = openMissions(store.db, {
+      baselineFor: () => ({ gitHead: '0'.repeat(40), dirty: false, tracked: [], untracked: [] }),
+      inspectFile: () => ({ exists: false })
+    });
+    const userCtx = { kind: 'local_user', principalId: 'local-user', projectId: pid };
+    const agentCtx = { kind: 'project_agent', principalId: `agent:${pid}`, projectId: pid };
+
+    const created = missions.create(userCtx, {
+      objective: 'Test initial strategy CAS baseline',
+      scope: { included: ['README.md'], excluded: [] }
+    }, 'key-create-1');
+
+    // Pre-M0.3: recordStrategy unconditionally requires expectedStrategyHash even on initial strategy
+    assert.throws(
+      () => missions.recordStrategy(agentCtx, created.missionId, {
+        expectedRevision: created.revision,
+        reason: 'Initial strategy without prior hash'
+      }, 'k-init-strat-1'),
+      /Missing|expectedStrategyHash|SCHEMA|INVALID_INPUT/i
+    );
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('R-V6-01 / PE-10: store schema 40 and learning curation list work cleanly on empty/legacy DB', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ma-v6-m0-cur-'));
+  const data = join(dir, 'data');
+  mkdirSync(data, { recursive: true });
+
+  const store = openStore(join(data, 'magicarchive.db'));
+  try {
+    assert.equal(store.schemaVersion(), 40);
+    const pid = 'project-v6m0fixture02';
+    const curation = openLearningCuration(store.db);
+    const ctx = { kind: 'local_user', principalId: 'local-user', projectId: pid };
+    const listed = curation.list(ctx, {});
+    assert.ok(Array.isArray(listed?.items));
+    assert.equal(listed.items.length, 0);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});

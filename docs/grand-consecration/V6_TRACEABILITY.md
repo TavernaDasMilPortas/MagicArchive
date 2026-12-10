@@ -1,0 +1,45 @@
+# V6_TRACEABILITY — Matriz de Rastreabilidade V6 (M0–M7)
+
+**Branch:** `magicarchive-post-pilot-v6`
+**Base reconciliada:** `9cfac55cc0461d7d2e75e40315048c3835a513ce` (sobre `ca38e20` + hotfixes locais V5.5.4)
+**Política normativa:** Preserva integralmente `D01–D17`, os 108 requisitos originais (`A01–UI14` em `TRACEABILITY.md`), `C01–C30`, `BL01–BL06` e `F01–F27`. Os marcos V6 `M0–M7` são frentes de evolução V6 e não substituem `M01–M11`.
+
+## Matriz de Fatias V6 (M0–M7)
+
+| Fatia V6 | ADRs V6 | Regressões / Normativos afetados | Arquivos / Testes alvo | Status | Evidência / Prova |
+|---|---|---|---|---|---|
+| **M0.1** | D-V6-01, D-V6-14 | A07, A10, R-V6-01 | `magicarchive-post-pilot-v6`, hotfixes V5.5.4, `tests/v554-academy-candidate-flow.test.mjs`, `tests/v554-hotfix-dashboard.test.mjs` | `implemented_tested` | Commit `9cfac55` (push confirmado), 3/3 hotfix tests pass |
+| **M0.2** | D-V6-01, D-V6-06, D-V6-11, D-V6-13, D-V6-14 | A07, A10, R-V6-01, R-V6-02, R-V6-10 | `docs/grand-consecration/V6_*.md`, `tests/v6-m0-regressions.test.mjs`, `tests/v080-semantic-foundation.test.mjs` | `implemented_tested` | Dashboard `typecheck`+`build` pass; baseline `node --test --test-concurrency=4` 346 pass / 1 fail (`v080-semantic-foundation.test.mjs` dummy `'abc123'` hash, corrigido e verificado 5/5 pass) / 2 skip; `v6-m0-regressions.test.mjs` 4/4 pass |
+| **M0.3** | D-V6-01, D-V6-05, D-V6-10, D-V6-14 | M03, M06, B01, R-V6-04 | `packages/mcp-server/definitions.mjs`, `apps/local-service/services/missions.mjs`, `apps/local-service/services/learning-curation.mjs`, `apps/dashboard/src/api.ts` | `pending` | — |
+| **M0.4** | D-V6-01, D-V6-04, D-V6-09 | M03, M06, M07, A09, R-V6-04 | `apps/local-service/services/missions.mjs`, `apps/local-service/server.mjs`, `apps/dashboard/src/components/PersistentMissionsPanel.tsx` | `pending` | — |
+| **M0.5** | D-V6-01, D-V6-02, D-V6-06, D-V6-11, D-V6-14 | A05, M01, M11, UI01–UI14, R-V6-05, R-V6-10 | `docs/grand-consecration/V6_CAPABILITIES.md`, `scripts/diagnose.mjs`, `packages/adapter-antigravity/` | `pending` | — |
+| **M0.6** | D-V6-08, D-V6-14 | A04, A07, A08, A10, R-V6-11 | `packages/project-kit/project-identity.mjs`, `scripts/backup.mjs`, `scripts/restore.mjs`, `scripts/library-snapshot.mjs`, `apps/local-service/services/shared-authority.mjs` | `pending` | — |
+| **M1.1** | D-V6-02, D-V6-03, D-V6-14 | G01–G03, M01, B05 | `apps/local-service/`, `packages/project-kit/`, `packages/domain/` | `pending` | — |
+| **M1.2** | D-V6-02, D-V6-08, D-V6-10 | E01–E12, R-V6-03 | `packages/project-kit/foundation/`, `packages/project-kit/dossier-review.mjs` | `pending` | — |
+| **M1.3** | D-V6-02, D-V6-14 | M01, M11, R-V6-05 | `packages/adapter-antigravity/`, materializador Custom Agents | `pending` | — |
+| **M1.4** | D-V6-02, D-V6-03 | B05–B09, O01–O05 | `apps/local-service/services/global-guild.mjs`, `promotion-gate.mjs` | `pending` | — |
+| **M2.1** | D-V6-04 | A09, M07, M10, BL06, R-V6-06 | `apps/local-service/services/policy.mjs`, `packages/domain/authority.mjs` | `pending` | — |
+| **M2.2** | D-V6-05, D-V6-06 | O01–O05, AC09 | `packages/project-kit/delegation/strategy.mjs`, `apps/local-service/services/assisted-quota.mjs` | `pending` | — |
+| **M2.3** | D-V6-07 | M10, O01–O05, R-V6-06 | `apps/local-service/services/chamber.mjs`, `packages/domain/lifecycle.mjs` | `pending` | — |
+| **M2.4** | D-V6-06, D-V6-11, D-V6-13 | AC09–AC13, BL03, R-V6-12 | `apps/local-service/services/observatory.mjs`, `assisted-quota.mjs`, `apps/dashboard/` | `pending` | — |
+| **M3.1** | D-V6-01, D-V6-14 | M04, M08, M09, R-V6-05 | `packages/adapter-antigravity/`, `packages/mcp-server/` | `pending` | — |
+| **M3.2** | D-V6-01, D-V6-02, D-V6-14 | M01, M02, BL02, R-V6-05 | `packages/adapter-antigravity/`, `packages/mcp-server/` | `pending` | — |
+| **M3.3** | D-V6-05, D-V6-06, D-V6-14 | M01, O01–O05, BL02 | `packages/adapter-antigravity/` | `pending` | — |
+| **M3.4** | D-V6-11, D-V6-14 | M11, UI01–UI14 | `packages/adapter-antigravity/`, host plugin/UI | `pending` | — |
+| **M4.1** | D-V6-04, D-V6-08 | O01–O08, R-V6-04 | `apps/local-service/services/missions.mjs`, `operations.mjs` | `pending` | — |
+| **M4.2** | D-V6-08 | A08, O06–O08, R-V6-07 | `packages/project-kit/safe-path.mjs`, `apps/local-service/services/` | `pending` | — |
+| **M4.3** | D-V6-08 | O06–O10, R-V6-07 | `apps/local-service/services/managed-worktrees.mjs` | `pending` | — |
+| **M4.4** | D-V6-08, D-V6-12 | P01–P06, BL04, R-V6-07 | `packages/portal-unity/`, `apps/local-service/services/` | `pending` | — |
+| **M5.1** | D-V6-09 | P01–P05, R-V6-08 | `packages/project-kit/checkers/` | `pending` | — |
+| **M5.2** | D-V6-07, D-V6-09 | A09, BL06, R-V6-06, R-V6-08 | `apps/local-service/services/chamber.mjs`, `evaluations.mjs` | `pending` | — |
+| **M5.3** | D-V6-08, D-V6-09, D-V6-12 | P01–P06, P12, BL04, R-V6-08 | `packages/portal-unity/`, `integrations/unity/` | `pending` | — |
+| **M5.4** | D-V6-12 | P07–P11, BL01, R-V6-09 | `apps/local-service/services/tool-forge.mjs`, `forge-trials.mjs`, `forge-mission-use.mjs` | `pending` | — |
+| **M6.1** | D-V6-03, D-V6-10 | B01–B12, R-V6-02 | `apps/local-service/services/learning-curation.mjs`, `entity-evolution.mjs`, `packages/domain/lifecycle.mjs`, `packages/project-kit/academy/staging.mjs` | `pending` | — |
+| **M6.2** | D-V6-10 | E01–E12, B01–B12, R-V6-03 | `packages/project-kit/foundation/incremental-evolution.mjs`, `apps/local-service/services/learning.mjs` | `pending` | — |
+| **M6.3** | D-V6-11 | UI01–UI14, R-V6-10 | `apps/dashboard/src/` | `pending` | — |
+| **M6.4** | D-V6-11, D-V6-13 | AC09–AC13, BL03, R-V6-12 | `apps/local-service/services/observatory.mjs`, `packages/project-kit/metrics/`, `apps/dashboard/` | `pending` | — |
+| **M6.5** | D-V6-11, D-V6-14 | G01–G12, UI01–UI14, R-V6-11 | `apps/dashboard/src/components/LivingLibraryPanel.tsx`, Transfer Portal UI | `pending` | — |
+| **M7.1** | D-V6-01–D-V6-14 | R-V6-01–R-V6-12, A07, A10 | `tests/`, `scripts/ci-run-tests.mjs`, `scripts/release/build-release.mjs` | `pending` | — |
+| **M7.2** | D-V6-01, D-V6-02, D-V6-14 | BL02–BL04, C01–C30 | Host Antigravity real autorizado | `pending` | — |
+| **M7.3** | D-V6-11, D-V6-14 | C01–C30, R-V6-11 | Validação UX humana e transferência entre PCs | `pending` | — |
+| **M7.4** | D-V6-01–D-V6-14 | A01, BL05, BL06, C01–C30 | Auditoria final, `docs/`, candidato empacotado (sem publicar/instalar) | `pending` | — |

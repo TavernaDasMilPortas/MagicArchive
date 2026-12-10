@@ -319,15 +319,16 @@ test('S7: 7-state entityEvidence lifecycle tracks proposed/approved/materialized
         tasks: [{ id: 't1', title: 'Update Blade', weight: 1, milestones: [{ id: 'm1', fraction: 1 }] }]
       }
     });
+    const validHash = 'a'.repeat(64);
     store.append({
       ...base,
       eventType: 'candidate.proposed',
-      payload: { candidateId: 'artifice-combat', version: 2, title: 'Artifice', reason: 'Need', alternatives: 'None', packageHash: 'abc123' }
+      payload: { candidateId: 'artifice-combat', version: 2, title: 'Artifice', reason: 'Need', alternatives: 'None', packageHash: validHash }
     });
     store.append({
       ...base,
       eventType: 'candidate.trialed',
-      payload: { candidateId: 'artifice-combat', packageHash: 'abc123' },
+      payload: { candidateId: 'artifice-combat', packageHash: validHash },
       evidenceRefs: ['trial-1']
     });
     store.append({
@@ -342,7 +343,7 @@ test('S7: 7-state entityEvidence lifecycle tracks proposed/approved/materialized
       source: 'user',
       agentDefinitionId: 'local-user',
       eventType: 'candidate.approved',
-      payload: { candidateId: 'artifice-combat', version: 2, packageHash: 'abc123', reason: 'Approved' },
+      payload: { candidateId: 'artifice-combat', version: 2, packageHash: validHash, reason: 'Approved' },
       evidenceRefs: ['user-1']
     });
     store.append({
@@ -350,7 +351,7 @@ test('S7: 7-state entityEvidence lifecycle tracks proposed/approved/materialized
       source: 'user',
       agentDefinitionId: 'local-user',
       eventType: 'candidate.installed',
-      payload: { candidateId: 'artifice-combat', version: 2, packageHash: 'abc123', reason: 'Installed' },
+      payload: { candidateId: 'artifice-combat', version: 2, packageHash: validHash, reason: 'Installed' },
       evidenceRefs: ['academy-journal:op-1']
     });
     store.append({
@@ -367,14 +368,14 @@ test('S7: 7-state entityEvidence lifecycle tracks proposed/approved/materialized
       store.append({
         ...base,
         eventType: 'entity.used',
-        payload: { entityId: 'artifice-combat', entityVersion: 2, entityHash: 'abc123', entityKind: 'skill_only', executionMode: 'native_subagent' }
+        payload: { entityId: 'artifice-combat', entityVersion: 2, entityHash: validHash, entityKind: 'skill_only', executionMode: 'native_subagent' }
       })
     );
 
     store.append({
       ...base,
       eventType: 'entity.used',
-      payload: { entityId: 'artifice-combat', entityVersion: 2, entityHash: 'abc123', entityKind: 'skill', executionMode: 'skill_reference_only' }
+      payload: { entityId: 'artifice-combat', entityVersion: 2, entityHash: validHash, entityKind: 'skill', executionMode: 'skill_reference_only' }
     });
     store.append({
       ...base,
@@ -397,7 +398,7 @@ test('S7: 7-state entityEvidence lifecycle tracks proposed/approved/materialized
     const ee = snap.entityEvidence.find(e => e.entityId === 'artifice-combat');
     assert.ok(ee);
     assert.equal(ee.entityVersion, 2);
-    assert.equal(ee.entityHash, 'abc123');
+    assert.equal(ee.entityHash, validHash);
     assert.equal(ee.proposed, true);
     assert.equal(ee.approved, true);
     assert.equal(ee.materialized, true);
