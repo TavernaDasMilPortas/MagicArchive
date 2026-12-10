@@ -1,0 +1,383 @@
+import { randomUUID } from 'node:crypto';
+import { assertShape, assertRevision, digest, fail } from '../../../packages/domain/commands.mjs';
+import { identifier, shortText } from '../../../packages/domain/missions.mjs';
+import { ensureProjectScope } from './scopes.mjs';
+
+export const COUNCIL_TIERS = Object.freeze(['consultation', 'assistance', 'technical', 'supreme']);
+
+function ensureCouncilTables(db) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS council_requests (
+      project_id TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      tier TEXT NOT NULL,
+      state TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      body TEXT NOT NULL,
+      body_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, request_id)
+    );
+    CREATE TABLE IF NOT EXISTS arcane_correspondence (
+      project_id TEXT NOT NULL,
+      correspondence_id TEXT NOT NULL,
+      target_owner_id TEXT NOT NULL,
+      state TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      body TEXT NOT NULL,
+      body_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (project_id, correspondence_id)
+    );
+  `);
+}
+
+const insidePath = (a, b) => {
+  const na = String(a ?? '').replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
+  const nb = String(b ?? '').replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
+  if (!na || !nb) return false;
+  return na === nb || na.startsWith(nb + '/');
+};
+
+export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
+  ensureCouncilTables(db);
+
+  function projectOf(ctx) {
+    if (!ctx || !['local_user', 'project_agent'].includes(ctx.kind) || ctx.principalId !== (ctx.kind === 'local_user' ? 'local-user' : 'agent:' + ctx.projectId)) {
+      fail('POLICY_DENIED', 'Authenticated project actor required', 403);
+    }
+    return identifier(ctx.projectId);
+  }
+
+  function tx(fn) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = fn();
+      db.exec('COMMIT');
+      return out;
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  function viewReq(row) {
+    if (!row) fail('NOT_FOUND', 'Council request not found', 404);
+    const b = JSON.parse(row.body);
+    if (digest(b) !== row.body_hash || b.projectId !== row.project_id || b.requestId !== row.request_id) {
+      fail('INTEGRITY_FAILED', 'Council request integrity failed', 422);
+    }
+    return { ...b, requestHash: row.body_hash };
+  }
+
+  function saveReq(b, insert = false) {
+    const clean = { ...b };
+    delete clean.requestHash;
+    const h = digest(clean);
+    if (insert) {
+      db.prepare('INSERT INTO council_requests VALUES(?,?,?,?,?,?,?,?,?)').run(
+        clean.projectId, clean.requestId, clean.tier, clean.state, clean.revision, JSON.stringify(clean), h, clean.createdAt, clean.updatedAt
+      );
+    } else {
+      db.prepare('UPDATE council_requests SET tier=?, state=?, revision=?, body=?, body_hash=?, updated_at=? WHERE project_id=? AND request_id=?').run(
+        clean.tier, clean.state, clean.revision, JSON.stringify(clean), h, clean.updatedAt, clean.projectId, clean.requestId
+      );
+    }
+    return viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(clean.projectId, clean.requestId));
+  }
+
+  function openRequest(ctx, input) {
+    const p = projectOf(ctx);
+    assertShape(
+      input,
+      ['requestId', 'tier', 'missionId', 'taskId', 'requesterId', 'sessionId', 'runId', 'question', 'participants', 'riskLevel', 'deadlineAt', 'budget', 'evidenceRefs'],
+      ['tier', 'requesterId', 'question']
+    );
+    if (!COUNCIL_TIERS.includes(input.tier)) fail('INVALID_INPUT', `Invalid council tier: ${input.tier}`);
+    const requestId = input.requestId ? identifier(input.requestId) : `cnl-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const requesterId = identifier(input.requesterId);
+    const question = shortText(input.question, 1500);
+    const riskLevel = ['R1', 'R2', 'R3', 'R4'].includes(input.riskLevel) ? input.riskLevel : (input.tier === 'supreme' ? 'R3' : 'R1');
+    const participants = Array.isArray(input.participants) ? [...new Set(input.participants.map(identifier))].slice(0, 16) : [];
+    const evidenceRefs = Array.isArray(input.evidenceRefs) ? input.evidenceRefs.map(x => shortText(x, 300)).slice(0, 20) : [];
+    if (input.deadlineAt != null && !Number.isFinite(Date.parse(input.deadlineAt))) fail('INVALID_INPUT', 'Invalid deadlineAt');
+    const at = now();
+
+    return tx(() => {
+      ensureProjectScope(db, p);
+      if (db.prepare('SELECT 1 FROM council_requests WHERE project_id=? AND request_id=?').get(p, requestId)) {
+        fail('REVISION_CONFLICT', 'Council request ID already exists', 409);
+      }
+      const body = {
+        schemaVersion: 1,
+        projectId: p,
+        requestId,
+        tier: input.tier,
+        missionId: input.missionId ? identifier(input.missionId) : null,
+        taskId: input.taskId ? identifier(input.taskId) : null,
+        requesterId,
+        requesterSessionId: input.sessionId ? identifier(input.sessionId) : null,
+        requesterRunId: input.runId ? identifier(input.runId) : null,
+        question,
+        participants,
+        riskLevel,
+        deadlineAt: input.deadlineAt ? new Date(input.deadlineAt).toISOString() : null,
+        budget: input.budget ?? null,
+        evidenceRefs,
+        opinions: [],
+        divergences: [],
+        resolution: null,
+        appeals: [],
+        state: 'open',
+        revision: 1,
+        createdAt: at,
+        updatedAt: at
+      };
+      return saveReq(body, true);
+    });
+  }
+
+  function submitOpinion(ctx, input) {
+    const p = projectOf(ctx);
+    assertShape(
+      input,
+      ['requestId', 'authorId', 'sessionId', 'runId', 'position', 'recommendation', 'divergence', 'evidenceRefs', 'provenanceKind'],
+      ['requestId', 'authorId', 'recommendation']
+    );
+    const authorId = identifier(input.authorId);
+    const recommendation = shortText(input.recommendation, 1500);
+    const divergence = input.divergence ? shortText(input.divergence, 1000) : null;
+    const evidenceRefs = Array.isArray(input.evidenceRefs) ? input.evidenceRefs.map(x => shortText(x, 300)).slice(0, 20) : [];
+    const at = now();
+
+    return tx(() => {
+      const cur = viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(p, identifier(input.requestId)));
+      if (['resolved', 'timed_out', 'blocked_non_bypassable_gate'].includes(cur.state)) {
+        fail('INVALID_TRANSITION', `Cannot submit opinion when council request is "${cur.state}"`, 422);
+      }
+      if (cur.deadlineAt && Date.parse(at) > Date.parse(cur.deadlineAt)) {
+        fail('INVALID_TRANSITION', 'Council request deadline expired; expire/replan required', 422);
+      }
+      const sameActor = authorId === cur.requesterId || (
+        cur.requesterSessionId && cur.requesterRunId && input.sessionId === cur.requesterSessionId && input.runId === cur.requesterRunId
+      );
+      const declared = input.provenanceKind ?? (sameActor ? 'simulated_by_primary_agent' : 'distinct_agent_opinion');
+      const effectiveProvenance = sameActor ? 'simulated_by_primary_agent' : declared;
+      const independentEvaluation = !sameActor && ['distinct_agent_opinion', 'real_delegation', 'verified_execution', 'local_user'].includes(effectiveProvenance);
+
+      const opinion = {
+        opinionId: `opn-${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+        authorId,
+        sessionId: input.sessionId ? identifier(input.sessionId) : null,
+        runId: input.runId ? identifier(input.runId) : null,
+        position: input.position ? shortText(input.position, 200) : 'review',
+        recommendation,
+        divergence,
+        evidenceRefs,
+        sameActorAsRequester: sameActor,
+        effectiveProvenance,
+        independentEvaluation,
+        at
+      };
+      const opinions = [...cur.opinions, opinion];
+      const divergences = divergence
+        ? [...cur.divergences, { opinionId: opinion.opinionId, authorId, divergence, recommendation, evidenceRefs, at }]
+        : cur.divergences;
+
+      return saveReq({
+        ...cur,
+        opinions,
+        divergences,
+        state: cur.state === 'open' ? 'opinions_recorded' : cur.state,
+        revision: cur.revision + 1,
+        updatedAt: at
+      });
+    });
+  }
+
+  function resolveRequest(ctx, input) {
+    const p = projectOf(ctx);
+    assertShape(
+      input,
+      ['requestId', 'expectedRevision', 'decision', 'outcome', 'criteriaUsed', 'reason', 'evidenceRefs', 'actorId'],
+      ['requestId', 'expectedRevision', 'decision', 'reason']
+    );
+    assertRevision(input.expectedRevision);
+    const outcome = input.outcome ?? 'resolved';
+    if (!['resolved', 'blocked_insufficient_evidence', 'blocked_non_bypassable_gate', 'escalated_to_supreme'].includes(outcome)) {
+      fail('INVALID_INPUT', `Unknown council outcome: ${outcome}`);
+    }
+    const decision = shortText(input.decision, 1000);
+    const reason = shortText(input.reason, 1000);
+    const criteriaUsed = Array.isArray(input.criteriaUsed) ? input.criteriaUsed.map(x => shortText(x, 200)).slice(0, 20) : [];
+    const evidenceRefs = Array.isArray(input.evidenceRefs) ? input.evidenceRefs.map(x => shortText(x, 300)).slice(0, 20) : [];
+    const at = now();
+
+    return tx(() => {
+      const cur = viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(p, identifier(input.requestId)));
+      if (cur.revision !== input.expectedRevision) fail('REVISION_CONFLICT', 'Council request revision changed', 409);
+
+      const isUser = ctx.kind === 'local_user' && ctx.principalId === 'local-user';
+      const isCoordinator = ['guild.archmage', 'abelha-rainha'].includes(input.actorId);
+
+      // Gate enforcement: supreme tier or R3/R4 risks CANNOT be resolved by agents (must be local_user)
+      if ((cur.tier === 'supreme' || ['R3', 'R4'].includes(cur.riskLevel)) && outcome === 'resolved' && !isUser) {
+        fail('POLICY_DENIED', `Tier "${cur.tier}" / risk "${cur.riskLevel}" resolution requires local_user authority (non-bypassable gate)`, 403);
+      }
+      if (!isUser && !isCoordinator && outcome === 'resolved') {
+        fail('POLICY_DENIED', 'Only local_user or coordinator may resolve council requests', 403);
+      }
+      if (outcome === 'resolved' && evidenceRefs.length === 0 && cur.opinions.every(o => o.evidenceRefs.length === 0)) {
+        fail('INSUFFICIENT_EVIDENCE', 'Council resolution requires evidenceRefs; use outcome "blocked_insufficient_evidence" when evidence is lacking', 422);
+      }
+
+      const nextTier = outcome === 'escalated_to_supreme' ? 'supreme' : cur.tier;
+      const nextState = outcome === 'escalated_to_supreme' ? 'open' : outcome;
+      const resolution = {
+        outcome,
+        decision,
+        reason,
+        criteriaUsed,
+        evidenceRefs,
+        authority: isUser ? 'local_user' : `coordinator:${input.actorId}`,
+        preservedOpinionsCount: cur.opinions.length,
+        preservedDivergencesCount: cur.divergences.length,
+        independentOpinionsCount: cur.opinions.filter(o => o.independentEvaluation).length,
+        simulatedOpinionsCount: cur.opinions.filter(o => !o.independentEvaluation).length,
+        appealAvailable: nextTier !== 'supreme' && outcome === 'resolved',
+        resolvedAt: at
+      };
+
+      return saveReq({
+        ...cur,
+        tier: nextTier,
+        state: nextState,
+        resolution,
+        revision: cur.revision + 1,
+        updatedAt: at
+      });
+    });
+  }
+
+  function appealDecision(ctx, { requestId, expectedRevision, reason }) {
+    const p = projectOf(ctx);
+    assertRevision(expectedRevision);
+    const cleanReason = shortText(reason, 800);
+    const at = now();
+    return tx(() => {
+      const cur = viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(p, identifier(requestId)));
+      if (cur.revision !== expectedRevision) fail('REVISION_CONFLICT', 'Council request revision changed', 409);
+      if (!cur.resolution || cur.tier === 'supreme') fail('INVALID_TRANSITION', 'Only non-supreme resolved council decisions can be appealed', 422);
+      return saveReq({
+        ...cur,
+        tier: 'supreme',
+        state: 'open',
+        appeals: [...cur.appeals, { previousTier: cur.tier, previousResolution: cur.resolution, reason: cleanReason, appealedBy: ctx.principalId, at }],
+        resolution: null,
+        revision: cur.revision + 1,
+        updatedAt: at
+      });
+    });
+  }
+
+  function checkTimeouts(ctx, { asOf = now() } = {}) {
+    const p = projectOf(ctx);
+    const cutoff = Date.parse(asOf);
+    const openRows = db.prepare("SELECT * FROM council_requests WHERE project_id=? AND state IN ('open','opinions_recorded')").all(p);
+    const expired = [];
+    for (const row of openRows) {
+      const cur = viewReq(row);
+      if (cur.deadlineAt && Date.parse(cur.deadlineAt) <= cutoff) {
+        const updated = tx(() => saveReq({
+          ...cur,
+          state: 'timed_out',
+          resolution: {
+            outcome: 'timed_out',
+            decision: 'expired_without_auto_approval',
+            reason: `Deadline ${cur.deadlineAt} elapsed without resolution`,
+            authority: 'core_timeout_guard',
+            preservedOpinionsCount: cur.opinions.length,
+            preservedDivergencesCount: cur.divergences.length,
+            resolvedAt: asOf
+          },
+          revision: cur.revision + 1,
+          updatedAt: asOf
+        }));
+        expired.push(updated);
+      }
+    }
+    return { expired };
+  }
+
+  function sendCorrespondence(ctx, input) {
+    const p = projectOf(ctx);
+    assertShape(
+      input,
+      ['correspondenceId', 'senderId', 'senderOwnershipPaths', 'targetOwnerId', 'discoveredPath', 'summary', 'evidenceRefs', 'applyForeignWrite'],
+      ['senderId', 'targetOwnerId', 'discoveredPath', 'summary']
+    );
+    if (input.applyForeignWrite === true) {
+      fail('OWNERSHIP_VIOLATION', 'Arcane Correspondence cannot write to a foreign system outside sender ownership', 403);
+    }
+    const senderPaths = Array.isArray(input.senderOwnershipPaths) ? input.senderOwnershipPaths.map(String) : [];
+    const discoveredPath = shortText(input.discoveredPath, 500);
+    const withinSender = senderPaths.some(sp => insidePath(discoveredPath, sp));
+    if (withinSender) {
+      fail('INVALID_INPUT', 'Arcane Correspondence is for discoveries outside sender ownership');
+    }
+    const correspondenceId = input.correspondenceId ? identifier(input.correspondenceId) : `cor-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    const targetOwnerId = identifier(input.targetOwnerId);
+    const senderId = identifier(input.senderId);
+    const summary = shortText(input.summary, 1500);
+    const evidenceRefs = Array.isArray(input.evidenceRefs) ? input.evidenceRefs.map(x => shortText(x, 300)).slice(0, 20) : [];
+    const at = now();
+
+    return tx(() => {
+      ensureProjectScope(db, p);
+      if (db.prepare('SELECT 1 FROM arcane_correspondence WHERE project_id=? AND correspondence_id=?').get(p, correspondenceId)) {
+        fail('REVISION_CONFLICT', 'Correspondence ID already exists', 409);
+      }
+      const body = {
+        schemaVersion: 1,
+        projectId: p,
+        correspondenceId,
+        senderId,
+        targetOwnerId,
+        discoveredPath,
+        summary,
+        evidenceRefs,
+        state: 'pending_delivery',
+        revision: 1,
+        writeToForeignSystemAuthorized: false,
+        autoWorkerDispatched: false,
+        createdAt: at,
+        updatedAt: at
+      };
+      db.prepare('INSERT INTO arcane_correspondence VALUES(?,?,?,?,?,?,?,?,?)').run(
+        p, correspondenceId, targetOwnerId, 'pending_delivery', 1, JSON.stringify(body), digest(body), at, at
+      );
+      return { ...body, correspondenceHash: digest(body) };
+    });
+  }
+
+  function listCorrespondence(ctx, { targetOwnerId = null } = {}) {
+    const p = projectOf(ctx);
+    const rows = targetOwnerId
+      ? db.prepare('SELECT body, body_hash FROM arcane_correspondence WHERE project_id=? AND target_owner_id=? ORDER BY created_at ASC').all(p, identifier(targetOwnerId))
+      : db.prepare('SELECT body, body_hash FROM arcane_correspondence WHERE project_id=? ORDER BY created_at ASC').all(p);
+    return rows.map(r => ({ ...JSON.parse(r.body), correspondenceHash: r.body_hash }));
+  }
+
+  return {
+    openRequest,
+    submitOpinion,
+    resolveRequest,
+    appealDecision,
+    checkTimeouts,
+    readRequest: (ctx, id) => viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(projectOf(ctx), identifier(id))),
+    sendCorrespondence,
+    listCorrespondence
+  };
+}
