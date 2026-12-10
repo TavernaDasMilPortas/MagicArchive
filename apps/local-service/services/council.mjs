@@ -5,7 +5,7 @@ import { ensureProjectScope } from './scopes.mjs';
 
 export const COUNCIL_TIERS = Object.freeze(['consultation', 'assistance', 'technical', 'supreme']);
 
-function ensureCouncilTables(db) {
+export function ensureCouncilTables(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS council_requests (
       project_id TEXT NOT NULL,
@@ -41,7 +41,7 @@ const insidePath = (a, b) => {
   return na === nb || na.startsWith(nb + '/');
 };
 
-export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
+export function openCouncil(db, { now = () => new Date().toISOString(), resolveEvidence = () => [] } = {}) {
   ensureCouncilTables(db);
 
   function projectOf(ctx) {
@@ -114,6 +114,8 @@ export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
         schemaVersion: 1,
         projectId: p,
         requestId,
+        requesterPrincipalId:ctx.principalId,
+        requesterIdentityStatus:'authenticated_project_principal_not_native_instance',
         tier: input.tier,
         missionId: input.missionId ? identifier(input.missionId) : null,
         taskId: input.taskId ? identifier(input.taskId) : null,
@@ -164,8 +166,11 @@ export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
         cur.requesterSessionId && cur.requesterRunId && input.sessionId === cur.requesterSessionId && input.runId === cur.requesterRunId
       );
       const declared = input.provenanceKind ?? (sameActor ? 'simulated_by_primary_agent' : 'distinct_agent_opinion');
-      const effectiveProvenance = sameActor ? 'simulated_by_primary_agent' : declared;
-      const independentEvaluation = !sameActor && ['distinct_agent_opinion', 'real_delegation', 'verified_execution', 'local_user'].includes(effectiveProvenance);
+      // A project token authenticates a project principal, not a specialist
+      // instance. Distinct caller-supplied IDs cannot prove independence.
+      const effectiveProvenance = sameActor ? 'simulated_by_primary_agent'
+        : ctx.kind==='local_user' ? 'local_user_opinion' : 'reported_unverified';
+      const independentEvaluation = false;
 
       const opinion = {
         opinionId: `opn-${randomUUID().replace(/-/g, '').slice(0, 12)}`,
@@ -178,6 +183,8 @@ export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
         evidenceRefs,
         sameActorAsRequester: sameActor,
         effectiveProvenance,
+        declaredProvenance:declared,
+        authorPrincipalId:ctx.principalId,
         independentEvaluation,
         at
       };
@@ -220,7 +227,11 @@ export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
       if (cur.revision !== input.expectedRevision) fail('REVISION_CONFLICT', 'Council request revision changed', 409);
 
       const isUser = ctx.kind === 'local_user' && ctx.principalId === 'local-user';
-      const isCoordinator = ['guild.archmage', 'abelha-rainha'].includes(input.actorId);
+      // No authenticated native coordinator identity exists on this route.
+      // Reject final decisions attributed to a caller-supplied actor ID.
+      const isCoordinator = false;
+      if(!['open','opinions_recorded','blocked_insufficient_evidence'].includes(cur.state))fail('INVALID_TRANSITION','Council request is not open for resolution',422);
+      if(cur.deadlineAt&&Date.parse(at)>=Date.parse(cur.deadlineAt))fail('INVALID_TRANSITION','Council request has expired',422);
 
       // Gate enforcement: supreme tier or R3/R4 risks CANNOT be resolved by agents (must be local_user)
       if ((cur.tier === 'supreme' || ['R3', 'R4'].includes(cur.riskLevel)) && outcome === 'resolved' && !isUser) {
@@ -229,8 +240,10 @@ export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
       if (!isUser && !isCoordinator && outcome === 'resolved') {
         fail('POLICY_DENIED', 'Only local_user or coordinator may resolve council requests', 403);
       }
-      if (outcome === 'resolved' && evidenceRefs.length === 0 && cur.opinions.every(o => o.evidenceRefs.length === 0)) {
-        fail('INSUFFICIENT_EVIDENCE', 'Council resolution requires evidenceRefs; use outcome "blocked_insufficient_evidence" when evidence is lacking', 422);
+      const verifiedRefs=outcome==='resolved'?resolveEvidence(ctx,cur,evidenceRefs):[];
+      if(outcome==='resolved'&&(!Array.isArray(verifiedRefs)||!verifiedRefs.length||
+        evidenceRefs.length===0||evidenceRefs.some(ref=>!verifiedRefs.includes(ref)))) {
+        fail('INSUFFICIENT_EVIDENCE','Resolution requires project-scoped Core evidence; use blocked_insufficient_evidence when lacking',422);
       }
 
       const nextTier = outcome === 'escalated_to_supreme' ? 'supreme' : cur.tier;
@@ -241,11 +254,14 @@ export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
         reason,
         criteriaUsed,
         evidenceRefs,
+        verifiedEvidenceRefs:verifiedRefs,
+        acceptanceAuthorized:false,
         authority: isUser ? 'local_user' : `coordinator:${input.actorId}`,
         preservedOpinionsCount: cur.opinions.length,
         preservedDivergencesCount: cur.divergences.length,
-        independentOpinionsCount: cur.opinions.filter(o => o.independentEvaluation).length,
-        simulatedOpinionsCount: cur.opinions.filter(o => !o.independentEvaluation).length,
+        independentOpinionsCount: 0,
+        simulatedOpinionsCount: cur.opinions.filter(o => o.effectiveProvenance==='simulated_by_primary_agent').length,
+        unverifiedOpinionsCount:cur.opinions.filter(o=>o.effectiveProvenance!=='simulated_by_primary_agent').length,
         appealAvailable: nextTier !== 'supreme' && outcome === 'resolved',
         resolvedAt: at
       };
@@ -269,7 +285,7 @@ export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
     return tx(() => {
       const cur = viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(p, identifier(requestId)));
       if (cur.revision !== expectedRevision) fail('REVISION_CONFLICT', 'Council request revision changed', 409);
-      if (!cur.resolution || cur.tier === 'supreme') fail('INVALID_TRANSITION', 'Only non-supreme resolved council decisions can be appealed', 422);
+      if (cur.state!=='resolved'||!cur.resolution || cur.tier === 'supreme') fail('INVALID_TRANSITION', 'Only non-supreme resolved council decisions can be appealed', 422);
       return saveReq({
         ...cur,
         tier: 'supreme',
@@ -376,6 +392,14 @@ export function openCouncil(db, { now = () => new Date().toISOString() } = {}) {
     resolveRequest,
     appealDecision,
     checkTimeouts,
+    listRequests:(ctx,{missionId=null,limit=100}={})=>{
+      const p=projectOf(ctx);
+      if(!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_INPUT','limit must be 1..100');
+      const rows=missionId
+        ? db.prepare('SELECT * FROM council_requests WHERE project_id=? AND json_extract(body,\'$.missionId\')=? ORDER BY updated_at DESC,request_id LIMIT ?').all(p,identifier(missionId),limit+1)
+        : db.prepare('SELECT * FROM council_requests WHERE project_id=? ORDER BY updated_at DESC,request_id LIMIT ?').all(p,limit+1);
+      return {items:rows.slice(0,limit).map(viewReq),truncated:rows.length>limit,independentNativeIdentityVerified:false};
+    },
     readRequest: (ctx, id) => viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(projectOf(ctx), identifier(id))),
     sendCorrespondence,
     listCorrespondence
