@@ -268,7 +268,8 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
   portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
-  portal_request_domain_decision:new Set(['expectedProjectId','operationKind','targetId','targetRevision','taskId','criterionId','reason','idempotencyKey','outcome','decision','criteriaUsed','evidenceRefs','reviewRequestId','reviewRevision','modelId','effort']),
+  portal_foundation_action:new Set(['expectedProjectId','action','payload']),
+  portal_request_domain_decision:new Set(['expectedProjectId','operationKind','targetId','targetRevision','taskId','criterionId','reason','idempotencyKey','outcome','decision','criteriaUsed','evidenceRefs','reviewRequestId','reviewRevision','modelId','effort','foundationInput']),
    portal_request_task_authority:new Set(['expectedProjectId','missionId','taskId','reason','idempotencyKey']),
   portal_get_human_intent:new Set(['expectedProjectId','intentId']),
   portal_get_current_task_intent:new Set(['expectedProjectId','missionId','taskId']),
@@ -619,6 +620,9 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       const payload=JSON.parse(result.content[0].text);
       if(payload.intent&&(payload.intent.projectId!==pinned||payload.intent.preview.missionId!==args.missionId||payload.intent.preview.taskId!==args.taskId))throw Error('PORTAL_PROJECT_MISMATCH');
       return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
+    }
+    case 'portal_foundation_action': {
+      if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');const actions={"read":"get_foundation_workbench","begin":"begin_foundation_guidance","scope":"submit_foundation_guidance","guildPrepare":"prepare_foundation_guild_plan","guildSubmit":"submit_foundation_guild_plan","queue":"queue_foundation_job","job":"get_foundation_job","cancel":"cancel_foundation_job","preview":"get_foundation_preview","quality":"get_foundation_quality","reconcile":"reconcile_previous_foundation_review","artifact":"read_foundation_preview_artifact"};if(!Object.hasOwn(actions,args.action)||!args.payload||typeof args.payload!=='object'||Array.isArray(args.payload))throw Error('INVALID_FOUNDATION_ACTION');return callTool(actions[args.action],args.payload);
     }
     case 'portal_request_domain_decision':
     case 'portal_request_task_authority':

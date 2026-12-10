@@ -266,6 +266,9 @@ export class LocalHttpTransport implements PortalTransport {
         const payload=post?{...v,dialog:{launched:false,reason:'local_http_no_gui'}}:v;
         return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
       }
+      if(name==='portal_foundation_action'){
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');const a=(args.payload??{}) as Record<string,unknown>,action=String(args.action);const routes:Record<string,string>={read:'/api/foundation/workbench',begin:'/api/foundation/guidance',scope:'/api/foundation/guidance/plan',guildPrepare:'/api/foundation/guidance/guild/prepare',guildSubmit:'/api/foundation/guidance/guild/submit',queue:'/api/foundation/jobs',job:'/api/foundation/jobs',cancel:'/api/foundation/jobs/cancel',preview:'/api/foundation/preview',quality:'/api/foundation/quality',reconcile:'/api/foundation/previous-review',artifact:'/api/foundation/preview/artifact'};if(!Object.hasOwn(routes,action))throw Error('INVALID_FOUNDATION_ACTION');const read=['read','job','preview','quality','artifact'].includes(action),query=read?Object.entries(a).map(([k,v])=>'&'+encodeURIComponent(k)+'='+encodeURIComponent(String(v))).join(''):'';const res=await fetch(this.baseUrl+routes[action]+q+query,{headers,method:read?'GET':'POST',...(read?{}:{body:JSON.stringify(a)}),redirect:'error',signal:AbortSignal.timeout(30000)});const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
+      }
       if(name==='portal_get_expedition'||name==='portal_expedition_action'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         let path='/api/v1/expedition/desk'+q+'&missionId='+encodeURIComponent(String(args.missionId??'')),method='GET',body:Record<string,unknown>|undefined,key:unknown;
