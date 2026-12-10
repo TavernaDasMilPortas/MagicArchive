@@ -7,6 +7,7 @@ import {computeRiskLevel,requireCoreAction,corePolicyDigest,corePolicyVersion} f
 const active=new Set(['reserved','running_declared','waiting']);
 const terminalFailure=new Set(['failed','expired']);
 const uncertain=new Set(['dispatch_intent','running','cancel_intent','recovery_required']);
+const uncertainWorktree=new Set(['creating','writing_contribution','integrating','publishing','removing','testing','recovery_required']);
 const fold=p=>String(p).toLowerCase();
 const within=(p,r)=>fold(p)===fold(r)||fold(p).startsWith(fold(r)+'/');
 const overlap=(a,b)=>within(a,b)||within(b,a);
@@ -30,7 +31,7 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   return rows.map(r=>{const a=JSON.parse(r.acceptance_receipt_json),receipt=JSON.parse(r.completion_receipt_json??'null');if(a.projectId!==p||a.dispatchId!==r.dispatch_id||digest(a.binding)!==a.bindingHash||receipt&&receipt.bindingHash!==a.bindingHash)fail('INTEGRITY_FAILED','Execution binding altered',422);return {dispatchId:r.dispatch_id,taskId:r.task_id,delegationId:a.binding.delegationId,planHash:a.binding.planHash,state:r.status,hostObserved:r.status==='completed'&&receipt?.hostExecutionVerified===true};});
  }
  function managed(p,mid){
-  return db.prepare("SELECT a.body,a.body_hash FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.missionId')=? ORDER BY a.resource_id LIMIT 101").all(p,mid).map(r=>{const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==p||b.missionId!==mid)fail('INTEGRITY_FAILED','Worktree manifest altered',422);return {resourceId:b.resourceId,taskId:b.taskId??null,delegationId:b.delegationId??null,planHash:b.planHash,state:b.state,commit:b.commit,manifestHash:r.body_hash,revision:b.revision,kind:b.contribution?'contribution':'managed_worktree',sourceMerged:false};});
+  const rows=db.prepare("SELECT a.body,a.body_hash FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.missionId')=? ORDER BY a.resource_id LIMIT 101").all(p,mid);if(rows.length>100)fail('CAPACITY_EXCEEDED','Review worktree archive before scheduling',409);return rows.map(r=>{const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==p||b.missionId!==mid)fail('INTEGRITY_FAILED','Worktree manifest altered',422);return {resourceId:b.resourceId,taskId:b.taskId??null,delegationId:b.delegationId??null,planHash:b.planHash,state:b.state,commit:b.commit,manifestHash:r.body_hash,revision:b.revision,kind:b.contribution?'contribution':'managed_worktree',sourceMerged:false};});
  }
  function workContract(ctx,m,t){
   if(!t.work)return null;
@@ -59,24 +60,26 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   const topology=validateDagTopology(plan.tasks),byId=new Map(plan.tasks.map(t=>[t.id,t])),lengths=new Map();
   for(const wave of [...topology.waves].reverse())for(const id of wave)lengths.set(id,1+Math.max(0,...plan.tasks.filter(t=>t.dependsOn.includes(id)).map(t=>lengths.get(t.id))));
   const ds=records(p,mid),all=records(p),rs=runs(p,mid),ws=managed(p,mid);
+  const recoveryResources=[...rs.filter(x=>uncertain.has(x.state)),...ws.filter(x=>uncertainWorktree.has(x.state))];
+  const missionRecoveryRequired=recoveryResources.some(x=>!x.taskId||!byId.has(x.taskId)||x.planHash!==plan.hash);
   const accepted=new Set(r.acceptedTaskIds),blocked=new Set(r.blockingTaskIds),authorityBlocked=new Set(r.authorityBlockedTaskIds??[]);
   const live=all.filter(d=>active.has(d.state)&&(!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt>now()));
   const tasks=topology.waves.flatMap((wave,i)=>wave.map(id=>{
    const t=byId.get(id),attempts=ds.filter(d=>d.planVersion===plan.version&&d.taskId===id),latest=attempts.at(-1);
    const taskRuns=rs.filter(x=>x.taskId===id&&x.planHash===plan.hash),taskWorktrees=ws.filter(x=>x.taskId===id&&x.planHash===plan.hash);
-   const failures=attempts.filter(d=>terminalFailure.has(d.state)||active.has(d.state)&&Number.isFinite(d.leaseExpiresAt)&&d.leaseExpiresAt<=now()).length;
+   const attemptsUsed=attempts.length;
    let work=null,contractError=null;
    try{work=workContract(ctx,m,t)}catch(e){contractError=e.code??'INVALID_WORK_CONTRACT'}
    const unmet=t.dependsOn.filter(d=>!accepted.has(d));
-   const unknown=taskRuns.some(x=>uncertain.has(x.state))||taskWorktrees.some(x=>['creating','writing_contribution','recovery_required','integrating','publishing','removing'].includes(x.state));
+   const unknown=missionRecoveryRequired||taskRuns.some(x=>uncertain.has(x.state))||taskWorktrees.some(x=>uncertainWorktree.has(x.state));
    const own=live.filter(d=>d.missionId===mid&&d.taskId===id);
    const scopeConflict=work&&live.some(d=>d.taskId!==id||d.missionId!==mid ? conflicts(work.writeScope,[...(d.readScope??[]),...(d.writeScope??[])])||conflicts(work.readScope,d.writeScope??[]):false);
-   const review=latest&&!terminalFailure.has(latest.state)&&(taskWorktrees.some(x=>x.delegationId===latest.delegationId&&x.kind==='contribution'&&x.state==='created')||taskRuns.some(x=>x.delegationId===latest.delegationId&&x.hostObserved)||latest.state==='review');
-   const state=accepted.has(id)?'accepted':unknown?'recovery_required':r.baselineChanged?'stale_baseline':blocked.has(id)?'awaiting_decision':authorityBlocked.has(id)?'awaiting_creator_authority':own.length?'reserved':review?'review_pending':failures>=3?'replan_required':unmet.length?'awaiting_predecessors':contractError?'contract_blocked':!work?'needs_work_contract':m.state!=='executing'?'mission_not_executing':scopeConflict?'scope_conflict':live.length>=2?'awaiting_slot':'ready';
-   return {taskId:id,title:t.title,weight:t.weight,dependsOn:t.dependsOn,wave:i,criticalDepth:lengths.get(id),state,unmetPredecessors:unmet,work,contractError,correctionCount:Math.min(2,failures),latestDelegationId:latest?.delegationId??null,latestDelegationState:latest?.state??null,activeDelegationIds:own.map(d=>d.delegationId),runs:taskRuns,worktrees:taskWorktrees};
+   const review=latest?.state==='review';
+   const state=unknown||own.some(d=>d.planVersion!==plan.version||!Number.isFinite(d.leaseExpiresAt))?'recovery_required':accepted.has(id)?'accepted':r.baselineChanged?'stale_baseline':blocked.has(id)?'awaiting_decision':authorityBlocked.has(id)?'awaiting_creator_authority':own.length?'reserved':review?'review_pending':attemptsUsed>=3?'replan_required':unmet.length?'awaiting_predecessors':contractError?'contract_blocked':!work?'needs_work_contract':m.state!=='executing'?'mission_not_executing':scopeConflict?'scope_conflict':live.length>=2?'awaiting_slot':'ready';
+   return {taskId:id,title:t.title,weight:t.weight,dependsOn:t.dependsOn,wave:i,criticalDepth:lengths.get(id),state,unmetPredecessors:unmet,work,contractError,attemptsUsed,correctionCount:Math.min(2,attemptsUsed),latestDelegationId:latest?.delegationId??null,latestDelegationState:latest?.state??null,activeDelegationIds:own.map(d=>d.delegationId),runs:taskRuns,worktrees:taskWorktrees};
   }));
   const ready=tasks.filter(t=>t.state==='ready').sort((a,b)=>b.criticalDepth-a.criticalDepth||b.weight-a.weight||a.taskId.localeCompare(b.taskId));
-  const out={missionId:mid,projectId:p,state:m.state,revision:m.revision,planHash:plan.hash,planVersion:plan.version,baselineHash:digest(r.liveBaseline),waves:topology.waves,tasks,readyTaskIds:ready.map(t=>t.taskId),acceptedWeight:tasks.filter(t=>t.state==='accepted').reduce((sum,t)=>sum+t.weight,0),capacity:{activeReservations:live.length,maxReservations:2,hostParallelism:'not_verified',actualNativeConcurrency:rs.filter(x=>['running','cancel_intent'].includes(x.state)).length},nextAction:ready.length?'reserve_ready_task':tasks.some(t=>t.state==='recovery_required')?'reconcile_effect':tasks.some(t=>t.state==='replan_required')?'replan_or_escalate':tasks.some(t=>t.state==='review_pending')?'review_task':tasks.every(t=>t.state==='accepted')?'mission_review':'await_current_gates',executionAuthorized:false,writeAuthorized:false};
+  const out={missionId:mid,projectId:p,state:m.state,revision:m.revision,planHash:plan.hash,planVersion:plan.version,baselineHash:digest(r.liveBaseline),waves:topology.waves,tasks,recoveryResources,missionRecoveryRequired,readyTaskIds:ready.map(t=>t.taskId),acceptedWeight:tasks.filter(t=>t.state==='accepted').reduce((sum,t)=>sum+t.weight,0),capacity:{activeReservations:live.length,maxReservations:2,hostParallelism:'not_verified',actualNativeConcurrency:rs.filter(x=>['running','cancel_intent'].includes(x.state)).length},nextAction:ready.length?'reserve_ready_task':tasks.some(t=>t.state==='recovery_required')?'reconcile_effect':tasks.some(t=>t.state==='replan_required')?'replan_or_escalate':tasks.some(t=>t.state==='review_pending')?'review_task':tasks.every(t=>t.state==='accepted')?'mission_review':'await_current_gates',executionAuthorized:false,writeAuthorized:false};
   return {...out,snapshotHash:digest(out)};
  }
  function reserve(ctx,mid,input){
@@ -142,7 +145,7 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
    return binding;
   }
   if(operation==='expedition.replan'){
-   if(!['review','planned','implemented','awaiting_creator'].includes(m.state)||!['failed','expired'].includes(d.state)||s.tasks.some(t=>t.state==='recovery_required'||t.activeDelegationIds.length))fail('RECOVERY_REQUIRED','Replanning requires settled mission and failed attempt',409);
+   if(!['review','planned','implemented','awaiting_creator'].includes(m.state)||!(['failed','expired'].includes(d.state)||active.has(d.state)&&Number.isFinite(d.leaseExpiresAt)&&d.leaseExpiresAt<=now())||s.tasks.some(t=>t.state==='recovery_required'||t.activeDelegationIds.length))fail('RECOVERY_REQUIRED','Replanning requires settled mission and failed attempt',409);
    const prior=m.plan.tasks.find(t=>t.id===d.taskId);
    if(!prior?.work)fail('INVALID_INPUT','Explicit task work contract required');
    const alternatives=catalogFor(p).filter(e=>e.id!==d.specialistId&&(e.state??'active')==='active'&&e.routingEligible!==false&&e.definition?.artifactKind==='agent_definition').sort((a,b)=>a.id.localeCompare(b.id)).filter(e=>{try{return !!workContract(ctx,m,{...prior,work:{...prior.work,specialistId:e.id}})}catch{return false}});

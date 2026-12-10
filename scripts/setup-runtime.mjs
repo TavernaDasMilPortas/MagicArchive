@@ -28,6 +28,7 @@ export function computeRuntimeFingerprint(runtimeDir) {
     'apps/local-service/services/human-intents.mjs',
     'apps/local-service/services/expedition.mjs',
     'apps/local-service/services/expedition-contributions.mjs',
+    'apps/local-service/services/expedition-control.mjs',
     'apps/local-service/services/managed-worktrees.mjs',
     'apps/local-service/services/native-execution.mjs',
     'plugins/antigravity/agents/magicarchive-archmage.md',

@@ -131,6 +131,19 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   if(accepted.size){const after=baselineFor(p,{scope:body.scope});if(after.status!=='observed'||digest(after)!==digest(live))return [];}
   return [...accepted].sort();
  }
+ // Uncertain external effects remain fenced even after lease expiry or plan change.
+ function assertNoUnsettledEffects(p,mid,taskId=null){
+  const table=n=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(n);
+  if(table('adapter_dispatches')){
+   const rows=db.prepare("SELECT task_id,status FROM adapter_dispatches WHERE project_id=? AND mission_id=? AND execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required')").all(p,mid);
+   if(rows.some(x=>!taskId||!x.task_id||x.task_id===taskId))fail('RECOVERY_REQUIRED','Reconcile uncertain native execution first',409);
+  }
+  if(table('managed_worktree_revisions')){
+   const rows=db.prepare("SELECT a.body FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.missionId')=?").all(p,mid).map(x=>JSON.parse(x.body));
+   if(rows.some(x=>['creating','writing_contribution','integrating','publishing','removing','testing','recovery_required'].includes(x.state)&&(!taskId||!x.taskId||x.taskId===taskId)))fail('RECOVERY_REQUIRED','Reconcile uncertain worktree effects first',409);
+  }
+ }
+ function taskReviewAllowed(r,cp,tid){return ['review','implemented'].includes(r.state)||r.state==='executing'&&!!cp.tasks.find(t=>t.id===tid)?.work;}
  function acceptTask(ctx,mid,input,key){
   if(ctx.kind!=='local_user')fail('POLICY_DENIED','Task homologation requires local user',403);
   assertShape(input,['expectedRevision','expectedPlanVersion','expectedPlanHash','taskId','reason']);
@@ -138,7 +151,8 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   return command(ctx,'accept_task',key,{mid,...input,taskId,reason},(p,events)=>{
    const r=mission(p,mid);checkRev(r,input.expectedRevision);const cp=plan(r),body=JSON.parse(r.body);
    if(!cp||cp.version!==input.expectedPlanVersion||cp.hash!==input.expectedPlanHash)fail('REVISION_CONFLICT','Exact current plan required',409);
-   if(!['review','implemented'].includes(r.state))fail('INVALID_TRANSITION','Task acceptance requires review or implemented state',422);
+   if(!taskReviewAllowed(r,cp,taskId))fail('INVALID_TRANSITION','Task acceptance requires review or an executing explicit work contract',422);
+   assertNoUnsettledEffects(p,mid,taskId);
    const task=cp.tasks.find(t=>t.id===taskId);if(!task)fail('NOT_FOUND','Task not found',404);
    const blocked=blockers(p,r);if(blocked.includes(taskId))fail('POLICY_DENIED','Task awaits a blocking decision',403);
    if(leaseView(p,r).some(d=>d.taskId===taskId&&d.requiresReconciliation&&!['expired_observed'].includes(d.state)))fail('RECOVERY_REQUIRED','Release or reconcile live task leases first',409);
@@ -312,6 +326,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(['archived','validated','executing','blocked','suspended'].includes(r.state))fail('INVALID_TRANSITION','Review or resume mission before revising plan',422);
    if(retrospective&&r.current_plan_version!==null)fail('INVALID_INPUT','Retrospective registration is only valid when current planVersion is null');
    const body=JSON.parse(r.body),old=plan(r),normalized=normalizeMissionPlan(input.plan,body.scope,old);
+   assertNoUnsettledEffects(pid,mid);
    const leases=leaseView(pid,r);
    if(leases.some(x=>x.requiresReconciliation&&!['expired_observed'].includes(x.state)))fail('RECOVERY_REQUIRED','Release or reconcile live/unknown delegations before revising plan',409);
    let replan=null;
@@ -380,6 +395,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const fallbackResume=!body.resumeState?(r.current_plan_version?'planned':'preparing'):body.resumeState;
    const resume=['blocked','suspended'].includes(r.state)&&fallbackResume===target;
    const canUserArchive=target==='archived'&&['preparing','planned','review','implemented','awaiting_creator','blocked','suspended','validated'].includes(r.state);
+   if(resume||target==='archived'||target==='implemented')assertNoUnsettledEffects(pid,mid);
    if(target==='archived'){if(ctx.kind!=='local_user')fail('POLICY_DENIED','Archive requires local user',403);requireCoreAction(ctx,{operationKind:'mission.archive',missionId:mid,planVersion:r.current_plan_version,targetHash:plan(r)?.hash??null});}
    if(!resume&&!canUserArchive&&!TRANSITIONS[r.state].includes(target))fail('INVALID_TRANSITION',`Transition from "${r.state}" to "${target}" not permitted (allowed: ${['blocked','suspended'].includes(r.state)?fallbackResume:TRANSITIONS[r.state].filter(s=>s!=='validated').join(', ')||'none'})`,422);
    if(target==='implemented'&&blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
@@ -428,6 +444,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   return command(ctx,'validate',key,{mid,...input,reason,evidenceRefs:refs},(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);
    if(r.state==='archived')fail('INVALID_TRANSITION','Archived mission cannot be validated',422);
+   assertNoUnsettledEffects(pid,mid);
    if(!['implemented','review'].includes(r.state))fail('INVALID_TRANSITION','Mission must be in implemented or review state before human validation',422);
    if(blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
    const cp=plan(r);
@@ -570,7 +587,9 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  function checkCriterion(ctx,mid,input,key){
   assertShape(input,['expectedRevision','planVersion','taskId','criterionId']);const p=projectOf(ctx);
   const request={mid,...input},previous=retry(ctx,'check',key,request);if(previous)return previous;
-  const initial=mission(p,mid);checkRev(initial,input.expectedRevision);const initialPlan=plan(initial);if(!initialPlan||!['review','implemented'].includes(initial.state))fail('INVALID_TRANSITION','Current review/implemented plan required',422);
+  const initial=mission(p,mid);checkRev(initial,input.expectedRevision);const initialPlan=plan(initial);if(!initialPlan||!taskReviewAllowed(initial,initialPlan,input.taskId))fail('INVALID_TRANSITION','Current reviewable task required',422);
+  assertNoUnsettledEffects(p,mid,input.taskId);
+  if(initial.state==='executing'&&leaseView(p,initial).some(d=>d.taskId===input.taskId&&d.requiresReconciliation&&!['expired_observed'].includes(d.state)))fail('RECOVERY_REQUIRED','Release task lease before evaluating criterion',409);
   if(initialPlan.version!==input.planVersion)fail('REVISION_CONFLICT','Plan version changed',409,true);
   const criterion=initialPlan.tasks.find(t=>t.id===input.taskId)?.criteria.find(c=>c.id===input.criterionId);
   if(!criterion||criterion.type!=='technical'||criterion.check.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Only exact-file SHA-256 criterion supported; other checkers remain pending',503);
@@ -585,7 +604,9 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const after=baselineFor(p,{scope:JSON.parse(initial.body).scope});
   return command(ctx,'check',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);const cp=plan(r);
-   if(!cp||cp.version!==input.planVersion||cp.hash!==initialPlan.hash||!['review','implemented'].includes(r.state))fail('REVISION_CONFLICT','Check requires current review/implemented plan',409);
+   if(!cp||cp.version!==input.planVersion||cp.hash!==initialPlan.hash||!taskReviewAllowed(r,cp,input.taskId))fail('REVISION_CONFLICT','Check requires current reviewable task',409);
+   assertNoUnsettledEffects(pid,mid,input.taskId);
+   if(r.state==='executing'&&leaseView(pid,r).some(d=>d.taskId===input.taskId&&d.requiresReconciliation&&!['expired_observed'].includes(d.state)))fail('RECOVERY_REQUIRED','Release task lease before evaluating criterion',409);
    const evidenceId=randomUUID(),resultId=randomUUID();
    const receipt={evidenceId,scopeId:r.scope_id,missionId:mid,planVersion:cp.version,planHash:cp.hash,taskId:input.taskId,criterionId:criterion.id,criterionHash:digest(criterion),baselineDigest:digest(before),observedSha256:observed.sha256,issuer:'core-file-sha256-v1',trustClass:'deterministic_exact_file',coverage:{complete:true,path:criterion.check.path},status:observed.sha256===criterion.check.sha256?'passed':'failed',capturedAt:now()};
    const acceptance=evaluateAcceptance({criterion,planHash:cp.hash,planVersion:cp.version,missionId:mid,taskId:input.taskId,baseline:cp.baseline,liveBaseline:after,receipt,scopeId:r.scope_id});

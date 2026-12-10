@@ -90,11 +90,11 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,mis
  }
  function integrationPreview(ctx,mid){
   const p=actor(ctx),snap=expedition.inspect(ctx,mid),m=missions.read(ctx,mid);
-  if(!m.plan||!['executing','review'].includes(m.state)||snap.tasks.some(t=>t.state==='stale_baseline'))fail('STALE_BASELINE','Current mission baseline required',409);
+  if(!m.plan||!['executing','review'].includes(m.state)||snap.missionRecoveryRequired||snap.tasks.some(t=>t.state==='stale_baseline'))fail('STALE_BASELINE','Current mission baseline required',409);
   const contributions=[];
   for(const id of snap.waves.flat()){
    const task=snap.tasks.find(t=>t.taskId===id);
-   if(['recovery_required','awaiting_decision','awaiting_creator_authority','replan_required','retry_ready'].includes(task.state))continue;
+   if(!['review_pending','accepted'].includes(task.state)||task.latestDelegationState!=='review')continue;
    const current=task.worktrees.filter(w=>w.kind==='contribution'&&w.state==='created'&&w.planHash===m.plan.hash&&w.delegationId===task.latestDelegationId);
    if(current.length>1)fail('REVISION_CONFLICT','Multiple contribution candidates require explicit reconciliation',409);
    if(!current.length)continue;
@@ -135,7 +135,7 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,mis
   const fresh=preview(ctx,v.targetId);
   if(digest(fresh)!==digest(v.contribution))fail('REVISION_CONFLICT','Approved contribution changed',409);
   requireCoreAction(ctx,{operationKind:'worktree.integrate',missionId:fresh.missionId,planVersion:fresh.planVersion,targetHash:fresh.proposalHash,targetPaths:fresh.files.map(f=>f.path)});
-  const prepared=worktrees.create(ctx,{resourceId:fresh.resourceId,missionId:fresh.missionId,planVersion:fresh.planVersion,planHash:fresh.planHash,allowDirtySource:false});
+  const prepared=worktrees.create(ctx,{resourceId:fresh.resourceId,missionId:fresh.missionId,planVersion:fresh.planVersion,planHash:fresh.planHash,allowDirtySource:false},{taskId:fresh.taskId,delegationId:fresh.binding.delegationId,proposalId:fresh.proposalId});
   if(prepared.state!=='created'||prepared.contribution)return effect(ctx,intent);
   const applied=worktrees.applyExpeditionContribution(ctx,{resourceId:prepared.resourceId,expectedRevision:prepared.revision,expectedManifestHash:prepared.manifestHash,contribution:fresh},()=>{
    const next=preview(ctx,v.targetId);if(digest(next)!==digest(fresh))fail('REVISION_CONFLICT','Live contribution authorization changed',409);return next.binding;

@@ -75,11 +75,11 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   inspectConfig(run);
   return {target,run,rootHash:fingerprint(real),clean:run(['status','--porcelain=v1','-z','--untracked-files=all','--ignored']).length===0};
  }
- function create(ctx,input){
+ function create(ctx,input,expeditionBinding=null){
   const p=user(ctx);assertShape(input,['resourceId','missionId','planVersion','planHash','allowDirtySource']);
   const id=identifier(input.resourceId),mid=identifier(input.missionId),planHash=hashValue(input.planHash);
   if(!Number.isSafeInteger(input.planVersion)||input.planVersion<1||typeof input.allowDirtySource!=='boolean')fail('INVALID_INPUT','Explicit plan and dirty-source policy required');
-  const requestHash=digest(input),prior=row(p,id);
+  const requestHash=digest(expeditionBinding?{input,expeditionBinding}:input),prior=row(p,id);
   if(prior){const old=view(prior);if(old.requestHash===requestHash)return old;fail('IDEMPOTENCY_CONFLICT','Resource ID already used',409)}
   const m=missions.read(ctx,mid),plan=m.plan;
   if(!plan||plan.version!==input.planVersion||plan.hash!==planHash||plan.baseline?.status!=='observed'||!commitHash(plan.baseline.commit)||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Current observed mission baseline required',409);
@@ -95,7 +95,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const pending=tx(()=>{ensureProjectScope(db,p);if(row(p,id))fail('REVISION_CONFLICT','Resource already exists',409);
    const count=db.prepare('SELECT COUNT(DISTINCT resource_id) AS n FROM managed_worktree_revisions WHERE project_id=?').get(p).n;
    if(count>=100)fail('CAPACITY_EXCEEDED','Worktree history limit reached',409);
-   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,commit,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:!!status,baselineCoverage:'committed_tree_only',policyReceipt,requestHash,revision:1,state:'creating',createdAt:now(),updatedAt:now(),previousHash:null});
+   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,...(expeditionBinding?{taskId:identifier(expeditionBinding.taskId),delegationId:identifier(expeditionBinding.delegationId),proposalId:identifier(expeditionBinding.proposalId)}:{}),commit,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:!!status,baselineCoverage:'committed_tree_only',policyReceipt,requestHash,revision:1,state:'creating',createdAt:now(),updatedAt:now(),previousHash:null});
   });
   try{
    s.run(['worktree','add','--detach','--',target,commit]);

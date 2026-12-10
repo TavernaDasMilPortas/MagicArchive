@@ -327,7 +327,7 @@ function canonicalCatalog(root,pid){
  if(!pid||!root)return base;
  const additions=temporaryMages.permanentDefinitions({projectId:pid,kind:'project_agent',principalId:'agent:'+pid});
  const seen=new Set(base.agents.flatMap(e=>[e.id,...(e.aliases??[])]).map(x=>x.toLowerCase()));
- const agents=[...base.agents],conflicts=[...(base.conflicts??[])];
+ const agents=base.agents.map(e=>e.id==='guild.archmage'||e.aliases?.includes('guild.archmage')?{...e,primaryCustomAgent:{name:'magicarchive-archmage',artifact:'plugins/antigravity/agents/magicarchive-archmage.md',modelSelection:'host_inherit',mainAgent:true,subagent:false,hostDiscoveryStatus:'not_verified',fallback:'primary_agent_role'}}:e),conflicts=[...(base.conflicts??[])];
  for(const a of additions){
   if(seen.has(a.id.toLowerCase())){conflicts.push({type:'ascension_collision',agentId:a.id});continue;}
   seen.add(a.id.toLowerCase());
