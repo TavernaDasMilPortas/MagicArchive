@@ -16,7 +16,7 @@ function mageRow(a){
 }
 function temporaryRow(a){
  return {...row('entity',a.temporaryId,a.temporaryId,a.effectiveState??a.state,a.role,a.missionId,null,a.state==='ascension_proposed'?1:3),
- decisionAction:a.state==='ascension_proposed'&&Number.isSafeInteger(a.revision)?{operationKind:'mage.ascension.approve',targetRevision:a.revision}:null,
+ decisionAction:Number.isSafeInteger(a.revision)&&['ascension_proposed','ascension_approved','promoted_to_permanent'].includes(a.state)?{operationKind:a.state==='ascension_proposed'?'mage.ascension.approve':a.state==='ascension_approved'?'mage.ascension.activate':'mage.ascension.rollback',targetRevision:a.revision}:null,
  facts:facts([['Tipo','Temporário'],['Revisão',version(a.revision)],['Papel',a.role],['Competências',strings(a.competencies)],['Ownership',strings(a.paths)],['Origem',a.genealogy?.originMissionId],['Definição ancestral',a.genealogy?.parentDefinitionId],['Expiração',a.budget?.expiresAt],['Reservas',Number.isSafeInteger(a.budget?.usedRuns)&&Number.isSafeInteger(a.budget?.maxRuns)?a.budget.usedRuns+'/'+a.budget.maxRuns:null],['Ascensão proposta',a.ascensionProposal?.targetPermanentId],['Execução','Reserva cooperativa não comprova execução nativa']])};
 }
 function councilRow(q){
