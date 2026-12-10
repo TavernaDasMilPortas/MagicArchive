@@ -29,7 +29,7 @@
 | **M4.1** | D-V6-04, D-V6-08 | O01–O08, R-V6-04 | `packages/project-kit/delegation/dag-replan.mjs`, `apps/local-service/services/dag-coordination.mjs`, `tests/v6-m4-1-dag-failover.test.mjs` | `implemented_tested` | `node --test tests/v6-m4-1-dag-failover.test.mjs tests/orchestration-dag.test.mjs tests/operations.test.mjs tests/missions.test.mjs` (12/12 pass) |
 | **M4.2** | D-V6-08 | A08, O06–O08, R-V6-07 | `packages/project-kit/safe-path.mjs`, `apps/local-service/services/safe-leases.mjs`, `tests/v6-m4-2-safe-leases.test.mjs` | `implemented_tested` | `node --test tests/v6-m4-2-safe-leases.test.mjs tests/delegation.test.mjs tests/v6-m4-1-dag-failover.test.mjs` (4/4 pass) |
 | **M4.3** | D-V6-08 | O06–O10, R-V6-07 | `apps/local-service/services/managed-worktrees.mjs`, `tests/v6-m4-3-managed-worktrees.test.mjs` | `implemented_tested` | `node --test tests/v6-m4-3-managed-worktrees.test.mjs tests/integration-worktree.test.mjs` (2/2 pass) |
-| **M4.4** | D-V6-08, D-V6-12 | P01–P06, BL04, R-V6-07 | `packages/portal-unity/`, `apps/local-service/services/` | `pending` | — |
+| **M4.4** | D-V6-08, D-V6-12 | P01–P06, BL04, R-V6-07 | `packages/portal-unity/coordination.mjs`, `tests/v6-m4-4-unity-coordination.test.mjs` | `implemented_tested` | `node --test tests/v6-m4-4-unity-coordination.test.mjs tests/portal-unity.test.mjs tests/unity-integration.test.mjs` (5/5 pass) |
 | **M5.1** | D-V6-09 | P01–P05, R-V6-08 | `packages/project-kit/checkers/` | `pending` | — |
 | **M5.2** | D-V6-07, D-V6-09 | A09, BL06, R-V6-06, R-V6-08 | `apps/local-service/services/chamber.mjs`, `evaluations.mjs` | `pending` | — |
 | **M5.3** | D-V6-08, D-V6-09, D-V6-12 | P01–P06, P12, BL04, R-V6-08 | `packages/portal-unity/`, `integrations/unity/` | `pending` | — |

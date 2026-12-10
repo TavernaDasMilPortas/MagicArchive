@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M4.3
-currentSlice: M4.4
+lastCompletedSlice: M4.4
+currentSlice: M5.1
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -27,20 +27,21 @@ commits:
   - 79d1707e9ae2b3fd4f2f07300c12229cd092ecbe
   - 17b141a48ae05422e50f81f4c8172257ff84afbc
   - d345ec315f1ab1dd6cd6b3e868b5ec41f3621979
+  - 9f814dd1a093440e82e521f5a9a820e31c7755ce
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - apps/local-service/services/managed-worktrees.mjs
-  - tests/v6-m4-3-managed-worktrees.test.mjs
+  - packages/portal-unity/coordination.mjs
+  - tests/v6-m4-4-unity-coordination.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
-  - command: "node --test tests/v6-m4-3-managed-worktrees.test.mjs tests/integration-worktree.test.mjs"
-    result: "pass 2/2 (exit 0, 8.80s) em 2026-12-10"
+  - command: "node --test tests/v6-m4-4-unity-coordination.test.mjs tests/portal-unity.test.mjs tests/unity-integration.test.mjs"
+    result: "pass 5/5 (exit 0, 0.62s) em 2026-12-10"
 blockers:
-  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
-nextSlice: "M4.4 — Protocolo de coordenação Unity (packages/portal-unity/coordination.mjs)"
-nextAction: "Inspecionar packages/portal-unity/ e criar coordination.mjs para escrita exclusiva em cenas/prefabs/.meta e honestidade BL04 quando Editor estiver offline"
+  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; Gate M4 completo em fixtures locais"
+nextSlice: "M5.1 — Guardiões canônicos e verificadores determinísticos (packages/project-kit/checkers/)"
+nextAction: "Inspecionar packages/project-kit/checkers/ para consolidar registro canônico de verificadores com coverage, baselineDigest e recusa de autoaceitação"
 ```
 
 ## Ledger de Fatias V6
@@ -67,7 +68,8 @@ nextAction: "Inspecionar packages/portal-unity/ e criar coordination.mjs para es
 | **M3.4** | `implemented_tested` | `79d1707` | Criado `packages/adapter-antigravity/native-handshake.mjs` (`validateNativeHandshake`, `normalizeWindowsSafePath`) e integrado `dispatchBridgeJsonRpc` em `packages/mcp-server/pilot-app-bridge.mjs`: validação explícita de versão de host Antigravity/protocolo MCP, supressão honesta de UI/botões placebo quando MCP App não está disponível, e segurança de caminhos Windows com espaços e Unicode. Verificado com suíte completa M3 + M0.5 (`7/7 pass`). | **Gate M3 atingido em fixtures!** Avançar para `M4.1` (Coordenação segura / DAG dinâmico). |
 | **M4.1** | `implemented_tested` | `17b141a` | Criados `packages/project-kit/delegation/dag-replan.mjs` (`validateDagTopology`, `replanDagOnFailure`) e `apps/local-service/services/dag-coordination.mjs` (`openDagCoordination`, tabela `mission_compensations`): rejeição de ciclos/deps ausentes, failover de especialista preservando tarefas validadas, teto de 2 rodadas de correção antes do Conselho e compensação idempotente por `idempotencyKey`. Verificado com `v6-m4-1`, `orchestration-dag`, `operations` e `missions` (`12/12 pass`). | Avançar para `M4.2` (Safe path & leases cooperativos). |
 | **M4.2** | `implemented_tested` | `d345ec3` | Endurecido `packages/project-kit/safe-path.mjs` (bloqueio de nomes curtos 8.3 `~1`, ADS `:stream`, UNC, colisões por case-folding Windows em `validateSafeBatchPaths`) e criado `apps/local-service/services/safe-leases.mjs` (`createSafeLeaseGuard`: bloqueio de symlinks/junctions em leases, conflitos compostos `.meta`/pasta e expiração segura com `fencingEpoch`). Verificado com `v6-m4-2`, `delegation` e `v6-m4-1` (`4/4 pass`). | Avançar para `M4.3` (Worktrees gerenciadas e gate de merge). |
-| **M4.3** | `implemented_tested` | *(commit desta fatia)* | Adicionados `preMergeCheck` (validação read-only de árvore limpa, origem limpa e `git merge-tree --write-tree` com exigência de aprovação humana) e `recoverInterruptedWorktree` (reconciliação segura sem apagar arquivos sujos) em `apps/local-service/services/managed-worktrees.mjs`. Verificado com `tests/v6-m4-3-managed-worktrees.test.mjs` e `integration-worktree` (`2/2 pass`). | Avançar para `M4.4` (Protocolo de coordenação Unity). |
+| **M4.3** | `implemented_tested` | `9f814dd` | Adicionados `preMergeCheck` (validação read-only de árvore limpa, origem limpa e `git merge-tree --write-tree` com exigência de aprovação humana) e `recoverInterruptedWorktree` (reconciliação segura sem apagar arquivos sujos) em `apps/local-service/services/managed-worktrees.mjs`. Verificado com `tests/v6-m4-3-managed-worktrees.test.mjs` e `integration-worktree` (`2/2 pass`). | Avançar para `M4.4` (Protocolo de coordenação Unity). |
+| **M4.4** | `implemented_tested` | *(commit desta fatia)* | Criado `packages/portal-unity/coordination.mjs` (`createUnityCoordinationGuard`, `auditUnityMetaPairing`, `evaluateUnityVerificationState`, tabela `unity_asset_locks`): escrita exclusiva `.unity`/`.prefab`/`.meta`, bloqueio em PlayMode/compilação, auditoria estática de `.meta` órfãos/ausentes/GUIDs duplicados e honestidade BL04 quando Unity Editor está offline. Verificado com `v6-m4-4`, `portal-unity` e `unity-integration` (`5/5 pass`). | **Gate M4 atingido em fixtures!** Avançar para `M5.1` (Guardiões & Verificadores). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.
