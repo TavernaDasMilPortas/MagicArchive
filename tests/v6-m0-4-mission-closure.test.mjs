@@ -14,18 +14,18 @@ function makeMissionHarness(dir) {
   mkdirSync(join(dir, 'data'), { recursive: true });
   const fileBytes = 'public class StudioV2 {}\n';
   const fileHash = sha256(fileBytes);
-  const baseline = { gitHead: 'a'.repeat(40), status: 'observed', commit: 'a'.repeat(40), dirtyDigest: 'b'.repeat(64) };
+  let baseline = { gitHead: 'a'.repeat(40), status: 'observed', commit: 'a'.repeat(40), dirtyDigest: 'b'.repeat(64) };
   const store = openStore(dbPath);
   const missions = openMissions(store.db, {
     baselineFor: () => baseline,
     inspectFile: (_pid, p) => ({ path: p, sha256: fileHash })
   });
-  return { dbPath, store, missions, fileHash };
+  return { dbPath, store, missions, fileHash, changeBaseline:()=>{baseline={...baseline,dirtyDigest:'c'.repeat(64)}}, restoreBaseline:()=>{baseline={...baseline,dirtyDigest:'b'.repeat(64)}} };
 }
 
 test('M0.4: closure gates separate run finished, implemented, validated, archived and block stale/agent/technical bypass', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-m04-closure-'));
-  let { dbPath, store, missions, fileHash } = makeMissionHarness(dir);
+  let { dbPath, store, missions, fileHash, changeBaseline, restoreBaseline } = makeMissionHarness(dir);
   const pid = 'project-m04closure01';
   const userCtx = { kind: 'local_user', principalId: 'local-user', projectId: pid };
   const agentCtx = { kind: 'project_agent', principalId: `agent:${pid}`, projectId: pid };
@@ -122,6 +122,14 @@ test('M0.4: closure gates separate run finished, implemented, validated, archive
     );
 
     assert.throws(()=>missions.validate(userCtx,m.missionId,{expectedRevision:m.revision,reason:'Missing human evidence'},'m04-missing-human'),e=>e.code==='INVALID_TRANSITION'&&/Pending human criteria/.test(e.message));
+    changeBaseline();
+    assert.equal(missions.diagnose(userCtx,m.missionId).closureGates.canValidate,false);
+    assert.throws(()=>missions.validate(userCtx,m.missionId,{expectedRevision:m.revision,reason:'Stale baseline',acceptAllHumanCriteria:true},'m04-stale-baseline'),{code:'STALE_BASELINE'});
+    restoreBaseline();
+    const original=store.db.prepare('SELECT evidence_id,artifact_hash FROM evidence WHERE kind=\'criterion_check\'').get();
+    store.db.prepare('UPDATE evidence SET artifact_hash=? WHERE evidence_id=?').run('f'.repeat(64),original.evidence_id);
+    assert.throws(()=>missions.validate(userCtx,m.missionId,{expectedRevision:m.revision,reason:'Tampered receipt',acceptAllHumanCriteria:true},'m04-tampered-evidence'),{code:'INTEGRITY_FAILED'});
+    store.db.prepare('UPDATE evidence SET artifact_hash=? WHERE evidence_id=?').run(original.artifact_hash,original.evidence_id);
     // 5. Grouped human criteria acceptance + validation + idempotent retry + restart persistence
     const validated = missions.validate(userCtx, m.missionId, {
       expectedRevision: m.revision,
@@ -136,6 +144,7 @@ test('M0.4: closure gates separate run finished, implemented, validated, archive
     assert.equal(validated.humanHomologation.approved, true);
     assert.equal(validated.humanHomologation.planVersion, 1);
     assert.equal(validated.humanHomologation.groupedAcceptedCriteria.length, 2);
+    assert.equal(validated.humanHomologation.closureEvidence.verified.length,3);
 
     // Idempotent retry returns exact same validated mission state
     const validatedRetry = missions.validate(userCtx, m.missionId, {

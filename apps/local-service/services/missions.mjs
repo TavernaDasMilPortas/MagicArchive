@@ -80,6 +80,36 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    return {delegationId:d.delegationId,taskId:d.taskId,planVersion:d.planVersion,specialistId:d.specialistId,state,revision:d.revision??null,leaseExpiresAt:d.leaseExpiresAt??null,correctionCount:d.correctionCount??0,evidenceRefs:Array.isArray(d.evidenceRefs)?d.evidenceRefs:[],requiresReconciliation:active,ownershipGranted:false};
   });
  }
+ // Re-read canonical evidence, not just the cached accepted bit. Human
+ // homologation remains a separate decision and does not manufacture a
+ // deterministic receipt or an independent host reviewer.
+ function verifyClosureReceipts(p,r,body,cp){
+  const live=baselineFor(p,{scope:body.scope});
+  if(live.status!=='observed'||digest(live)!==digest(cp.baseline))fail('STALE_BASELINE','Live workspace differs from reviewed plan; refresh and recheck before validation',409);
+  const latest=db.prepare('SELECT evidence_id,accepted,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? AND task_id=? AND criterion_id=? ORDER BY rowid DESC LIMIT 1');
+  const evidence=db.prepare('SELECT kind,provenance,baseline_digest,artifact_hash,body FROM evidence WHERE scope_id=? AND evidence_id=?');
+  const verified=[];
+  for(const t of cp.tasks)for(const c of t.criteria){
+   if(c.type==='human'){
+    const item=(body.manualEvidence??[]).filter(x=>x.planVersion===cp.version&&x.taskId===t.id&&x.criterionId===c.id).at(-1);
+    const row=item&&evidence.get(r.scope_id,item.evidenceId);
+    if(!item||item.outcome!=='passed'||item.actor!=='local-user'||!row||row.kind!=='human_homologation'||row.provenance!=='local_user_manual_homologation'||row.artifact_hash!==digest(item)||digest(JSON.parse(row.body))!==digest(item))fail('INTEGRITY_FAILED','Human criterion evidence is missing or inconsistent: '+c.id,422);
+    verified.push({taskId:t.id,criterionId:c.id,evidenceId:item.evidenceId,kind:'human_homologation'});
+    continue;
+   }
+   const result=latest.get(p,r.mission_id,cp.version,t.id,c.id),row=result&&evidence.get(r.scope_id,result.evidence_id);
+   if(!result||result.accepted!==1||!row||row.kind!=='criterion_check'||row.provenance!=='core_file_sha256_v1')fail('INTEGRITY_FAILED','Technical criterion receipt missing: '+c.id,422);
+   const receipt=JSON.parse(row.body),recorded=JSON.parse(result.body);
+   const acceptance=evaluateAcceptance({criterion:c,planHash:cp.hash,planVersion:cp.version,missionId:r.mission_id,taskId:t.id,baseline:cp.baseline,liveBaseline:live,receipt,scopeId:r.scope_id});
+   if(!acceptance.accepted||digest(acceptance)!==digest(recorded)||receipt.evidenceId!==result.evidence_id||row.baseline_digest!==receipt.baselineDigest||row.artifact_hash!==receipt.observedSha256)fail('INTEGRITY_FAILED','Technical criterion receipt invalid: '+c.id,422);
+   const observed=inspectFile(p,c.check.path);
+   if(observed?.path!==c.check.path||observed.sha256!==receipt.observedSha256)fail('STALE_BASELINE','Criterion bytes changed after review: '+c.id,409);
+   verified.push({taskId:t.id,criterionId:c.id,evidenceId:receipt.evidenceId,kind:'criterion_check'});
+  }
+  const after=baselineFor(p,{scope:body.scope});
+  if(after.status!=='observed'||digest(after)!==digest(live))fail('STALE_BASELINE','Workspace changed during validation; repeat review',409);
+  return {baselineDigest:digest(live),verified};
+ }
  function computeClosureGates(p,r,body,cp,blockingTasks,openRuns){
   const techRows=cp?db.prepare('SELECT task_id AS taskId,criterion_id AS criterionId,accepted,result_id AS resultId FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? ORDER BY rowid DESC LIMIT 500').all(p,r.mission_id,cp.version):[];
   const latestTech=new Map();
@@ -201,6 +231,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    recoveryGuidance.push({step:recoveryGuidance.length+1,tool:'POST /api/v1/missions/:id/validate (local_user)',reason:'Mission is implemented and awaiting local user homologation before archiving'});
   }
   const closureGates=computeClosureGates(p,r,body,cp,blockingTasks,openRuns);
+  if(cp&&!baselineMatches&&['review','implemented'].includes(r.state)){closureGates.canValidate=false;closureGates.nextAction='refresh_baseline_and_recheck';}
   if(closureGates.staleHomologation){
    inconsistencies.push({
     code:'stale_homologation',
@@ -370,6 +401,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    for(const {task,crit} of groupedIds){
     const existing=(body.manualEvidence??[]).filter(m=>m.planVersion===cp.version&&m.taskId===task.id&&m.criterionId===crit.id).at(-1);
     if(existing?.outcome==='passed')continue;
+    if(existing?.outcome==='failed')fail('INVALID_TRANSITION','Failed human criterion must be explicitly rechecked: '+crit.id,422);
     const evidenceId=randomUUID(),at=now();
     const record={evidenceId,planVersion:cp.version,taskId:task.id,criterionId:crit.id,outcome:'passed',notes:reason,evidenceRefs:refs,actor:'local-user',groupedHomologation:true,at};
     body.manualEvidence=[...(body.manualEvidence??[]),record];
@@ -382,7 +414,8 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(gates.failedTechnicalCriteria.length)fail('INVALID_TRANSITION',`Failed technical criterion blocks validation: ${gates.failedTechnicalCriteria.map(x=>x.criterionId).join(', ')}`,422);
    if(gates.pendingTechnicalCriteria.length)fail('INVALID_TRANSITION',`Missing technical evidence blocks validation: ${gates.pendingTechnicalCriteria.map(x=>x.criterionId).join(', ')}`,422);
    if(gates.pendingHumanCriteria.length)fail('INVALID_TRANSITION',`Pending human criteria block validation: ${gates.pendingHumanCriteria.map(x=>x.criterionId).join(', ')}`,422);
-   body.humanHomologation={approved:true,planVersion:cp.version,planHash:cp.hash,missionRevision:r.revision+1,reason,evidenceRefs:refs,groupedAcceptedCriteria,actor:'local-user',at:now()};
+   const closureEvidence=verifyClosureReceipts(pid,r,body,cp);
+   body.humanHomologation={approved:true,planVersion:cp.version,planHash:cp.hash,missionRevision:r.revision+1,reason,evidenceRefs:refs,groupedAcceptedCriteria,closureEvidence,actor:'local-user',at:now()};
    const next=update(r,'validated',body);
    journal(ctx,next,'state_changed',{from:r.state,to:'validated',reason,planVersion:cp.version,planHash:cp.hash,actor:'local-user',revision:next.revision},events,refs);
    return view(next);
