@@ -8,9 +8,9 @@ import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs
 
 export const HUMAN_INTENT_CONTRACT_VERSION=1;
 const operationKind='task.authorize';
-const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest']);
+const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile']);
 const TTL=10*60*1000;
-export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=null,council=null,agentProjections=null,now=()=>Date.now()}={}){
+export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=null,council=null,agentProjections=null,nativeExecution=null,now=()=>Date.now()}={}){
  function principal(ctx,admin=false){
   if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||(admin&&ctx.kind!=='local_user'))fail('POLICY_DENIED','Authenticated local creator required for decision',403);
   return identifier(ctx.projectId);
@@ -43,6 +43,12 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
   return {...binding,missionRevision:mission.revision,baselineHash:digest(m.liveBaseline),expectedCurrentApprovalId:authority.approvalId,currentApprovalHash:authority.approvalHash,targetHash:authority.targetHash,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,computedRisk:'R2',operationKind,reason:a.reason};
  }
  function domainSnapshot(ctx,a){
+  if(a.operationKind.startsWith('native.')){
+   if(!nativeExecution)fail('CAPABILITY_UNAVAILABLE','Native execution service unavailable',503);
+   const nativeRun=a.operationKind==='native.run'?nativeExecution.prepare(ctx,a.targetId).binding:a.operationKind==='native.cancel'?nativeExecution.cancelPreview(ctx,a.targetId):nativeExecution.reconcilePreview(ctx,a.targetId);
+   if(a.operationKind==='native.run'&&nativeRun.targetRevision!==a.targetRevision)fail('REVISION_CONFLICT','Reservation revision changed',409);
+   return {operationKind:a.operationKind,targetId:a.targetId,targetRevision:a.targetRevision,targetHash:digest(nativeRun),nativeRun,missionId:nativeRun.missionId??null,computedRisk:'R3',policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,reason:a.reason};
+  }
   if(a.operationKind.startsWith('mage.projection.')){
    if(!agentProjections)fail('CAPABILITY_UNAVAILABLE','Projection service unavailable',503);
    const projection=a.operationKind==='mage.projection.install'?agentProjections.prepare(ctx,a.targetId).binding:agentProjections.rollbackPreview(ctx,a.targetId);
@@ -71,7 +77,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
    ...(mage?{targetPermanentId:record.ascensionProposal?.targetPermanentId??null,evidenceRefs:record.ascensionProposal?.evidenceRefs??[],...(activate?{activationPreview:service.activationPreview(ctx,a.targetId)}:{}),...(rollback?{definitionHash:record.activationReceipt?.definitionHash??null}:{})}:{tier:record.tier,question:record.question,...(review?{decision:a.decision,evidenceRefs:a.evidenceRefs}:{outcome:a.outcome,decision:a.decision,criteriaUsed:a.criteriaUsed,evidenceRefs:a.evidenceRefs})})};
  }
  function normalizedDomain(input){
-  const mage=input.operationKind.startsWith('mage.'),review=input.operationKind==='council.review.attest';
+  const mage=input.operationKind.startsWith('mage.')||input.operationKind.startsWith('native.'),review=input.operationKind==='council.review.attest';
   const common=['operationKind','targetId','targetRevision','reason','idempotencyKey'];
   const fields=mage?common:review?[...common,'decision','evidenceRefs']:[...common,'outcome','decision','criteriaUsed','evidenceRefs'];
   assertShape(input,fields,fields);
@@ -146,7 +152,9 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
    if(a.decision==='approve'){
     const live=snapshot(ctx,b.preview);
     if(digest(live)!==b.previewHash)fail('REVISION_CONFLICT','Mission, baseline, policy or prior grant changed',409);
-    if(live.operationKind.startsWith('mage.projection.')){
+    if(live.operationKind.startsWith('native.')){
+     receipt={kind:live.operationKind==='native.run'?'canonical_native_run_authorization':live.operationKind==='native.cancel'?'canonical_native_cancel_authorization':'canonical_native_reconcile_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
+    }else if(live.operationKind.startsWith('mage.projection.')){
      receipt={kind:'canonical_projection_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
     }else if(live.operationKind==='council.review.attest'){
      const result=council.attestHumanReview(ctx,{requestId:live.targetId,expectedRevision:live.targetRevision,recommendation:live.decision,reason:live.reason,evidenceRefs:live.evidenceRefs});
@@ -177,7 +185,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
  }
  function pendingDomain(ctx){
   const p=principal(ctx);
-  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest') ORDER BY rowid DESC LIMIT 21").all(p);
+  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile') ORDER BY rowid DESC LIMIT 21").all(p);
   return {items:rows.slice(0,20).map(view).map(publicView),truncated:rows.length>20};
  }
  return {request,read,current,currentSummaries,pendingForMission,pendingDomain,readForDecision,decide};
