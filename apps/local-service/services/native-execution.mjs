@@ -117,7 +117,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   try{
    const {binding,definition}=fresh,reviewSpec=binding.review?{requestId:binding.review.requestId,revision:binding.review.revision,evidenceRefs:binding.review.evidenceRefs}:null,base=ensureSafeDirectory(dataDir,'native-runs');scratch=mkdtempSync(join(base,'run-'));scratchIdentity=lstatSync(scratch);
    const recorded=row(p,id),record=JSON.parse(recorded.acceptance_receipt_json);
-   record.scratchRel=relative(realpathSync.native(dataDir),scratch).replaceAll('\\\\','/');record.scratchIdentityHash=digest({dev:scratchIdentity.dev,ino:scratchIdentity.ino});
+   record.scratchRel=relative(realpathSync.native(dataDir),scratch).split(/[/\\\\]/).join('/');record.scratchIdentityHash=digest({dev:scratchIdentity.dev,ino:scratchIdentity.ino});
    db.prepare('UPDATE adapter_dispatches SET acceptance_receipt_json=? WHERE project_id=? AND dispatch_id=? AND status=?').run(JSON.stringify(record),p,id,'dispatch_intent');
    // Only exact previously inspected and approved bytes are staged.
    for(const file of binding.files){
@@ -143,7 +143,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    if(!binding.managedContribution&&onManagedCompleted){try{onManagedCompleted(ctx,binding,id)}catch{/* Output retained; do not claim lease release. */}}
    if(binding.review&&onReviewCompleted){let attachment;try{const q=onReviewCompleted(ctx,{requestId:binding.review.requestId,expectedRevision:binding.review.revision,dispatchId:id});attachment={state:'attached',requestId:q.requestId,revision:q.revision}}catch(e){attachment={state:'unattached',reason:e.code??'review_attachment_unavailable'}}const current=row(p,id),receipt=JSON.parse(current.completion_receipt_json);db.prepare("UPDATE adapter_dispatches SET completion_receipt_json=?,updated_at=? WHERE project_id=? AND dispatch_id=? AND status='completed'").run(JSON.stringify({...receipt,reviewAttachment:attachment}),clock(),p,id);}
   }catch(e){settle(p,id,controller.signal.aborted&&!hostAttempted?'cancelled':'recovery_required',{reason:e.code??'native_effect_unverified',hostExecutionVerified:false,historicalHostExecutionObserved:hostResult?.hostExecutionVerified===true,externalRunRef:hostResult?.externalRunRef??null,summaryDigest:hostResult?.summaryDigest??null});}
-  finally{if(scratch&&scratchIdentity){try{const terminal=row(p,id)?.status;if(hostAttempted&&!['completed','mock_completed'].includes(terminal))return;const current=lstatSync(scratch);if(!current.isSymbolicLink()&&current.dev===scratchIdentity.dev&&current.ino===scratchIdentity.ino)rmSync(scratch,{recursive:true,force:true})}catch{}}}
+  finally{if(scratch&&scratchIdentity){try{const terminal=row(p,id)?.status;if(!hostAttempted||['completed','mock_completed'].includes(terminal)){const current=lstatSync(scratch);if(!current.isSymbolicLink()&&current.dev===scratchIdentity.dev&&current.ino===scratchIdentity.ino)rmSync(scratch,{recursive:true,force:true})}}catch{}}}
  }
  function cancel(ctx,intent){
   const p=actor(ctx,true),v=intent.preview;

@@ -30,3 +30,27 @@ Branch: `magicarchive-post-pilot-v6`. Esta rodada parte de `d38196b7d281439e653f
 - Regressões preparadas em `tests/v6-n4-expedition.test.mjs` e `tests/v6-n4-expedition-closure.test.mjs`, sem alegação de execução bem-sucedida.
 
 **Estado:** código entregue nas oito frentes, com restrições acima. CLOSE-10/11/12/13 permanecem sujeitos à verificação normativa, integração de capacidades não demonstradas e homologação N7; não são marcados como PASS.
+
+## Complemento de fechamento — rodada final de desenvolvimento
+
+As pendências de código do relatório inicial foram tratadas na sequência de commits iniciada após `7000b6d33484be59e6b029a54235870c9230d963`.
+
+| Gate | Implementação entregue |
+| --- | --- |
+| CLOSE-10 | Artefatos isolados vinculados a lease e baseline, orçamento conservador de disco, integração de ancestrais aceitos, conferência final dos critérios e publicação CAS de branch local de revisão após homologação. |
+| CLOSE-11 | DAG com reaproveitamento de aceites somente se contrato, baseline e predecessores continuam idênticos; ledger de compensações persistente, recuperação explícita sem repetição; execução isolada serial por padrão, até dois workers quando habilitado localmente e ambos autorizados e com reservas válidas. Contexto de execução incerta preservado. |
+| CLOSE-12 | Descoberta de capacidades Unity pelo broker; teste EditMode/PlayMode somente com CLI observado e raiz/locks válidos; compilação explícita UPM em worktree, recibo nonce/commit/plano/versão e Editor ocioso; Roslyn com contexto de assembly e escopo declarado, exclusivamente diagnóstico. |
+| CLOSE-13 | Guardiões determinísticos de metadados/GUID e ciclos asmdef locais, contratos versionados, cache persistente por projeto/commit/plano/entrada, prova reobservada no aceite e integração; Câmara comparável e aceite humano independente da declaração do agente. |
+
+### Decisões operacionais e limites
+- A main e o projeto Fragmentos não foram modificados. A publicação cria uma branch **local de revisão**, sem merge/push.
+- A opção local `nativeParallelWorkers: 2` permite duas invocações CLI isoladas, com aprovação individual; padrão permanece 1. Não comprova Swarm ou execução paralela de Custom Agents dentro do App. Execuções reais e cancelamento pertencem à homologação N7.
+- A compilação UPM observa estado de compilação e Editor ocioso na chamada de batch; não é demonstração de recarga interativa do Editor humano aberto. Nenhuma segunda instância é autorizada quando há lock. Roslyn não substitui compile Unity; checkers sem contrato verificável permanecem bloqueados.
+- A Câmara não promove automaticamente uma alternativa anterior: seleção e aceite seguem o fluxo de contribuição e revisão; não se confunde comparação com promoção de código.
+- A revisão é independente da declaração do agente, por autoridade do Criador e evidências determinísticas; uma identidade nativa de revisor externo não é presumida.
+- Persistência, execução e fidelidade visual no host real são itens de N7; a CI usa fixtures temporárias e Chromium, não Antigravity/Unity reais.
+
+### Regressões
+`tests/v6-n4-expedition-e2e.test.mjs` cobre quatro tarefas, predecessores, reaproveitamento após replan, aprovação pelo broker, Git isolado, integração, homologação, branch de revisão e arquivo, além de compensação interrompida e invalidação de cache. A etapa de suite completa Ubuntu da execução 48654757175 passou; resultados do workflow integral e dos commits subsequentes devem ser consultados no Actions pelo SHA correspondente. O smoke anterior foi corrigido e passou nos workflows 48651645782, 48651858710, 48652319677, 48652783700 e 48653408901, sem alegar homologação no host.
+
+**Estado de entrega:** escopo de desenvolvimento N4 consolidado com as restrições explicitadas; aceite formal CLOSE-10–13 depende das evidências da homologação N7 e da CI do SHA final. Não marcar PASS normativo sem as evidências exigidas.

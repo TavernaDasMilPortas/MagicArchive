@@ -109,6 +109,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
           { port }
         );
       }
+      if(name==='portal_get_expedition'){const {expectedProjectId,...rest}=args;const v=mcp('get_expedition_desk',rest);return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]};}
       if(name==='portal_get_desk'){const {expectedProjectId,...rest}=args;const v=mcp('get_arcane_desk',rest);return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]};}
       if (name === 'portal_request_local_consent') {
         const payload = {
@@ -252,6 +253,14 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
       };
     });
 
+    // Exercise the new native Expedition projection, without host effects.
+    await frame.locator('.aa-sidebar').getByRole('button',{name:'Missões',exact:true}).click();
+    await frame.getByText('Browser fixture mission',{exact:true}).first().click();
+    await frame.getByRole('button',{name:'Abrir Grande Expedição',exact:true}).click();
+    await frame.getByText('Exact baseline bytes',{exact:true}).waitFor();
+    assert(calls.includes('portal_get_expedition'));
+    await frame.getByRole('button',{name:'Unity e Guardiões',exact:true}).click();
+    await frame.getByRole('heading',{name:'Capacidades Unity',exact:true}).waitFor();
     // Rooms & mission inspection
     for (const [label, heading] of [
       ['Missões', 'Missões & Conselho'],
