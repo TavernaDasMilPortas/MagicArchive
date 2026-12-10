@@ -1,0 +1,54 @@
+// Canonical catalog -> documented Custom Agent projection. The creator approves
+// a fresh byte-level preview. Disk effects never occur in the SQLite decision transaction.
+import {realpathSync} from 'node:fs';
+import {digest,fail} from '../../../packages/domain/commands.mjs';
+import {identifier} from '../../../packages/domain/missions.mjs';
+import {previewAgentMaterialization,applyAgentMaterialization,rollbackAgentMaterialization,listAgentMaterializations} from '../../../packages/adapter-antigravity/agent-materializer.mjs';
+export function openAgentProjections({rootFor,catalogFor,dataDir}){
+ function project(ctx,user=false){
+  if(!ctx||!['project_agent','local_user'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||user&&ctx.kind!=='local_user')fail('POLICY_DENIED','Local project authority required',403);
+  return identifier(ctx.projectId);
+ }
+ function root(p){const v=rootFor(p);if(!v)fail('NOT_FOUND','Project root unavailable',404);return realpathSync.native(v)}
+ function list(ctx){return listAgentMaterializations({dataDir,projectId:project(ctx)})}
+ function prepare(ctx,targetId){
+  const p=project(ctx),r=root(p),id=identifier(targetId);
+  const entry=catalogFor(p).find(x=>x.id===id&&(x.state??'active')==='active'&&x.routingEligible!==false);
+  const d=entry?.definition;
+  if(!d||d.scope!=='local'||d.projectId!==p||d.artifactKind!=='agent_definition'||!d.executableMage)fail('POLICY_DENIED','Active local agent definition required',403);
+  const previous=list(ctx).filter(x=>x.definitionId===id&&x.hostProjectionSurface==='.agents/agents').at(-1);
+  if(previous&&['materialization_intent','recovery_required','rollback_intent'].includes(previous.state))fail('RECOVERY_REQUIRED','Recover previous projection before writing',409);
+  const lastKnownHashes=previous?.state==='materialized'?Object.fromEntries(previous.files.map(f=>[f.path,f.nextHash])):{};
+  const preview=previewAgentMaterialization({root:r,definition:d,toolScope:['read_file'],hostContract:{syntaxVersion:'antigravity-documented-v1'},projectToHostAgentsDir:true,documentedCandidate:true,lastKnownHashes});
+  if(!preview.ready||preview.files.some(f=>f.customizationConflict))fail('CUSTOMIZATION_CONFLICT','Projection conflicts with existing customization; preserve human changes',409);
+  const binding={definitionId:id,definitionHash:digest(d),rootFingerprint:digest(r),previewHash:preview.previewHash,files:preview.files.map(({content,...f})=>f),hostDiscoveryStatus:'not_tested',executionAuthorized:false};
+  return {binding,preview};
+ }
+ function rollbackPreview(ctx,targetId){
+  const p=project(ctx),r=root(p),id=identifier(targetId);
+  const record=list(ctx).find(x=>x.materializationId===id);
+  if(!record||!['materialized','materialization_intent','recovery_required','rollback_intent'].includes(record.state))fail('INVALID_TRANSITION','Recoverable projection required',422);
+  return {definitionId:record.definitionId,materializationId:id,recordHash:digest(record),rootFingerprint:digest(r),files:record.files,hostDiscoveryStatus:'not_tested',executionAuthorized:false};
+ }
+ function apply(ctx,intent){
+  const p=project(ctx,true),r=root(p);
+  if(intent.projectId!==p||intent.state!=='approved'||intent.receipt?.kind!=='canonical_projection_authorization')fail('POLICY_DENIED','Approved projection intent required',403);
+  const v=intent.preview;
+  if(v.operationKind==='mage.projection.install'){
+   // An identical completed operation may be read again, but never replayed after rollback.
+   const operationId='mat-'+digest(intent.intentId).slice(0,40),prior=list(ctx).find(x=>x.materializationId===operationId);
+   if(prior){if(prior.state==='materialized'&&prior.previewHash===v.projection.previewHash&&v.projection.rootFingerprint===digest(r))return prior;fail('RECOVERY_REQUIRED','Projection already applied or recovery required',409)}
+   const fresh=prepare(ctx,v.targetId);
+   if(digest(fresh.binding)!==digest(v.projection))fail('REVISION_CONFLICT','Catalog, workspace or preview changed; request new confirmation',409);
+   return applyAgentMaterialization({root:r,dataDir,projectId:p,preview:fresh.preview,expectedPreviewHash:fresh.preview.previewHash,confirm:true,operationId});
+  }
+  if(v.operationKind==='mage.projection.rollback'){
+   const record=list(ctx).find(x=>x.materializationId===v.targetId);
+   if(record?.state==='rolled_back'&&v.projection.rootFingerprint===digest(r))return record;
+   if(digest(rollbackPreview(ctx,v.targetId))!==digest(v.projection))fail('REVISION_CONFLICT','Rollback preview changed',409);
+   return rollbackAgentMaterialization({root:r,dataDir,projectId:p,materializationId:v.targetId,confirm:true});
+  }
+  fail('POLICY_DENIED','Unknown projection intent',403);
+ }
+ return {prepare,rollbackPreview,list,apply};
+}
