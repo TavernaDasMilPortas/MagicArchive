@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M5.4
-currentSlice: M6.1
+lastCompletedSlice: M6.1
+currentSlice: M6.2
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -32,21 +32,21 @@ commits:
   - f5553a81d223ea0e2a02c49615df1ab7c5c9ea9d
   - 44a6395b3efe652ca8d1c923ef46e27397f5c372
   - ac8dfbd8298058b8ab076c172521704f972b21c5
+  - 3b307c58f28d2bd5f3623f2be2b67a224419b4fc
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - apps/local-service/services/tool-forge.mjs
-  - apps/local-service/services/forge-mission-use.mjs
-  - tests/v6-m5-4-tool-forge.test.mjs
+  - apps/local-service/services/academy-graduation.mjs
+  - tests/v6-m6-1-academy-graduation.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
-  - command: "node --test tests/v6-m5-4-tool-forge.test.mjs tests/forge-mission-use.test.mjs tests/tool-forge.test.mjs tests/forge-sandbox.test.mjs"
-    result: "pass 6/6 (exit 0, 0.46s) em 2026-12-10"
+  - command: "node --test tests/v6-m6-1-academy-graduation.test.mjs tests/v6-m5-2-chamber-evaluations.test.mjs tests/evaluations.test.mjs"
+    result: "pass 3/3 (exit 0, 0.83s) em 2026-12-10"
 blockers:
-  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; Gate M5 completo em fixtures locais"
-nextSlice: "M6.1 — Academia completa & Curadoria v1->v2 integrada (learning-curation.mjs, entity-evolution.mjs, lifecycle.mjs, staging.mjs)"
-nextAction: "Integrar ciclo completo de promoção/genealogia/sandbox v1->v2 na Academia preservando aprovação humana e bloqueio de regressão"
+  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
+nextSlice: "M6.2 — Integração contínua Fundação + Academia (incremental-evolution.mjs, learning.mjs)"
+nextAction: "Conectar sinais reais de execução/verificação/correções à evolução incremental da Fundação mantendo aprovação humana"
 ```
 
 ## Ledger de Fatias V6
@@ -78,7 +78,8 @@ nextAction: "Integrar ciclo completo de promoção/genealogia/sandbox v1->v2 na 
 | **M5.1** | `implemented_tested` | `f5553a8` | Criado `packages/project-kit/checkers/guardian-gate.mjs` (`evaluateGuardianGate`) e endurecido `packages/project-kit/checkers/runner.mjs`: emissões explícitas de `baselineDigest`, `trustClass: 'observed_not_acceptance'`, `acceptanceAuthorized: false`, tratamento `incomplete_coverage` e bloqueio estrito de autoaceitação (`author == reviewer`). Verificado com `v6-m5-1` e `checkers` (`4/4 pass`). | Avançar para `M5.2` (Câmara & Avaliações independentes anti-simulação). |
 | **M5.2** | `implemented_tested` | `44a6395` | Adicionados `evaluateWithIndependence` em `apps/local-service/services/evaluations.mjs` e `recommendChamberChoice` em `apps/local-service/services/chamber.mjs`: bloqueio explícito de `author == reviewer` (`INDEPENDENT_REVIEWER_REQUIRED`), rejeição de proveniência `simulated`/`self_attested`/`mock`/`synthetic` (`ANTI_SIMULATION_BLOCKED`) e preservação integral do gate humano (`acceptanceAuthorized: false`, `promotion: 'blocked'`). Verificado com `v6-m5-2`, `evaluations` e `v081-evals` (`4/4 pass`). | Avançar para `M5.3` (Portal Unity endurecido). |
 | **M5.3** | `implemented_tested` | `ac8dfbd` | Adicionado `getUnityPortalReadiness` em `packages/portal-unity/capabilities.mjs`: consolida probe CLI, presença de `UnityLockfile`, inspeção estática `.meta`/YAML, e estado honesto `unity_editor_unavailable` quando offline (BL04). Verificado com `v6-m5-3`, `portal-unity`, `unity-integration` e `v6-m4-4` (`6/6 pass`). | Avançar para `M5.4` (Forja de Ferramentas / Arsenal). |
-| **M5.4** | `implemented_tested` | *(commit desta fatia)* | Adicionados `verifyPackageGate` em `apps/local-service/services/tool-forge.mjs` e `recommendArsenalPromotion` em `apps/local-service/services/forge-mission-use.mjs`: validação estrita de `packageHash`, bloqueio pós-quarentena, exigência de usos em múltiplas missões e proibição de promoção automática (BL01). Verificado com `v6-m5-4`, `forge-mission-use`, `tool-forge` e `forge-sandbox` (`6/6 pass`). | **Gate M5 atingido em fixtures!** Avançar para `M6.1` (Academia v1->v2). |
+| **M5.4** | `implemented_tested` | `3b307c5` | Adicionados `verifyPackageGate` em `apps/local-service/services/tool-forge.mjs` e `recommendArsenalPromotion` em `apps/local-service/services/forge-mission-use.mjs`: validação estrita de `packageHash`, bloqueio pós-quarentena, exigência de usos em múltiplas missões e proibição de promoção automática (BL01). Verificado com `v6-m5-4`, `forge-mission-use`, `tool-forge` e `forge-sandbox` (`6/6 pass`). | **Gate M5 atingido em fixtures!** Avançar para `M6.1` (Academia v1->v2). |
+| **M6.1** | `implemented_tested` | *(commit desta fatia)* | Criado `apps/local-service/services/academy-graduation.mjs` (`openAcademyGraduation`, tabela `academy_graduations`): progressão controlada `v1 -> v2+`, bloqueio automático em regressão ou falha crítica, verificação independente anti-simulação, aprovação humana obrigatória e rollback transacional (`rollbackGraduation`) com genealogia preservada. Verificado com `v6-m6-1`, `v6-m5-2` e `evaluations` (`3/3 pass`). | Avançar para `M6.2` (Integração Fundação + Academia). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.
