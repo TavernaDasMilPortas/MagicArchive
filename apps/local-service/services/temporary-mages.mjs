@@ -297,6 +297,56 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString(), m
     });
   }
 
+  // Canonical permanent definition lives in the same durable record as its
+  // ancestry. Activation is a separate human decision; it does not write host
+  // manifests or claim discovery, competence inheritance or execution.
+  function activationPreview(ctx,temporaryId){
+    const p=projectOf(ctx),cur=readRow(p,temporaryId);
+    if(cur.state!=='ascension_approved'||!cur.ascensionApproval||!cur.ascensionProposal)fail('INVALID_TRANSITION','Approved ascension required',422);
+    const id=identifier(cur.ascensionApproval.targetPermanentId);
+    if(id.startsWith('temp-')||id.startsWith('guild.'))fail('POLICY_DENIED','Reserved permanent identifier',403);
+    const existing=catalogFor(p);
+    if(!Array.isArray(existing))fail('CAPABILITY_UNAVAILABLE','Canonical catalog unavailable',503);
+    const overlap=(a,b)=>inside(a,b)||inside(b,a);
+    if(existing.some(e=>e.id.toLowerCase()===id.toLowerCase()||(e.aliases??[]).some(x=>x.toLowerCase()===id.toLowerCase())))fail('REVISION_CONFLICT','Permanent identifier already exists',409);
+    const active=db.prepare("SELECT temporary_id FROM temporary_mages WHERE project_id=? AND state='promoted_to_permanent'").all(p).map(r=>readRow(p,r.temporary_id));
+    if(active.some(e=>e.activationReceipt?.definition?.id.toLowerCase()===id.toLowerCase()))fail('REVISION_CONFLICT','Permanent identifier already activated',409);
+    const conflicts=[...existing,...active.map(e=>e.activationReceipt?.definition).filter(Boolean)].filter(e=>e.routingEligible!==false&&!['retired','historical','superseded'].includes(e.lifecycleState)&&e.scope!=='general'&&e.scope!=='global'&&e.ownershipMode!=='explicit_shared'&&(e.paths??[]).some(path=>cur.paths.some(target=>overlap(path,target))));
+    if(conflicts.length)fail('REVISION_CONFLICT','Ownership overlaps an active specialist; evolve that specialist instead',409);
+    ensureNoLiveReservations(cur);
+    const definition={id,title:id,role:'specialist',scope:'project',projectId:p,entityKind:'agent_definition',lifecycleKind:'permanent',executionMode:'specialist_definition',version:1,paths:cur.paths,competencies:cur.competencies,expectedPermissions:['read-only'],ownershipMode:'exclusive',state:'active',routingEligible:true,genealogy:{temporaryId:cur.temporaryId,parentDefinitionId:cur.genealogy.parentDefinitionId,originMissionId:cur.missionId},evidenceIds:cur.ascensionProposal.evidenceRefs};
+    const body={temporaryId:cur.temporaryId,revision:cur.revision,recordHash:cur.recordHash,definition,hostDiscoveryStatus:'not_tested',hostMaterialized:false,executionAuthorized:false};
+    return {...body,previewHash:digest(body)};
+  }
+  function activateAscension(ctx,{temporaryId,expectedRevision,expectedPreviewHash}){
+    const p=requireUser(ctx);assertRevision(expectedRevision);
+    return tx(()=>{
+      const cur=readRow(p,temporaryId),preview=activationPreview(ctx,temporaryId);
+      if(cur.revision!==expectedRevision||preview.previewHash!==expectedPreviewHash)fail('REVISION_CONFLICT','Ascension activation preview changed',409);
+      const at=now(),activationReceipt={kind:'canonical_permanent_definition',definition:preview.definition,definitionHash:digest(preview.definition),previewHash:preview.previewHash,activatedBy:ctx.principalId,at,hostMaterialized:false,hostDiscoveryStatus:'not_tested'};
+      return persist(cur,{...cur,state:'promoted_to_permanent',revision:cur.revision+1,genealogy:{...cur.genealogy,promotedToPermanentId:preview.definition.id},activationReceipt,updatedAt:at});
+    });
+  }
+  function rollbackAscension(ctx,{temporaryId,expectedRevision,reason}){
+    const p=requireUser(ctx);assertRevision(expectedRevision);const why=shortText(reason,500);
+    return tx(()=>{
+      const cur=readRow(p,temporaryId);
+      if(cur.revision!==expectedRevision||cur.state!=='promoted_to_permanent'||!cur.activationReceipt)fail('REVISION_CONFLICT','Current activated ascension required',409);
+      const id=cur.activationReceipt.definition.id;
+      if(db.prepare("SELECT 1 FROM delegations WHERE project_id=? AND specialist_id=? AND state IN ('reserved','running_declared','waiting') LIMIT 1").get(p,id))fail('POLICY_DENIED','Reconcile permanent specialist reservations first',403);
+      const at=now();
+      return persist(cur,{...cur,state:'ascension_rolled_back',revision:cur.revision+1,rollbackReceipt:{reason:why,by:ctx.principalId,at,definitionHash:cur.activationReceipt.definitionHash},updatedAt:at});
+    });
+  }
+  function permanentDefinitions(ctx){
+    const p=projectOf(ctx);
+    return db.prepare("SELECT temporary_id FROM temporary_mages WHERE project_id=? AND state='promoted_to_permanent' ORDER BY temporary_id").all(p).map(r=>readRow(p,r.temporary_id)).map(r=>{
+      const receipt=r.activationReceipt;
+      if(!receipt?.definition||receipt.definitionHash!==digest(receipt.definition)||receipt.definition.projectId!==p)fail('INTEGRITY_FAILED','Activated definition changed',422);
+      return receipt.definition;
+    });
+  }
+
   function list(ctx, { missionId = null } = {}) {
     const p = projectOf(ctx);
     const rows = missionId
@@ -313,5 +363,5 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString(), m
     return {items:rows.slice(0,limit).map(r=>readRow(p,r.temporary_id)),truncated:rows.length>limit};
   }
 
-  return { spawn, recordExperience, bindReservation, guardLiveReservation, archive, proposeAscension, approveAscension, read: (ctx, tid) => readRow(projectOf(ctx), tid), list, listForDesk };
+  return { spawn, recordExperience, bindReservation, guardLiveReservation, archive, proposeAscension, approveAscension, read: (ctx, tid) => readRow(projectOf(ctx), tid), list, listForDesk, activationPreview, activateAscension, rollbackAscension, permanentDefinitions };
 }
