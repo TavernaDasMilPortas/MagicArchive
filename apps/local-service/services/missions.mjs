@@ -83,18 +83,30 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  // Re-read canonical evidence, not just the cached accepted bit. Human
  // homologation remains a separate decision and does not manufacture a
  // deterministic receipt or an independent host reviewer.
+ function verifyCarriedTask(p,r,body,cp,task,live){
+  const carry=cp.carryForward?.find(x=>x.taskId===task.id);if(!carry)return null;
+  if(!Number.isSafeInteger(carry.originPlanVersion)||carry.originPlanVersion>=cp.version)fail('INTEGRITY_FAILED','Invalid carried plan lineage',422);
+  const originRow={...r,current_plan_version:carry.originPlanVersion},origin=plan(originRow),prior=origin.tasks.find(x=>x.id===task.id),receipt=carry.receipt;
+  if(origin.hash!==carry.originPlanHash||!prior||digest(prior)!==digest(task)||digest(origin.baseline)!==digest(cp.baseline)||digest(cp.baseline)!==digest(live)||origin.carryForward?.some(x=>x.taskId===task.id))fail('STALE_BASELINE','Carried task contract or baseline changed',409);
+  const {receiptHash,...b}=receipt;
+  if(digest(b)!==receiptHash||b.projectId!==p||b.missionId!==r.mission_id||b.taskId!==task.id||b.planVersion!==origin.version||b.planHash!==origin.hash||b.kind!=='creator_task_homologation'||b.actor!=='local-user'||b.policyDigest!==corePolicyDigest||b.policyVersion!==corePolicyVersion)fail('INTEGRITY_FAILED','Historical creator acceptance altered',422);
+  const proof=verifyCriterionReceipts(p,originRow,body,origin,[prior],live);
+  if(digest(proof)!==digest(receipt.evidence))fail('STALE_BASELINE','Carried evidence changed',409);
+  return proof;
+ }
  function verifyCriterionReceipts(p,r,body,cp,tasks,live){
   if(live.status!=='observed'||digest(live)!==digest(cp.baseline))fail('STALE_BASELINE','Live workspace differs from reviewed plan; refresh and recheck before validation',409);
   const latest=db.prepare('SELECT evidence_id,accepted,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? AND task_id=? AND criterion_id=? ORDER BY rowid DESC LIMIT 1');
   const evidence=db.prepare('SELECT kind,provenance,baseline_digest,artifact_hash,body FROM evidence WHERE scope_id=? AND evidence_id=?');
-  const verified=[],artifacts=[];
+  const verified=[],artifacts=[],carriedIds=new Set();
   for(const t of tasks){
+   const carry=verifyCarriedTask(p,r,body,cp,t,live);if(carry){carriedIds.add(t.id);verified.push(...carry.verified);artifacts.push(...(carry.artifacts??[]));continue;}
    if(t.work?.mode==='contribution'){
     if(!expeditionArtifact)fail('CAPABILITY_UNAVAILABLE','Contribution verifier unavailable',503);
     artifacts.push(expeditionArtifact(p,view(r),t.id).binding);
    }
   }
-  for(const t of tasks)for(const c of t.criteria){
+  for(const t of tasks.filter(t=>!carriedIds.has(t.id)))for(const c of t.criteria){
    if(c.type==='human'){
     const item=(body.manualEvidence??[]).filter(x=>x.planVersion===cp.version&&x.taskId===t.id&&x.criterionId===c.id).at(-1);
     const row=item&&evidence.get(r.scope_id,item.evidenceId);
@@ -133,6 +145,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(!task||digest(b)!==receiptHash||b.projectId!==p||b.missionId!==r.mission_id||b.actor!=='local-user'||b.kind!=='creator_task_homologation'||b.policyDigest!==corePolicyDigest||b.policyVersion!==corePolicyVersion)continue;
    try{if(digest(verifyCriterionReceipts(p,r,body,cp,[task],live))===digest(b.evidence))candidates.set(task.id,receipt);}catch{/* Fail closed; stale/invalid evidence cannot release a dependent task. */}
   }
+  for(const carry of cp.carryForward??[]){const task=cp.tasks.find(t=>t.id===carry.taskId);if(!task||blocked.includes(task.id))continue;try{if(verifyCarriedTask(p,r,body,cp,task,live))candidates.set(task.id,carry.receipt);}catch{/* A stale carry remains fenced until a revised plan. */}}
   const accepted=new Set();
   for(let i=0;i<cp.tasks.length;i++)for(const t of cp.tasks)if(candidates.has(t.id)&&t.dependsOn.every(d=>accepted.has(d)))accepted.add(t.id);
   if(accepted.size){const after=baselineFor(p,{scope:body.scope});if(after.status!=='observed'||digest(after)!==digest(live))return [];}
@@ -170,6 +183,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    return {...common,evidence,acceptedTaskIds:accepted};
   }
   const task=cp.tasks.find(t=>t.id===taskId);
+  if(cp.carryForward?.some(x=>x.taskId===taskId))fail('POLICY_DENIED','Carried acceptance is immutable; revise plan if evidence has changed',409);
   if(!task||!taskReviewAllowed(r,cp,taskId)||blocked.includes(taskId)||task.dependsOn.some(d=>!accepted.includes(d)))fail('POLICY_DENIED','Task not currently reviewable',403);
   assertNoUnsettledEffects(p,mid,taskId);
   if(leaseView(p,r).some(d=>d.taskId===taskId&&d.requiresReconciliation&&d.state!=='expired_observed'))fail('RECOVERY_REQUIRED','Settle task lease first',409);
@@ -187,6 +201,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(!cp||cp.version!==input.expectedPlanVersion||cp.hash!==input.expectedPlanHash)fail('REVISION_CONFLICT','Exact current plan required',409);
    if(!taskReviewAllowed(r,cp,taskId))fail('INVALID_TRANSITION','Task acceptance requires review or an executing explicit work contract',422);
    assertNoUnsettledEffects(p,mid,taskId);
+   if(cp.carryForward?.some(x=>x.taskId===taskId))fail('POLICY_DENIED','Carried acceptance is immutable; revise plan if evidence has changed',409);
    const task=cp.tasks.find(t=>t.id===taskId);if(!task)fail('NOT_FOUND','Task not found',404);
    const blocked=blockers(p,r);if(blocked.includes(taskId))fail('POLICY_DENIED','Task awaits a blocking decision',403);
    if(leaseView(p,r).some(d=>d.taskId===taskId&&d.requiresReconciliation&&!['expired_observed'].includes(d.state)))fail('RECOVERY_REQUIRED','Release or reconcile live task leases first',409);
@@ -208,7 +223,9 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const latestManual=new Map();
   for(const m of body.manualEvidence??[]){if(cp&&m.planVersion===cp.version)latestManual.set(`${m.taskId}:${m.criterionId}`,m);}
   const pendingHumanCriteria=[],failedHumanCriteria=[],pendingTechnicalCriteria=[],failedTechnicalCriteria=[];
+  const carriedAccepted=new Set(cp?.carryForward?.length?currentTaskAcceptances(p,r,body,cp,baselineFor(p,{scope:body.scope}),blockingTasks):[]);
   for(const t of cp?.tasks??[]){
+   if(cp?.carryForward?.some(x=>x.taskId===t.id)&&carriedAccepted.has(t.id))continue;
    for(const c of t.criteria??[]){
     const k=`${t.id}:${c.id}`;
     if(c.type==='human'){
@@ -371,11 +388,24 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
     if(!priorTask||!nextTask||digest({title:priorTask.title,dependsOn:priorTask.dependsOn,work:priorTask.work??null})===digest({title:nextTask.title,dependsOn:nextTask.dependsOn,work:nextTask.work??null}))fail('INVALID_INPUT','Describe changed approach in existing task title or dependencies');
     replan={failedDelegationId:id,taskId:failure.taskId,priorPlanVersion:old.version,priorPlanHash:old.hash,declaredEvidenceRefs:failure.evidenceRefs,priorResultIds:db.prepare('SELECT result_id FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? AND task_id=? ORDER BY rowid LIMIT 200').all(pid,mid,old.version,failure.taskId).map(x=>x.result_id)};
    }
+   // Carry only exact unchanged tasks whose complete predecessor chain is also
+   // retained, with the original creator receipt and observed baseline intact.
+   const carryForward=[];
+   if(old&&baseline.status==='observed'&&digest(baseline)===digest(old.baseline)){
+    const accepted=new Set(currentTaskAcceptances(pid,r,body,old,baseline,blockers(pid,r))),retained=new Set();
+    for(let i=0;i<normalized.tasks.length;i++)for(const t of normalized.tasks){
+     if(retained.has(t.id)||!accepted.has(t.id)||t.dependsOn.some(d=>!retained.has(d)))continue;
+     const prior=old.tasks.find(x=>x.id===t.id);if(!prior||digest(prior)!==digest(t))continue;
+     const historical=old.carryForward?.find(x=>x.taskId===t.id),receipt=historical?.receipt??(body.taskAcceptances??[]).find(x=>x.taskId===t.id&&x.planHash===old.hash);
+     if(!receipt)continue;
+     carryForward.push({taskId:t.id,originPlanVersion:historical?.originPlanVersion??old.version,originPlanHash:historical?.originPlanHash??old.hash,receipt});retained.add(t.id);
+    }
+   }
    const version=(r.current_plan_version??0)+1,at=now();
    const provenance=retrospective?{kind:'retrospective_recovery',preRegistered:false,registeredRetrospectivelyAt:at,historicalPreRegistrationPreservedAbsent:true}:{kind:'pre_registered',preRegistered:true};
-   const payload={...normalized,baseline,reason,createdAt:at,provenance,...(replan?{replan}: {})},hash=digest(payload);
+   const payload={...normalized,baseline,reason,createdAt:at,provenance,...(carryForward.length?{carryForward}:{}),...(replan?{replan}: {})},hash=digest(payload);
    db.prepare('INSERT INTO mission_plans(project_id,mission_id,version,hash,body) VALUES(?,?,?,?,?)').run(pid,mid,version,hash,JSON.stringify(payload));
-   const next=update(r,'planned',body,version);journal(ctx,next,'plan_revised',{version,hash,revision:next.revision,previousVersion:r.current_plan_version,provenance,...(replan?{replan}: {})},events);
+   const next=update(r,'planned',body,version);journal(ctx,next,'plan_revised',{version,hash,revision:next.revision,previousVersion:r.current_plan_version,provenance,carriedTaskIds:carryForward.map(x=>x.taskId),...(replan?{replan}: {})},events);
    if(old){
     // Replanning never silently clears a blocking Council decision. Preserve
     // the old record and start a new consultation bound to the new plan.
@@ -455,6 +485,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(['archived','validated'].includes(r.state))fail('INVALID_TRANSITION','Closed mission is read-only',422);
    const cp=plan(r);
    if(!cp||cp.version!==input.planVersion)fail('REVISION_CONFLICT','Plan version mismatch',409,true);
+   if(cp.carryForward?.some(x=>x.taskId===input.taskId))fail('POLICY_DENIED','Carried criterion is immutable; revise plan if evidence has changed',409);
    const task=cp.tasks.find(t=>t.id===input.taskId),crit=task?.criteria.find(c=>c.id===input.criterionId);
    if(!crit)fail('NOT_FOUND','Criterion not found in plan',404);
    if(crit.type!=='human')fail('POLICY_DENIED','Technical criteria require a deterministic checker receipt',403);
@@ -632,6 +663,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   assertNoUnsettledEffects(p,mid,input.taskId);
   if(initial.state==='executing'&&leaseView(p,initial).some(d=>d.taskId===input.taskId&&d.requiresReconciliation&&!['expired_observed'].includes(d.state)))fail('RECOVERY_REQUIRED','Release task lease before evaluating criterion',409);
   if(initialPlan.version!==input.planVersion)fail('REVISION_CONFLICT','Plan version changed',409,true);
+  if(initialPlan.carryForward?.some(x=>x.taskId===input.taskId))fail('POLICY_DENIED','Carried criterion is immutable; revise plan if evidence has changed',409);
   const criterion=initialPlan.tasks.find(t=>t.id===input.taskId)?.criteria.find(c=>c.id===input.criterionId);
   if(!criterion||criterion.type!=='technical'||!['file_sha256','unity_test','unity_compile','pending_checker'].includes(criterion.check.kind))fail('CAPABILITY_UNAVAILABLE','Only exact-file SHA-256 and observed Unity NUnit criteria supported; other checkers remain pending',503);
   // Capture the live bytes outside the SQLite transaction, then CAS the plan.

@@ -7,7 +7,8 @@ export function expeditionDesk(ctx,mid,{missions,expedition,contributions,worktr
   const criteria=spec.criteria.map(c=>{
    const tech=results.find(x=>x.planVersion===m.planVersion&&x.taskId===t.taskId&&x.criterionId===c.id);
    const manual=(m.manualEvidence??[]).filter(x=>x.planVersion===m.planVersion&&x.taskId===t.taskId&&x.criterionId===c.id).at(-1);
-   return {id:c.id,type:c.type,description:c.description,check:c.check??null,status:c.type==='technical'?tech?tech.accepted?'passed':'failed':'not_executed':manual?.outcome??'not_reviewed',evidenceIds:tech?.evidenceIds??(manual?[manual.evidenceId]:[])};
+   const inherited=t.state==='accepted'?m.plan.carryForward?.find(x=>x.taskId===t.taskId)?.receipt?.evidence?.verified?.find(x=>x.criterionId===c.id):null;
+   return {id:c.id,type:c.type,description:c.description,check:c.check??null,status:inherited?'passed':c.type==='technical'?tech?tech.accepted?'passed':'failed':'not_executed':manual?.outcome??'not_reviewed',evidenceIds:inherited?[inherited.evidenceId]:tech?.evidenceIds??(manual?[manual.evidenceId]:[])};
   });
   const reviewable=['review_pending','accepted'].includes(t.state)||t.state==='ready'&&t.work?.mode==='direct';
   let canAccept=false;try{if(reviewable&&t.state!=='accepted'){missions.previewExpeditionDecision(ctx,mid,'expedition.accept',t.taskId);canAccept=true}}catch{}

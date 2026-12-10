@@ -201,7 +201,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    if(!names.length||names.length>500||names.some(n=>n.split('/').at(-1)==='.gitattributes'||n.split('/').at(-1)==='.gitmodules'))fail('POLICY_DENIED','Empty/oversized contribution or attributes/modules change requires separate review',403);
    if(expeditionReceipts){
     const expected=expeditionReceipts.find(x=>x.taskId===c.taskId),record=expected&&view(row(p,expected.resourceId));
-    if(!record||record.state!=='created'||record.manifestHash!==expected.manifestHash||record.contribution?.observed!==true||record.commit!==c.commit||record.planHash!==planHash||record.taskId!==c.taskId||digest([...names].sort())!==digest(record.contribution.files.map(f=>f.path).sort()))fail('INTEGRITY_FAILED','Contribution lacks current scoped worktree receipt',422);
+    if(!record||record.state!=='created'||record.manifestHash!==expected.manifestHash||record.contribution?.observed!==true||record.commit!==c.commit||(record.planHash!==planHash&&expeditionArtifact(p,m,c.taskId).binding.resourceId!==record.resourceId)||record.taskId!==c.taskId||digest([...names].sort())!==digest(record.contribution.files.map(f=>f.path).sort()))fail('INTEGRITY_FAILED','Contribution lacks current scoped worktree receipt',422);
     for(const f of record.contribution.files)if(f.nextHash!==null&&createHash('sha256').update(s.run(['cat-file','blob',c.commit+':'+f.path])).digest('hex')!==f.nextHash)fail('INTEGRITY_FAILED','Contribution blob changed',422);
    }
    for(const path of names){if(!m.scope||!scopeAllows(m.scope,normalizeSafeRelPath(path)))fail('SCOPE_DENIED','Contribution path outside canonical mission scope',403);changedPaths.add(path)}
@@ -379,6 +379,13 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
  function expeditionArtifact(projectId,mission,taskId){
   const p=identifier(projectId),plan=mission.plan;
   if(!plan||mission.projectId!==p)fail('SCOPE_DENIED','Current mission required',403);
+  const carry=plan.carryForward?.find(x=>x.taskId===taskId);
+  if(carry){
+   const row=db.prepare('SELECT body,hash FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?').get(p,mission.missionId,carry.originPlanVersion);
+   if(!row||carry.originPlanVersion>=plan.version||row.hash!==carry.originPlanHash)fail('INTEGRITY_FAILED','Carried contribution origin absent',422);
+   const origin=JSON.parse(row.body);if(digest(origin)!==row.hash||digest(origin.baseline)!==digest(plan.baseline)||digest(origin.tasks.find(t=>t.id===taskId))!==digest(plan.tasks.find(t=>t.id===taskId))||origin.carryForward?.some(x=>x.taskId===taskId))fail('INTEGRITY_FAILED','Carried contribution contract altered',422);
+   return expeditionArtifact(p,{...mission,plan:{...origin,version:carry.originPlanVersion,hash:row.hash},planVersion:carry.originPlanVersion},taskId);
+  }
   const d=db.prepare("SELECT * FROM delegations WHERE project_id=? AND mission_id=? AND plan_version=? AND task_id=? ORDER BY updated_at DESC,delegation_id DESC LIMIT 1").get(p,mission.missionId,plan.version,taskId);
   if(!d||d.state!=='review')fail('INSUFFICIENT_EVIDENCE','Settled reviewed contribution required',422);
   const delegation=JSON.parse(d.body);
@@ -415,19 +422,19 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   });
   if(!required.length)return null;
   const rows=db.prepare("SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.missionId')=?").all(p,mission.missionId).map(view);
-  const candidates=rows.filter(b=>b.state==='created'&&b.planHash===plan.hash&&(b.contribution?.observed&&required.some(a=>a.resourceId===b.resourceId)||Array.isArray(b.expeditionReceipts)&&b.expeditionReceipts.every(x=>required.some(a=>a.resourceId===x.resourceId))));
+  const candidates=rows.filter(b=>b.state==='created'&&(b.planHash===plan.hash||required.some(a=>a.resourceId===b.resourceId&&a.planHash===b.planHash))&&(b.contribution?.observed&&required.some(a=>a.resourceId===b.resourceId)||Array.isArray(b.expeditionReceipts)&&b.expeditionReceipts.every(x=>required.some(a=>a.resourceId===x.resourceId))));
   for(const b of candidates.sort((a,b)=>a.resourceId.localeCompare(b.resourceId))){
    try{
     const owned=inspectOwned(b,source(p,b.resourceId));if(owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))continue;
     for(const a of required)owned.run(['merge-base','--is-ancestor',a.commit,b.commit]);
-    return {resourceId:b.resourceId,commit:b.commit,rootHash:owned.rootHash,required:required.map(a=>({taskId:a.taskId,resourceId:a.resourceId,commit:a.commit}))};
+    return {resourceId:b.resourceId,commit:b.commit,rootHash:owned.rootHash,required:required.map(a=>({taskId:a.taskId,resourceId:a.resourceId,commit:a.commit,planHash:a.planHash}))};
    }catch{/* No matching ancestor snapshot: keep task blocked. */}
   }
   fail('DEPENDENCY_INTEGRATION_REQUIRED','Integrate accepted predecessor contributions before reserving this task',409);
  }
  function expeditionDependencyRoot(projectId,mission,binding){
   const p=identifier(projectId),b=view(row(p,binding.resourceId)),owned=inspectOwned(b,source(p,b.resourceId));
-  if(b.missionId!==mission.missionId||b.planHash!==mission.plan.hash||b.state!=='created'||b.commit!==binding.commit||owned.rootHash!==binding.rootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Dependency artifact changed',409);
+  if(b.missionId!==mission.missionId||(b.planHash!==mission.plan.hash&&!binding.required.some(a=>a.resourceId===b.resourceId&&a.planHash===b.planHash))||b.state!=='created'||b.commit!==binding.commit||owned.rootHash!==binding.rootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Dependency artifact changed',409);
   for(const a of binding.required){const current=expeditionArtifact(p,mission,a.taskId);if(current.binding.resourceId!==a.resourceId||current.binding.commit!==a.commit)fail('STALE_BASELINE','Predecessor artifact changed',409);owned.run(['merge-base','--is-ancestor',a.commit,b.commit]);}
   return {root:owned.target,binding};
  }
