@@ -8,7 +8,7 @@ import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs
 
 export const HUMAN_INTENT_CONTRACT_VERSION=1;
 const operationKind='task.authorize';
-const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback']);
+const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest']);
 const TTL=10*60*1000;
 export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=null,council=null,agentProjections=null,now=()=>Date.now()}={}){
  function principal(ctx,admin=false){
@@ -48,7 +48,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
    const projection=a.operationKind==='mage.projection.install'?agentProjections.prepare(ctx,a.targetId).binding:agentProjections.rollbackPreview(ctx,a.targetId);
    return {operationKind:a.operationKind,targetId:a.targetId,targetRevision:a.targetRevision,targetHash:digest(projection),projection,computedRisk:'R3',policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,reason:a.reason,missionId:null};
   }
-  const mage=a.operationKind.startsWith('mage.ascension.');
+  const mage=a.operationKind.startsWith('mage.ascension.'),review=a.operationKind==='council.review.attest';
   const activate=a.operationKind==='mage.ascension.activate',rollback=a.operationKind==='mage.ascension.rollback';
   const service=mage?temporaryMages:council;
   if(!service)fail('CAPABILITY_UNAVAILABLE','Domain decision service unavailable',503);
@@ -56,6 +56,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
   if(record.revision!==a.targetRevision)fail('REVISION_CONFLICT','Domain record changed',409);
   if(mage?record.state!==(activate?'ascension_approved':rollback?'promoted_to_permanent':'ascension_proposed'):!['open','opinions_recorded','blocked_insufficient_evidence'].includes(record.state))fail('INVALID_TRANSITION','Record is not awaiting a decision',422);
   if(!mage&&record.deadlineAt&&Date.parse(record.deadlineAt)<=now())fail('INVALID_TRANSITION','Council request expired',422);
+  if(review&&record.requesterPrincipalId!=='agent:'+ctx.projectId)fail('POLICY_DENIED','Distinct authenticated requester required',403);
   const recordHash=mage?record.recordHash:record.requestHash;
   hashValue(recordHash);
   const missionId=record.missionId??null;
@@ -67,15 +68,17 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
    missionRevision=m.revision;planVersion=m.planVersion;planHash=m.plan.hash;baselineHash=digest(resumed.liveBaseline);
   }
   return {operationKind:a.operationKind,targetId:a.targetId,targetRevision:a.targetRevision,targetHash:recordHash,missionId,missionRevision,planVersion,planHash,baselineHash,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,reason:a.reason,computedRisk:mage?'R2':record.riskLevel,
-   ...(mage?{targetPermanentId:record.ascensionProposal?.targetPermanentId??null,evidenceRefs:record.ascensionProposal?.evidenceRefs??[],...(activate?{activationPreview:service.activationPreview(ctx,a.targetId)}:{}),...(rollback?{definitionHash:record.activationReceipt?.definitionHash??null}:{})}:{tier:record.tier,question:record.question,outcome:a.outcome,decision:a.decision,criteriaUsed:a.criteriaUsed,evidenceRefs:a.evidenceRefs})};
+   ...(mage?{targetPermanentId:record.ascensionProposal?.targetPermanentId??null,evidenceRefs:record.ascensionProposal?.evidenceRefs??[],...(activate?{activationPreview:service.activationPreview(ctx,a.targetId)}:{}),...(rollback?{definitionHash:record.activationReceipt?.definitionHash??null}:{})}:{tier:record.tier,question:record.question,...(review?{decision:a.decision,evidenceRefs:a.evidenceRefs}:{outcome:a.outcome,decision:a.decision,criteriaUsed:a.criteriaUsed,evidenceRefs:a.evidenceRefs})})};
  }
  function normalizedDomain(input){
-  const mage=input.operationKind.startsWith('mage.');
+  const mage=input.operationKind.startsWith('mage.'),review=input.operationKind==='council.review.attest';
   const common=['operationKind','targetId','targetRevision','reason','idempotencyKey'];
-  assertShape(input,mage?common:[...common,'outcome','decision','criteriaUsed','evidenceRefs'],mage?common:[...common,'outcome','decision','criteriaUsed','evidenceRefs']);
+  const fields=mage?common:review?[...common,'decision','evidenceRefs']:[...common,'outcome','decision','criteriaUsed','evidenceRefs'];
+  assertShape(input,fields,fields);
   assertRevision(input.targetRevision);
   const a={operationKind:input.operationKind,targetId:identifier(input.targetId),targetRevision:input.targetRevision,reason:shortText(input.reason,500)};
   if(mage)return a;
+  if(review){if(!Array.isArray(input.evidenceRefs)||!input.evidenceRefs.length||input.evidenceRefs.length>20)fail('INSUFFICIENT_EVIDENCE','Review evidence required',422);return {...a,decision:shortText(input.decision,1000),evidenceRefs:input.evidenceRefs.map(x=>shortText(x,300))};}
   if(!['resolved','blocked_insufficient_evidence','blocked_non_bypassable_gate','escalated_to_supreme'].includes(input.outcome))fail('INVALID_INPUT','Invalid Council outcome');
   const bounded=(v,max)=>{if(!Array.isArray(v)||v.length>20)fail('INVALID_INPUT','Bounded list required');return v.map(x=>shortText(x,max))};
   return {...a,outcome:input.outcome,decision:shortText(input.decision,1000),criteriaUsed:bounded(input.criteriaUsed,200),evidenceRefs:bounded(input.evidenceRefs,300)};
@@ -145,6 +148,9 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
     if(digest(live)!==b.previewHash)fail('REVISION_CONFLICT','Mission, baseline, policy or prior grant changed',409);
     if(live.operationKind.startsWith('mage.projection.')){
      receipt={kind:'canonical_projection_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
+    }else if(live.operationKind==='council.review.attest'){
+     const result=council.attestHumanReview(ctx,{requestId:live.targetId,expectedRevision:live.targetRevision,recommendation:live.decision,reason:live.reason,evidenceRefs:live.evidenceRefs});
+     receipt={kind:'canonical_human_review_attestation',targetId:live.targetId,targetRevision:result.revision,targetHash:result.requestHash,state:result.state,authority:ctx.principalId,executionAuthorized:false};
     }else if(domainKinds.has(live.operationKind)){
      const mage=live.operationKind.startsWith('mage.ascension.');
      const args={temporaryId:live.targetId,expectedRevision:live.targetRevision,reason:live.reason};
@@ -171,7 +177,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
  }
  function pendingDomain(ctx){
   const p=principal(ctx);
-  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback') ORDER BY rowid DESC LIMIT 21").all(p);
+  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest') ORDER BY rowid DESC LIMIT 21").all(p);
   return {items:rows.slice(0,20).map(view).map(publicView),truncated:rows.length>20};
  }
  return {request,read,current,currentSummaries,pendingForMission,pendingDomain,readForDecision,decide};
