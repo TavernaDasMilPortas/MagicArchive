@@ -76,7 +76,7 @@ export function openAcademySuccessors({data,history,curation,rootFor,catalogFor,
   const staged=stageExactSuccessor(data,v.p,v.root,v.parent,v.files,v.plan.packageHash);
   const archive=history.register(ctx,{entityId:v.parent.entityId,version:v.plan.version,expectedLatestVersion:v.parent.version,expectedHash:staged.manifest.packageHash,parents:[v.preview.parent],reason:v.preview.reason,reviewContext:v.reviewContext});
   const linked=v.source.state==='candidate_linked'?v.source:curation.linkCandidate(ctx,{proposalId:v.source.proposalId,expectedRevision:req.expectedRevision,expectedRecordHash:req.expectedRecordHash,candidate:{entityId:archive.entityId,version:archive.version,snapshotHash:archive.snapshotHash}});
-  const proposalPayload={candidateId:archive.entityId,title:linked.title??archive.entityId,reason:v.preview.reason,alternatives:['Preservar a versão anterior','Revisar o escopo antes de evoluir'],version:archive.version,packageHash:archive.packageHash,experienceProposalId:linked.proposalId,targetKind:archive.kind};
+  const proposalPayload={candidateId:archive.entityId,title:linked.title??archive.entityId,reason:v.preview.reason,alternatives:['Preservar a versão anterior','Revisar o escopo antes de evoluir'],version:archive.version,packageHash:archive.packageHash,experienceProposalId:linked.proposalId,targetKind:archive.kind,curatedSuccessor:true};
   return {state:'staged_review_only',archive,curation:linked,preview:v.preview,proposalPayload,activeVersionChanged:false,activationAuthorized:false,executionAuthorized:false};
  }
  return {preview,prepare};

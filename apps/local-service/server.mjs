@@ -45,6 +45,7 @@ import {openContractCandidates} from './services/contract-candidates.mjs';
 import {openEntityHistory} from './services/entity-history.mjs';
 import {openPromotionGate} from './services/promotion-gate.mjs';
 import {openGraduationProjection} from './services/graduation-projection.mjs';
+import {openAcademyActivation} from './services/academy-activation.mjs';
 import {openEntityEvolution} from './services/entity-evolution.mjs';
 import {openGlobalGuild} from './services/global-guild.mjs';
 import {openForgeMissionUse} from './services/forge-mission-use.mjs';
@@ -351,6 +352,7 @@ const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forge
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
+const academyActivation=openAcademyActivation({data,rootFor,history:entityHistory,inspection:missionInspection,candidatesFor:p=>store.replay(p).candidates});
 const academySuccessors=openAcademySuccessors({data,history:entityHistory,curation:learningCuration,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection});
 const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
 const controlledExperiments=openControlledExperiments(store.db,{missions,worktrees:managedWorktrees,entityHistory});
@@ -508,6 +510,7 @@ const server = createServer(async (req, res) => {
         const eConf = configs().find(c => c.projectId === e.projectId);
         const previous=store.replay(e.projectId).candidates.find(c=>c.candidateId===e.payload.candidateId);
         let verifiedStaging=false;
+        delete e.payload.curatedSuccessor;
         if (eConf) {
           let staged = null;
           try { staged = getCandidateDiff(data, e.projectId, eConf.root, e.payload.candidateId, e.payload.version); }
@@ -529,6 +532,7 @@ const server = createServer(async (req, res) => {
                 const source=learningCuration.read(ctx,archived.reviewContext.proposalId);
                 if(e.payload.experienceProposalId!==source.proposalId||source.state!=='candidate_linked'||source.candidate?.snapshotHash!==archived.snapshotHash||source.candidate?.packageHash!==staged.computedHash||source.candidate?.linkedFromRecordHash!==archived.reviewContext.recordHash)throw new CommandError('REVISION_CONFLICT','Curated successor requires the exact linked Academy source and archive',409);
                 e.payload.targetKind=archived.kind;
+                e.payload.curatedSuccessor=true;
               }
             }
             verifiedStaging=true;
@@ -767,7 +771,11 @@ const server = createServer(async (req, res) => {
       }
       if(x.eventType.startsWith('candidate.')){
         const cand=s.candidates.find(c=>c.candidateId===x.payload?.candidateId);
-        if(cand?.successorOf&&(x.payload.expectedCandidateRevision!==cand.revision||x.payload.version!==cand.version||x.payload.packageHash!==cand.packageHash))throw new CommandError('REVISION_CONFLICT','Atualize a candidata e confirme a versão e hash exatos.',409);
+        if((cand?.successorOf||cand?.curatedSuccessor)&&(x.payload.expectedCandidateRevision!==cand.revision||x.payload.version!==cand.version||x.payload.packageHash!==cand.packageHash))throw new CommandError('REVISION_CONFLICT','Atualize a candidata e confirme a versão e hash exatos.',409);
+      }
+      if(x.eventType==='candidate.activated'&&conf){
+        const cand=s.candidates.find(c=>c.candidateId===x.payload?.candidateId);
+        if(cand?.curatedSuccessor)academyActivation.requireInstalled({projectId:project,kind:'local_user',principalId:'local-user'},x.payload);
       }
       if (x.eventType === 'candidate.approved' && conf && x.payload?.candidateId) {
         const cand = s.candidates.find(c => c.candidateId === x.payload.candidateId);
@@ -869,13 +877,13 @@ const server = createServer(async (req, res) => {
       if (a.expectedHash && a.expectedHash !== cand.approvedHash) {
         throw Error('Client expectedHash does not match approved candidate packageHash');
       }
-      if(cand.successorOf&&(a.expectedCandidateRevision!==cand.revision||a.version!==cand.version||a.expectedHash!==cand.approvedHash))throw new CommandError('REVISION_CONFLICT','Successor install requires exact revision, version and approved hash',409);
+      if((cand.successorOf||cand.curatedSuccessor)&&(a.expectedCandidateRevision!==cand.revision||a.version!==cand.version||a.expectedHash!==cand.approvedHash))throw new CommandError('REVISION_CONFLICT','Successor install requires exact revision, version and approved hash',409);
       const staged=getCandidateDiff(data,project,conf.root,cid,a.version??cand.version??undefined);
       if(!staged.integrityOk||staged.computedHash!==cand.approvedHash)throw new CommandError('REVISION_CONFLICT','Staged package differs from approved hash',409);
       requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.install',targetPaths:staged.diff.map(f=>f.relativePath),targetHash:cand.approvedHash});
-      const replacesExisting=Boolean(cand.successorOf)||staged.diff.some(f=>f.action==='modify');
+      const replacesExisting=Boolean(cand.successorOf||cand.curatedSuccessor)||staged.diff.some(f=>f.action==='modify');
       const gateProof=promotionGate.requireInstall({projectId:project,kind:'local_user',principalId:'local-user'},{candidateId:cid,packageHash:cand.approvedHash,gateId:a.gateId,gateHash:a.gateHash,replacesExisting});
-      if(cand.successorOf&&(!gateProof||gateProof.version!==cand.version))throw new CommandError('POLICY_DENIED','Successor requires exact behavioral promotion gate',403);
+      if((cand.successorOf||cand.curatedSuccessor)&&(!gateProof||gateProof.version!==cand.version))throw new CommandError('POLICY_DENIED','Successor requires exact behavioral promotion gate',403);
       if(gateProof&&a.overwriteConflicts===true)throw new CommandError('POLICY_DENIED','Behavioral gate never permits forced overwrite',403);
       const op = installCandidate(data, project, conf.root, cid, {
         version: gateProof?.version??staged.manifest.version,
@@ -892,7 +900,7 @@ const server = createServer(async (req, res) => {
         sessionId: a.sessionId ?? 'academy',
         runId: a.runId ?? op.operationId,
         agentDefinitionId: 'local-user',
-        payload: { candidateId: cid, packageHash: op.packageHash, operationId: op.operationId, version: op.version, ...(cand.successorOf?{expectedCandidateRevision:cand.revision}:{}), ...(gateProof?{promotionGate:gateProof}:{}) },
+        payload: { candidateId: cid, packageHash: op.packageHash, operationId: op.operationId, version: op.version, ...((cand.successorOf||cand.curatedSuccessor)?{expectedCandidateRevision:cand.revision}:{}), ...(gateProof?{promotionGate:gateProof}:{}) },
         evidenceRefs: ['academy-journal:' + op.operationId]
       });
       return json(res, 200, op);
@@ -907,6 +915,8 @@ const server = createServer(async (req, res) => {
         if(!target)throw new CommandError('NOT_FOUND','Install operation not found in project',404);
         requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.rollback',targetPaths:(target.files??[]).map(f=>f.relativePath),targetHash:target.packageHash});
         if(a.force===true)throw new CommandError('POLICY_DENIED','Forced rollback cannot overwrite post-install customizations; resolve conflicts explicitly',403);
+        const current=store.replay(project).candidates.find(c=>c.candidateId===target.candidateId);
+        if(target.promotionGate?.snapshotHash&&(!current||current.installedRecord?.operationId!==target.operationId||current.version!==target.version||current.packageHash!==target.packageHash||a.expectedCandidateRevision!==current.revision||a.expectedHash!==target.packageHash))throw new CommandError('REVISION_CONFLICT','Exact currently installed successor revision and hash required for rollback',409);
         const rb = rollbackCandidate(data, project, conf.root, id(a.operationId, 'operationId'), {
           reason: a.reason,
           force: a.force === true,
@@ -923,7 +933,7 @@ const server = createServer(async (req, res) => {
             sessionId: a.sessionId ?? 'academy',
             runId: a.runId ?? rb.operationId,
             agentDefinitionId: 'local-user',
-            payload: { candidateId: rb.candidateId, operationId: rb.operationId, targetOperationId: rb.targetOperationId, reason: rb.reason, ...(cand.successorOf?{expectedCandidateRevision:cand.revision,version:cand.version,packageHash:cand.packageHash}:{}) },
+            payload: { candidateId: rb.candidateId, operationId: rb.operationId, targetOperationId: rb.targetOperationId, reason: rb.reason, ...((cand.successorOf||cand.curatedSuccessor)?{expectedCandidateRevision:cand.revision,version:cand.version,packageHash:cand.packageHash}:{}) },
             evidenceRefs: ['academy-journal:' + rb.operationId]
           });
         }
@@ -1338,6 +1348,10 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/version')return json(res,200,globalGuild.read(ctx,gid,v));
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/origin')return json(res,200,globalGuild.readOrigin(ctx,gid,v));
       return json(res,404,{error:'Global promotion unavailable'});
+    }
+    if(req.method==='GET'&&u.pathname==='/api/v1/academy/activation'){
+      if(demo||!conf||!actor.admin)throw new CommandError('POLICY_DENIED','Creator review required',403);
+      return json(res,200,academyActivation.read({projectId:project,kind:'local_user',principalId:'local-user'},u.searchParams.get('entityId')));
     }
     if(req.method==='GET'&&u.pathname==='/api/v1/academy/graduation'){
       if(demo||!conf||!actor.admin)throw new CommandError('POLICY_DENIED','Creator review required',403);

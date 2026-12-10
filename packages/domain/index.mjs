@@ -48,8 +48,8 @@ export function project(events){const runs=Object.create(null),questions=Object.
   let lastActivation=old?.lastActivation??null,installedRecord=old?.installedRecord??null;
   if(e.eventType==='candidate.installed')installedRecord={version,packageHash,operationId:p.operationId??null,at:e.receivedAt};
   if(e.eventType==='candidate.activated')lastActivation={version,packageHash,hostDefinitionId:p.hostDefinitionId??p.candidateId,provenance:'local_user_report_not_native_proof',at:e.receivedAt};
-  if(e.eventType==='candidate.rolled_back')installedRecord=null;
-  const resetFields=isProposed?{decision:null,reviewer:null,approvedHash:null,hostDefinitionId:null,operationId:null,promotionGate:null}:{};
+  if(e.eventType==='candidate.rolled_back'){installedRecord=old?.predecessorInstalledRecord??null;lastActivation=old?.successorOf??null;}
+  const resetFields=isProposed?{decision:null,reviewer:null,approvedHash:null,hostDefinitionId:null,operationId:null,promotionGate:null,curatedSuccessor:false,predecessorInstalledRecord:old?.installedRecord??null}:{};
   candidates[p.candidateId]={...old,...resetFields,...p,version,packageHash,proposer:isProposed?e.agentDefinitionId:(old?.proposer??e.agentDefinitionId),revision,approvedHash,state:stateName,successorOf,lastActivation,installedRecord,history:[...(old?.history??[]),{type:e.eventType,source:e.source,actor:e.agentDefinitionId,revision,version,packageHash,evidence:e.evidenceRefs,at:e.receivedAt}]};
   const ee=ensureEv(p.candidateId,version,packageHash);
   if(e.eventType==='candidate.proposed')ee.proposed=true;if(e.eventType==='candidate.approved')ee.approved=true;if(e.eventType==='candidate.installed')ee.materialized=true;

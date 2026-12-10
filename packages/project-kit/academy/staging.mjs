@@ -332,6 +332,7 @@ function snapshotFor(dataDir, projectId, op) {
      new Set(snapshotManifest.map(x=>x.relativePath)).size!==snapshotManifest.length||
      snapshotManifest.some(x=>!op.files.some(f=>f.relativePath===x.relativePath)))
     throw Error('Snapshot manifest does not match journal operation');
+  if(op.snapshotHash&&hash(JSON.stringify(snapshotManifest))!==op.snapshotHash)throw Error('Snapshot manifest hash mismatch');
   return {snapshotDir,snapshotManifest};
 }
 function revertFromSnapshot(projectRoot, snapshotDir, snapshotManifest, writtenPaths = null) {
@@ -363,7 +364,11 @@ function revertFromSnapshot(projectRoot, snapshotDir, snapshotManifest, writtenP
 export function installCandidate(dataDir, projectId, projectRoot, candidateId, opts = {}) {
   const { manifest, files, integrityOk } = loadStaged(dataDir, projectId, candidateId, opts.version);
   if (!integrityOk) throw new Error('Staged package integrity check failed; package tampered');
-  if(['custom_agent','dossier'].includes(manifest.targetKind))throw Error('Domain-specific promotion gate required; this archive is review-only');
+  if(['custom_agent','dossier'].includes(manifest.targetKind)){
+    const g=opts.promotionGate;
+    if(!g||g.kind!==manifest.targetKind||g.version!==manifest.version||g.packageHash!==manifest.packageHash||!['gateHash','receiptHash','snapshotHash'].every(k=>/^[a-f0-9]{64}$/.test(g[k]??'')))throw Error('Domain-specific promotion gate required; this archive is review-only');
+    if(opts.overwriteConflicts===true)throw Error('Domain-specific successor cannot force overwrite');
+  }
   if (!opts.expectedHash || opts.expectedHash !== manifest.packageHash) {
     throw new Error('Approval hash mismatch; package changed after approval or expectedHash missing');
   }
@@ -374,6 +379,9 @@ export function installCandidate(dataDir, projectId, projectRoot, candidateId, o
     throw new Error('Target modified externally since staging: ' + conflicts.map(c => c.relativePath).join(', '));
   }
 
+  // A reviewed replacement must still match the exact baseline, including
+  // the case where a file already equals the candidate (unrecorded effect).
+  if(opts.promotionGate&&diff.some(f=>f.currentHash!==manifest.baseHashes[f.relativePath]))throw Error('Promotion baseline changed before installation');
   const operationId = 'op-' + randomUUID().slice(0, 12);
   const snapshotDir = join(dataDir, 'academy-journal', id(projectId, 'projectId'), 'snapshots', operationId);
   mkdirSync(snapshotDir, { recursive: true });
@@ -393,6 +401,8 @@ export function installCandidate(dataDir, projectId, projectRoot, candidateId, o
     snapshotManifest.push({ relativePath: f.relativePath, existed, priorHash });
   }
   writeAtomic(join(snapshotDir, '_snapshot.json'), JSON.stringify(snapshotManifest, null, 2) + '\n');
+  const snapshotHash=hash(JSON.stringify(snapshotManifest));
+  if(opts.promotionGate&&snapshotManifest.some(f=>f.priorHash!==manifest.baseHashes[f.relativePath]))throw Error('Promotion baseline changed during snapshot');
 
   appendJournal(dataDir, projectId, {
     operationId,
@@ -405,6 +415,7 @@ export function installCandidate(dataDir, projectId, projectRoot, candidateId, o
     actor: opts.actor ?? 'local-user',
     files: files.map(f => ({ relativePath: f.relativePath, sha256: f.sha256 })),
     snapshotDir,
+    snapshotHash,
     at: new Date().toISOString()
   });
 
@@ -448,6 +459,7 @@ export function installCandidate(dataDir, projectId, projectRoot, candidateId, o
     actor: opts.actor ?? 'local-user',
     files: files.map(f => ({ relativePath: f.relativePath, sha256: f.sha256 })),
     snapshotDir,
+    snapshotHash,
     at: new Date().toISOString()
   });
 }
@@ -515,7 +527,11 @@ export function rollbackCandidate(dataDir, projectId, projectRoot, operationId, 
     throw err;
   }
 
+  // The journal exposes the predecessor bytes actually restored, rather
+  // than inferring an earlier active host definition.
   revertFromSnapshot(projectRoot, snapshotDir, snapshotManifest);
+  const restoredFiles=snapshotManifest.map(f=>({relativePath:f.relativePath,sha256:f.priorHash}));
+  for(const f of restoredFiles){const target=resolveTarget(projectRoot,f.relativePath);if((existsSync(target)?hash(readFileSync(target)):null)!==f.sha256)throw Error('Rollback verification failed: '+f.relativePath);}
 
   return appendJournal(dataDir, projectId, {
     operationId: 'rb-' + randomUUID().slice(0, 12),
@@ -523,6 +539,9 @@ export function rollbackCandidate(dataDir, projectId, projectRoot, operationId, 
     targetOperationId: operationId,
     candidateId: op.candidateId,
     version: op.version,
+    packageHash:op.packageHash,
+    restoredFiles,
+    ...(op.promotionGate?{promotionGate:op.promotionGate}:{}),
     reason: String(opts.reason ?? 'User requested rollback'),
     actor: opts.actor ?? 'local-user',
     at: new Date().toISOString()

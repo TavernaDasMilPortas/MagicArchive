@@ -52,7 +52,7 @@ export function validateLifecycle(e,s){
    if(!Number.isSafeInteger(priorActivation.version)||!Number.isSafeInteger(p.version)||p.version<=priorActivation.version||!isSha256(p.packageHash)||p.packageHash===priorActivation.packageHash)throw Error('Successor must identify a higher, distinct staged package version');
    if(Number.isSafeInteger(c.version)&&p.version<c.version)throw Error('Successor version cannot move backwards');
   }
-  if(type!=='candidate.proposed'&&c?.successorOf){
+  if(type!=='candidate.proposed'&&(c?.successorOf||c?.curatedSuccessor)){
    if(p.expectedCandidateRevision!==c.revision||p.version!==c.version||p.packageHash!==c.packageHash)throw Error('Successor decision requires exact candidate revision, version and packageHash');
   }
   const canRepropose = type==='candidate.proposed' && (successor||['rejected','install_failed','rolled_back'].includes(c?.state));
