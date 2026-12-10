@@ -20,7 +20,8 @@ export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_get_preview_artifact',
   'portal_get_job_status',
   'portal_request_local_consent',
-  'portal_request_task_authority',
+  'portal_request_domain_decision',
+   'portal_request_task_authority',
   'portal_get_human_intent',
   'portal_get_current_task_intent',
   'portal_open_human_intent'
@@ -59,6 +60,7 @@ export function appOnlyPortalTools(projectId) {
   const pin = { type: 'string', enum: [projectId], description: 'Pinned authorized project ID.' };
   const appMeta = { ui: { visibility: ['app'] } };
   return [
+    {name:'portal_request_domain_decision',description:'Prepare a Guild or Council decision and open separate local confirmation; never approves.',inputSchema:{type:'object',properties:{expectedProjectId:pin,operationKind:{type:'string',enum:['mage.ascension.approve','council.resolve']},targetId:{type:'string',minLength:1,maxLength:128},targetRevision:{type:'integer',minimum:1},reason:{type:'string',minLength:1,maxLength:500},idempotencyKey:{type:'string',minLength:1,maxLength:128},outcome:{type:'string',enum:['resolved','blocked_insufficient_evidence','blocked_non_bypassable_gate','escalated_to_supreme']},decision:{type:'string',minLength:1,maxLength:1000},criteriaUsed:{type:'array',maxItems:20,items:{type:'string',maxLength:200}},evidenceRefs:{type:'array',maxItems:20,items:{type:'string',maxLength:300}}},required:['expectedProjectId','operationKind','targetId','targetRevision','reason','idempotencyKey'],additionalProperties:false},_meta:appMeta},
     {name:'portal_list_projects',description:'List locally authorized project IDs and display labels; never selects a project automatically.',inputSchema:{type:'object',properties:{},additionalProperties:false},_meta:appMeta},
     {
       name:'portal_request_task_authority',
