@@ -68,7 +68,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
     const p = projectOf(ctx);
     assertShape(
       input,
-      ['requestId', 'tier', 'missionId', 'taskId', 'requesterId', 'sessionId', 'runId', 'question', 'participants', 'riskLevel', 'deadlineAt', 'budget', 'evidenceRefs'],
+      ['requestId', 'tier', 'missionId', 'taskId', 'requesterId', 'sessionId', 'runId', 'question', 'participants', 'riskLevel', 'deadlineAt', 'budget', 'evidenceRefs', 'blocking'],
       ['tier', 'requesterId', 'question']
     );
     if (!COUNCIL_TIERS.includes(input.tier)) fail('INVALID_INPUT', `Invalid council tier: ${input.tier}`);
@@ -76,6 +76,8 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
     const requesterId = identifier(input.requesterId);
     const question = shortText(input.question, 1500);
     const mission = typeof validateMission==='function'?validateMission(ctx,input):null;
+    if(input.blocking!==undefined&&typeof input.blocking!=='boolean')fail('INVALID_INPUT','blocking must be boolean');
+    if(input.blocking===true&&(!mission?.plan?.hash||!input.taskId||!['technical','supreme','assistance'].includes(input.tier)))fail('INVALID_INPUT','Blocking Council request requires a current task and technical, assistance or supreme tier');
     const riskLevel = ['R1', 'R2', 'R3', 'R4'].includes(input.riskLevel) ? input.riskLevel : (input.tier === 'supreme' ? 'R3' : 'R1');
     const participants = Array.isArray(input.participants) ? [...new Set(input.participants.map(identifier))].slice(0, 16) : [];
     const evidenceRefs = Array.isArray(input.evidenceRefs) ? input.evidenceRefs.map(x => shortText(x, 300)).slice(0, 20) : [];
@@ -97,6 +99,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
         missionId: input.missionId ? identifier(input.missionId) : null,
         planVersion:mission?.planVersion??null,
         planHash:mission?.plan?.hash??null,
+        blocking:input.blocking===true,
         taskId: input.taskId ? identifier(input.taskId) : null,
         requesterId,
         requesterSessionId: input.sessionId ? identifier(input.sessionId) : null,
@@ -213,6 +216,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
       const isCoordinator = false;
       if(!['open','opinions_recorded','blocked_insufficient_evidence'].includes(cur.state))fail('INVALID_TRANSITION','Council request is not open for resolution',422);
       if(cur.deadlineAt&&Date.parse(at)>=Date.parse(cur.deadlineAt))fail('INVALID_TRANSITION','Council request has expired',422);
+      if(typeof validateMission==='function'&&cur.missionId){const m=validateMission(ctx,cur);if(m.planVersion!==cur.planVersion||m.plan?.hash!==cur.planHash)fail('REVISION_CONFLICT','Council request belongs to an obsolete plan',409);}
 
       // Gate enforcement: supreme tier or R3/R4 risks CANNOT be resolved by agents (must be local_user)
       if ((cur.tier === 'supreme' || ['R3', 'R4'].includes(cur.riskLevel)) && outcome === 'resolved' && !isUser) {

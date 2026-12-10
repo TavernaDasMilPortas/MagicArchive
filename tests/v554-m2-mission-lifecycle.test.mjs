@@ -111,7 +111,14 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
     assert.equal(handoff.hostDispatched,false);
     assert.equal(handoff.executionAuthorized,false);
     assert.equal((await caller.call('prepare_delegation_handoff',handoffRequest)).idempotentReplay,true);
-    await caller.call('release_task',{delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision,state:'cancelled',reason:'Finished read-only handoff fixture'});
+    const advisory=await caller.call('open_council_request',{requestId:'m2-blocking-council',missionId:m.missionId,taskId:'t1',tier:'technical',blocking:true,requesterId:'guild.archmage',question:'Review before continuing'});
+    assert.equal(advisory.blocking,true);
+    assert.deepEqual((await caller.call('resume_mission',{missionId:m.missionId})).blockingTaskIds,['t1']);
+    const fence={delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision};
+    await assert.rejects(()=>caller.call('renew_task_lease',fence),{code:'POLICY_DENIED'});
+    await assert.rejects(()=>caller.call('record_task_result',{delegationId:lease.delegationId,result:{state:'running_declared',leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision}}),{code:'POLICY_DENIED'});
+    await assert.rejects(()=>caller.call('prepare_delegation_handoff',handoffRequest),{code:'POLICY_DENIED'});
+    await caller.call('release_task',{...fence,state:'cancelled',reason:'Blocked task can still release reservation'});
     await assert.rejects(()=>caller.call('prepare_delegation_handoff',handoffRequest),{code:'REVISION_CONFLICT'});
 
     // Edit file in scope

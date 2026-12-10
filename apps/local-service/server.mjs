@@ -864,10 +864,26 @@ const server = createServer(async (req, res) => {
       const dispatch=antigravityAdapter.dispatch({projectId:project,dispatchId,missionId:mid,runId:run,taskId:d.taskId,specialistId:d.specialistId,targetKind,promptDigest:digest(binding),allowCooperativeFallback:true});
       return json(res,200,{...dispatch,binding,artifactKind,hostDispatched:false,hostAcknowledged:false,executionAuthorized:false,writeAuthorized:false,instructions:'Use the current mission and reserved read scope for cooperative guidance. No agent has been launched; do not declare execution or acceptance from this receipt.'});
     }
+    // Re-check live policy, task blockers and baseline on every continuation,
+    // not merely when a cooperative reservation is first created.
+    function guardCurrentDelegation(ctx,d){
+      const durable=store.db.prepare('SELECT project_id FROM missions WHERE mission_id=?').get(d.missionId);
+      if(durable){
+        if(durable.project_id!==ctx.projectId)throw new CommandError('SCOPE_DENIED','Mission belongs to another project',403);
+        const resume=missions.resume(ctx,d.missionId),m=resume.mission;
+        if(m.state!=='executing'||m.planVersion!==d.planVersion||!m.plan)throw new CommandError('REVISION_CONFLICT','Current executing plan required',409);
+        if(resume.baselineChanged)throw new CommandError('STALE_BASELINE','Workspace changed; release or reconcile lease before replanning',409);
+        if(resume.blockingTaskIds.includes(d.taskId))throw new CommandError('POLICY_DENIED','Task awaits a blocking decision',403);
+        const receipt=d.policyReceipt;
+        if(receipt?.policyDigest!==corePolicyDigest||receipt?.policyVersion!==corePolicyVersion||receipt?.missionId!==m.missionId||receipt?.planVersion!==m.planVersion||receipt?.targetHash!==m.plan.hash)throw new CommandError('POLICY_DENIED','Current plan-bound policy receipt required',403);
+        requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.writeScope,missionId:m.missionId,planVersion:m.planVersion,targetHash:m.plan.hash});
+      }
+      if(d.temporaryMage||d.specialistId.startsWith('temp-'))temporaryMages.guardLiveReservation(ctx,d);
+    }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {
       const a = await body(req);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
-      const guardLive=d=>{if(d.temporaryMage||d.specialistId.startsWith('temp-'))temporaryMages.guardLiveReservation(ctx,d)};
+      const guardLive=d=>guardCurrentDelegation(ctx,d);
       return json(res, 200, delegations.renewLease(project, a.delegationId, a.leaseId, { fencingEpoch: a.fencingEpoch, expectedRevision: a.expectedRevision, guardLive }));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/release') {
@@ -877,7 +893,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/delegations/result') {
       const a = await body(req);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
-      const guardLive=d=>{if(d.temporaryMage||d.specialistId.startsWith('temp-'))temporaryMages.guardLiveReservation(ctx,d)};
+      const guardLive=d=>guardCurrentDelegation(ctx,d);
       return json(res, 200, delegations.recordTaskResult(project, a.delegationId, a,{guardLive}));
     }
 

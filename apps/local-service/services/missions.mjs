@@ -492,7 +492,17 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   // Unacknowledged decisions block only their declared task and descendants.
   // Expiry is not approval; expired questions stay blocked until replan.
   const rows=db.prepare("SELECT body FROM mission_questions WHERE project_id=? AND mission_id=? AND plan_version=? AND state<>'acknowledged'").all(p,m.mission_id,m.current_plan_version);
-  const blocked=new Set(rows.map(r=>JSON.parse(r.body)).filter(q=>q.blocking).map(q=>q.taskId)),tasks=plan(m).tasks;
+  const cp=plan(m),tasks=cp.tasks,blocked=new Set(rows.map(r=>JSON.parse(r.body)).filter(q=>q.blocking).map(q=>q.taskId));
+  // Council is advisory, but an explicitly blocking consultation fences its
+  // task and descendants until a current creator decision is recorded.
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='council_requests'").get()){
+   const requests=db.prepare("SELECT * FROM council_requests WHERE project_id=? AND json_extract(body,'$.missionId')=? AND json_extract(body,'$.planVersion')=? AND json_extract(body,'$.blocking')=1").all(p,m.mission_id,cp.version);
+   for(const row of requests){
+    const q=JSON.parse(row.body);
+    if(digest(q)!==row.body_hash||q.projectId!==p||q.requestId!==row.request_id||q.state!==row.state||q.revision!==row.revision||q.tier!==row.tier||q.planHash!==cp.hash||!tasks.some(t=>t.id===q.taskId))fail('INTEGRITY_FAILED','Blocking Council request integrity failed',422);
+    if(q.state!=='resolved'||q.resolution?.authority!=='local_user'||q.resolution?.outcome!=='resolved'||!q.resolution?.verifiedEvidenceRefs?.length)blocked.add(q.taskId);
+   }
+  }
   for(let i=0;i<tasks.length;i++)for(const t of tasks)if(t.dependsOn.some(d=>blocked.has(d)))blocked.add(t.id);
   return [...blocked].sort();
  }
