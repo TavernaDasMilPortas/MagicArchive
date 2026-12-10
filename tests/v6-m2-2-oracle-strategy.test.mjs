@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { selectAdaptiveStrategy } from '../packages/project-kit/delegation/strategy.mjs';
+
+function makeResume({ tasks, baselineChanged = false, blockingTaskIds = [] }) {
+  return {
+    baselineChanged,
+    blockingTaskIds,
+    mission: {
+      missionId: 'm-oracle-1',
+      revision: 2,
+      plan: {
+        version: 1,
+        hash: 'a'.repeat(64),
+        tasks
+      }
+    }
+  };
+}
+
+test('M2.2: Oracle chooses lowest-cost deterministic_first single strategy for simple R1 task', () => {
+  const resume = makeResume({
+    tasks: [{
+      id: 't1',
+      title: 'Check file hash',
+      weight: 1,
+      dependsOn: [],
+      criteria: [{ id: 'c1', type: 'technical' }]
+    }]
+  });
+  const out = selectAdaptiveStrategy({
+    resume,
+    impact: { risk: 'R1' },
+    efficiencyProfile: 'balanced'
+  });
+  assert.equal(out.topology, 'single');
+  assert.equal(out.reasoning, 'deterministic_first');
+  assert.equal(out.flow, 'direct');
+  assert.equal(out.deterministicFirst, true);
+  assert.equal(out.executionAuthorized, false);
+  assert.ok(out.adaptiveHash);
+});
+
+test('M2.2: parallel_independent requires verified capability AND sufficient known quota; degrades conservatively otherwise', () => {
+  const resume = makeResume({
+    tasks: [
+      { id: 't1', title: 'Task A', weight: 0.5, dependsOn: [], criteria: [{ id: 'c1', type: 'human' }] },
+      { id: 't2', title: 'Task B', weight: 0.5, dependsOn: [], criteria: [{ id: 'c2', type: 'human' }] }
+    ]
+  });
+
+  // 1. Unknown quota + unverified parallel -> conservative sequential fallback
+  const unknownQuota = selectAdaptiveStrategy({
+    resume,
+    impact: { risk: 'R1' },
+    capabilities: { parallelSupported: false },
+    quotaState: null
+  });
+  assert.equal(unknownQuota.topology, 'specialist_sequential');
+  assert.match(unknownQuota.degradedReason, /not verified/i);
+
+  // 2. Parallel verified, but quota unknown -> still conservative sequential fallback
+  const capNoQuota = selectAdaptiveStrategy({
+    resume,
+    impact: { risk: 'R1' },
+    capabilities: { parallelSupported: true },
+    quotaState: { status: 'unknown' }
+  });
+  assert.equal(capNoQuota.topology, 'specialist_sequential');
+  assert.match(capNoQuota.degradedReason, /quota unknown/i);
+
+  // 3. Parallel verified AND current quota > 20% -> parallel_independent enabled
+  const readyParallel = selectAdaptiveStrategy({
+    resume,
+    impact: { risk: 'R1' },
+    capabilities: { parallelSupported: true },
+    quotaState: { status: 'reported_current', remainingPercent: 65 }
+  });
+  assert.equal(readyParallel.topology, 'parallel_independent');
+  assert.equal(readyParallel.degradedReason, null);
+
+  // 4. Cannot manually override into parallel_independent when capability is unverified
+  const refusedOverride = selectAdaptiveStrategy({
+    resume,
+    impact: { risk: 'R1' },
+    capabilities: { parallelSupported: false },
+    manualOverride: { topology: 'parallel_independent', reason: 'Force parallel' }
+  });
+  assert.equal(refusedOverride.topology, 'specialist_sequential');
+  assert.equal(refusedOverride.appliedOverride, null);
+});
+
+test('M2.2: critical R3/R4 risk escalates to council_review + deep_review and stale baseline forces investigate', () => {
+  const resume = makeResume({
+    tasks: [
+      { id: 't1', title: 'Edit Policy', weight: 0.5, dependsOn: [], criteria: [{ id: 'c1', type: 'human' }] },
+      { id: 't2', title: 'Edit Schema', weight: 0.5, dependsOn: ['t1'], criteria: [{ id: 'c2', type: 'human' }] }
+    ]
+  });
+
+  const critical = selectAdaptiveStrategy({
+    resume,
+    impact: { risk: 'R4' },
+    capabilities: { parallelSupported: true },
+    quotaState: { status: 'reported_current', remainingPercent: 80 }
+  });
+  assert.equal(critical.topology, 'council_review');
+  assert.equal(critical.reasoning, 'deep_review');
+
+  const stale = selectAdaptiveStrategy({
+    resume: makeResume({
+      baselineChanged: true,
+      tasks: [{ id: 't1', title: 'Task', weight: 1, dependsOn: [], criteria: [{ id: 'c1', type: 'human' }] }]
+    }),
+    impact: { risk: 'R1' }
+  });
+  assert.equal(stale.flow, 'investigate_stale_baseline');
+  assert.equal(stale.cacheEligible, false);
+});

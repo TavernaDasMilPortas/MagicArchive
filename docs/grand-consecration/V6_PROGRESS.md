@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M2.1
-currentSlice: M2.2
+lastCompletedSlice: M2.2
+currentSlice: M2.3
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -17,22 +17,23 @@ commits:
   - 21f6ff0e1612b81b8bff4f5257d2f19e8181c51c
   - 0ed9db09c1c9125d5e2ca9dc3dd6ac767c93a758
   - 8da31c7386d86464d805859f413a156ad1f46f18
+  - 2a8df5ba61dd3182119d8cdc4e96569b3fab7f19
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - apps/local-service/services/policy.mjs
-  - tests/v6-m2-1-policy-autonomy.test.mjs
+  - packages/project-kit/delegation/strategy.mjs
+  - tests/v6-m2-2-oracle-strategy.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
+  - command: "node --test tests/v6-m2-2-oracle-strategy.test.mjs tests/orchestration-dag.test.mjs tests/missions.test.mjs"
+    result: "pass 10/10 (exit 0, 2.77s) em 2026-12-10"
   - command: "node --test tests/v6-m2-1-policy-autonomy.test.mjs tests/operations.test.mjs tests/operations-service.test.mjs"
     result: "pass 7/7 (exit 0, 1.15s) em 2026-12-10"
-  - command: "node --test tests/v6-m1-4-temporary-mages.test.mjs tests/v554-hotfix-dashboard.test.mjs"
-    result: "pass 4/4 (exit 0, 8.85s) em 2026-12-10"
 blockers:
   - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
-nextSlice: "M2.2 — Oráculo adaptativo em delegation/strategy.mjs (topologia, raciocínio e fluxo separados, menor custo suficiente, fallback conservador)"
-nextAction: "Estender packages/project-kit/delegation/strategy.mjs com selectAdaptiveStrategy e testar em tests/v6-m2-2-oracle-strategy.test.mjs"
+nextSlice: "M2.3 — Conselho híbrido em quatro níveis (consultation, assistance, technical, supreme) e Correspondência Arcana fora de ownership"
+nextAction: "Inspecionar apps/local-service/services/chamber.mjs e implementar suporte a 4 níveis do Conselho + Correspondência Arcana persistente sem escrita em sistema alheio"
 ```
 
 ## Ledger de Fatias V6
@@ -49,7 +50,8 @@ nextAction: "Estender packages/project-kit/delegation/strategy.mjs com selectAda
 | **M1.2** | `implemented_tested` | `21f6ff0` | Endurecido `packages/project-kit/foundation/incremental-evolution.mjs` com `validateEntityCompositionQuality`, rejeição de raízes genéricas (`Assets`/`.`/`src`), exclusão de propagação de dependências por sistemas catch-all, separação autoral vs terceiros (`Plugins`/`ThirdParty`/`Vendor`/`node_modules`), desambiguação de homônimos (`disambiguateDomainSlug`), e cura de referência de dossiê ausente. `7/7 pass`. Push confirmado. | Seguir para `M1.3`. |
 | **M1.3** | `implemented_tested` | `0ed9db0` | Criado `packages/adapter-antigravity/agent-materializer.mjs` (`previewAgentMaterialization`, `applyAgentMaterialization`, `rollbackAgentMaterialization`): bloqueia `skill_only` e gravação em `.agents/agents` sem contrato host verificado, gera manifest/hash/toolScope/referências portáteis, aplica CAS + preservação de customizações + rollback transacional, e mantém `materialized_only` separado de descoberta real (`5/5 pass`). Push confirmado. | Seguir para `M1.4`. |
 | **M1.4** | `implemented_tested` | `8da31c7` | Criado `apps/local-service/services/temporary-mages.mjs` (escopo/orçamento/lease limitados, arquivo preservando experiências e genealogia, ascensão somente com evidência + aprovação `local_user`), `assembleDynamicTeam` em `packages/domain/mages.mjs` (reuso sem redundância e sinalização de lacunas), e distinção visual skill vs mago executável vs instância vs descoberta em `EntitiesPanel.tsx`/`types.ts`. `4/4 pass` + dashboard `typecheck`/`build` ok. Push confirmado. | Gate M1 completo em fixtures! |
-| **M2.1** | `implemented_tested` | *(commit desta fatia)* | Estendido `apps/local-service/services/policy.mjs` com perfis de autonomia (`supervised`, `balanced`, `expedition`, `custom`) separados de eficiência, `computeRiskLevel`/`evaluateAuthorization` computados pelo Core (ignorando risco declarado pelo cliente e preservando gates `R3`/`R4` e BL06/A09), e `openPolicyApprovals` versionado com revogação. `7/7 pass`. | Seguir para `M2.2` (Oráculo adaptativo). |
+| **M2.1** | `implemented_tested` | `2a8df5b` | Estendido `apps/local-service/services/policy.mjs` com perfis de autonomia (`supervised`, `balanced`, `expedition`, `custom`) separados de eficiência, `computeRiskLevel`/`evaluateAuthorization` computados pelo Core (ignorando risco declarado pelo cliente e preservando gates `R3`/`R4` e BL06/A09), e `openPolicyApprovals` versionado com revogação. `7/7 pass`. Push confirmado. | Seguir para `M2.2`. |
+| **M2.2** | `implemented_tested` | *(commit desta fatia)* | Adicionado `selectAdaptiveStrategy` em `packages/project-kit/delegation/strategy.mjs` separando `topology`, `reasoning` e `flow`, escolhendo menor custo suficiente (`deterministic_first`), exigindo capacidade verificada + cota conhecida para `parallel_independent`, degradando para sequencial com justificativa e bloqueando override sem capacidade. `10/10 pass`. | Seguir para `M2.3` (Conselho híbrido e Correspondência Arcana). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.

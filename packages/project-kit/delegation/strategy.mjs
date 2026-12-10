@@ -40,3 +40,100 @@ export function guardMissionLease(resume,contract,preview){
  if((contract.writeScope??[]).length)fail('POLICY_DENIED','Durable mission write leases await independent policy activation',403);
  return true;
 }
+
+export function selectAdaptiveStrategy({
+ resume,
+ results=[],
+ delegations=[],
+ impact=null,
+ capabilities=null,
+ efficiencyProfile='balanced',
+ quotaState=null,
+ manualOverride=null
+}={}){
+ const base=planStrategy(resume,results,delegations);
+ const m=resume?.mission;
+ const plan=m?.plan;
+ const risk=impact?.risk??(resume?.blockingTaskIds?.length?'R2':'R1');
+ const readyIndependent=(base.tasks??[]).filter(t=>(t.dependsOn??[]).length===0&&t.state==='available_for_preparation');
+ const parallelCapable=capabilities?.parallelSupported===true;
+ const quotaKnown=quotaState?.status==='reported_current'&&Number.isFinite(quotaState?.remainingPercent);
+ const quotaSufficient=quotaKnown&&quotaState.remainingPercent>20;
+ const quotaExhausted=quotaState?.status==='expired'||(quotaKnown&&quotaState.remainingPercent<=10);
+
+ let flow='planned_dag';
+ if(base.strategy==='investigate')flow='investigate_stale_baseline';
+ else if(base.strategy==='replan')flow='replan_required';
+ else if(base.strategy==='council')flow='blocked_awaiting_decision';
+ else if(base.strategy==='direct')flow='direct';
+
+ let topology='single';
+ let degradedReason=null;
+ if(base.strategy==='council'||['R3','R4'].includes(risk)){
+  topology='council_review';
+ }else if(readyIndependent.length>=2){
+  if(parallelCapable&&quotaSufficient&&efficiencyProfile!=='economic'){
+   topology='parallel_independent';
+  }else{
+   topology='specialist_sequential';
+   if(!parallelCapable)degradedReason='Host parallel subagent capability not verified; conservative sequential fallback.';
+   else if(!quotaKnown)degradedReason='Account quota unknown; conservative sequential fallback avoids unbudgeted spend.';
+   else if(!quotaSufficient)degradedReason='Account quota low/expired; conservative sequential fallback.';
+   else if(efficiencyProfile==='economic')degradedReason='Economic efficiency profile prefers lowest-cost sequential execution.';
+  }
+ }else if((base.tasks??[]).length>1){
+  topology='specialist_sequential';
+ }
+
+ // Deterministic-first reasoning tier selection
+ let reasoning='standard';
+ const allDeterministic=(plan?.tasks??[]).length>0&&(plan?.tasks??[]).every(t=>(t.criteria??[]).every(c=>c.type==='technical'));
+ if(['R3','R4'].includes(risk)||base.strategy==='replan'||efficiencyProfile==='excellence'){
+  reasoning='deep_review';
+ }else if(allDeterministic||efficiencyProfile==='economic'||['R0','R1'].includes(risk)&&topology==='single'){
+  reasoning='deterministic_first';
+ }
+
+ const alternatives=[
+  {topology:'single',reasoning:'deterministic_first',costTier:'lowest',eligible:(base.tasks??[]).length<=1&&!['R3','R4'].includes(risk),blockedReason:(base.tasks??[]).length>1?'Multiple tasks in DAG':null},
+  {topology:'specialist_sequential',reasoning:'standard',costTier:'low',eligible:!['R3','R4'].includes(risk),blockedReason:null},
+  {topology:'parallel_independent',reasoning:'standard',costTier:'medium_high',eligible:readyIndependent.length>=2&&parallelCapable&&quotaSufficient,blockedReason:!parallelCapable?'parallel_capability_unverified':!quotaKnown?'quota_unknown':!quotaSufficient?'quota_low_or_expired':readyIndependent.length<2?'insufficient_independent_tasks':null},
+  {topology:'council_review',reasoning:'deep_review',costTier:'governed',eligible:true,blockedReason:null}
+ ];
+
+ let appliedOverride=null;
+ if(manualOverride&&typeof manualOverride==='object'){
+  if(manualOverride.topology==='parallel_independent'&&!parallelCapable){
+   degradedReason='Manual override to parallel_independent refused: host capability not verified.';
+  }else{
+   if(manualOverride.topology)topology=manualOverride.topology;
+   if(manualOverride.reasoning)reasoning=manualOverride.reasoning;
+   appliedOverride={topology,reasoning,reason:String(manualOverride.reason??'User manual strategy override')};
+  }
+ }
+
+ const justification=`flow=${flow}, topology=${topology}, reasoning=${reasoning}, risk=${risk}, efficiency=${efficiencyProfile}${degradedReason?` (${degradedReason})`:''}`;
+ const adaptive={
+  missionId:base.missionId,
+  planVersion:base.planVersion??null,
+  planHash:base.planHash??null,
+  missionRevision:base.missionRevision??m?.revision??0,
+  strategy:base.strategy,
+  strategyHash:base.strategyHash??null,
+  topology,
+  reasoning,
+  flow,
+  risk,
+  efficiencyProfile,
+  deterministicFirst:true,
+  cacheEligible:Boolean(!resume?.baselineChanged&&!quotaExhausted),
+  selectiveContextRecommended:true,
+  degradedReason,
+  justification,
+  alternatives,
+  manualOverrideAllowed:true,
+  appliedOverride,
+  executionAuthorized:false
+ };
+ return {...adaptive,adaptiveHash:digest(adaptive)};
+}
