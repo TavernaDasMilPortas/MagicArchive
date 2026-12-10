@@ -657,3 +657,49 @@ export function applyIncrementalEvolution(db, _dataDir, projectId, root, { evolu
 
   return full;
 }
+
+export function rejectIncrementalEvolution(db, projectId, { evolutionId, expectedHash, reason, actor = 'agent' } = {}) {
+  ensureTable(db);
+  id(projectId, 'projectId');
+  if (actor !== 'local-user') {
+    fail('POLICY_DENIED', 'Incremental evolution rejection requires explicit local user approval', 403);
+  }
+  const cleanReason = typeof reason === 'string' ? reason.trim() : '';
+  if (!cleanReason) {
+    fail('INVALID_INPUT', 'Rejection reason is required');
+  }
+  if (cleanReason.length > 1000) {
+    fail('INVALID_INPUT', 'Rejection reason exceeds 1000 characters');
+  }
+  if (!expectedHash || typeof expectedHash !== 'string') {
+    fail('INVALID_INPUT', 'expectedHash is required');
+  }
+  const row = db.prepare('SELECT * FROM foundation_incremental_proposals WHERE project_id=? AND evolution_id=?').get(projectId, id(evolutionId, 'evolutionId'));
+  if (!row) fail('NOT_FOUND', 'Incremental evolution proposal not found', 404);
+  if (row.proposal_hash !== expectedHash) {
+    fail('REVISION_CONFLICT', 'Evolution proposal hash mismatch', 409, true);
+  }
+  if (row.state !== 'proposed') {
+    fail('INVALID_TRANSITION', `Evolution proposal is already in state "${row.state}"`, 422);
+  }
+
+  const proposal = JSON.parse(row.body);
+  const at = new Date().toISOString();
+  const { proposalHash: _prevHash, ...withoutHash } = proposal;
+  const updated = {
+    ...withoutHash,
+    state: 'rejected',
+    revision: proposal.revision + 1,
+    rejectedBy: actor,
+    rejectedAt: at,
+    rejectionReason: cleanReason,
+    updatedAt: at
+  };
+  const nextHash = digest(updated);
+  const full = { ...updated, proposalHash: nextHash };
+
+  db.prepare('UPDATE foundation_incremental_proposals SET state=?, revision=?, proposal_hash=?, body=?, updated_at=? WHERE project_id=? AND evolution_id=?')
+    .run('rejected', full.revision, nextHash, JSON.stringify(full), at, projectId, proposal.evolutionId);
+
+  return full;
+}

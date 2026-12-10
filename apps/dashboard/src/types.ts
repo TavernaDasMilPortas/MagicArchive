@@ -142,11 +142,21 @@ export interface CandidateProjection {
   reason?: string;
   alternatives?: string;
   decision?: string;
+  version?: number;
+  revision?: number;
   packageHash?: string;
   approvedHash?: string;
   hostDefinitionId?: string;
   state: string;
-  history?: Array<{ type: string; source: string; actor: string; evidence?: string[]; at: string }>;
+  stagingIntegrity?: {
+    exists: boolean;
+    integrityOk: boolean;
+    computedHash?: string | null;
+    matchesProposed?: boolean;
+    version?: number | null;
+    conflictCount?: number;
+  };
+  history?: Array<{ type: string; source: string; actor: string; revision?: number; packageHash?: string; evidence?: string[]; at: string }>;
 }
 
 export interface SnapshotState {
@@ -160,6 +170,12 @@ export interface SnapshotState {
   incidents: Array<Record<string, unknown>>;
   tools: Array<{ type: string; source: string; runId: string; sessionId: string; toolName?: string; toolId?: string }>;
   entityEvidence?: EntityEvidenceProjection[];
+  academySummary?: {
+    candidates: number;
+    curationPending: number;
+    stagedEntities: number;
+    total: number;
+  };
   correlation?: { hookEvents: number; declaredRuns: number; sharedSessionIds: string[] };
   unattributed?: number;
   lastEvent?: string | null;

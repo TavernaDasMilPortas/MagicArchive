@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { dashboardApi } from '../api';
+import { dashboardApi, type IncrementalEvolutionProposal } from '../api';
 import { FoundationMapPreview } from './foundation/FoundationMapPreview';
 import {
   type ArtifactPageState,
@@ -238,6 +238,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
   decisionsRef.current = reconciliationDecisions;
   const previewRecomputeAbort = useRef<AbortController | null>(null);
   const [archMap, setArchMap] = useState<{ available: boolean; reviewedCommit?: string; investigationState?: string; nodes: ArchitectureNode[]; edges: ArchitectureEdge[] } | null>(null);
+  const [evolutions, setEvolutions] = useState<IncrementalEvolutionProposal[]>([]);
   const [recon, setRecon] = useState<ReconnaissanceResult | null>(null);
   const [regenPlan, setRegenPlan] = useState<{ planId?: string; projectId?: string; hasConflicts?: boolean; semanticReviewed?: boolean; learningReviewRequired?:number; learningInventory?:{entries:Array<{path:string;hash:string}>;excluded:Array<{path:string;reason:string}>;events:{count:number;cursor:number}}; learningReviews?:Array<{path:string;disposition:string;summary:string}>; proposedSpecialists?: Array<{id:string;title?:string;role?:string;family?:string}>; proposalHash?: string; proposalVersion?: number; entityPlan?: Array<{ relativePath: string; action: string; reason: string; beforeText?: string|null; afterText?: string|null }> } | null>(null);
   const [regenChoices,setRegenChoices] = useState<Record<string,string>>({});
@@ -338,11 +339,13 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
     const oldPreview = previewDataRef.current;
     setPreviewData(null);
     try {
-      const [st, map] = await Promise.all([
+      const [st, map, evo] = await Promise.all([
         dashboardApi.foundationStatus(project, token, ac.signal),
-        dashboardApi.foundationArchitectureMap(project, token)
+        dashboardApi.foundationArchitectureMap(project, token),
+        demo ? Promise.resolve({ items: [] as IncrementalEvolutionProposal[], totalCount: 0, nextOffset: null }) : dashboardApi.listIncrementalEvolutions(project, token, ac.signal).catch(() => ({ items: [] as IncrementalEvolutionProposal[], totalCount: 0, nextOffset: null }))
       ]);
       if(ac.signal.aborted)return;
+      setEvolutions(evo.items ?? []);
       const sessionObj = (st.session as FoundationSessionView | null) ?? null;
       signatureRef.current=JSON.stringify([st.stage,sessionObj?.sessionId??null,sessionObj?.proposal?.proposalHash??null]);
       setGuidance((st.guidance as GuidanceView|null)??null);setRevisionJob((st.revisionJob as RevisionJobView|null)??null);
@@ -955,7 +958,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
             <progress aria-label="Entidades revisadas" max={Math.max(1,review.requiredCount??0)} value={review.reviewedCount??0}/>
             <p className="meta">{missing.size} pendentes · {limited.size} com lacunas declaradas. Revisão registrada não certifica qualidade intelectual ou runtime.</p>
             <div className="foundation-filters"><label>Buscar entidade<input type="search" value={reviewQuery} onChange={e=>setReviewQuery(e.target.value)} placeholder="ID, tipo ou caminho"/></label><label>Estado da revisão<select value={reviewFilter} onChange={e=>setReviewFilter(e.target.value)}><option value="all">Todas</option><option value="pending">Pendentes</option><option value="limited">Com lacunas</option><option value="reviewed">Revisadas sem lacunas declaradas</option></select></label></div>
-            <div className="foundation-review-list" aria-label="Entidades da revisão">{reviewItems.map(e=><details key={e.entityId}><summary><span className={'badge '+(missing.has(e.entityId)?'warn':limited.has(e.entityId)?'review':'ok')}>{missing.has(e.entityId)?'Pendente':limited.has(e.entityId)?'Com lacunas':'Revisada'}</span> <span>{e.entityKind}</span> <code>{e.entityId}</code></summary><p className="meta">Escopo: {e.paths.join(', ')||'não declarado'}</p></details>)}{!reviewItems.length&&<p>Nenhuma entidade corresponde aos filtros.</p>}</div>
+            <div className="foundation-review-list" aria-label="Entidades da revisão">{reviewItems.map(e=><details key={e.entityId}><summary><span className={'badge '+(missing.has(e.entityId)?'warn':limited.has(e.entityId)?'review':'ok')}>{missing.has(e.entityId)?'Pendente':limited.has(e.entityId)?'Com lacunas':'Revisada'}</span> <span>{e.entityKind}</span> <code>{e.entityId}</code></summary><p className="meta">Escopo: {(e.paths??[]).join(', ')||'não declarado'}</p></details>)}{!reviewItems.length&&<p>Nenhuma entidade corresponde aos filtros.</p>}</div>
           </section>}
           {Boolean(session?.qualityReport?.deterministicValidation?.findings?.length)&&<details><summary>Diagnóstico estrutural ({session?.qualityReport?.deterministicValidation?.findings?.length})</summary>{session?.qualityReport?.deterministicValidation?.findings?.map((f,i)=><div key={i} className="foundation-finding"><span className={'badge '+(f.classification==='blocking'?'err':f.classification==='warning'?'warn':'')}>{f.classification}</span> <code>{f.code}</code><p>{f.message}</p><p className="meta">{f.entityKind} · {f.entityId}</p></div>)}</details>}
           {Boolean(proposal.proposedBoundaryContracts?.length)&&<details><summary>Contratos entre sistemas ({proposal.proposedBoundaryContracts?.length})</summary>{proposal.proposedBoundaryContracts?.map(c=><div key={c.id}><p><strong>{c.id}</strong> · {c.state} · {c.verification?.kind}</p><p className="meta">{c.producer?.systemId} ({c.producer?.path}) → {c.consumer?.systemId} ({c.consumer?.path})</p><p>{c.invariant}</p></div>)}</details>}
@@ -1059,6 +1062,65 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
           </>
         )}
       </div>
+
+      {!demo && (
+        <div className="entry foundation-section" aria-label="Evoluções Incrementais">
+          <div className="entry-head">
+            <strong>Evoluções Incrementais</strong>
+            <span className="badge">{evolutions.filter(ev => ev.state === 'proposed').length} pendente(s)</span>
+          </div>
+          {!evolutions.length ? (
+            <p className="meta">Nenhuma proposta de evolução incremental registrada.</p>
+          ) : (
+            evolutions.map(ev => (
+              <div key={ev.evolutionId} className="entry">
+                <div className="entry-head">
+                  <strong>{(ev.targetPaths ?? []).join(', ') || ev.evolutionId}</strong>
+                  <span className="badge">{ev.state}</span>
+                </div>
+                <p className="meta">
+                  Estratégia recomendada: <code>{ev.recommendedStrategy}</code> · Revisão {ev.revision}
+                  {ev.missionId ? ` · Missão ${ev.missionId}` : ''}
+                </p>
+                {ev.reason && <p className="meta">{ev.reason}</p>}
+                {ev.rejectionReason && <p className="meta">Motivo da rejeição: {ev.rejectionReason}</p>}
+                {!readOnly && ev.state === 'proposed' && (
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => runAction('evolution-apply', async () => {
+                        if (!window.confirm('Aplicar esta evolução incremental usando a estratégia recomendada?')) return;
+                        await dashboardApi.applyIncrementalEvolution(project, token, {
+                          evolutionId: ev.evolutionId,
+                          expectedHash: ev.proposalHash
+                        });
+                      })}
+                    >
+                      Aplicar evolução
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(busy)}
+                      onClick={() => runAction('evolution-reject', async () => {
+                        const reason = window.prompt('Motivo para rejeitar esta proposta de evolução incremental');
+                        if (!reason?.trim()) return;
+                        await dashboardApi.rejectIncrementalEvolution(project, token, {
+                          evolutionId: ev.evolutionId,
+                          expectedHash: ev.proposalHash,
+                          reason: reason.trim()
+                        });
+                      })}
+                    >
+                      Rejeitar proposta
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      )}
 
       {recon && (
         <div className="entry foundation-section" id={regenPlan?undefined:"foundation-continuity"}>

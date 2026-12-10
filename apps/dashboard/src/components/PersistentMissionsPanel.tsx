@@ -72,16 +72,86 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
   {items.map(m=><div className="entry" key={m.missionId}><strong>{m.objective}</strong><p className="meta">{m.state} · revisão {m.revision} · {m.parentMissionId?'submissão':'missão principal'}</p><button disabled={busy} onClick={()=>setSelected(m.missionId)}>Consultar</button> <button disabled={busy||m.state==='archived'} onClick={()=>void preparePrompt(m)}>Preparar prompt de retomada</button></div>)}
   {handoff&&<div className="entry"><strong>Prompt preparado · {handoff.missionId}</strong><p className="meta">Revisão {handoff.missionRevision} · sem autorização de execução</p><textarea readOnly value={handoff.prompt} rows={5} aria-label="Prompt de retomada"/><button disabled={busy} onClick={()=>void copyPrompt()}>Copiar prompt e registrar recibo</button><p role="status">{handoffStatus}</p></div>}
   {cursor&&<button onClick={()=>void refresh(cursor).catch(e=>onError(String(e)))}>Mais missões</button>}
-  {details&&details.mission.missionId===selected&&<div className="entry">
-   <div className="entry-head"><strong>{details.mission.objective}</strong></div>
-   <p className="meta">ID: {details.mission.missionId} · plano v{details.mission.planVersion??0}</p>
-   <p className="meta">{details.baselineChanged?'Baseline diferente ou desconhecido: revise antes de executar.':'Baseline observado coincide com o plano.'}</p>
-   <p className="meta">Sessões declaradas: {details.bindings.filter(b=>b.state==='active').length} · tarefas bloqueadas: {details.blockingTaskIds.join(', ')||'nenhuma'}</p>
-   <button onClick={()=>void load(details.mission.missionId).catch(e=>onError(String(e)))}>Atualizar missão</button>
-   {details.mission.plan?.tasks.map(t=><div key={t.id} className="entry"><strong>{t.title}</strong><p className="meta">Peso {Math.round(t.weight*100)}% · dependências: {t.dependsOn.join(', ')||'nenhuma'}</p>{t.criteria.map(c=><p key={c.id} className="meta">{c.type==='human'?'Humano':'Técnico'}: {c.description} · {results.find(r=>r.planVersion===details.mission.planVersion&&r.taskId===t.id&&r.criterionId===c.id)?.accepted===true?'resultado histórico positivo':'sem resultado positivo registrado'}</p>)}</div>)}
-   <p className="meta">Resultados históricos não equivalem a validação da missão; promoção bloqueada até revisão independente.</p>
-   {details.questions.items.map(q=><DecisionCard key={q.questionId+':'+q.revision} q={q} project={project} token={token} onChange={()=>load(details.mission.missionId)} onError={onError}/>)}
-   {details.questions.nextCursor&&<button onClick={async()=>{try{const page=await dashboardApi.missionQuestions(project,token,details.mission.missionId,details.questions.nextCursor!);setDetails(old=>old&&old.mission.missionId===details.mission.missionId?{...old,questions:{items:[...old.questions.items,...page.items],nextCursor:page.nextCursor}}:old)}catch(e){onError(String(e))}}}>Mais consultas</button>}
-  </div>}
+  {details&&details.mission.missionId===selected&&(()=>{
+   const baselineMatches=details.diagnostics?.baselineMatches??!details.baselineChanged;
+   const canValidate=['implemented','review'].includes(details.mission.state)&&!(details.blockingTaskIds??[]).length;
+   const canArchive=details.mission.state!=='archived';
+   const recordManual=async(taskId:string,criterionId:string,outcome:'passed'|'failed')=>{
+    const notes=window.prompt(`Observação da validação manual (${outcome==='passed'?'passou':'falhou'})`);
+    if(!notes?.trim())return;
+    const ref=window.prompt('Referência de evidência (opcional)');
+    setBusy(true);
+    try{
+     await dashboardApi.recordManualEvidence(project,token,details.mission.missionId,{
+      expectedRevision:details.mission.revision,
+      planVersion:details.mission.planVersion??0,
+      taskId,
+      criterionId,
+      outcome,
+      notes:notes.trim(),
+      evidenceRefs:ref?.trim()?[ref.trim()]:[]
+     },crypto.randomUUID());
+     await Promise.all([load(details.mission.missionId),refresh()]);
+    }catch(e){onError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
+   };
+   const validateMission=async()=>{
+    const reason=window.prompt('Motivo da homologação humana da missão');
+    if(!reason?.trim())return;
+    const ref=window.prompt('Referência de evidência (opcional)');
+    setBusy(true);
+    try{
+     await dashboardApi.validateMission(project,token,details.mission.missionId,{
+      expectedRevision:details.mission.revision,
+      reason:reason.trim(),
+      evidenceRefs:ref?.trim()?[ref.trim()]:[]
+     },crypto.randomUUID());
+     await Promise.all([load(details.mission.missionId),refresh()]);
+    }catch(e){onError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
+   };
+   const archiveMission=async()=>{
+    const reason=window.prompt('Motivo para arquivar esta missão');
+    if(!reason?.trim())return;
+    setBusy(true);
+    try{
+     await dashboardApi.transitionMission(project,token,details.mission.missionId,{
+      expectedRevision:details.mission.revision,
+      targetState:'archived',
+      reason:reason.trim()
+     },crypto.randomUUID());
+     await Promise.all([load(details.mission.missionId),refresh()]);
+    }catch(e){onError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
+   };
+   return <div className="entry">
+    <div className="entry-head"><strong>{details.mission.objective}</strong><span className="badge">{details.mission.state}</span></div>
+    <p className="meta">ID: {details.mission.missionId} · revisão {details.mission.revision} · plano v{details.mission.planVersion??0}</p>
+    <p className="meta">{baselineMatches?'Baseline observado coincide com o plano.':'Baseline diferente ou desconhecido: revise antes de executar.'} ({details.liveBaseline.status}{details.liveBaseline.commit?' · '+details.liveBaseline.commit.slice(0,12):''}{details.liveBaseline.reason?' · '+details.liveBaseline.reason:''})</p>
+    <p className="meta">Sessões declaradas: {details.bindings.filter(b=>b.state==='active').length} · tarefas bloqueadas: {(details.blockingTaskIds??[]).join(', ')||'nenhuma'}</p>
+    {details.mission.humanHomologation?.approved&&<p className="meta">Homologação humana: aprovada por {details.mission.humanHomologation.actor} ({details.mission.humanHomologation.reason})</p>}
+    <div className="btn-row">
+     <button disabled={busy} onClick={()=>void load(details.mission.missionId).catch(e=>onError(String(e)))}>Atualizar missão</button>
+     {canValidate&&<button disabled={busy} className="btn-gold" onClick={()=>void validateMission()}>Validar missão (Homologação humana)</button>}
+     {canArchive&&<button disabled={busy} onClick={()=>void archiveMission()}>Arquivar missão</button>}
+    </div>
+    {details.mission.plan?.tasks.map(t=><div key={t.id} className="entry"><strong>{t.title}</strong><p className="meta">Peso {Math.round(t.weight*100)}% · dependências: {(t.dependsOn??[]).join(', ')||'nenhuma'}</p>{t.criteria.map(c=>{
+     const tech=results.find(r=>r.planVersion===details.mission.planVersion&&r.taskId===t.id&&r.criterionId===c.id);
+     const manual=(details.mission.manualEvidence??[]).filter(m=>m.planVersion===details.mission.planVersion&&m.taskId===t.id&&m.criterionId===c.id);
+     const lastManual=manual.at(-1);
+     const techLabel=tech?(tech.accepted?'resultado técnico positivo':'resultado técnico negativo'):'sem resultado técnico';
+     const manualLabel=lastManual?`evidência manual: ${lastManual.outcome==='passed'?'passou':'falhou'} (${lastManual.notes})`:'sem evidência manual';
+     return <div key={c.id} style={{marginTop:6}}>
+      <p className="meta">{c.type==='human'?'Humano':'Técnico'}: {c.description} · {techLabel} · {manualLabel}</p>
+      {c.type==='human'&&details.mission.state!=='archived'&&details.mission.planVersion!==null&&(
+       <div className="btn-row">
+        <button disabled={busy} onClick={()=>void recordManual(t.id,c.id,'passed')}>Validar critério manual (Passou)</button>
+        <button disabled={busy} onClick={()=>void recordManual(t.id,c.id,'failed')}>Registrar falha manual</button>
+       </div>
+      )}
+     </div>;
+    })}</div>)}
+    <p className="meta">Resultados históricos não equivalem a validação da missão; promoção bloqueada até revisão independente.</p>
+    {details.questions.items.map(q=><DecisionCard key={q.questionId+':'+q.revision} q={q} project={project} token={token} onChange={()=>load(details.mission.missionId)} onError={onError}/>)}
+    {details.questions.nextCursor&&<button onClick={async()=>{try{const page=await dashboardApi.missionQuestions(project,token,details.mission.missionId,details.questions.nextCursor!);setDetails(old=>old&&old.mission.missionId===details.mission.missionId?{...old,questions:{items:[...old.questions.items,...page.items],nextCursor:page.nextCursor}}:old)}catch(e){onError(String(e))}}}>Mais consultas</button>}
+   </div>;
+  })()}
  </section>
 }

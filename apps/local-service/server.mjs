@@ -5,7 +5,7 @@ import {openSharedAuthority,readSharedListenerConfig,createSharedListener} from 
 import {sharedPeerExists,readSharedPeer,importSharedPeer,requestShared} from '../../packages/adapter-antigravity/shared-client.mjs';
 import {openPortableProjectIdentities} from '../../packages/project-kit/project-identity.mjs';
 import {openFoundationGuidance} from '../../packages/project-kit/foundation/guidance.mjs';
-import {proposeIncrementalEvolution,listIncrementalEvolutions,applyIncrementalEvolution} from '../../packages/project-kit/foundation/incremental-evolution.mjs';
+import {proposeIncrementalEvolution,listIncrementalEvolutions,applyIncrementalEvolution,rejectIncrementalEvolution} from '../../packages/project-kit/foundation/incremental-evolution.mjs';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
@@ -419,6 +419,28 @@ const server = createServer(async (req, res) => {
         try { assertAgentIngress(e); }
         catch { return json(res, 403, { error: 'Event not permitted at agent ingress' }); }
       }
+      if (!demo && e.eventType === 'candidate.proposed' && e.payload?.candidateId) {
+        if (e.payload.packageHash !== undefined && e.payload.packageHash !== null && !/^[a-f0-9]{64}$/i.test(String(e.payload.packageHash))) {
+          return json(res, 400, { error: 'packageHash inválido: informe um digest SHA-256 de 64 caracteres hexadecimais ou omita o campo para recuperar automaticamente do staging.' });
+        }
+        const eConf = configs().find(c => c.projectId === e.projectId);
+        if (eConf) {
+          let staged = null;
+          try { staged = getCandidateDiff(data, e.projectId, eConf.root, e.payload.candidateId, e.payload.version); }
+          catch { /* No staged package yet; allow proposal without staging or let lifecycle validate */ }
+          if (staged) {
+            if (!staged.integrityOk) {
+              return json(res, 409, { error: 'Falha de integridade no pacote em staging; execute prepare_candidate novamente antes de propor.' });
+            }
+            if (!e.payload.packageHash) {
+              e.payload.packageHash = staged.computedHash;
+              if (e.payload.version === undefined) e.payload.version = staged.manifest.version;
+            } else if (String(e.payload.packageHash).toLowerCase() !== staged.computedHash.toLowerCase()) {
+              return json(res, 409, { error: `packageHash proposto (${e.payload.packageHash}) diverge do pacote em staging (${staged.computedHash}). Omita packageHash para preenchimento automático ou execute prepare_candidate novamente.` });
+            }
+          }
+        }
+      }
       return json(res, 200, publish(e));
     }
 
@@ -493,12 +515,29 @@ const server = createServer(async (req, res) => {
       if (demo || !actor.admin) return json(res, 403, { error: 'User decision required' });
       const x = await body(req);
       const s = store.replay(project);
-      const allowed = ['question.answered', 'question.deferred', 'question.closed', 'question.dismissed', 'candidate.approved', 'candidate.rejected', 'candidate.activated', 'candidate.retired', 'candidate.deferred', 'candidate.consolidated', 'decree.changed'];
+      const allowed = ['question.answered', 'question.deferred', 'question.closed', 'question.dismissed', 'candidate.reviewed', 'candidate.approved', 'candidate.rejected', 'candidate.activated', 'candidate.retired', 'candidate.deferred', 'candidate.consolidated', 'decree.changed'];
       if (!allowed.includes(x.eventType)) throw Error('Unknown decision');
       let q;
       if (x.eventType.startsWith('question.')) {
         q = s.questions.find(q => q.questionId === x.payload?.questionId);
         if (!q) throw Error('Unknown question');
+      }
+      if (x.eventType === 'candidate.approved' && conf && x.payload?.candidateId) {
+        const cand = s.candidates.find(c => c.candidateId === x.payload.candidateId);
+        let staged = null;
+        try { staged = getCandidateDiff(data, project, conf.root, x.payload.candidateId, x.payload.version ?? cand?.version); }
+        catch { /* No staged package on disk */ }
+        if (staged) {
+          if (!staged.integrityOk) {
+            return json(res, 409, { error: 'Integridade do pacote em staging falhou; prepare novamente o candidato antes de aprovar.' });
+          }
+          if (!x.payload.packageHash) {
+            x.payload.packageHash = staged.computedHash;
+          }
+          if (cand?.packageHash && staged.computedHash !== cand.packageHash) {
+            return json(res, 409, { error: `O hash do pacote em staging (${staged.computedHash.slice(0, 16)}…) difere do hash proposto (${cand.packageHash.slice(0, 16)}…). Rejeite e reapresente o candidato com o pacote atual.` });
+          }
+        }
       }
       return json(res, 200, publish({
         eventId: x.eventId ?? randomUUID(),
@@ -1705,6 +1744,16 @@ const server = createServer(async (req, res) => {
         actor: 'local-user'
       }));
     }
+    if (u.pathname === '/api/foundation/evolution/reject' && req.method === 'POST') {
+      if (demo || !actor.admin || !conf) return json(res, 403, { error: 'Incremental evolution rejection requires local user token' });
+      const a = await body(req);
+      return json(res, 200, rejectIncrementalEvolution(store.db, project, {
+        evolutionId: a.evolutionId,
+        expectedHash: a.expectedHash,
+        reason: a.reason,
+        actor: 'local-user'
+      }));
+    }
     if (req.method === 'POST' && u.pathname === '/api/foundation/reconnaissance') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot run reconnaissance' });
       if (!conf) throw Error('Project not registered');
@@ -1910,6 +1959,45 @@ const server = createServer(async (req, res) => {
             }
           }
           snap.entityEvidence = [...evMap.values()];
+        }
+        let curationPending = 0;
+        let stagedEntities = 0;
+        try {
+          const expCount = store.db.prepare("SELECT COUNT(*) AS n FROM learning_experience_proposals WHERE project_id=? AND state IN ('awaiting_review','deferred')").get(project)?.n ?? 0;
+          curationPending += expCount;
+        } catch {}
+        try {
+          const v1Count = store.db.prepare("SELECT COUNT(*) AS n FROM (SELECT proposal_id, state, ROW_NUMBER() OVER (PARTITION BY proposal_id ORDER BY revision DESC) AS rn FROM learning_curation_revisions WHERE project_id=?) WHERE rn=1 AND state IN ('awaiting_review','deferred')").get(project)?.n ?? 0;
+          curationPending += v1Count;
+        } catch {}
+        try {
+          stagedEntities = store.db.prepare("SELECT COUNT(*) AS n FROM entity_versions WHERE project_id=? AND state='registered_review_only'").get(project)?.n ?? 0;
+        } catch {}
+        snap.academySummary = {
+          candidates: snap.candidates.length,
+          curationPending,
+          stagedEntities,
+          total: snap.candidates.length + curationPending + stagedEntities
+        };
+        if (conf && Array.isArray(snap.candidates) && snap.candidates.length) {
+          snap.candidates = snap.candidates.map(cand => {
+            try {
+              const staged = getCandidateDiff(data, project, conf.root, cand.candidateId, cand.version);
+              return {
+                ...cand,
+                stagingIntegrity: {
+                  exists: true,
+                  integrityOk: Boolean(staged.integrityOk),
+                  computedHash: staged.computedHash ?? null,
+                  matchesProposed: !cand.packageHash || staged.computedHash === cand.packageHash,
+                  version: staged.manifest?.version ?? null,
+                  conflictCount: (staged.diff ?? []).filter(d => d.conflict).length
+                }
+              };
+            } catch {
+              return { ...cand, stagingIntegrity: { exists: false, integrityOk: false, computedHash: null, matchesProposed: true, version: null, conflictCount: 0 } };
+            }
+          });
         }
       }
       return json(res, 200, snap);

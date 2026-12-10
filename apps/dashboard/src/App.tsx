@@ -36,6 +36,7 @@ import { UpdateCenter } from './components/shell/UpdateCenter';
 import { Inspector } from './components/shell/Inspector';
 import { ReplayBar } from './components/shell/ReplayBar';
 import { WorldViewport } from './components/world/WorldViewport';
+import { ErrorBoundary } from './components/feedback/ErrorBoundary';
 
 const EMPTY_SNAPSHOT: SnapshotState = {
   cursor: 0,
@@ -528,7 +529,7 @@ export const App: React.FC = () => {
             activeEntitiesCount={activeEntitiesCount}
             inboxCount={inboxCount}
             missionsCount={snapshot.runs.length}
-            academyCount={snapshot.candidates.length}
+            academyCount={snapshot.academySummary?.total ?? snapshot.candidates.length}
             staleGrimoiresCount={staleGrimoiresCount}
             historyCount={history.length}
           />
@@ -566,6 +567,7 @@ export const App: React.FC = () => {
         onClose={() => setActiveDrawer(null)}
       >
         {activeDrawer === 'entities' && (
+          <ErrorBoundary title="Entidades">
           <EntitiesPanel
             layout={worldLayout}
             avatars={avatars}
@@ -581,8 +583,10 @@ export const App: React.FC = () => {
             }}
             onOpenDrawer={d => setActiveDrawer(d)}
           />
+          </ErrorBoundary>
         )}
         {activeDrawer === 'foundation' && (
+          <ErrorBoundary title="Fundação">
           <FoundationPanel
             key={project+':'+token}
             currentLayout={worldLayout}
@@ -595,8 +599,10 @@ export const App: React.FC = () => {
             onRefresh={async () => { await loadProjectData(project); }}
             onError={setErrorText}
           />
+          </ErrorBoundary>
         )}
         {activeDrawer === 'inbox' && (
+          <ErrorBoundary title="Correspondência">
           <InboxPanel
             project={project}
             token={token}
@@ -607,9 +613,15 @@ export const App: React.FC = () => {
             onRefresh={async () => { await loadProjectData(project); }}
             onError={setErrorText}
           />
+          </ErrorBoundary>
         )}
-        {activeDrawer === 'missions' && <>{!demo&&replayCursor===null&&project&&<React.Fragment key={project+':'+token}><PersistentMissionsPanel project={project} token={token} onError={setErrorText}/><WorktreesPanel project={project} token={token}/></React.Fragment>}<p className="meta">Execuções legadas / histórico por chat</p><MissionPanel runs={snapshot.runs} searchQuery={searchQuery} /></>}
+        {activeDrawer === 'missions' && (
+          <ErrorBoundary title="Missões">
+            {!demo&&replayCursor===null&&project&&<React.Fragment key={project+':'+token}><PersistentMissionsPanel project={project} token={token} onError={setErrorText}/><WorktreesPanel project={project} token={token}/></React.Fragment>}<p className="meta">Execuções legadas / histórico por chat</p><MissionPanel runs={snapshot.runs} searchQuery={searchQuery} />
+          </ErrorBoundary>
+        )}
         {activeDrawer === 'grimoires' && (
+          <ErrorBoundary title="Grimórios">
           <GrimoiresPanel
             results={knowledge.results}
             dossiers={knowledge.dossiers}
@@ -617,11 +629,21 @@ export const App: React.FC = () => {
             incidents={snapshot.incidents}
             searchQuery={searchQuery}
           />
+          </ErrorBoundary>
         )}
-        {activeDrawer === 'global-guild' && (!demo&&replayCursor===null&&project?<React.Fragment key={project+':'+token}><GlobalGuildPanel project={project} token={token}/><GlobalSummaryPanel project={project} token={token}/></React.Fragment>:<p className="meta">Acervo global disponível apenas no modo real ao vivo.</p>)}
-        {activeDrawer === 'scriptorium' && (!demo&&replayCursor===null&&project?<ScriptoriumPanel key={project} project={project} token={token}/>:<p className="meta">Scriptorium disponível apenas no projeto real em modo ao vivo.</p>)}
-        {activeDrawer === 'academy' && (<>
-          {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><LearningReviewPanel project={project} token={token}/><EvaluationReviewPanel project={project} token={token}/><PromotionGatePanel project={project} token={token}/><ControlledExperimentsPanel project={project} token={token}/><CatacombsPanel project={project} token={token}/></React.Fragment>}
+        {activeDrawer === 'global-guild' && (
+          <ErrorBoundary title="Grande Biblioteca">
+            {!demo&&replayCursor===null&&project?<React.Fragment key={project+':'+token}><GlobalGuildPanel project={project} token={token}/><GlobalSummaryPanel project={project} token={token}/></React.Fragment>:<p className="meta">Acervo global disponível apenas no modo real ao vivo.</p>}
+          </ErrorBoundary>
+        )}
+        {activeDrawer === 'scriptorium' && (
+          <ErrorBoundary title="Scriptorium">
+            {!demo&&replayCursor===null&&project?<ScriptoriumPanel key={project} project={project} token={token}/>:<p className="meta">Scriptorium disponível apenas no projeto real em modo ao vivo.</p>}
+          </ErrorBoundary>
+        )}
+        {activeDrawer === 'academy' && (
+          <ErrorBoundary title="Academia & Sala de Provas">
+          {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><ErrorBoundary title="Revisão de Aprendizado"><LearningReviewPanel project={project} token={token}/></ErrorBoundary><ErrorBoundary title="Revisão de Avaliações"><EvaluationReviewPanel project={project} token={token}/></ErrorBoundary><ErrorBoundary title="Gate de Promoção"><PromotionGatePanel project={project} token={token}/></ErrorBoundary><ErrorBoundary title="Experimentos Controlados"><ControlledExperimentsPanel project={project} token={token}/></ErrorBoundary><ErrorBoundary title="Catacumbas"><CatacombsPanel project={project} token={token}/></ErrorBoundary></React.Fragment>}
           {(demo||replayCursor!==null)&&<p className="meta">Provas e arquivos persistentes disponíveis apenas no projeto real em modo ao vivo.</p>}
           <AcademyPanel
             project={project}
@@ -633,8 +655,10 @@ export const App: React.FC = () => {
             onRefresh={async () => { await loadProjectData(project); }}
             onError={setErrorText}
           />
-        </>)}
-        {activeDrawer === 'guardians' && (<>
+          </ErrorBoundary>
+        )}
+        {activeDrawer === 'guardians' && (
+          <ErrorBoundary title="Guardiões">
           {!demo&&replayCursor===null&&project&&<React.Fragment key={project}><ForgeToolsPanel project={project} token={token}/><ForgeTrialsPanel project={project} token={token}/><ForgeUsesPanel project={project} token={token}/></React.Fragment>}
           <GuardiansPanel
             project={project}
@@ -643,14 +667,17 @@ export const App: React.FC = () => {
             checkers={checkers}
             onError={setErrorText}
           />
-        </>)}
+          </ErrorBoundary>
+        )}
         {activeDrawer === 'chronicle' && (
+          <ErrorBoundary title="Crônica">
           <ReplayBar
             history={history}
             replayCursor={replayCursor}
             onEnterReplay={enterReplay}
             onExitReplay={exitReplay}
           />
+          </ErrorBoundary>
         )}
         {activeDrawer === 'diagnostics' && (
           <DiagnosticsPanel

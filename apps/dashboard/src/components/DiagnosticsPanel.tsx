@@ -59,7 +59,7 @@ export const DiagnosticsPanel: React.FC<DiagnosticsPanelProps> = ({
           Alas: {layout.rooms.length} · Estações: {layout.stations.length} · Repouso: {layout.restSlots.length} · Conectividade BFS: {layout.connectivityOk ? 'íntegra' : 'falha'}
         </p>
         <p className="meta">
-          Formas não retangulares: {layout.nonRectangularFamilies.join(', ') || 'nenhuma'}
+          Formas não retangulares: {(layout.nonRectangularFamilies ?? []).join(', ') || 'nenhuma'}
         </p>
 
         <div className="btn-row" style={{ alignItems: 'center' }}>
