@@ -45,7 +45,16 @@ export function validateLifecycle(e,s){
   const isSha256 = v => typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v);
   if(type==='candidate.proposed'&&(!hasText(p.title)||!hasText(p.reason)||!hasAlternatives(p.alternatives)))throw Error('Candidate requires title, reason and alternatives (non-empty string or array of strings)');
   if(type==='candidate.proposed'&&p.packageHash!==undefined&&p.packageHash!==null&&!isSha256(p.packageHash))throw Error('Candidate packageHash must be a valid 64-character SHA-256 hex digest');
-  const canRepropose = type==='candidate.proposed' && ['rejected','install_failed'].includes(c?.state);
+  const successor=type==='candidate.proposed'&&c?.state==='activated';
+  const priorActivation=c?.lastActivation??null;
+  if(type==='candidate.proposed'&&priorActivation){
+   if(!Number.isSafeInteger(priorActivation.version)||!Number.isSafeInteger(p.version)||p.version<=priorActivation.version||!isSha256(p.packageHash)||p.packageHash===priorActivation.packageHash)throw Error('Successor must identify a higher, distinct staged package version');
+   if(Number.isSafeInteger(c.version)&&p.version<c.version)throw Error('Successor version cannot move backwards');
+  }
+  if(type!=='candidate.proposed'&&c?.successorOf){
+   if(p.expectedCandidateRevision!==c.revision||p.version!==c.version||p.packageHash!==c.packageHash)throw Error('Successor decision requires exact candidate revision, version and packageHash');
+  }
+  const canRepropose = type==='candidate.proposed' && (successor||['rejected','install_failed','rolled_back'].includes(c?.state));
   if(states[type]&&(c?.state??null)!==states[type][1]&&!canRepropose&&!(type==='candidate.trialed'&&c?.state==='deferred'))throw Error('Invalid candidate transition');
   if(type==='candidate.deferred'&&(!c||!['proposed','trialed','reviewed'].includes(c.state)||!hasText(p.reason)))throw Error('Cannot defer candidate');
   if(type==='candidate.consolidated'&&(!c||!['proposed','trialed','reviewed'].includes(c.state)||!hasText(p.targetId||p.reason)))throw Error('Consolidation requires existing target or reason');
