@@ -30,6 +30,7 @@ import {
   PORTAL_TOOL_NAMES,
   APP_ONLY_PORTAL_TOOL_NAMES
 } from './native-portal.mjs';
+import { validateNativeHandshake } from '../adapter-antigravity/native-handshake.mjs';
 
 const install = fileURLToPath(new URL('../..', import.meta.url));
 const rootPkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -791,15 +792,40 @@ function resourcesAvailableNow() {
   return Boolean(publicPinnedProject(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT));
 }
 
-async function dispatch(m) {
+export async function dispatchBridgeJsonRpc(m) {
   if (m.id === undefined) return;
   let result;
   try {
     switch (m.method) {
-      case 'initialize':
+      case 'initialize': {
+        const requestedProtocol = m.params?.protocolVersion ?? '2025-06-18';
+        const clientVersion = m.params?.clientInfo?.version ?? null;
+        const mcpAppSupported =
+          m.params?.capabilities?.extensions?.['io.modelcontextprotocol/ui'] !== undefined
+            ? Boolean(m.params.capabilities.extensions['io.modelcontextprotocol/ui'])
+            : true;
+        const handshake = validateNativeHandshake({
+          protocolVersion: requestedProtocol,
+          hostVersion: m.params?.clientInfo?.name?.toLowerCase()?.includes('antigravity') ? clientVersion : null,
+          mcpAppSupported,
+          installRoot: install,
+          activationStatus: resourcesAvailableNow() ? 'consented_active' : 'consent_required'
+        });
+        if (m.params?.protocolVersion && !handshake.compatible && handshake.discoveryState === 'incompatible_version') {
+          return {
+            jsonrpc: '2.0',
+            id: m.id,
+            error: {
+              code: -32602,
+              message: handshake.issues.map(i => `${i.code}: ${i.message}`).join(' '),
+              data: handshake
+            }
+          };
+        }
+        const canResources = resourcesAvailableNow() && handshake.portalInteractive;
         result = {
-          protocolVersion: ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(m.params?.protocolVersion) ? m.params.protocolVersion : '2025-06-18',
-          capabilities: { tools: {}, ...(resourcesAvailableNow() ? { resources: {} } : {}) },
+          protocolVersion: handshake.negotiatedProtocolVersion,
+          capabilities: { tools: {}, ...(canResources ? { resources: {} } : {}) },
           serverInfo: {
             name: process.env.MAGICARCHIVE_PERSISTENT_RECEIPT
               ? 'magicarchive-persistent'
@@ -808,9 +834,19 @@ async function dispatch(m) {
               : 'magicarchive-pilot',
             version
           },
+          _meta: {
+            magicarchiveDiscovery: {
+              discoveryState: handshake.discoveryState,
+              uiSurface: handshake.uiSurface,
+              portalInteractive: handshake.portalInteractive,
+              placeboButtonsSuppressed: handshake.placeboButtonsSuppressed,
+              issues: handshake.issues
+            }
+          },
           instructions: initializeInstructions()
         };
         break;
+      }
       case 'ping':
         result = {};
         break;
@@ -845,7 +881,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let serialChain = Promise.resolve();
   const handleLine = async parsed => {
     try {
-      const response = await dispatch(parsed);
+      const response = await dispatchBridgeJsonRpc(parsed);
       if (response) process.stdout.write(JSON.stringify(response) + '\n');
     } catch {
       if (parsed?.id !== undefined) {
