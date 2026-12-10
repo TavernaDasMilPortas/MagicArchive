@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { digest, fail } from '../domain/commands.mjs';
 import { id } from '../domain/index.mjs';
 import { enqueue, drain, queueStats } from './queue.mjs';
+import { createDispatchManager } from './dispatch.mjs';
 
 export const HOOK_ALLOWLIST = Object.freeze([
   'SessionStart',
@@ -58,6 +59,7 @@ export function createAntigravityAdapter({
   mode = 'antigravity_host',
   hostCapabilities = null,
   mockTransport = null,
+  nativeTransport = null,
   now = () => new Date().toISOString()
 } = {}) {
   if (!db) throw new Error('SQLite db required for Antigravity adapter');
@@ -222,28 +224,29 @@ export function createAntigravityAdapter({
       });
   }
 
+  const dispatchManager = createDispatchManager({
+    db,
+    mode,
+    hostCapabilities,
+    mockTransport,
+    nativeTransport,
+    now
+  });
+
   function dispatch(request) {
-    if (mode === 'deterministic_mock') {
-      return mockTransport({ type: 'dispatch', request, capabilities: capabilities() });
-    }
-    return {
-      accepted: false,
-      dispatched: false,
-      reason: 'capability_unverified',
-      receipt: {
-        receiptId: `rcpt-${randomUUID().replace(/-/g, '').slice(0, 12)}`,
-        provenance: 'core_adapter_not_dispatched',
-        mode,
-        at: now()
-      }
-    };
+    return dispatchManager.dispatch(request);
+  }
+
+  function completeDispatch(completion) {
+    return dispatchManager.completeDispatch(completion);
   }
 
   function cancel(target) {
-    if (mode === 'deterministic_mock') {
-      return mockTransport({ type: 'cancel', target, capabilities: capabilities() });
-    }
-    return { cancelled: false, supported: false, reason: 'host_cancel_not_verified' };
+    return dispatchManager.cancel(target);
+  }
+
+  function getDispatch(projectId, dispatchId) {
+    return dispatchManager.getDispatch(projectId, dispatchId);
   }
 
   return {
@@ -255,6 +258,8 @@ export function createAntigravityAdapter({
     flushQueue,
     replayBoundEvents,
     dispatch,
-    cancel
+    completeDispatch,
+    cancel,
+    getDispatch
   };
 }
