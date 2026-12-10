@@ -17,6 +17,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createLibrarySnapshot } from '../../../scripts/library-snapshot.mjs';
 import { sha256File } from '../../../scripts/backup.mjs';
+import {IMPORT_RECOVERY_MARKER,LIBRARY_IMPORT_PATHS,writeLibraryImportJournal,clearLibraryImportJournal} from '../../../scripts/library-import-recovery.mjs';
 import { assertServiceStopped, acquireServiceLock } from '../../../scripts/service-lock.mjs';
 import { LATEST_SCHEMA_VERSION } from '../../../apps/local-service/migrations.mjs';
 import { resolveSafeProjectPath, normalizeSafeRelPath, ensureSafeDirectory } from '../safe-path.mjs';
@@ -265,6 +266,7 @@ export function importLibraryBundle({
   _failAfterDbCopy = false
 } = {}) {
   if (!bundleDir || !dataDir) bundleFail('INVALID_INPUT', 'bundleDir and dataDir are required');
+  if(existsSync(join(resolve(dataDir),IMPORT_RECOVERY_MARKER)))bundleFail('IMPORT_RECOVERY_REQUIRED','Interrupted library import requires recovery before preview or import');
   const srcDir = resolve(bundleDir);
   if (!existsSync(srcDir)) bundleFail('BUNDLE_NOT_FOUND', 'Bundle directory does not exist');
   if (lstatSync(srcDir).isSymbolicLink()) bundleFail('BUNDLE_PATH_UNSAFE', 'Bundle directory cannot be a symlink');
@@ -420,9 +422,8 @@ export function importLibraryBundle({
   const realLock = acquireServiceLock(absData, { port: null });
   let demoLock = null;
   const rollbackDir = join(dirname(absData), `.ma-import-rollback-${randomUUID()}`);
-  let rollbackCreated=false, mutationStarted=false, retainRollback=false;
-  const snapshotNames = [...DATABASE_NAMES,...[...DATABASE_NAMES].flatMap(n=>[n+'-wal',n+'-shm']),
-    'token','demo-token','projects','last-library-import.json',...DATA_SUBDIRS];
+  let rollbackCreated=false, mutationStarted=false, retainRollback=false,journalHash=null;
+  const snapshotNames = LIBRARY_IMPORT_PATHS;
   function safeExistingTree(path){
     const st=lstatSync(path);
     if(st.isSymbolicLink() || (st.isFile() && st.nlink!==1)) bundleFail('BUNDLE_PATH_UNSAFE','Unsafe destination link: '+basename(path));
@@ -443,6 +444,7 @@ export function importLibraryBundle({
       let present=true;try{lstatSync(p)}catch(e){if(e?.code==='ENOENT')present=false;else throw e;}
       if(present){safeExistingTree(p);cpSync(p,join(rollbackDir,name),{recursive:true,errorOnExist:true,force:false});}
     }
+    journalHash=writeLibraryImportJournal(absData,rollbackDir);
     mutationStarted=true;
 
     // 1. Copy SQLite DBs cleanly
@@ -528,6 +530,7 @@ export function importLibraryBundle({
     };
     writeFileSync(join(absData, 'last-library-import.json'), JSON.stringify(transferReceipt, null, 2) + '\n', { mode: 0o600 });
 
+    clearLibraryImportJournal(absData,journalHash);journalHash=null;
     return {
       imported: true,
       dryRun: false,
@@ -549,6 +552,7 @@ export function importLibraryBundle({
           if(existsSync(targetP))rmSync(targetP,{recursive:true,force:true});
           if(existsSync(savedP))cpSync(savedP,targetP,{recursive:true,errorOnExist:true,force:false});
         }
+        if(journalHash){clearLibraryImportJournal(absData,journalHash);journalHash=null;}
       }catch(rollbackError){
         retainRollback=true;
         const failure=new Error('Transfer failed and rollback is incomplete; preserve the private recovery copy at '+rollbackDir,{cause:rollbackError});
@@ -560,6 +564,6 @@ export function importLibraryBundle({
   } finally {
     demoLock?.release();
     realLock.release();
-    if(rollbackCreated&&!retainRollback)rmSync(rollbackDir,{recursive:true,force:true,maxRetries:10,retryDelay:50});
+    if(rollbackCreated&&!retainRollback&&!journalHash)rmSync(rollbackDir,{recursive:true,force:true,maxRetries:10,retryDelay:50});
   }
 }

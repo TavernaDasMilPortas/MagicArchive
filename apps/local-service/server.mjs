@@ -111,6 +111,7 @@ const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const bootJob=updateStatus(data);
 const bootMaintenance=maintenanceState(data);
+if(existsSync(join(data,'library-import-recovery.json')))throw Error('Library import recovery is pending; reconcile offline before starting the Core');
 if(existsSync(join(data,'restore-recovery.json')))throw Error('Restore recovery is pending; do not open the active database until reconciled');
 if(existsSync(join(data,'updates','update.lock'))&&(demo||!bootJob?.id||bootMaintenance.jobId!==bootJob.id||process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id))throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
 // Own the data directory before opening/migrating SQLite or creating tokens.

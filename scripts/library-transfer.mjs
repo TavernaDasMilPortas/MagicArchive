@@ -1,5 +1,6 @@
 import {readFileSync,existsSync,readdirSync,lstatSync,realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {inspectLibraryImportRecovery,recoverLibraryImport} from './library-import-recovery.mjs';
 import {digest} from '../packages/domain/commands.mjs';
 import {exportLibraryBundle,importLibraryBundle} from '../packages/project-kit/portability/library-bundle.mjs';
 
@@ -7,14 +8,14 @@ import {exportLibraryBundle,importLibraryBundle} from '../packages/project-kit/p
 // Existing production libraries must never be merged or implicitly replaced.
 function args(argv){
  const [action,...rest]=argv;
- if(!['export','preview','import'].includes(action)||rest.length%2!==0)throw Error('Usage: library-transfer.mjs export|preview|import --data PATH --bundle PATH [--roots MAP.json] [--expected-preview-hash SHA256]');
+ if(!['export','preview','import','recover-preview','recover'].includes(action)||rest.length%2!==0)throw Error('Usage: library-transfer.mjs export|preview|import --data PATH --bundle PATH [--roots MAP.json] [--expected-preview-hash SHA256]');
  const out={action};
  for(let i=0;i<rest.length;i+=2){
   const k=rest[i],v=rest[i+1];
   if(!['--data','--bundle','--roots','--expected-preview-hash'].includes(k)||Object.hasOwn(out,k)||!v||v.startsWith('--'))throw Error('Invalid or duplicate option: '+k);
   out[k]=v;
  }
- if(!out['--data']||!out['--bundle'])throw Error('Explicit --data and --bundle paths required');
+ if(!out['--data']||(!['recover-preview','recover'].includes(action)&&!out['--bundle']))throw Error('Explicit --data and --bundle paths required');
  return out;
 }
 function fresh(path){
@@ -33,7 +34,10 @@ function rootMap(file){
  return value;
 }
 export function runLibraryTransfer(argv){
- const a=args(argv),dataDir=resolve(a['--data']),bundleDir=resolve(a['--bundle']);
+ const a=args(argv),dataDir=resolve(a['--data']);
+ if(a.action==='recover-preview')return {action:a.action,...inspectLibraryImportRecovery(dataDir)};
+ if(a.action==='recover')return {action:a.action,...recoverLibraryImport(dataDir,{confirm:true,expectedPreviewHash:a['--expected-preview-hash']})};
+ const bundleDir=resolve(a['--bundle']);
  if(a.action==='export')return {action:'export',...exportLibraryBundle({dataDir,targetDir:bundleDir})};
  fresh(dataDir);
  const rootOverrides=rootMap(a['--roots']);
