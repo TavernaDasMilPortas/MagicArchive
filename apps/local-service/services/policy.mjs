@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,shortText,hashValue} from '../../../packages/domain/missions.mjs';
 import {ensureProjectScope} from './scopes.mjs';
+import {normalizeSafeRelPath} from '../../../packages/project-kit/safe-path.mjs';
 
 // This policy applies to the operation broker and Core R1-R4 authorization.
 // Risk is always computed by Core; client payloads never grant privilege.
@@ -34,7 +35,8 @@ const R2_OPS=new Set(['temporary_mage.spawn','foundation.reorganize','delegation
 const R1_OPS=new Set(['mission.plan','mission.strategy','context.pack','checker.run','experience.capture']);
 
 export function computeRiskLevel({operationKind,targetPaths=[],scopeChanged=false,budgetChanged=false}={}){
- const paths=Array.isArray(targetPaths)?targetPaths.map(String):[];
+ let paths;
+ try{if(!Array.isArray(targetPaths))return 'R4';paths=targetPaths.map(normalizeSafeRelPath);}catch{return 'R4';}
  if(R4_OPS.has(operationKind)||paths.some(p=>R4_PATH_RE.test(p)))return 'R4';
  if(R3_OPS.has(operationKind)||scopeChanged||budgetChanged||paths.some(p=>R3_PATH_RE.test(p)))return 'R3';
  if(R2_OPS.has(operationKind))return 'R2';
@@ -55,6 +57,7 @@ export function evaluateAuthorization({
  customAllow=null,
  targetHash=null,
  planVersion=null,
+ missionId=null,
  approval=null,
  independentReviewSatisfied=false,
  clientDeclaredRisk=null
@@ -64,7 +67,8 @@ export function evaluateAuthorization({
 
  const computedRisk=computeRiskLevel({operationKind,targetPaths,scopeChanged,budgetChanged});
  const profileCfg=AUTONOMY_PROFILES[autonomyProfile];
- const isLocalUser=actor?.kind==='local_user'&&actor?.principalId==='local-user';
+ const authenticated=Boolean(actor?.projectId&&((actor.kind==='local_user'&&actor.principalId==='local-user')||(actor.kind==='project_agent'&&actor.principalId==='agent:'+actor.projectId)));
+ const isLocalUser=authenticated&&actor.kind==='local_user';
 
  // R3 and R4 gates can NEVER be lowered by any autonomy profile or clientDeclaredRisk
  let requiresApproval=profileCfg.requireApproval.includes(computedRisk);
@@ -76,17 +80,19 @@ export function evaluateAuthorization({
  const requiresIndependentReview=computedRisk==='R4';
  const hasValidApproval=Boolean(
   approval&&
-  approval.state==='approved'&&
-  approval.operationKind===operationKind&&
-  (!targetHash||approval.targetHash===targetHash)&&
-  (planVersion==null||approval.planVersion==null||approval.planVersion===planVersion)
+  authenticated&&approval.state==='approved'&&approval.grantedBy==='local-user'&&
+  approval.projectId===actor.projectId&&approval.computedRisk===computedRisk&&
+  approval.operationKind===operationKind&&/^[a-f0-9]{64}$/.test(targetHash??'')&&approval.targetHash===targetHash&&
+  (approval.missionId??null)===missionId&&(approval.planVersion??null)===planVersion
  );
 
  let authorized=false;
  let reason='Authorization granted by Core policy';
  const blockers=[];
 
- if(!requiresApproval){
+ if(!authenticated){
+  blockers.push('Authenticated project principal required');reason=blockers[0];
+ }else if(!requiresApproval){
   authorized=true;
   reason=`${computedRisk} authorized under autonomy profile "${autonomyProfile}"`;
  }else if(isLocalUser&&(!requiresIndependentReview||independentReviewSatisfied)){
@@ -171,6 +177,8 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   const p=userOf(ctx);
   if(!['R1','R2','R3','R4'].includes(computedRisk))fail('INVALID_INPUT','Valid computedRisk (R1..R4) required');
   hashValue(targetHash);
+  if(planVersion!==null&&(!Number.isSafeInteger(planVersion)||planVersion<1))fail('INVALID_INPUT','Invalid planVersion');
+  if((missionId===null)!==(planVersion===null))fail('INVALID_INPUT','Mission and plan version must be bound together');
   const cleanReason=shortText(reason,500);
   const approvalId=`apr-${randomUUID().replace(/-/g,'').slice(0,16)}`;
   const at=now();
@@ -203,5 +211,10 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   return view(db.prepare('SELECT * FROM policy_approvals WHERE project_id=? AND approval_id=?').get(projectOf(ctx),identifier(approvalId)));
  }
 
- return {grant,revoke,read};
+ // Production consumers load the live approval by ID, never a client-supplied record.
+ function evaluate(ctx,request,{approvalId=null,independentReviewSatisfied=false}={}){
+  projectOf(ctx);
+  return evaluateAuthorization({...request,actor:ctx,approval:approvalId?read(ctx,approvalId):null,independentReviewSatisfied});
+ }
+ return {grant,revoke,read,evaluate};
 }
