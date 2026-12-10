@@ -129,3 +129,26 @@ test('CLOSE-06: override cannot bypass missing quota, critical risk or unknown s
  assert.equal(critical.appliedOverride,null);
  assert.equal(selectAdaptiveStrategy({resume,manualOverride:{topology:'invented'}}).appliedOverride,null);
 });
+
+
+test('CLOSE-06 V6 scope: no quota requirement for model reasoning; parallel still requires verified host and policy',()=>{
+ const resume=makeResume({tasks:[{id:'t1',title:'A',weight:.5,dependsOn:[],criteria:[{id:'c1',type:'human'}]},{id:'t2',title:'B',weight:.5,dependsOn:[],criteria:[{id:'c2',type:'human'}]}]});
+ const base={resume,impact:{risk:'R1'},quotaManagementEnabled:false};
+ const noProof=selectAdaptiveStrategy({...base,capabilities:{parallelSupported:false,parallelAuthorized:true},quotaState:{status:'reported_current',remainingPercent:99}});
+ assert.equal(noProof.topology,'specialist_sequential');
+ const noAuthorization=selectAdaptiveStrategy({...base,capabilities:{parallelSupported:true},manualOverride:{topology:'parallel_independent'}});
+ assert.equal(noAuthorization.appliedOverride,null);
+ assert.equal(noAuthorization.topology,'specialist_sequential');
+ const capabilities={parallelSupported:true,parallelAuthorized:true};
+ const permitted=selectAdaptiveStrategy({...base,capabilities,quotaState:{status:'expired'}});
+ assert.equal(permitted.topology,'parallel_independent');
+ assert.equal(permitted.cacheEligible,true);
+ assert.equal(permitted.executionAuthorized,false);
+ assert.equal(permitted.quotaManagementEnabled,false);
+ const economic=selectAdaptiveStrategy({...base,capabilities,efficiencyProfile:'economic',manualOverride:{topology:'parallel_independent'}});
+ assert.equal(economic.topology,'specialist_sequential');
+ assert.equal(economic.appliedOverride,null);
+ const critical=selectAdaptiveStrategy({...base,capabilities,impact:{risk:'R4'}});
+ assert.equal(critical.topology,'council_review');
+ assert.equal(critical.reasoning,'deep_review');
+});
