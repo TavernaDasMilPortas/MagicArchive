@@ -302,5 +302,13 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString(), m
     return rows.map(r => readRow(p, r.temporary_id));
   }
 
-  return { spawn, recordExperience, bindReservation, guardLiveReservation, archive, proposeAscension, approveAscension, read: (ctx, tid) => readRow(projectOf(ctx), tid), list };
+  // Bounded native desk query, with pending decisions ahead of history.
+  function listForDesk(ctx,{limit=30}={}){
+    const p=projectOf(ctx);
+    if(!Number.isSafeInteger(limit)||limit<1||limit>60)fail('INVALID_INPUT','Invalid temporary mage desk limit');
+    const rows=db.prepare("SELECT temporary_id FROM temporary_mages WHERE project_id=? ORDER BY CASE WHEN state='ascension_proposed' THEN 0 ELSE 1 END, updated_at DESC, temporary_id LIMIT ?").all(p,limit+1);
+    return {items:rows.slice(0,limit).map(r=>readRow(p,r.temporary_id)),truncated:rows.length>limit};
+  }
+
+  return { spawn, recordExperience, bindReservation, guardLiveReservation, archive, proposeAscension, approveAscension, read: (ctx, tid) => readRow(projectOf(ctx), tid), list, listForDesk };
 }
