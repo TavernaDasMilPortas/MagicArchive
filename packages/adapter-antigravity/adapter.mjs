@@ -115,6 +115,12 @@ export function createAntigravityAdapter({
         ])).digest('hex');
 
     const binding = getBinding(projectId, sessionId);
+    // A hook is an observation, not an authenticated executor or reviewer.
+    // Conflicting explicit identity is never attributed to the current binding.
+    const identityMatches = binding && [
+      ['missionId','mission_id'],['runId','run_id'],['taskId','task_id'],['instanceId','instance_id']
+    ].every(([key,column]) => raw[key] == null || raw[key] === binding[column]);
+    const matched = identityMatches ? binding : null;
     // Strict explicit binding only — NEVER infer from temporal proximity across chats/missions!
     const eventType = hookName === 'PostToolUse' && raw.error ? 'tool.failed' : HOOK_TO_EVENT_TYPE[hookName];
     const occurredAt = typeof raw.occurredAt === 'string' && Number.isFinite(Date.parse(raw.occurredAt))
@@ -128,11 +134,12 @@ export function createAntigravityAdapter({
       hookName,
       projectId,
       sessionId,
-      missionId: binding?.mission_id ?? null,
-      runId: binding?.run_id ?? 'unattributed',
-      taskId: binding?.task_id ?? null,
-      instanceId: binding?.instance_id ?? null,
-      attribution: binding ? 'explicit_session_binding' : 'unattributed',
+      missionId: matched?.mission_id ?? null,
+      runId: matched?.run_id ?? 'unattributed',
+      taskId: matched?.task_id ?? null,
+      instanceId: matched?.instance_id ?? null,
+      attribution: matched ? 'explicit_session_binding' : 'unattributed',
+      observationOnly: true,
       sequence: seq,
       occurredAt,
       payload: {
@@ -148,7 +155,12 @@ export function createAntigravityAdapter({
   function persistNormalized(ev) {
     const existing = db.prepare('SELECT body FROM adapter_hook_events WHERE project_id=? AND event_id=?').get(ev.projectId, ev.eventId);
     if (existing) {
-      return { accepted: true, duplicate: true, queued: false, event: JSON.parse(existing.body) };
+      const prior = JSON.parse(existing.body);
+      // Do not allow an event ID to alias a different session or observation.
+      // Arrival timestamps and derived binding can differ on legitimate retries.
+      const identity = e => digest([e.projectId,e.sessionId,e.hookName,e.eventType,e.sequence,e.payload]);
+      if (identity(prior) !== identity(ev)) fail('REVISION_CONFLICT','Hook event ID already belongs to another observation',409);
+      return { accepted: true, duplicate: true, queued: false, event: prior };
     }
     db.prepare(`
       INSERT INTO adapter_hook_events(project_id, event_id, session_id, mission_id, run_id, task_id, instance_id, hook_name, sequence_num, occurred_at, body)
