@@ -17,7 +17,7 @@ const insidePath = (a, b) => {
   return na === nb || na.startsWith(nb + '/');
 };
 
-export function openCouncil(db, { now = () => new Date().toISOString(), resolveEvidence = () => [], validateMission = null } = {}) {
+export function openCouncil(db, { now = () => new Date().toISOString(), resolveEvidence = () => [], validateMission = null, verifyNativeReview=null } = {}) {
   ensureCouncilTables(db);
 
   function projectOf(ctx) {
@@ -215,6 +215,23 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
     });
   }
 
+  // Internal callback only: the receipt is resolved from the Core-owned
+  // process ledger, never supplied by an agent as identity evidence.
+  function recordNativeReview(ctx,{requestId,expectedRevision,dispatchId}){
+    const p=projectOf(ctx);if(ctx.kind!=='local_user'||!verifyNativeReview)fail('POLICY_DENIED','Trusted native review callback required',403);
+    return tx(()=>{
+      const cur=viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(p,identifier(requestId)));
+      if(cur.opinions.some(o=>o.dispatchId===dispatchId))return cur;
+      if(cur.revision!==expectedRevision||!['open','opinions_recorded','blocked_insufficient_evidence'].includes(cur.state)||cur.deadlineAt&&Date.parse(cur.deadlineAt)<=Date.parse(now()))fail('REVISION_CONFLICT','Current Council revision required',409);
+      if(cur.opinions.length>=100)fail('CAPACITY_EXCEEDED','Council opinion limit reached',409);
+      const receipt=verifyNativeReview(ctx,cur,identifier(dispatchId));
+      if(!receipt||!receipt.evidenceRefs?.length||!receipt.summaryDigest||!receipt.externalRunRef)fail('INSUFFICIENT_EVIDENCE','Core-owned native review receipt required',422);
+      const refs=resolveEvidence(ctx,cur,receipt.evidenceRefs);
+      if(!refs.length||receipt.evidenceRefs.some(x=>!refs.includes(x)))fail('INSUFFICIENT_EVIDENCE','Review evidence changed',422);
+      const at=now(),opinion={opinionId:'opn-'+randomUUID().replace(/-/g,'').slice(0,12),authorId:receipt.specialistId,sessionId:receipt.externalRunRef,runId:receipt.externalRunRef,instanceId:receipt.instanceId,dispatchId,position:'native_review',recommendation:shortText(receipt.response.slice(0,1500),1500),divergence:null,evidenceRefs:refs,summaryDigest:receipt.summaryDigest,effectiveProvenance:receipt.independentEvaluation?'verified_distinct_cli_review':'observed_cli_requester_identity_unverified',independentEvaluation:receipt.independentEvaluation===true,authorPrincipalId:'core-owned-cli-process',at};
+      return saveReq({...cur,opinions:[...cur.opinions,opinion],state:'opinions_recorded',revision:cur.revision+1,updatedAt:at});
+    });
+  }
   function resolveRequest(ctx, input) {
     const p = projectOf(ctx);
     assertShape(
@@ -271,7 +288,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
         authority: isUser ? 'local_user' : `coordinator:${input.actorId}`,
         preservedOpinionsCount: cur.opinions.length,
         preservedDivergencesCount: cur.divergences.length,
-        independentOpinionsCount: 0,
+        independentOpinionsCount: cur.opinions.filter(o=>o.independentEvaluation===true&&o.effectiveProvenance==='verified_distinct_cli_review').length,
         humanAttestedOpinionsCount:cur.opinions.filter(o=>o.humanReviewAttested===true&&o.authorPrincipalId==='local-user').length,
         simulatedOpinionsCount: cur.opinions.filter(o => o.effectiveProvenance==='simulated_by_primary_agent').length,
         unverifiedOpinionsCount:cur.opinions.filter(o=>o.effectiveProvenance!=='simulated_by_primary_agent').length,
@@ -405,6 +422,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
     submitOpinion,
     resolveRequest,
     attestHumanReview,
+    recordNativeReview,
     appealDecision,
     checkTimeouts,
     listRequests:(ctx,{missionId=null,limit=100}={})=>{
