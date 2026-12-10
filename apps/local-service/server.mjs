@@ -938,7 +938,10 @@ const server = createServer(async (req, res) => {
       const binding={projectId:project,missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,delegationId:did,leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,sessionId:session,runId:run,taskId:d.taskId,specialistId:d.specialistId,definitionHash};
       const dispatchId='dsp-'+digest({project,delegationId:did,leaseId:d.leaseId}).slice(0,40);
       const dispatch=antigravityAdapter.dispatch({projectId:project,dispatchId,missionId:mid,runId:run,taskId:d.taskId,specialistId:d.specialistId,targetKind,promptDigest:digest(binding),allowCooperativeFallback:true});
-      return json(res,200,{...dispatch,binding,artifactKind,hostDispatched:false,hostAcknowledged:false,executionAuthorized:false,writeAuthorized:false,instructions:'Use the current mission and reserved read scope for cooperative guidance. No agent has been launched; do not declare execution or acceptance from this receipt.'});
+      // A cooperative handoff binds observations to a prepared task context,
+      // never to a running native instance. No inference from hooks.
+      const observationBinding=dispatch.accepted?antigravityAdapter.bindSessionRun({projectId:project,sessionId:session,missionId:mid,runId:run,taskId:d.taskId}):null;
+      return json(res,200,{...dispatch,binding,observationBinding,artifactKind,hostDispatched:false,hostAcknowledged:false,executionAuthorized:false,writeAuthorized:false,instructions:'Use the current mission and reserved read scope for cooperative guidance. No agent has been launched; do not declare execution or acceptance from this receipt.'});
     }
     // Re-check live policy, task blockers and baseline on every continuation,
     // not merely when a cooperative reservation is first created.
@@ -2345,6 +2348,14 @@ if (!demo) setInterval(() => {
       if(sharedPeerExists(data,event.projectId))throw Error('Shared peer hook ingestion paused; no local operational history');
       if(event.eventType==='host.invocation_observation')return observatory.ingest(event);
       assertHookIngress(event);
+      // Mirror allowlisted native observer events into the adapter ledger.
+      // The ledger is observational: never use this to accept a task, assert
+      // an independent reviewer, or mark a Custom Agent as running.
+      if(event.payload?.hook&&event.sessionId&&event.sessionId!=='unattributed'){
+        const bound=antigravityAdapter.getBinding(event.projectId,event.sessionId);
+        const current=bound&&store.db.prepare("SELECT 1 FROM session_bindings WHERE project_id=? AND session_id=? AND mission_id=? AND state='active' AND is_primary=1").get(event.projectId,event.sessionId,bound.mission_id);
+        if(current)antigravityAdapter.ingestHook({projectId:event.projectId,sessionId:event.sessionId,eventId:event.eventId,hookEventName:event.payload.hook,occurredAt:event.occurredAt,stepIdx:event.payload.stepIndex,toolCall:{id:event.payload.toolId??null,name:event.payload.toolName??null},error:event.eventType==='tool.failed'},{requireCurrentBindingTime:true});
+      }
       if (event.sessionId && event.sessionId !== 'unattributed') {
         const binding = store.db.prepare("SELECT mission_id FROM session_bindings WHERE project_id=? AND session_id=? AND is_primary=1 AND state='active' LIMIT 1").get(event.projectId, event.sessionId);
         if (binding?.mission_id) {
