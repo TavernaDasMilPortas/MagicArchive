@@ -1,0 +1,1 @@
+export function portalSnapshotAsync(args:Record<string,unknown>,pinned:string,call:(name:string,args:Record<string,unknown>)=>Promise<unknown>,surface?:string,binding?:Record<string,unknown>):Promise<{content:Array<{type:string;text:string}>;structuredContent:Record<string,unknown>}>;

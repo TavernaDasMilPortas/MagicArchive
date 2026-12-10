@@ -5,6 +5,7 @@ import { McpAppTransport, type PortalSessionState, type PortalTransport } from '
 import {mountTaskAuthorityCard,type IntentSummary} from './human-intent.ts';
 
 export type PortalSurface =
+  | 'open_arcane_desk'
   | 'open_arcane_library'
   | 'open_arcane_foundation'
   | 'open_arcane_missions'
@@ -39,7 +40,7 @@ export interface ActivationSummaryPayload {
   } | null;
 }
 
-interface PortalPayload {
+export interface PortalPayload {
   scope?: string;
   projectId?: string | null;
   surface?: PortalSurface;
@@ -173,14 +174,14 @@ function makeMetricCard(label: string, value: string): HTMLDivElement {
 
 export function mountNativeArcanePortal(
   container: HTMLElement,
-  options: { transport?: PortalTransport; embeddedAtlas?: EmbeddedAtlas; projectId?: string } = {}
+  options: { transport?: PortalTransport; embeddedAtlas?: EmbeddedAtlas; projectId?: string; onContext?:(data:PortalPayload|null,state:PortalUiState,external:boolean)=>void; onTheme?:(variables:Record<string,string>)=>void; initialSurface?:PortalSurface } = {}
 ) {
   const transport = options.transport ?? new McpAppTransport();
   let pinnedProject: string | null = options.projectId && /^project-[a-f0-9]{16}$/.test(options.projectId) ? options.projectId : null;
   let knownWorkspaceRoot: string | null = null;
   let lastPayload: PortalPayload | null = null;
   let uiState: PortalUiState = derivePortalUiState(null, pinnedProject);
-  let activeSurface: PortalSurface = 'open_arcane_library';
+  let activeSurface: PortalSurface = options.initialSurface??'open_arcane_library';
   let selectedMissionId: string | null = null;
   let viewEpoch = 0;
   let artifactEpoch = 0;
@@ -475,7 +476,7 @@ export function mountNativeArcanePortal(
     stateBadge.textContent = detail ? `${state} · ${detail}` : state;
   }
 
-  transport.onStateChange((state, detail) => setSessionStateBadge(state, detail));
+  const unsubState=transport.onStateChange((state, detail) => setSessionStateBadge(state, detail));
 
   function updateTheme() {
     root.setAttribute('data-theme', arcaneThemeEnabled ? 'arcane' : 'host');
@@ -921,7 +922,8 @@ export function mountNativeArcanePortal(
     }
   }
 
-  function renderResult(raw: unknown) {
+  function renderResult(raw: unknown,external=false) {
+    if(destroyed)return;
     const d = ((raw as { structuredContent?: PortalPayload })?.structuredContent ?? raw) as PortalPayload | null;
     if (!d || (d.scope && d.scope !== 'read_only') || (d.projectId && !/^project-[a-f0-9]{16}$/.test(d.projectId))) {
       statusError.textContent = 'Dados indisponíveis. Confirme autorização e conexão do Core.';
@@ -946,6 +948,8 @@ export function mountNativeArcanePortal(
 
     const nextUiState = derivePortalUiState(d, pinnedProject);
     applyLayoutStateVisibility(nextUiState);
+    if(external&&d.selectedMission?.id)selectedMissionId=d.selectedMission.id;
+    options.onContext?.(d,nextUiState,external);
 
     if (nextUiState === 'no_project' || nextUiState === 'unregistered' || nextUiState === 'awaiting_local_consent') {
       renderOnboardingView(d);
@@ -985,8 +989,8 @@ export function mountNativeArcanePortal(
       makeMetricCard('Arquivos investigados', String(inv.files ?? 'n/d')),
       makeMetricCard('Leitura', inv.bytes == null ? 'n/d' : `${(inv.bytes / 1048576).toFixed(2)} MiB`),
       makeMetricCard('Revisões', `${f.reviewed ?? 'n/d'} / ${f.required ?? 'n/d'}`),
-      makeMetricCard('Com lacunas', String(f.limited ?? 0)),
-      makeMetricCard('Bloqueios', String(f.blocking ?? 0)),
+      makeMetricCard('Com lacunas', String(f.limited ?? 'n/d')),
+      makeMetricCard('Bloqueios', String(f.blocking ?? 'n/d')),
       makeMetricCard('Proposta', String(d.proposalVersion ?? 'n/d'))
     );
 
@@ -1242,6 +1246,8 @@ export function mountNativeArcanePortal(
   }
 
   async function openSurface(targetSurface: PortalSurface, missionId: string | null = null) {
+    const epoch=++viewEpoch;
+    ++artifactEpoch;
     activeSurface = targetSurface;
     selectedMissionId = targetSurface === 'open_arcane_missions' ? missionId : null;
     updateRoomTabsActive();
@@ -1249,18 +1255,19 @@ export function mountNativeArcanePortal(
       await verifyConsentNow();
       return;
     }
-    if (transport.state === 'booting' || transport.state === 'degraded' || !pinnedProject) {
+    if (transport.state === 'booting' || !pinnedProject) {
       roomTitle.textContent = ROOM_SURFACES.find(r => r.surface === targetSurface)?.label ?? 'Biblioteca';
       roomStatus.textContent = `Aba selecionada (${roomTitle.textContent}); aguardando vínculo com projeto no host MCP.`;
       return;
     }
-    const epoch = ++viewEpoch;
+    roomItems.replaceChildren();
+    roomStatus.textContent='Consultando sala no Core…';
     try {
       const res = await transport.callTool(targetSurface, {
         expectedProjectId: pinnedProject,
         ...(selectedMissionId ? { missionId: selectedMissionId } : {})
       });
-      if (epoch === viewEpoch) renderResult(res);
+      if (!destroyed&&epoch === viewEpoch) {const payload=toolValue(res) as PortalPayload;renderResult(payload);}
     } catch (err) {
       if (epoch === viewEpoch) statusError.textContent = err instanceof Error ? err.message : 'Falha ao atualizar sala.';
     }
@@ -1381,7 +1388,10 @@ export function mountNativeArcanePortal(
   btnVerifyConsent.addEventListener('click', () => { void verifyConsentNow(); });
   btnSwitchWorkspace.addEventListener('click', () => {
     stopConsentPolling();
-    pinnedProject = null;
+    ++viewEpoch;++artifactEpoch;
+    pinnedProject = null;lastPayload=null;selectedMissionId=null;currentWorld=null;currentLayout=null;previewData=null;artifactPage=null;localDashboardUrl=null;
+    roomItems.replaceChildren();sectionItems.replaceChildren();artifactBody.textContent='';agentsGrid.replaceChildren();proposedGrid.replaceChildren();
+    options.onContext?.(null,'no_project',true);
     consentLaunchedUi = false;
     onboardingStatus.textContent = '';
     onboardingError.textContent = '';
@@ -1454,7 +1464,10 @@ export function mountNativeArcanePortal(
   btnNextSection.addEventListener('click', () => { void loadPaginatedSection(10); });
 
   const unsubNotif = transport.onNotification((method, params) => {
-    if (method === 'ui/notifications/tool-result') renderResult(params);
+    if (method === 'ui/notifications/tool-result') {++viewEpoch;++artifactEpoch;renderResult(params,true);}
+    if(method==='ui/notifications/host-context-changed'){
+      const v=(params as {styles?:{variables?:Record<string,string>}})?.styles?.variables;if(v)options.onTheme?.(v);
+    }
     if (method === 'ui/notifications/tool-cancelled') {
       statusError.textContent = 'Consulta cancelada pelo host.';
       onboardingError.textContent = 'Consulta cancelada pelo host.';
@@ -1478,10 +1491,11 @@ export function mountNativeArcanePortal(
   if (uiState === 'no_project') renderOnboardingView(null);
 
   transport.initialize().then(({ variables }) => {
-    if (variables?.gold) root.style.setProperty('--gold', variables.gold);
-    if (variables?.bg) root.style.setProperty('--bg', variables.bg);
-    if (variables?.panel) root.style.setProperty('--panel', variables.panel);
-    if (variables?.ink) root.style.setProperty('--ink', variables.ink);
+    if(variables)options.onTheme?.(variables as Record<string,string>);
+    if (!options.onTheme&&variables?.gold) root.style.setProperty('--gold', variables.gold);
+    if (!options.onTheme&&variables?.bg) root.style.setProperty('--bg', variables.bg);
+    if (!options.onTheme&&variables?.panel) root.style.setProperty('--panel', variables.panel);
+    if (!options.onTheme&&variables?.ink) root.style.setProperty('--ink', variables.ink);
     statusConnection.textContent = 'Host MCP Apps conectado · aguardando dados do projeto.';
     if (pinnedProject && transport.mode === 'local_http') {
       void openSurface(activeSurface);
@@ -1503,7 +1517,7 @@ export function mountNativeArcanePortal(
     destroy() {
       destroyed = true;
       stopConsentPolling();
-      unsubNotif();
+      unsubNotif();unsubState();++viewEpoch;++artifactEpoch;
       if (animFrameId !== null && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(animFrameId);
       transport.dispose();
     }

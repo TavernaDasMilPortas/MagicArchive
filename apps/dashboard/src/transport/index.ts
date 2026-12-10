@@ -1,3 +1,4 @@
+import {portalSnapshotAsync} from '../../../../packages/mcp-server/portal-projection.mjs';
 export type PortalSessionState =
   | 'booting'
   | 'connecting'
@@ -212,6 +213,8 @@ export class LocalHttpTransport implements PortalTransport {
   private readonly stateHandlers = new Set<(state: PortalSessionState, detail?: string) => void>();
 
   constructor(opts: { baseUrl: string; token: string; projectId: string }) {
+    const url=new URL(opts.baseUrl);
+    if(url.protocol!=='http:'||!['127.0.0.1','localhost'].includes(url.hostname)||url.username||url.password||url.pathname!=='/'||url.search||url.hash)throw Error('HTTP fallback must be local loopback');
     this.baseUrl = opts.baseUrl.replace(/\/$/, '');
     this.token = opts.token;
     this.projectId = opts.projectId;
@@ -256,6 +259,11 @@ export class LocalHttpTransport implements PortalTransport {
         const payload=post?{...v,dialog:{launched:false,reason:'local_http_no_gui'}}:v;
         return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
       }
+      if(name==='portal_get_desk'){
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        const res=await fetch(this.baseUrl+'/api/v1/portal/desk'+q+(args.cursor?'&cursor='+encodeURIComponent(String(args.cursor)):'')+(args.query?'&q='+encodeURIComponent(String(args.query)):''),{headers,redirect:'error',signal:AbortSignal.timeout(15000)});
+        if(!res.ok)throw Error('Core HTTP '+res.status);const v=await res.json();return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]} as T;
+      }
       const mapGet: Record<string, string> = {
         get_foundation_status: `/api/foundation/status${q}&view=compact`,
         portal_get_summary: `/api/foundation/status${q}&view=compact`,
@@ -293,33 +301,16 @@ export class LocalHttpTransport implements PortalTransport {
         return { content: [{ type: 'text', text: await res.text() }] } as T;
       }
       if (name.startsWith('open_arcane_')) {
-        const [stRes, catRes, worldRes] = await Promise.all([
-          fetch(`${this.baseUrl}/api/foundation/status${q}&view=compact`, { headers }),
-          fetch(`${this.baseUrl}/api/catalog${q}`, { headers }),
-          fetch(`${this.baseUrl}/api/world/layout${q}`, { headers })
-        ]);
-        const st = await stRes.json() as Record<string, unknown>;
-        const cat = await catRes.json() as { agents?: Array<Record<string, unknown>> };
-        const worldJson = await worldRes.json() as { exists?: boolean; revision?: number; layout?: Record<string, unknown> };
-        const layout = worldJson.layout as { tiles?: Record<string, unknown>; rooms?: unknown[]; avatars?: unknown[] } | undefined;
-        const structuredContent = {
-          scope: 'read_only',
-          projectId: this.projectId,
-          surface: name,
-          stage: (st.stage as string) ?? 'not_started',
-          proposalVersion: (st.summary as { proposalVersion?: number } | undefined)?.proposalVersion ?? null,
-          foundation: st.summary ?? {},
-          agents: cat.agents ?? [],
-          world: {
-            available: Boolean(worldJson.exists),
-            exists: Boolean(worldJson.exists),
-            revision: worldJson.revision ?? 0,
-            tiles: layout?.tiles ? Object.values(layout.tiles) : [],
-            rooms: layout?.rooms ?? [],
-            avatars: layout?.avatars ?? []
-          }
-        };
-        return { structuredContent } as T;
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        const mid=encodeURIComponent(String(args.missionId??''));
+        const urls:Record<string,string>={get_catalog:'/api/catalog'+q,get_foundation_status:'/api/foundation/status'+q+'&view=compact',get_mission:'/api/snapshot'+q,get_arcane_world_layout:'/api/world/layout'+q,list_missions:'/api/v1/missions'+q+'&limit=30',list_open_questions:'/api/snapshot'+q,resume_mission:'/api/v1/missions/'+mid+'/resume'+q,list_mission_results:'/api/v1/missions/'+mid+'/results'+q,list_mission_answers:'/api/v1/questions'+q+'&missionId='+mid+'&limit=30',list_learning_curation:'/api/v1/learning/curation'+q+'&limit=30',get_entity_genealogy:'/api/v1/entity-history/genealogy'+q,list_engineering_tools:'/api/v1/tool-forge'+q};
+        const result=await portalSnapshotAsync(args,this.projectId,async(tool,params)=>{
+          const url=tool==='get_foundation_section'?'/api/foundation/section'+q+'&section='+encodeURIComponent(String(params.section))+'&limit='+encodeURIComponent(String(params.limit??20)):urls[tool];
+          if(!url)throw Error('HTTP_PROJECTION_UNAVAILABLE');
+          const res=await fetch(this.baseUrl+url,{headers,redirect:'error',signal:AbortSignal.timeout(15000)});if(!res.ok)throw Error('Core HTTP '+res.status);
+          const v=await res.json();return {content:[{type:'text',text:JSON.stringify(tool==='list_open_questions'?(v.questions??[]).filter((x:{state:string})=>['open','deferred'].includes(x.state)):v)}]};
+        },name,{port:Number(new URL(this.baseUrl).port)});
+        return result as T;
       }
       throw new Error(`Ação ${name} indisponível no transporte local HTTP`);
     } finally {
