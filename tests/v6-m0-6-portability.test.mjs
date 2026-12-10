@@ -107,6 +107,7 @@ test('M0.6 / R-V6-11: full export excludes secrets, imports to new PC path with 
     assert.equal(dry.dryRun, true);
     assert.equal(dry.ready, true);
     assert.equal(dry.rebinds.length, 1);
+    assert.equal(dry.projectFilesRestored,false);
 
     // Confirm import
     const imported = importLibraryBundle({
@@ -118,6 +119,8 @@ test('M0.6 / R-V6-11: full export excludes secrets, imports to new PC path with 
     assert.equal(imported.imported, true);
     assert.equal(imported.rebinds[0].projectId, src.pid);
     assert.equal(imported.rebinds[0].projectUuid, src.projectUuid);
+    assert.equal(imported.projectFilesRestored,false);
+    assert.equal(existsSync(join(pc2Root,'docs','magicarchive','project-identity.json')),false,'offline import does not write workspace files');
     assert.ok(imported.rebinds[0].legacyRootAliases.length >= 1);
     assert.equal(existsSync(join(pc2Data, 'staging', 'artifice-pas', 'SKILL.md')), true);
     assert.equal(existsSync(join(pc2Data, 'queue', 'pending-hook.json')), true);
@@ -219,6 +222,23 @@ test('M0.6 / R-V6-11: rejects tampered bundle, traversal, occupied target, UUID 
       err => err.code === 'SIMULATED_MID_IMPORT_FAILURE'
     );
     assert.equal(readFileSync(join(existingTarget, 'token'), 'utf8'), 'preexisting-token\n');
+
+    // Extra files must never be copied merely because their parent directory
+    // was listed. A valid manifest is not an authorization for extra bytes.
+    const extra=join(bundleDir,'local','staging','artifice-pas','unlisted.txt');
+    writeFileSync(extra,'not in manifest');
+    assert.throws(()=>importLibraryBundle({bundleDir,dataDir:join(dir,'extra-target'),confirm:false}),e=>e.code==='BUNDLE_UNLISTED_FILE');
+    rmSync(extra);
+    assert.throws(()=>importLibraryBundle({bundleDir,dataDir:join(bundleDir,'new-data'),confirm:false}),e=>e.code==='BUNDLE_PATH_UNSAFE');
+
+    // Rollback restores a pre-existing receipt, and a failed validation
+    // leaves the destination untouched.
+    writeFileSync(join(existingTarget,'last-library-import.json'),'old receipt');
+    assert.throws(()=>importLibraryBundle({
+      bundleDir,dataDir:existingTarget,rootOverrides:{[src.pid]:pc2Root},
+      allowOverwrite:true,confirm:true,_failAfterDbCopy:true
+    }),e=>e.code==='SIMULATED_MID_IMPORT_FAILURE');
+    assert.equal(readFileSync(join(existingTarget,'last-library-import.json'),'utf8'),'old receipt');
 
     // 5. Tampered staged file digest rejected before any write
     writeFileSync(join(bundleDir, 'local', 'staging', 'artifice-pas', 'SKILL.md'), '# TAMPERED\n');
