@@ -310,6 +310,7 @@ export function openDelegations(dbOrPath) {
       const d = JSON.parse(row.body);
       requireLease(d, leaseId, opts, now);
       requireCurrentDurablePlan(d);
+      if(typeof opts.guardLive==='function')opts.guardLive(d);
       nextRevision(d);
       d.leaseExpiresAt = now + ttlMs;
       d.updatedAt = now;
@@ -362,6 +363,7 @@ export function openDelegations(dbOrPath) {
       const d = JSON.parse(row.body);
       requireLease(d, result.leaseId, result, now);
       requireCurrentDurablePlan(d);
+      if(['running_declared','waiting'].includes(nextState)&&typeof opts.guardLive==='function')opts.guardLive(d);
       const corrections = result.correctionCount ?? d.correctionCount ?? 0;
       if (!Number.isInteger(corrections) || corrections < 0 || corrections > 2) {
         throw new Error('Replan required after two corrections');

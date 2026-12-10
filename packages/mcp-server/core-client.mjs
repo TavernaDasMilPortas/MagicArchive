@@ -134,6 +134,11 @@ export function createCoreToolCaller(config, {
       case 'prepare_foundation_guild_plan': return api('/api/foundation/guidance/guild/prepare' + projectQuery, a);
       case 'submit_foundation_guild_plan': return api('/api/foundation/guidance/guild/submit' + projectQuery, a);
       case 'plan_orchestration': return api('/api/v1/orchestration' + projectQuery + '&missionId=' + encodeURIComponent(a.missionId));
+      case 'spawn_temporary_mage': return api('/api/v1/temporary-mages'+projectQuery,a);
+      case 'list_temporary_mages': return api('/api/v1/temporary-mages'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
+      case 'record_temporary_mage_experience': return api('/api/v1/temporary-mages/experience'+projectQuery,a);
+      case 'archive_temporary_mage': return api('/api/v1/temporary-mages/archive'+projectQuery,a);
+      case 'propose_temporary_mage_ascension': return api('/api/v1/temporary-mages/ascension/propose'+projectQuery,a);
       case 'open_council_request': return api('/api/v1/council'+projectQuery,a);
       case 'list_council_requests': return api('/api/v1/council'+projectQuery+'&missionId='+encodeURIComponent(a.missionId)+'&limit='+encodeURIComponent(a.limit??100));
       case 'submit_council_opinion': {

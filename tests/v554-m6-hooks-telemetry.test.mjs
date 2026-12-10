@@ -140,6 +140,17 @@ test('M6: hooks resolve MAGICARCHIVE_PLUGIN_DATA & LOCALAPPDATA fallback, correl
 
     // 4. Transition durable mission through executing -> review so real executionDurationMs is measured
     m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'executing', reason: 'Start', idempotencyKey: 'm6-exec' });
+    // Live MCP temporary reference is bounded to the current mission.
+    const temp=await caller.call('spawn_temporary_mage',{temporaryId:'temp-hook-fixture',missionId:m.missionId,paths:['Assets/Player.cs'],budget:{maxTasks:1,maxRuns:1},reason:'Synthetic scoped reference'});
+    assert.equal(temp.hostInvocationVerified,false);
+    const tempList=await caller.call('list_temporary_mages',{missionId:m.missionId});
+    assert.equal(tempList.items.find(x=>x.temporaryId===temp.temporaryId).state,'active');
+    const lease=await caller.call('reserve_task',{contract:{missionId:m.missionId,planVersion:m.planVersion,taskId:'t1',specialistId:temp.temporaryId,goal:'Read Player',acceptance:'Human review',paths:['Assets/Player.cs'],readScope:['Assets/Player.cs'],writeScope:[]}});
+    assert.equal(lease.temporaryMage.hostInvoked,false);
+    await caller.call('release_task',{delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision,state:'cancelled'});
+    const afterTemp=await caller.call('list_temporary_mages',{missionId:m.missionId});
+    assert.equal(afterTemp.items[0].budget.usedRuns,1);
+    await caller.call('archive_temporary_mage',{temporaryId:temp.temporaryId,expectedRevision:afterTemp.items[0].revision,reason:'Fixture release'});
     await delay(30);
     m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'review', reason: 'Finish work', idempotencyKey: 'm6-rev' });
 

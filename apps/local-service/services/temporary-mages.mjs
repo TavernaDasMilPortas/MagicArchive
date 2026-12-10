@@ -186,7 +186,7 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString(), m
     if(!missions)fail('CAPABILITY_UNAVAILABLE','Canonical mission service required for temporary reservation',503);
     const m=missions.read(ctx,record.missionId);
     if(cur.effectiveState!=='active'||cur.lease.state!=='leased'||cur.missionId!==m.missionId||cur.planVersion!==m.planVersion||cur.planHash!==m.plan?.hash||record.planVersion!==m.planVersion||m.state!=='executing')fail('POLICY_DENIED','Temporary mage is expired, archived, or bound to a different mission plan',403);
-    if(record.writeScope.length||![...record.paths,...record.readScope].every(path=>cur.paths.some(root=>inside(path,root)))||!bounded(m,[...record.paths,...record.readScope]))fail('SCOPE_DENIED','Temporary reservation exceeds its read-only scoped definition',403);
+    if(record.writeScope.length||!record.readScope.length||![...record.paths,...record.readScope].every(path=>cur.paths.some(root=>inside(path,root)))||!bounded(m,[...record.paths,...record.readScope]))fail('SCOPE_DENIED','Temporary reservation exceeds its read-only scoped definition',403);
     if(!m.plan.tasks.some(t=>t.id===record.taskId))fail('INVALID_INPUT','Unknown temporary mage task');
     const prior=cur.reservationReceipts??[];
     if(prior.some(x=>x.delegationId===record.delegationId))fail('REVISION_CONFLICT','Temporary reservation already recorded',409);
@@ -195,6 +195,14 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString(), m
     const receipt={delegationId:record.delegationId,leaseId:record.leaseId,taskId:record.taskId,planVersion:record.planVersion,at:now(),hostInvoked:false};
     persist(cur,{...cur,budget:{...cur.budget,usedTasks,usedRuns},reservationReceipts:[...prior,receipt],revision:cur.revision+1,updatedAt:receipt.at});
     return {temporaryId:cur.temporaryId,definitionRevision:cur.revision+1,hostInvoked:false,mode:'cooperative_reference_only'};
+  }
+
+  function guardLiveReservation(ctx,record){
+    const cur=readRow(projectOf(ctx),record.specialistId),m=missions.read(ctx,record.missionId);
+    if(cur.effectiveState!=='active'||cur.lease.state!=='leased'||cur.planVersion!==m.planVersion||cur.planHash!==m.plan?.hash||cur.missionId!==record.missionId||
+       !(cur.reservationReceipts??[]).some(x=>x.delegationId===record.delegationId&&x.leaseId===record.leaseId)){
+      fail('POLICY_DENIED','Temporary mage reservation is stale, expired or no longer authorized',403);
+    }
   }
 
   function archive(ctx, { temporaryId, expectedRevision, reason }) {
@@ -294,5 +302,5 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString(), m
     return rows.map(r => readRow(p, r.temporary_id));
   }
 
-  return { spawn, recordExperience, bindReservation, archive, proposeAscension, approveAscension, read: (ctx, tid) => readRow(projectOf(ctx), tid), list };
+  return { spawn, recordExperience, bindReservation, guardLiveReservation, archive, proposeAscension, approveAscension, read: (ctx, tid) => readRow(projectOf(ctx), tid), list };
 }

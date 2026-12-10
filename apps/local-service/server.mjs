@@ -544,10 +544,10 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'&&u.pathname==='/api/v1/temporary-mages')return json(res,201,temporaryMages.spawn(ctx,await body(req)));
       if(req.method==='POST'){
         const a=await body(req);
-        if(u.pathname.endsWith('/experience'))return json(res,201,temporaryMages.recordExperience(ctx,a));
-        if(u.pathname.endsWith('/archive'))return json(res,200,temporaryMages.archive(ctx,a));
-        if(u.pathname.endsWith('/ascension/propose'))return json(res,201,temporaryMages.proposeAscension(ctx,a));
-        if(u.pathname.endsWith('/ascension/approve'))return json(res,200,temporaryMages.approveAscension(ctx,a));
+        if(u.pathname==='/api/v1/temporary-mages/experience')return json(res,201,temporaryMages.recordExperience(ctx,a));
+        if(u.pathname==='/api/v1/temporary-mages/archive')return json(res,200,temporaryMages.archive(ctx,a));
+        if(u.pathname==='/api/v1/temporary-mages/ascension/propose')return json(res,201,temporaryMages.proposeAscension(ctx,a));
+        if(u.pathname==='/api/v1/temporary-mages/ascension/approve')return json(res,200,temporaryMages.approveAscension(ctx,a));
       }
       return json(res,404,{error:'Temporary mage route not found'});
     }
@@ -820,7 +820,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {
       const a = await body(req);
-      return json(res, 200, delegations.renewLease(project, a.delegationId, a.leaseId, { fencingEpoch: a.fencingEpoch, expectedRevision: a.expectedRevision }));
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      const guardLive=d=>{if(d.temporaryMage||d.specialistId.startsWith('temp-'))temporaryMages.guardLiveReservation(ctx,d)};
+      return json(res, 200, delegations.renewLease(project, a.delegationId, a.leaseId, { fencingEpoch: a.fencingEpoch, expectedRevision: a.expectedRevision, guardLive }));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/release') {
       const a = await body(req);
@@ -828,7 +830,9 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/result') {
       const a = await body(req);
-      return json(res, 200, delegations.recordTaskResult(project, a.delegationId, a));
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      const guardLive=d=>{if(d.temporaryMage||d.specialistId.startsWith('temp-'))temporaryMages.guardLiveReservation(ctx,d)};
+      return json(res, 200, delegations.recordTaskResult(project, a.delegationId, a,{guardLive}));
     }
 
     if (req.method === 'GET' && u.pathname === '/api/knowledge') {
