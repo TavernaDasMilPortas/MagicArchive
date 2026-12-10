@@ -198,11 +198,11 @@ export const dashboardApi = {
     apiFetch<CheckerRunResult>(`/api/checkers/run?project=${encodeURIComponent(project)}`, token, { id }),
   decision: (project: string, token: string, payload: Record<string, unknown>) =>
     apiFetch<unknown>(`/api/decision?project=${encodeURIComponent(project)}`, token, payload),
-  academyDiff: (project: string, candidateId: string, token: string) =>
-    apiFetch<unknown>(`/api/academy/diff?project=${encodeURIComponent(project)}&candidateId=${encodeURIComponent(candidateId)}`, token),
+  academyDiff: (project: string, candidateId: string, token: string,version?:number) =>
+    apiFetch<unknown>(`/api/academy/diff?project=${encodeURIComponent(project)}&candidateId=${encodeURIComponent(candidateId)}${version===undefined?'':'&version='+version}`, token),
   promotionGates:(project:string,token:string)=>apiFetch<{items:Array<{gateId:string;gateHash:string;eligibleForLocalInstall:boolean;candidatePackageHash:string;spec:{candidate:{entityId:string;version:number}}}>}>(`/api/v1/promotion-gates?project=${encodeURIComponent(project)}`,token),
-  academyInstall: (project: string, candidateId: string, expectedHash: string, token: string,gate?:{gateId:string;gateHash:string}) =>
-    apiFetch<unknown>(`/api/academy/install?project=${encodeURIComponent(project)}`, token, { candidateId, expectedHash,...gate }),
+  academyInstall: (project: string, candidateId: string, expectedHash: string, token: string,gate?:{gateId:string;gateHash:string},binding?:{version:number;expectedCandidateRevision:number}) =>
+    apiFetch<unknown>(`/api/academy/install?project=${encodeURIComponent(project)}`, token, { candidateId, expectedHash,...gate,...binding }),
   academyRollback: (project: string, operationId: string, reason: string, token: string) =>
     apiFetch<unknown>(`/api/academy/rollback?project=${encodeURIComponent(project)}`, token, { operationId, reason }),
   metrics: (project: string, token: string) =>
