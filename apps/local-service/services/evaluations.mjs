@@ -126,5 +126,6 @@ export function openEvaluations(db,data,{now=()=>new Date().toISOString()}={}){
   };
  }
  function list(ctx){const p=user(ctx);return {suites:db.prepare('SELECT suite_id AS suiteId,version,suite_hash AS suiteHash FROM evaluation_suites WHERE project_id=? ORDER BY suite_id,version DESC LIMIT 200').all(p),trials:db.prepare('SELECT trial_id AS trialId,suite_id AS suiteId,suite_version AS suiteVersion,package_hash AS packageHash FROM evaluation_trials WHERE project_id=? ORDER BY rowid DESC LIMIT 200').all(p),limitations:['Listing limited to 200 each; no promotion permission']}}
- return {prepare,trial,read,compare,list,reproduce,readReproduction,competenceEvidence,verifyTrial,evaluateWithIndependence};
+ function suiteInfo(ctx,id,v){const s=suite(user(ctx),id,v);return {suiteId:s.suiteId,entityId:s.entityId,version:s.version,suiteHash:s.suiteHash,caseCount:s.cases.length};}
+ return {prepare,trial,read,compare,list,suiteInfo,reproduce,readReproduction,competenceEvidence,verifyTrial,evaluateWithIndependence};
 }

@@ -1,8 +1,8 @@
 import {assertShape,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
 import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
-export const learningOperations=["academy.curate","academy.successor","academy.candidate.approve","academy.candidate.install","academy.candidate.rollback","academy.candidate.activate","academy.gate.review","academy.gate.variants","academy.gate.protocol","academy.gate.observe","academy.gate.final","forge.disposition","forge.promote","forge.trial","forge.use.review","forge.use.execute"];
-export function openLearningWorkbench(db,{curation,history,gate,activation,successors,forge,trials,uses,arsenal,candidatesFor,prepareSuccessor,installAcademy,rollbackAcademy,approveCandidate,activateCandidate,rootFor,diffFor,blocked}){
+export const learningOperations=["academy.baseline","academy.suite.prepare","academy.eval.trial","academy.gate.prepare","academy.link.tool","forge.suite.prepare","academy.curate","academy.successor","academy.candidate.approve","academy.candidate.install","academy.candidate.rollback","academy.candidate.activate","academy.gate.review","academy.gate.variants","academy.gate.protocol","academy.gate.observe","academy.gate.final","forge.disposition","forge.promote","forge.trial","forge.use.review","forge.use.execute"];
+export function openLearningWorkbench(db,{curation,history,gate,activation,successors,evaluations,forge,trials,uses,arsenal,candidatesFor,prepareSuccessor,installAcademy,rollbackAcademy,approveCandidate,activateCandidate,rootFor,diffFor,blocked}){
  db.exec('CREATE TABLE IF NOT EXISTS learning_intent_effects(project_id TEXT NOT NULL,intent_id TEXT NOT NULL,state TEXT NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL,PRIMARY KEY(project_id,intent_id))');
  const principal=ctx=>{if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Project principal required',403);return identifier(ctx.projectId)};
  // Private creator-only services are consulted internally for bounded metadata.
@@ -12,11 +12,12 @@ export function openLearningWorkbench(db,{curation,history,gate,activation,succe
  const gateSummary=g=>({gateId:g.gateId,gateHash:g.gateHash,revision:g.revision,state:g.state,spec:g.spec,candidatePackageHash:g.candidatePackageHash,remainingBlockers:g.remainingBlockers,comparison:g.evidence?.comparison??null,preparedVariants:g.preparedVariants??null,protocolHash:g.behavior?.protocolHash??null,receiptHash:g.behavior?.receiptHash??null,caseCount:g.behavior?.cases?.length??0,eligibleForLocalInstall:g.eligibleForLocalInstall,hostInvocationVerified:false});
  function read(ctx,{section='academy',offset=0,limit=15}={}){
   const p=principal(ctx),u=local(p);if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>20)fail('INVALID_INPUT','Invalid page');
-  if(section==='academy'){const items=history.list(ctx).items.map(x=>({entityId:x.entityId,kind:x.kind,version:x.version,snapshotHash:x.snapshotHash,packageHash:x.packageHash,parents:x.parents,reason:x.reason,reviewContext:x.reviewContext,state:x.state,files:x.files}));const gates=gate.list(u).items.map(gateSummary);return {projectId:p,section,curation:curation.list(ctx,{offset,limit}),versions:items.slice(offset,offset+limit),gates:gates.slice(offset,offset+limit),candidates:candidatesFor(p).slice(offset,offset+limit).map(c=>({candidateId:c.candidateId,version:c.version,revision:c.revision,state:c.state,packageHash:c.packageHash,installedRecord:c.installedRecord??null,decision:c.decision??null})),nextOffset:Math.max(items.length,gates.length,candidatesFor(p).length)>offset+limit?offset+limit:null};}
+  if(section==='academy'){const items=history.list(ctx).items.map(x=>({entityId:x.entityId,kind:x.kind,version:x.version,snapshotHash:x.snapshotHash,packageHash:x.packageHash,parents:x.parents,reason:x.reason,reviewContext:x.reviewContext,state:x.state,files:x.files}));const gates=gate.list(u).items.map(gateSummary);return {projectId:p,section,curation:curation.list(ctx,{offset,limit}),evaluation:{suites:evaluations.list(u).suites.slice(offset,offset+limit),trials:evaluations.list(u).trials.slice(offset,offset+limit)},versions:items.slice(offset,offset+limit),gates:gates.slice(offset,offset+limit),candidates:candidatesFor(p).slice(offset,offset+limit).map(c=>({candidateId:c.candidateId,version:c.version,revision:c.revision,state:c.state,packageHash:c.packageHash,installedRecord:c.installedRecord??null,decision:c.decision??null})),nextOffset:Math.max(items.length,gates.length,candidatesFor(p).length)>offset+limit?offset+limit:null};}
   if(section==='forge'){const tools=forge.list(ctx).items;return {projectId:p,section,tools:tools.slice(offset,offset+limit).map(t=>{try{const v=forge.read(ctx,t.toolId,t.version);return {...t,manifest:v.manifest,files:v.files,arsenal:arsenal.status(ctx,t).state}}catch{return {...t,integrity:'unavailable'}}}),trials:trials.list(u).items.slice(offset,offset+limit).map(t=>({trialId:t.trialId,trialHash:t.trialHash,toolId:t.toolId,toolVersion:t.toolVersion,packageHash:t.packageHash,status:t.status,allCasesPassed:t.allCasesPassed??false,environmentHash:t.environmentHash??null})),suites:trials.listSuites(u).items.slice(offset,offset+limit),uses:uses.list(u).items.slice(offset,offset+limit).map(x=>({useId:x.useId,useHash:x.useHash,revision:x.revision,state:x.state,missionId:x.missionId,toolId:x.toolId,toolVersion:x.toolVersion,packageHash:x.packageHash,purpose:x.purpose,input:x.input,approval:x.approval?{trialId:x.approval.trialId,expiresAt:x.approval.expiresAt}:null})),nextOffset:tools.length>offset+limit||trials.list(u).items.length>offset+limit||trials.listSuites(u).items.length>offset+limit||uses.list(u).items.length>offset+limit?offset+limit:null};}
   fail('INVALID_INPUT','Unknown workbench section');
  }
  function detail(ctx,input){const p=principal(ctx),u=local(p);assertShape(input,['kind','id','version','packageHash','query'],['kind']);
+  if(input.kind==='baseline'){const pr=history.baselinePreview(u,{entityId:input.id,kind:input.version,role:input.query});return {...pr,projectId:p};}
   if(input.kind==='search')return arsenal.search(ctx,{query:input.query});
   if(input.kind==='tool'){const t=forge.read(ctx,input.id,input.version);return {projectId:p,tool:t,promotion:arsenal.preview(ctx,{toolId:t.toolId,version:t.version,packageHash:t.packageHash}),arsenal:arsenal.status(ctx,t),history:forge.history(ctx,t.toolId,t.version)};}
   if(input.kind==='entity'){const a=history.read(ctx,input.id,input.version);return {projectId:p,entity:a,activation:activation.read(u,input.id)};}
@@ -27,7 +28,25 @@ export function openLearningWorkbench(db,{curation,history,gate,activation,succe
   const p=principal(ctx),u=local(p),v=a.learningInput,op=a.operationKind;identifier(a.targetId);
   if(!learningOperations.includes(op)||!v||typeof v!=='object'||Array.isArray(v)||Buffer.byteLength(JSON.stringify(v))>196608)fail('INVALID_INPUT','Invalid learning action');
   let proof;
-  if(op==='academy.curate'||op==='academy.successor'){
+  if(op==='academy.baseline'){
+   assertShape(v,['kind','role']);const pr=history.baselinePreview(u,{entityId:a.targetId,...v});if(a.targetRevision!==pr.version)fail('REVISION_CONFLICT','Baseline version changed',409);proof=pr;
+  }else if(op==='academy.suite.prepare'||op==='forge.suite.prepare'){
+   assertShape(v,['suiteId','expectedVersion','version','packageHash'],['suiteId','expectedVersion','version','packageHash']);identifier(v.suiteId);
+   if(!Number.isSafeInteger(v.expectedVersion)||v.expectedVersion<0||a.targetRevision!==v.expectedVersion+1)fail('INVALID_INPUT','Exact next suite revision required');
+   const t=op==='forge.suite.prepare'?forge.read(ctx,a.targetId,v.version):history.read(ctx,a.targetId,v.version);if(t.packageHash!==hashValue(v.packageHash))fail('REVISION_CONFLICT','Exact package required',409);
+   if(op==='forge.suite.prepare'&&t.state!=='staged_review_only')fail('POLICY_DENIED','Inactive package',403);
+   const all=op==='forge.suite.prepare'?trials.listSuites(u).items:evaluations.list(u).suites;
+   const latest=Math.max(0,...all.filter(s=>s.suiteId===v.suiteId).map(s=>s.version));if(latest!==v.expectedVersion)fail('REVISION_CONFLICT','Suite version changed',409);
+   proof={suiteId:v.suiteId,version:a.targetRevision,toolId:op==='forge.suite.prepare'?t.toolId:null,toolVersion:op==='forge.suite.prepare'?t.version:null,entityId:op==='academy.suite.prepare'?t.entityId:null,packageHash:t.packageHash,privateAuthoringRequired:true};
+  }else if(op==='academy.eval.trial'){
+   assertShape(v,['suiteId','suiteVersion','suiteHash','packageHash']);const t=history.read(ctx,a.targetId,a.targetRevision),s=evaluations.suiteInfo(u,v.suiteId,v.suiteVersion);if(t.packageHash!==hashValue(v.packageHash)||s.suiteHash!==hashValue(v.suiteHash)||s.entityId!==t.entityId)fail('REVISION_CONFLICT','Exact suite and archive required',409);proof={entityId:t.entityId,version:t.version,packageHash:t.packageHash,suite:s};
+  }else if(op==='academy.gate.prepare'){
+   assertShape(v,['baseline','candidate','baselineTrialId','candidateTrialId']);if(a.targetRevision!==1)fail('INVALID_INPUT','New gate requires revision one');const b=history.read(ctx,v.baseline.entityId,v.baseline.version),c=history.read(ctx,v.candidate.entityId,v.candidate.version);
+   const bt=evaluations.read(u,v.baselineTrialId),ct=evaluations.read(u,v.candidateTrialId);
+   if(b.snapshotHash!==v.baseline.snapshotHash||c.snapshotHash!==v.candidate.snapshotHash||b.packageHash!==bt.packageHash||c.packageHash!==ct.packageHash||bt.suiteHash!==ct.suiteHash||b.entityId!==c.entityId)fail('REVISION_CONFLICT','Exact comparable archives and trials required',409);proof={baseline:v.baseline,candidate:v.candidate,baselineTrialId:bt.trialId,candidateTrialId:ct.trialId,suiteHash:bt.suiteHash};
+  }else if(op==='academy.link.tool'){
+   assertShape(v,['expectedRecordHash','tool']);const c=curation.read(ctx,a.targetId),t=forge.read(ctx,v.tool.toolId,v.tool.version);if(c.revision!==a.targetRevision||c.recordHash!==hashValue(v.expectedRecordHash)||c.state!=='accepted_for_staging'||t.packageHash!==hashValue(v.tool.packageHash)||t.state!=='staged_review_only')fail('REVISION_CONFLICT','Exact accepted learning and staged tool required',409);proof={recordHash:c.recordHash,tool:v.tool};
+  }else if(op==='academy.curate'||op==='academy.successor'){
    const c=curation.read(ctx,a.targetId);if(c.revision!==a.targetRevision||c.recordHash!==hashValue(v.expectedRecordHash))fail('REVISION_CONFLICT','Learning record changed',409);
    if(op==='academy.curate'){assertShape(v,['expectedRecordHash','decision','expectedRelatedHash','replaces'],['expectedRecordHash','decision']);if(!['awaiting_review','deferred'].includes(c.state)||!['incorporate','replace','archive','reject','defer','accept_for_staging'].includes(v.decision))fail('INVALID_TRANSITION','Current reviewable proposal required',422);proof={recordHash:c.recordHash,decision:v.decision,assessment:c.curationAssessment,state:c.state};}
    else{const req={...v,proposalId:a.targetId,expectedRevision:a.targetRevision,reason:a.reason};delete req.expectedPreviewHash;const pr=successors.preview(u,req);proof={previewHash:pr.previewHash,packageHash:pr.packageHash,parent:pr.parent,kind:pr.kind,changes:pr.changes,impact:pr.impact,risks:pr.risks};}
@@ -62,22 +81,32 @@ export function openLearningWorkbench(db,{curation,history,gate,activation,succe
   return {operationKind:op,targetId:a.targetId,targetRevision:a.targetRevision,targetHash:digest(proof),learningInput:v,learning:proof,reason:a.reason,missionId:null,computedRisk:'R3',policyVersion:corePolicyVersion,policyDigest:corePolicyDigest};
  }
  function privateReview(ctx,intent){const p=principal(ctx);if(ctx.kind!=='local_user')fail('POLICY_DENIED','Local creator only',403);const a=intent.preview,op=a.operationKind,proof=a.learning;
-  if(!op.startsWith('forge.')||!['forge.promote','forge.trial','forge.use.review','forge.use.execute'].includes(op))return null;
+  if(op==='academy.suite.prepare')return {privateAuthoring:true,format:'object with description and cases (id, split, critical, path, check, expected)'};
+  if(!op.startsWith('forge.')||!['forge.promote','forge.trial','forge.use.review','forge.use.execute','forge.suite.prepare'].includes(op))return null;
   const tid=proof.toolId,version=proof.toolVersion??proof.version;if(!tid||!version)return null;
   const t=forge.read(ctx,tid,version);if(t.packageHash!==proof.packageHash)fail('REVISION_CONFLICT','Source changed',409);
-  return {manifest:t.manifest,files:t.files.map(f=>forge.source(ctx,tid,version,f.path)),privateSuite:op==='forge.trial'?trials.privateSuite(ctx,a.targetId,a.learningInput.suiteVersion):null};
+  return {manifest:t.manifest,files:t.files.map(f=>forge.source(ctx,tid,version,f.path)),privateSuite:op==='forge.trial'?trials.privateSuite(ctx,a.targetId,a.learningInput.suiteVersion):null,privateAuthoring:op==='forge.suite.prepare',format:op==='forge.suite.prepare'?'object with cases (id, split, critical, input, expected)':null};
  }
  function effect(ctx,intent){const p=principal(ctx),r=db.prepare('SELECT * FROM learning_intent_effects WHERE project_id=? AND intent_id=?').get(p,intent.intentId);if(!r)return {state:'approved_not_applied'};const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.state!==r.state||b.intentId!==intent.intentId)fail('INTEGRITY_FAILED','Effect journal changed',422);return b;}
  function save(p,id,state,extra={}){const b={intentId:id,state,...extra};db.prepare('INSERT INTO learning_intent_effects VALUES(?,?,?,?,?) ON CONFLICT(project_id,intent_id) DO UPDATE SET state=excluded.state,body=excluded.body,body_hash=excluded.body_hash').run(p,id,state,JSON.stringify(b),digest(b));return b;}
- async function apply(ctx,intent){const p=principal(ctx);if(ctx.kind!=='local_user'||intent.projectId!==p||intent.state!=='approved'||intent.receipt?.kind!=='canonical_learning_authorization')fail('POLICY_DENIED','Approved local intent required',403);
+ async function apply(ctx,intent,privateInput=null){const p=principal(ctx);if(ctx.kind!=='local_user'||intent.projectId!==p||intent.state!=='approved'||intent.receipt?.kind!=='canonical_learning_authorization')fail('POLICY_DENIED','Approved local intent required',403);
   const old=effect(ctx,intent);if(old.state!=='approved_not_applied')return old;
   if(Date.now()>=intent.expiresAt||digest(preview(ctx,intent.preview))!==intent.previewHash)fail('REVISION_CONFLICT','Review changed or expired',409);
   const a=intent.preview,v=a.learningInput,op=a.operationKind,id=a.targetId,rev=a.targetRevision,reason=a.reason;
   requireCoreAction(ctx,{operationKind:op,targetHash:a.targetHash});
   if(blocked(p,op))fail('RECOVERY_REQUIRED','Conflicting operation or recovery pending',409);
-  save(p,intent.intentId,'applying');
+  const authoring=['academy.suite.prepare','forge.suite.prepare'].includes(op);
+  if(authoring&&(!privateInput||typeof privateInput!=='object'||Array.isArray(privateInput)||Buffer.byteLength(JSON.stringify(privateInput))>196608))fail('INVALID_INPUT','Private suite data required in trusted local window');
+  if(!authoring&&privateInput!==null)fail('INVALID_INPUT','Unexpected private input');
+  save(p,intent.intentId,'applying',authoring?{privateInputHash:digest(privateInput)}:{});
   try{let result;
-   if(op==='academy.curate')result=curation.review(ctx,{...v,proposalId:id,expectedRevision:rev,reason});
+   if(op==='academy.baseline')result=history.captureBaseline(ctx,{entityId:id,...v,expectedPreviewHash:a.learning.previewHash,reason,confirm:true});
+   else if(op==='academy.suite.prepare'){assertShape(privateInput,['description','cases']);result=evaluations.prepare(ctx,{expectedVersion:v.expectedVersion,suite:{suiteId:v.suiteId,entityId:id,description:privateInput.description,cases:privateInput.cases}});}
+   else if(op==='forge.suite.prepare'){assertShape(privateInput,['cases']);result=trials.prepare(ctx,{suiteId:v.suiteId,expectedVersion:v.expectedVersion,toolId:id,toolVersion:v.version,expectedPackageHash:v.packageHash,cases:privateInput.cases});}
+   else if(op==='academy.eval.trial')result=evaluations.trial(ctx,{suiteId:v.suiteId,suiteVersion:v.suiteVersion,candidateId:id,candidateVersion:rev,expectedHash:v.packageHash});
+   else if(op==='academy.gate.prepare')result=gate.prepare(ctx,{...v,gateId:id});
+   else if(op==='academy.link.tool')result=curation.linkTool(ctx,{...v,proposalId:id,expectedRevision:rev,reason});
+   else if(op==='academy.curate')result=curation.review(ctx,{...v,proposalId:id,expectedRevision:rev,reason});
    else if(op==='academy.successor')result=prepareSuccessor(p,{...v,proposalId:id,expectedRevision:rev,reason,expectedPreviewHash:a.learning.previewHash});
    else if(op==='academy.candidate.approve')result=approveCandidate(p,{...v,candidateId:id,expectedCandidateRevision:rev,reason});
    else if(op==='academy.candidate.install')result=installAcademy(p,{...v,candidateId:id,expectedCandidateRevision:rev,expectedHash:v.packageHash,overwriteConflicts:false});

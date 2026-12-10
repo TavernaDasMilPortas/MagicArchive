@@ -13,7 +13,7 @@ function safeFile(path,max){
  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>max)throw Error('UNSAFE_LOCAL_AUTHORITY_FILE');
  return readFileSync(path,'utf8');
 }
-export async function localHumanIntent({dataDir,projectId,intentId,decision=null,previewHash,expectedRevision,decisionNonce}={}){
+export async function localHumanIntent({dataDir,projectId,intentId,decision=null,previewHash,expectedRevision,decisionNonce,privateInput=null}={}){
  if(!/^project-[a-f0-9]{16}$/.test(projectId??'')||!/^intent-[a-f0-9-]{36}$/.test(intentId??''))throw Error('INVALID_INTENT_BINDING');
  if(decision!==null&&(!['approve','decline'].includes(decision)||!/^[a-f0-9]{64}$/.test(previewHash??'')||!/^[a-f0-9]{64}$/.test(decisionNonce??'')||!Number.isSafeInteger(expectedRevision)||expectedRevision<1))throw Error('INVALID_INTENT_DECISION');
  const data=realpathSync.native(resolve(dataDir));
@@ -42,7 +42,7 @@ export async function localHumanIntent({dataDir,projectId,intentId,decision=null
   return {...body,effect:applied.ok?effect:{state:'approved_not_started',code:effect.error?.code??'APPLY_FAILED'}};
  }
  if(body.state==='approved'&&body.receipt?.kind==='canonical_learning_authorization'&&decision==='approve'){
-  const applied=await fetch(base+'/api/v1/human-intents/apply-learning'+q,{headers,method:'POST',body:JSON.stringify({intentId}),redirect:'error',signal:AbortSignal.timeout(360000)});const effect=await applied.json();return {...body,effect:applied.ok?effect:{state:'recovery_required',code:effect.error?.code??'APPLY_FAILED'}};
+  const applied=await fetch(base+'/api/v1/human-intents/apply-learning'+q,{headers,method:'POST',body:JSON.stringify({intentId,...(privateInput!==null?{privateInput}:{})}),redirect:'error',signal:AbortSignal.timeout(360000)});const effect=await applied.json();return {...body,effect:applied.ok?effect:{state:'recovery_required',code:effect.error?.code??'APPLY_FAILED'}};
  }
  if(body.state==='approved'&&body.receipt?.kind==='canonical_foundation_authorization'&&decision==='approve'){
   const applied=await fetch(base+'/api/v1/human-intents/apply-foundation'+q,{headers,method:'POST',body:JSON.stringify({intentId}),redirect:'error',signal:AbortSignal.timeout(30000)});const effect=await applied.json();return {...body,effect:applied.ok?effect:{state:'approved_not_applied',code:effect.error?.code??'APPLY_FAILED'}};
