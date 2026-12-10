@@ -169,7 +169,7 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
      const manualLabel=lastManual?`evidência manual: ${lastManual.outcome==='passed'?'passou':'falhou'} (${lastManual.notes})`:'sem evidência manual';
      return <div key={c.id} style={{marginTop:6}}>
       <p className="meta">{c.type==='human'?'Humano':'Técnico'}: {c.description} · {techLabel} · {manualLabel}</p>
-      {c.type==='human'&&!['archived','validated'].includes(details.mission.state)&&details.mission.planVersion!==null&&(
+      {c.type==='human'&&baselineMatches&&!['archived','validated'].includes(details.mission.state)&&details.mission.planVersion!==null&&(
        <div className="btn-row">
         <button disabled={busy} onClick={()=>void recordManual(t.id,c.id,'passed')}>Validar critério manual (Passou)</button>
         <button disabled={busy} onClick={()=>void recordManual(t.id,c.id,'failed')}>Registrar falha manual</button>

@@ -92,7 +92,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(c.type==='human'){
     const item=(body.manualEvidence??[]).filter(x=>x.planVersion===cp.version&&x.taskId===t.id&&x.criterionId===c.id).at(-1);
     const row=item&&evidence.get(r.scope_id,item.evidenceId);
-    if(!item||item.outcome!=='passed'||item.actor!=='local-user'||!row||row.kind!=='human_homologation'||row.provenance!=='local_user_manual_homologation'||row.baseline_digest!==(cp.baseline?.dirtyDigest??'0'.repeat(64))||row.artifact_hash!==digest(item)||digest(JSON.parse(row.body))!==digest(item))fail('INTEGRITY_FAILED','Human criterion evidence is missing or inconsistent: '+c.id,422);
+    if(!item||item.outcome!=='passed'||item.actor!=='local-user'||(item.planHash!==undefined&&item.planHash!==cp.hash)||(item.baselineDigest!==undefined&&item.baselineDigest!==digest(live))||!row||row.kind!=='human_homologation'||row.provenance!=='local_user_manual_homologation'||row.baseline_digest!==(cp.baseline?.dirtyDigest??'0'.repeat(64))||row.artifact_hash!==digest(item)||digest(JSON.parse(row.body))!==digest(item))fail('INTEGRITY_FAILED','Human criterion evidence is missing or inconsistent: '+c.id,422);
     verified.push({taskId:t.id,criterionId:c.id,evidenceId:item.evidenceId,kind:'human_homologation'});
     continue;
    }
@@ -408,9 +408,10 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const task=cp.tasks.find(t=>t.id===input.taskId),crit=task?.criteria.find(c=>c.id===input.criterionId);
    if(!crit)fail('NOT_FOUND','Criterion not found in plan',404);
    if(crit.type!=='human')fail('POLICY_DENIED','Technical criteria require a deterministic checker receipt',403);
+   const body=JSON.parse(r.body),live=baselineFor(pid,{scope:body.scope});
+   if(live.status!=='observed'||digest(live)!==digest(cp.baseline))fail('STALE_BASELINE','Manual evidence requires the current observed plan baseline',409);
    const evidenceId=randomUUID(),at=now();
-   const body=JSON.parse(r.body);
-   const record={evidenceId,planVersion:cp.version,taskId:task.id,criterionId:crit.id,outcome:input.outcome,notes,evidenceRefs:refs,actor:'local-user',at};
+   const record={evidenceId,planVersion:cp.version,planHash:cp.hash,baselineDigest:digest(live),taskId:task.id,criterionId:crit.id,outcome:input.outcome,notes,evidenceRefs:refs,actor:'local-user',at};
    body.manualEvidence=[...(body.manualEvidence??[]),record];
    const e=journal(ctx,r,'manual_evidence_recorded',record,events,[evidenceId]);
    db.prepare('INSERT INTO evidence(evidence_id,scope_id,event_id,kind,provenance,baseline_digest,artifact_hash,coverage_json,body) VALUES(?,?,?,?,?,?,?,?,?)').run(evidenceId,r.scope_id,e.eventId,'human_homologation','local_user_manual_homologation',cp.baseline?.dirtyDigest??'0'.repeat(64),digest(record),JSON.stringify({complete:true,criterionId:crit.id}),JSON.stringify(record));

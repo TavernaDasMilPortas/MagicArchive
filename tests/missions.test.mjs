@@ -169,6 +169,11 @@ test('CLOSE-11/13: exact creator task acceptance releases only current DAG prede
   assert.throws(()=>svc.acceptTask(agent,mid,input,'agent'),error('POLICY_DENIED'));
   assert.throws(()=>svc.acceptTask(user,mid,input,'missing'),error('INTEGRITY_FAILED'));
   assert.throws(()=>svc.acceptTask(user,mid,{...input,taskId:'dependent'},'dependency'),error('POLICY_DENIED'));
+  const manual={expectedRevision:m.revision,planVersion:1,taskId:'dependent',criterionId:'manual',outcome:'passed',notes:'Reviewed'};
+  live={...baseline,dirtyDigest:'c'.repeat(64)};
+  assert.throws(()=>svc.recordManualEvidence(user,mid,manual,'stale-manual'),error('STALE_BASELINE'));
+  live=baseline;
+  assert.throws(()=>svc.recordManualEvidence(user,mid,{...manual,taskId:'t',criterionId:'exact'},'fake-tech'),error('POLICY_DENIED'));
   assert.equal(svc.checkCriterion(agent,mid,{expectedRevision:m.revision,planVersion:1,taskId:'t',criterionId:'exact'},'check').accepted,true);
   const accepted=svc.acceptTask(user,mid,input,'accept');
   assert.equal(accepted.receipt.nativeIndependentReviewVerified,false);assert.equal(accepted.receipt.writeAuthorized,false);
