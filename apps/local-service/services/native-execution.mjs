@@ -2,12 +2,12 @@
 // Native App subagent execution, workspace writes and parallel scheduling are
 // separate capabilities; no project token or hook can manufacture this receipt.
 import {createHash} from 'node:crypto';
-import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,realpathSync,rmSync,lstatSync} from 'node:fs';
 import {join,relative,isAbsolute} from 'node:path';
 import {digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,scopeAllows} from '../../../packages/domain/missions.mjs';
 import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs';
-import {resolveSafeProjectPath,writeAtomicSafe} from '../../../packages/project-kit/safe-path.mjs';
+import {resolveSafeProjectPath,writeAtomicSafe,ensureSafeDirectory} from '../../../packages/project-kit/safe-path.mjs';
 import {previewAgentMaterialization} from '../../../packages/adapter-antigravity/agent-materializer.mjs';
 import {findAgyExecutable,invokeDocumentedAgy} from '../../../packages/adapter-antigravity/cli-transport.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -56,7 +56,10 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   return {binding,definition};
  }
  function read(ctx,id){return view(row(actor(ctx),id))}
- function list(ctx){const p=actor(ctx);return {items:db.prepare("SELECT * FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' ORDER BY updated_at DESC LIMIT 31").all(p).slice(0,30).map(view)}}
+ function list(ctx){const p=actor(ctx),rows=db.prepare("SELECT * FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' ORDER BY updated_at DESC LIMIT 31").all(p);
+  const candidates=db.prepare("SELECT * FROM delegations WHERE project_id=? AND state IN ('reserved','running_declared','waiting') ORDER BY delegation_id LIMIT 12").all(p).map(r=>JSON.parse(r.body)).filter(d=>d.projectId===p&&d.leaseExpiresAt>now()&&Array.isArray(d.writeScope)&&d.writeScope.length===0&&!d.temporaryMage&&!d.specialistId.startsWith('temp-')).map(d=>({delegationId:d.delegationId,missionId:d.missionId,taskId:d.taskId,specialistId:d.specialistId,revision:d.revision}));
+  return {items:rows.slice(0,30).map(view),truncated:rows.length>30,candidates};
+ }
  function cancelPreview(ctx,id){
   const v=read(ctx,id);if(!['dispatch_intent','running','cancel_intent'].includes(v.state))fail('INVALID_TRANSITION','Native execution is not active',422);
   return {dispatchId:v.dispatchId,missionId:v.missionId,taskId:v.taskId,bindingHash:digest(v.binding),state:v.state};
@@ -87,9 +90,9 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   return view(row(p,id));
  }
  async function execute(p,id,ctx,fresh,executable,root,controller){
-  let scratch=null,hostResult=null;
+  let scratch=null,scratchIdentity=null,hostResult=null;
   try{
-   const {binding,definition}=fresh,reviewSpec=binding.review?{requestId:binding.review.requestId,revision:binding.review.revision,evidenceRefs:binding.review.evidenceRefs}:null,base=join(dataDir,'native-runs');mkdirSync(base,{recursive:true});scratch=mkdtempSync(join(base,'run-'));
+   const {binding,definition}=fresh,reviewSpec=binding.review?{requestId:binding.review.requestId,revision:binding.review.revision,evidenceRefs:binding.review.evidenceRefs}:null,base=ensureSafeDirectory(dataDir,'native-runs');scratch=mkdtempSync(join(base,'run-'));scratchIdentity=lstatSync(scratch);
    // Only exact previously inspected and approved bytes are staged.
    for(const file of binding.files){
     const {fullPath}=resolveSafeProjectPath(root,file.path,{allowMissingLeaf:false});
@@ -104,6 +107,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    db.prepare("UPDATE adapter_dispatches SET status='running',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='dispatch_intent'").run(clock(),p,id);
    const prompt=['Read-only MagicArchive task. Use only the copied files; do not edit or execute commands. Return findings and exact file references, not an acceptance decision.',JSON.stringify(binding.brief),...(binding.review?['Council question: '+binding.review.question,'Verified evidence IDs: '+binding.review.evidenceRefs.join(', ')]:[]),'Files: '+binding.files.map(f=>f.path).join(', ')].join('\n');
    hostResult=await invoke({executable,workspace:scratch,agentName,prompt,signal:controller.signal});
+   if(hostResult.state==='completed'&&(hostResult.hostExecutionVerified!==true||invoke!==invokeDocumentedAgy)){settle(p,id,'mock_completed',{reason:'fixture_only',hostExecutionVerified:false});return}
    if(hostResult.state!=='completed'){settle(p,id,hostResult.state,{reason:hostResult.reason,hostExecutionVerified:false});return}
    const duplicate=db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND dispatch_id<>? AND execution_mode='native_cli_observed' AND json_extract(completion_receipt_json,'$.externalRunRef')=? LIMIT 1").get(p,id,hostResult.externalRunRef);
    if(duplicate)fail('INTEGRITY_FAILED','Host conversation reused',422);
@@ -111,7 +115,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    settle(p,id,'completed',{...hostResult,authority:'core_observed_cli_process_not_task_acceptance',instanceId:'inst-'+digest(id).slice(0,24)},true);
    if(binding.review&&onReviewCompleted){try{onReviewCompleted(ctx,{requestId:binding.review.requestId,expectedRevision:binding.review.revision,dispatchId:id})}catch{/* Review remains unattached; receipt stays visible, never auto-resolve. */}}
   }catch(e){settle(p,id,controller.signal.aborted?'cancelled':'recovery_required',{reason:e.code??'native_effect_unverified',hostExecutionVerified:false,externalRunRef:hostResult?.externalRunRef??null});}
-  finally{if(scratch){try{rmSync(scratch,{recursive:true,force:true})}catch{}}}
+  finally{if(scratch&&scratchIdentity){try{const current=lstatSync(scratch);if(!current.isSymbolicLink()&&current.dev===scratchIdentity.dev&&current.ino===scratchIdentity.ino)rmSync(scratch,{recursive:true,force:true})}catch{}}}
  }
  function cancel(ctx,intent){
   const p=actor(ctx,true),v=intent.preview;
@@ -138,8 +142,10 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
  function verifyReview(ctx,request,dispatchId){
   const run=read(ctx,dispatchId),b=run.binding,r=run.receipt;
   if(run.state!=='completed'||!run.hostExecutionVerified||r?.provenance!=='core_owned_cli_process'||b.review?.requestId!==request.requestId||b.review.revision!==request.revision||b.review.requestHash!==request.requestHash||b.planHash!==request.planHash||b.missionId!==request.missionId||r.externalRunRef===request.requesterSessionId||r.externalRunRef===request.requesterRunId)return null;
-  const requester=request.requesterRunId?db.prepare("SELECT specialist_id,completion_receipt_json FROM adapter_dispatches WHERE project_id=? AND mission_id=? AND execution_mode='native_cli_observed' AND status='completed' AND json_extract(completion_receipt_json,'$.externalRunRef')=? LIMIT 1").get(run.projectId,run.missionId,request.requesterRunId):null;
-  const distinctRequester=request.requesterPrincipalId==='local-user'||Boolean(requester&&requester.specialist_id===request.requesterId&&requester.specialist_id!==run.specialistId&&JSON.parse(requester.completion_receipt_json).hostExecutionVerified===true);
+  // A declared run ID, even one matching an actual historical receipt,
+  // does not authenticate the caller as that run. Only a distinct authenticated
+  // local requester is currently proven; project-agent requesters stay unverified.
+  const distinctRequester=request.requesterPrincipalId==='local-user';
   return {dispatchId,instanceId:run.instanceId,specialistId:run.specialistId,externalRunRef:r.externalRunRef,response:r.response,summaryDigest:r.summaryDigest,evidenceRefs:b.review.evidenceRefs,independentEvaluation:distinctRequester,provenance:'core_observed_cli_process'};
  }
  function effect(ctx,intent){
