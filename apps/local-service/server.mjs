@@ -521,7 +521,7 @@ const server = createServer(async (req, res) => {
         council:()=>council.listRequests(ctx,{limit:30}),
         learning:()=>learningCuration.list(ctx,{limit:30}),
         catalog:()=>loadCatalog(conf.root,{projectId:project}),
-        temporaryMages:()=>temporaryMages.list(ctx),
+        temporaryMages:()=>temporaryMages.listForDesk(ctx),
         tools:()=>toolForge.list(ctx),
         foundation:()=>getFoundationStatus(store.db,project),
         unity:()=>portalCapabilities.read(ctx),
