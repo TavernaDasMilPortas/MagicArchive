@@ -43,3 +43,7 @@
 | **M7.2** | D-V6-01, D-V6-02, D-V6-14 | BL02–BL04, C01–C30 | Host Antigravity real autorizado | `pending` | — |
 | **M7.3** | D-V6-11, D-V6-14 | C01–C30, R-V6-11 | Validação UX humana e transferência entre PCs | `pending` | — |
 | **M7.4** | D-V6-01–D-V6-14 | A01, BL05, BL06, C01–C30 | Auditoria final, `docs/`, candidato empacotado (sem publicar/instalar) | `pending` | — |
+
+## Matriz de fechamento V6
+
+A matriz M0–M7 acima permanece como registro histórico de testes de módulos. A rastreabilidade de integração ponta a ponta, estado e pendências de cada CLOSE-01–24 está em [V6_CLOSE_PROGRESS.md](V6_CLOSE_PROGRESS.md), derivada do [roadmap de fechamento](V6_CLOSE_ROADMAP.md). Não confundir CI verde intermediário com homologação dos gates C01–30 nem resultados de fixture com Antigravity/Unity real. As alterações em R-V6-02 cobrem proposta sucessora com v1 preservada, revisão/versionamento e rejeição de instalação sem gate; a promoção positiva/rollback e prova host continuam pendentes.
