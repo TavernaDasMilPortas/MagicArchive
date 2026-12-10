@@ -76,6 +76,8 @@ export function createAntigravityAdapter({
     const r = runId ? id(runId, 'runId') : null;
     const t = taskId ? id(taskId, 'taskId') : null;
     const inst = instanceId ? id(instanceId, 'instanceId') : null;
+    const previous=getBinding(p,s);
+    if(previous&&previous.mission_id===m&&previous.run_id===r&&previous.task_id===t&&previous.instance_id===inst)return {projectId:p,sessionId:s,missionId:m,runId:r,taskId:t,instanceId:inst,attribution:'explicit',boundAt:previous.bound_at};
     const at = now();
     db.prepare(`
       INSERT INTO adapter_explicit_bindings(project_id, session_id, mission_id, run_id, task_id, instance_id, bound_at)
@@ -94,7 +96,7 @@ export function createAntigravityAdapter({
     return db.prepare('SELECT * FROM adapter_explicit_bindings WHERE project_id=? AND session_id=?').get(id(projectId, 'projectId'), id(sessionId, 'sessionId')) ?? null;
   }
 
-  function normalizeHookEvent(raw) {
+  function normalizeHookEvent(raw,{requireCurrentBindingTime=false}={}) {
     if (!raw || typeof raw !== 'object') fail('INVALID_INPUT', 'Hook payload object required');
     const hookName = raw.hookEventName;
     if (!HOOK_ALLOWLIST.includes(hookName)) {
@@ -120,7 +122,8 @@ export function createAntigravityAdapter({
     const identityMatches = binding && [
       ['missionId','mission_id'],['runId','run_id'],['taskId','task_id'],['instanceId','instance_id']
     ].every(([key,column]) => raw[key] == null || raw[key] === binding[column]);
-    const matched = identityMatches ? binding : null;
+    const observedTime=typeof raw.occurredAt==='string'?Date.parse(raw.occurredAt):NaN;
+    const matched = identityMatches&&(!requireCurrentBindingTime||(Number.isFinite(observedTime)&&observedTime>=Date.parse(binding.bound_at))) ? binding : null;
     // Strict explicit binding only — NEVER infer from temporal proximity across chats/missions!
     const eventType = hookName === 'PostToolUse' && raw.error ? 'tool.failed' : HOOK_TO_EVENT_TYPE[hookName];
     const occurredAt = typeof raw.occurredAt === 'string' && Number.isFinite(Date.parse(raw.occurredAt))
@@ -171,8 +174,8 @@ export function createAntigravityAdapter({
     return { accepted: true, duplicate: false, queued: false, event: ev };
   }
 
-  function ingestHook(raw, { coreAvailable = true } = {}) {
-    const ev = normalizeHookEvent(raw);
+  function ingestHook(raw, { coreAvailable = true, requireCurrentBindingTime=false } = {}) {
+    const ev = normalizeHookEvent(raw,{requireCurrentBindingTime});
     if (!coreAvailable) {
       if (!queueDir) fail('SERVICE_UNAVAILABLE', 'Core unavailable and no offline queueDir configured', 503);
       const qRes = enqueue(queueDir, ev);
