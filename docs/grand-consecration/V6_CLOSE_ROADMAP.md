@@ -91,3 +91,7 @@ Frentes independentes podem avançar após 02 sem duplicar trabalho, especialmen
 ## Definição de conclusão
 
 Todos os CLOSE-01–24 reconciliados com M0–M7 e R-V6-01–12; decisões e normativos preservados; CI verde no SHA candidato; provas aplicáveis de host/UX/transferência e BL documentados (nenhuma capacidade obrigatória não provada apresentada como homologada); pacote com proveniência, hashes e instruções de rollback. Se gates obrigatórios estiverem pendentes, o resultado é candidato parcial, não V6 homologada.
+
+
+## Revisão 2 — ordem executável Antigravity First
+A partir de 10/12/2026 executar [N1–N7](V6_ANTIGRAVITY_FIRST_ROADMAP.md), que substituem a sequência de execução acima sem apagar os 24 gates e critérios históricos. A [matriz UX](V6_ANTIGRAVITY_FIRST_UX.md) contém os critérios de aposentadoria do navegador obrigatórios no aceite D-V6-11. N1: 01/02/03/05; N2: 18; N3: 04/06/07/08/09; N4: 10–13; N5: 14–16; N6: 17/19/20/21; N7: 22–24. Sem reimplementar ou liberar gate por mudança de organização.

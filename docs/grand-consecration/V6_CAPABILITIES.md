@@ -53,3 +53,7 @@ Todo erro estruturado entre Core HTTP, MCP e Mesa do Arquimago deve convergir pa
 - Plugin persistente observado em `C:\Users\Rubens\.gemini\config\plugins\magicarchive\plugin.json`: versão `0.9.1`.
 - `mcp_config.json` aponta para `${PLUGIN_ROOT}/packages/mcp-server/pilot-app-bridge.mjs`.
 - Nenhuma modificação foi realizada na instalação persistente nem nos dados reais do usuário.
+
+
+## Adendo — documentação oficial Antigravity consultada em 10/12/2026
+https://antigravity.google/docs/mcp-apps/ documenta MCP Apps no Antigravity App v2.34.0+ mediante extensão io.modelcontextprotocol/ui, entrypoints global/aux_pane/file, fallback textual IDE/CLI; CLI ignora visibility app-only. Não confundir versão App com agy CLI 1.5.27. A ausência de extension no dispatchBridgeJsonRpc atualmente implica true, a corrigir em N1. O host documentado não foi testado nesta auditoria. Consentimento de operação pelo host necessita prova de interação humana autenticada, caso contrário usar diálogo gráfico local estreito; visibilidade não autoriza. Ver [arquitetura e matriz](V6_ANTIGRAVITY_FIRST_UX.md).

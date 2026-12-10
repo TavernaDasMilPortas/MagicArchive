@@ -118,3 +118,7 @@ Marcos ainda não integralmente encerrados: auditoria arquitetura e migrações/
 Rodada de 10/12/2026: oito commits de código/testes publicados, base `baf303f`, SHA de código `7d08d8c`. Relatório, matriz, critérios restantes e CI por SHA em [V6_ALICERCE_REPORT.md](./V6_ALICERCE_REPORT.md). Cinco workflows intermediários aprovados integralmente na consulta; último workflow de código `48598233546` em execução. CLOSE-01/02/03/05 ainda não integralmente homologados; não declarar conclusão nem avançar formalmente ao Grande Marco 2. Cotas excluídas, main/release/instalação/Fragmentos/dados reais preservados.
 
 Adendo: CI Ubuntu de `6420637` encontrou três regressões de fixture de identidade/escopo (P09, P11, O09). Fixtures corrigidas preservando negativas de segurança e teste de integração real. Novo CI necessário; não declarar verde.
+
+
+## Replanejamento Antigravity First — 10/12/2026
+Base 5f5992573536cb02c30e091983d8dddc6e08aea8; CI 48598678257 Ubuntu success, Windows em execução na consulta; CI 48597183020 verde em ambos SO e package. Novo plano [N1–N7](V6_ANTIGRAVITY_FIRST_ROADMAP.md), [matrizes de UX](V6_ANTIGRAVITY_FIRST_UX.md) e referência HTML original. Próxima ação N1: reconsultar CI, fechar autoridade humana da UI sem confiar em app-only, negociar capability explicitamente, inventário transversal e testes. Ainda não há nova implementação neste replanejamento. Não classificar nenhum grande marco como aceito por esta revisão documental.

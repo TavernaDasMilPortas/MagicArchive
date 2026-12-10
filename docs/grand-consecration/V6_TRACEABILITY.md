@@ -47,3 +47,36 @@
 ## Matriz de fechamento V6
 
 A matriz M0–M7 acima permanece como registro histórico de testes de módulos. A rastreabilidade de integração ponta a ponta, estado e pendências de cada CLOSE-01–24 está em [V6_CLOSE_PROGRESS.md](V6_CLOSE_PROGRESS.md), derivada do [roadmap de fechamento](V6_CLOSE_ROADMAP.md). Não confundir CI verde intermediário com homologação dos gates C01–30 nem resultados de fixture com Antigravity/Unity real. As alterações em R-V6-02 cobrem proposta sucessora com v1 preservada, revisão/versionamento e rejeição de instalação sem gate; a promoção positiva/rollback e prova host continuam pendentes.
+
+
+## Emenda de organização Antigravity First — 10/12/2026
+Fonte: [novo plano executivo](V6_ANTIGRAVITY_FIRST_ROADMAP.md), [matrizes de UX e dependência](V6_ANTIGRAVITY_FIRST_UX.md). Não substitui a tabela de M0–M7 nem reduz normativos/decisões/gates. Cada CLOSE tem exatamente um proprietário; as associações R-V6 abaixo são complementares, as relações originais permanecem. Status histórico de implemented_tested significa módulo/fixture, não aceite nativo.
+
+| CLOSE | Proprietário | Regressões (complementares) | Evidência reaproveitável e pendência |
+|---|---|---|---|
+| CLOSE-01 | N1 | R-V6-01/10 | CI atual Ubuntu verde; Windows pendente; repetir SHA final |
+| CLOSE-02 | N1 | R-V6-01/04 | schema 41 + registry; matriz exaustiva pendente |
+| CLOSE-03 | N1 | R-V6-05/06 | grants/revogação; broker humano e identidade nativa pendentes |
+| CLOSE-04 | N3 | R-V6-03/05 | catálogo, temporários; ativação/ascensão canônica |
+| CLOSE-05 | N1 | R-V6-02/06 | gates HTTP/efeitos; cobertura contextual integral |
+| CLOSE-06 | N3 | R-V6-05/12 | Oráculo/recomendação; modelo/effort real; sem quota |
+| CLOSE-07 | N3 | R-V6-06/08 | Council e evidência; reviewer autenticado |
+| CLOSE-08 | N3 | R-V6-04/06 | bloqueio seletivo/replan; executor e decisão nativa |
+| CLOSE-09 | N3 | R-V6-05/12 | adapter/handoff; dispatch/hook reais |
+| CLOSE-10 | N4 | R-V6-07 | safe leases/worktree/scope; CI final e execução integrada |
+| CLOSE-11 | N4 | R-V6-04/07 | DAG/intents/compensação; handlers e recuperação |
+| CLOSE-12 | N4 | R-V6-07/08 | locks e runner; Editor real |
+| CLOSE-13 | N4 | R-V6-06/08 | receipts e baseline; independência e Câmara |
+| CLOSE-14 | N5 | R-V6-02 | v1 preservada; ativação positiva/rollback |
+| CLOSE-15 | N5 | R-V6-03 | sinais→proposta; aplicação seletiva/rollback |
+| CLOSE-16 | N5 | R-V6-09 | staging/trial/reuso; promoção e sandbox |
+| CLOSE-17 | N6 | R-V6-11 | journal/preview/recovery; clone e GUI offline |
+| CLOSE-18 | N2 | R-V6-10 | ArchmageDesk; shell e inbox nativos |
+| CLOSE-19 | N6 | R-V6-10 | painéis/ações; paridade integral e E2E |
+| CLOSE-20 | N6 | R-V6-12 | métricas honestas; atribuição real sem quota |
+| CLOSE-21 | N6 | R-V6-10/11 | mapa/portal loopback; App e GUI offline |
+| CLOSE-22 | N7 | R-V6-01–12 | CI intermediário; auditoria integral |
+| CLOSE-23 | N7 | R-V6-05/07/10/11/12 | provas locais não executadas |
+| CLOSE-24 | N7 | R-V6-01/11 | package intermediário; RC do SHA aceito |
+
+Gate adicional de aceite D-V6-11: as 18 jornadas sem navegador da matriz UX (J01–18) são critérios de fechamento, não novos IDs normativos substitutivos. N7 liga cada uma a execução Core, teste de UI/MCP e prova App real. A matriz de 108 requisitos, F01–27, C01–30 e BL existentes deve permanecer integral; BL03 fora de escopo por emenda anterior. Nenhum outro requisito dispensado.

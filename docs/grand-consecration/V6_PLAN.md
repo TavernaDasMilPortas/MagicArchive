@@ -97,3 +97,7 @@
 10. `R-V6-10`: Dashboard schema legado e cliques reais.
 11. `R-V6-11`: Transferência offline, outro caminho, conteúdo alterado, destino ocupado.
 12. `R-V6-12`: Métrica/cota indisponível, hooks ambíguos, experiência hipótese.
+
+
+## Emenda executiva — Antigravity First (10/12/2026)
+D-V6-11 torna a independência cotidiana do navegador gate obrigatório da V6. A sequência executável N1–N7 está em [V6_ANTIGRAVITY_FIRST_ROADMAP.md](V6_ANTIGRAVITY_FIRST_ROADMAP.md); [matrizes UX e arquitetura](V6_ANTIGRAVITY_FIRST_UX.md); referência oficial [HTML do criador](references/MagicArchive_V6_Prototipo.html). Preservar D-V6-01–14, M0–M7 e normativos originais, não adiar requisitos para V7/V8; dashboard somente contingência após paridade comprovada. Core canônico e segurança humana não mudam. A emenda de quota continua vigente.
