@@ -186,7 +186,7 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString(), m
     if(!missions)fail('CAPABILITY_UNAVAILABLE','Canonical mission service required for temporary reservation',503);
     const m=missions.read(ctx,record.missionId);
     if(cur.effectiveState!=='active'||cur.lease.state!=='leased'||cur.missionId!==m.missionId||cur.planVersion!==m.planVersion||cur.planHash!==m.plan?.hash||record.planVersion!==m.planVersion||m.state!=='executing')fail('POLICY_DENIED','Temporary mage is expired, archived, or bound to a different mission plan',403);
-    if(record.writeScope.length||!record.readScope.length||![...record.paths,...record.readScope].every(path=>cur.paths.some(root=>inside(path,root)))||!bounded(m,[...record.paths,...record.readScope]))fail('SCOPE_DENIED','Temporary reservation exceeds its read-only scoped definition',403);
+    if(record.writeScope.length||!record.readScope.length||![...record.paths,...record.readScope].every(path=>cur.paths.some(root=>inside(path,root))&&m.scope.included.some(root=>inside(path,root))&&!(m.scope.excluded??[]).some(ex=>inside(ex,path)||inside(path,ex))))fail('SCOPE_DENIED','Temporary reservation exceeds its read-only scoped definition',403);
     if(!m.plan.tasks.some(t=>t.id===record.taskId))fail('INVALID_INPUT','Unknown temporary mage task');
     const prior=cur.reservationReceipts??[];
     if(prior.some(x=>x.delegationId===record.delegationId))fail('REVISION_CONFLICT','Temporary reservation already recorded',409);
