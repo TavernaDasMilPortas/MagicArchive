@@ -30,7 +30,7 @@ import {
   PORTAL_TOOL_NAMES,
   APP_ONLY_PORTAL_TOOL_NAMES
 } from './native-portal.mjs';
-import { validateNativeHandshake } from '../adapter-antigravity/native-handshake.mjs';
+import { validateNativeHandshake, negotiatePortalCapability } from '../adapter-antigravity/native-handshake.mjs';
 
 const install = fileURLToPath(new URL('../..', import.meta.url));
 const rootPkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -792,7 +792,7 @@ function resourcesAvailableNow() {
   return Boolean(publicPinnedProject(process.env.MAGICARCHIVE_PERSISTENT_RECEIPT));
 }
 
-export async function dispatchBridgeJsonRpc(m) {
+export async function dispatchBridgeJsonRpc(m, session = null) {
   if (m.id === undefined) return;
   let result;
   try {
@@ -800,10 +800,9 @@ export async function dispatchBridgeJsonRpc(m) {
       case 'initialize': {
         const requestedProtocol = m.params?.protocolVersion ?? '2025-06-18';
         const clientVersion = m.params?.clientInfo?.version ?? null;
-        const mcpAppSupported =
-          m.params?.capabilities?.extensions?.['io.modelcontextprotocol/ui'] !== undefined
-            ? Boolean(m.params.capabilities.extensions['io.modelcontextprotocol/ui'])
-            : true;
+        const negotiation=negotiatePortalCapability(m.params);
+        const mcpAppSupported=negotiation.supported;
+        if(session)session.portalNegotiated=false;
         const handshake = validateNativeHandshake({
           protocolVersion: requestedProtocol,
           hostVersion: m.params?.clientInfo?.name?.toLowerCase()?.includes('antigravity') ? clientVersion : null,
@@ -823,6 +822,7 @@ export async function dispatchBridgeJsonRpc(m) {
           };
         }
         const canResources = resourcesAvailableNow() && handshake.portalInteractive;
+        if(session)session.portalNegotiated=canResources;
         result = {
           protocolVersion: handshake.negotiatedProtocolVersion,
           capabilities: { tools: {}, ...(canResources ? { resources: {} } : {}) },
@@ -839,6 +839,8 @@ export async function dispatchBridgeJsonRpc(m) {
               discoveryState: handshake.discoveryState,
               uiSurface: handshake.uiSurface,
               portalInteractive: handshake.portalInteractive,
+              negotiation,
+              humanAuthorityVerified:false,
               placeboButtonsSuppressed: handshake.placeboButtonsSuppressed,
               issues: handshake.issues
             }
@@ -851,17 +853,18 @@ export async function dispatchBridgeJsonRpc(m) {
         result = {};
         break;
       case 'tools/list':
-        result = { tools: bridgeTools() };
+        result = { tools: bridgeTools().filter(t=>!session||session.portalNegotiated||(!PORTAL_TOOL_NAMES.includes(t.name)&&!APP_ONLY_PORTAL_TOOL_NAMES.includes(t.name))) };
         break;
       case 'resources/list':
-        result = { resources: resourcesAvailableNow() ? [portalResource()] : [] };
+        result = { resources: resourcesAvailableNow() && (!session||session.portalNegotiated) ? [portalResource()] : [] };
         break;
       case 'resources/read':
-        if (!resourcesAvailableNow()) throw Error('PERSISTENT_APP_BINDING_INVALID');
+        if (!resourcesAvailableNow()||(session&&!session.portalNegotiated)) throw Error('PORTAL_CAPABILITY_UNAVAILABLE');
         result = portalRead(m.params?.uri);
         break;
       case 'tools/call':
         try {
+          if(session&&!session.portalNegotiated&&(PORTAL_TOOL_NAMES.includes(m.params?.name)||APP_ONLY_PORTAL_TOOL_NAMES.includes(m.params?.name)))throw Error('PORTAL_CAPABILITY_UNAVAILABLE');
           result = await bridgeCallAsync(m.params?.name, m.params?.arguments);
         } catch (e) {
           result = { isError: true, content: [{ type: 'text', text: formatMcpErrorText(e, m.params?.name) }] };
@@ -878,10 +881,11 @@ export async function dispatchBridgeJsonRpc(m) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const session={portalNegotiated:false};
   let serialChain = Promise.resolve();
   const handleLine = async parsed => {
     try {
-      const response = await dispatchBridgeJsonRpc(parsed);
+      const response = await dispatchBridgeJsonRpc(parsed,session);
       if (response) process.stdout.write(JSON.stringify(response) + '\n');
     } catch {
       if (parsed?.id !== undefined) {

@@ -44,8 +44,8 @@ test('M3.4 / M11: native handshake enforces explicit version/protocol compatibil
       method: 'initialize',
       params: {
         protocolVersion: '2025-06-18',
-        clientInfo: { name: 'Antigravity', version: '1.5.27' },
-        capabilities: { extensions: { 'io.modelcontextprotocol/ui': true } }
+        clientInfo: { name: 'Antigravity App', version: '2.34.0' },
+        capabilities: { extensions: { 'io.modelcontextprotocol/ui': {mimeTypes:['text/html;profile=mcp-app']} } }
       }
     });
     assert.ok(okInit.result);
@@ -99,3 +99,25 @@ test('M3.4 / M11: native handshake enforces explicit version/protocol compatibil
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
+
+ test('N1: unnegotiated and textual clients never acquire portal resources or human authority',async()=>{
+ const prior=process.env.MAGICARCHIVE_DATA;process.env.MAGICARCHIVE_DATA=tmpdir();
+ try{
+  for(const params of [
+   {clientInfo:{name:'Antigravity App',version:'2.34.0'}},
+   {clientInfo:{name:'Antigravity CLI',version:'2.34.0'},capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}},
+   {clientInfo:{name:'Antigravity App',version:'2.33.0'},capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}},
+   {clientInfo:{name:'Antigravity App',version:'2.34.0'},capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/plain']}}}}
+  ]){
+   const session={portalNegotiated:false};
+   const call=(method,p={})=>dispatchBridgeJsonRpc({jsonrpc:'2.0',id:1,method,params:p},session);
+   const init=await call('initialize',params);
+   assert.equal(init.result._meta.magicarchiveDiscovery.portalInteractive,false);
+   assert.equal(init.result._meta.magicarchiveDiscovery.humanAuthorityVerified,false);
+   assert.deepEqual((await call('resources/list')).result.resources,[]);
+   assert.ok((await call('resources/read',{uri:'ui://magicarchive/arcane-library.html'})).error);
+   assert.ok(!(await call('tools/list')).result.tools.some(t=>t.name.startsWith('portal_')));
+   assert.equal((await call('tools/call',{name:'portal_get_summary',arguments:{}})).result.isError,true);
+  }
+ }finally{if(prior===undefined)delete process.env.MAGICARCHIVE_DATA;else process.env.MAGICARCHIVE_DATA=prior}
+ });

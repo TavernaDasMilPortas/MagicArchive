@@ -9,6 +9,19 @@ export const SUPPORTED_MCP_PROTOCOLS = Object.freeze([
 ]);
 
 export const MIN_VERIFIED_AGY_VERSION = '1.5.20';
+export const MIN_ANTIGRAVITY_APP_VERSION = '2.34.0';
+export const MCP_APP_MIME = 'text/html;profile=mcp-app';
+// Negotiation is a rendering capability, never authentication or human presence.
+export function negotiatePortalCapability(params={}) {
+  const ext=params.capabilities?.extensions?.['io.modelcontextprotocol/ui'];
+  const client=typeof params.clientInfo?.name==='string'?params.clientInfo.name.toLowerCase():'';
+  const version=params.clientInfo?.version;
+  const antigravity=client.includes('antigravity');
+  const textual=antigravity&&/\\b(?:cli|ide)\\b/.test(client);
+  const mime=Boolean(ext&&typeof ext==='object'&&Array.isArray(ext.mimeTypes)&&ext.mimeTypes.includes(MCP_APP_MIME));
+  const versionOk=!antigravity||(!textual&&typeof version==='string'&&/^\\d+\\.\\d+\\.\\d+(?:[-+].*)?$/.test(version)&&compareSemver(version,MIN_ANTIGRAVITY_APP_VERSION)>=0);
+  return {supported:mime&&versionOk,extensionAdvertised:ext!==undefined,mimeSupported:mime,clientClass:textual?'textual':antigravity?'antigravity_app_claim':'other_client',humanAuthorityVerified:false};
+}
 
 function compareSemver(a, b) {
   const pa = String(a || '').split('.').map(n => Number.parseInt(n, 10) || 0);
@@ -111,19 +124,19 @@ export function validateNativeHandshake({
   const portalInteractive = Boolean(
     protocolNegotiated &&
     versionCompatible &&
-    mcpAppSupported !== false &&
+    mcpAppSupported === true &&
     portalAssetOk &&
     activationStatus === 'consented_active'
   );
 
-  if (mcpAppSupported === false || !portalAssetOk) {
+  if (mcpAppSupported !== true || !portalAssetOk) {
     issues.push({
       code: 'PORTAL_UI_UNAVAILABLE',
       severity: 'degraded',
       message: !portalAssetOk
         ? 'Artefato HTML do Portal MCP App nao encontrado no pacote.'
         : 'Superficie MCP App nao anunciada pelo host; degradando para modo textual MCP sem botoes placebo.',
-      actionHint: 'Use o Dashboard local em localhost ou ferramentas MCP de leitura.'
+      actionHint: 'Use ferramentas MCP textuais e a confirmação gráfica local confiável quando necessária.'
     });
   }
 
@@ -141,6 +154,7 @@ export function validateNativeHandshake({
     hostVersion,
     minHostVersion,
     portalInteractive,
+    humanAuthorityVerified:false,
     placeboButtonsSuppressed: !portalInteractive,
     uiSurface: portalInteractive ? 'native_mcp_app_portal' : 'degraded_text_fallback',
     paths: {
