@@ -17,7 +17,8 @@ const groups=[
       "/api/v1/policy/task-authorizations/revoke",
       "/api/v1/human-intents/decide",
       "/api/v1/human-intents/apply-projection",
-      "/api/v1/human-intents/apply-native"
+      "/api/v1/human-intents/apply-native",
+      "/api/v1/expedition/release"
     ]
   },
   {
@@ -143,6 +144,9 @@ const groups=[
       "/api/delegations/release",
       "/api/delegations/result",
       "/api/v1/delegation-handoff",
+      "/api/v1/expedition/advance",
+      "/api/v1/expedition/checkpoint",
+      "/api/v1/expedition/escalate",
       "/api/foundation/recover-session",
       "/api/foundation/jobs",
       "/api/foundation/jobs/cancel",
@@ -267,6 +271,7 @@ const fixedReads=new Set([
   "/api/v1/observatory/quota",
   "/api/v1/operations",
   "/api/v1/orchestration",
+  "/api/v1/expedition",
   "/api/v1/pilot/evidence",
   "/api/v1/portal/desk",
   "/api/v1/policy/task-authorizations",

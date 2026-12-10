@@ -135,6 +135,10 @@ export function createCoreToolCaller(config, {
       case 'advance_foundation_investigation': return api('/api/foundation/guidance/investigate' + projectQuery, a);
       case 'prepare_foundation_guild_plan': return api('/api/foundation/guidance/guild/prepare' + projectQuery, a);
       case 'submit_foundation_guild_plan': return api('/api/foundation/guidance/guild/submit' + projectQuery, a);
+      case 'get_expedition': return api('/api/v1/expedition'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
+      case 'advance_expedition': return api('/api/v1/expedition/advance'+projectQuery,a);
+      case 'checkpoint_expedition': {const {idempotencyKey,...input}=a;return api('/api/v1/expedition/checkpoint'+projectQuery,input,idempotencyKey);}
+      case 'escalate_expedition': return api('/api/v1/expedition/escalate'+projectQuery,a);
       case 'plan_orchestration': return api('/api/v1/orchestration' + projectQuery + '&missionId=' + encodeURIComponent(a.missionId));
       case 'spawn_temporary_mage': return api('/api/v1/temporary-mages'+projectQuery,a);
       case 'list_temporary_mages': return api('/api/v1/temporary-mages'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));

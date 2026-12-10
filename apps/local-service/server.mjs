@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
 import {openHumanIntents} from './services/human-intents.mjs';
+import {openExpedition} from './services/expedition.mjs';
 import {openNativeExecution} from './services/native-execution.mjs';
 import {openAgentProjections} from './services/agent-projections.mjs';
 import {buildArcaneDesk} from './services/arcane-desk.mjs';
@@ -337,6 +338,7 @@ const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCata
 const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
 const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution});
+const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,temporaryMages,council,dagCoordination});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
@@ -660,6 +662,20 @@ const server = createServer(async (req, res) => {
        const a=await body(req);return json(res,200,match[2]==='answers'?missions.answerQuestion(ctx,match[1],a,key):missions.acknowledgeQuestion(ctx,match[1],a,key));
       }
       return json(res,404,{error:{code:'NOT_FOUND',message:'Question route not found',retryable:false},requestId:randomUUID()});
+    }
+    if(u.pathname==='/api/v1/expedition'||u.pathname.startsWith('/api/v1/expedition/')){
+      if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Registered local project required',403);
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(req.method==='GET'&&u.pathname==='/api/v1/expedition')return json(res,200,expedition.inspect(ctx,u.searchParams.get('missionId')));
+      if(req.method==='POST'){
+       if(closingForUpdate||maintenanceState(data).frozen)throw new CommandError('RECOVERY_REQUIRED','Maintenance active',503);
+       const a=await body(req),{missionId,...input}=a;
+       if(u.pathname==='/api/v1/expedition/advance')return json(res,201,expedition.reserve(ctx,missionId,input));
+       if(u.pathname==='/api/v1/expedition/checkpoint')return json(res,200,expedition.checkpoint(ctx,missionId,input,req.headers['idempotency-key']));
+       if(u.pathname==='/api/v1/expedition/release')return json(res,200,expedition.release(ctx,missionId,input));
+       if(u.pathname==='/api/v1/expedition/escalate')return json(res,201,expedition.escalation(ctx,missionId,input));
+      }
+      return json(res,404,{error:'Unknown expedition operation'});
     }
     if(u.pathname==='/api/v1/missions'||u.pathname.startsWith('/api/v1/missions/')){
       if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
