@@ -97,7 +97,7 @@ function bootstrapPortalTools() {
       additionalProperties: false
     }
   }));
-  const appTools = appOnlyPortalTools('project-0000000000000000').map(tool => ({
+  const appTools = appOnlyPortalTools('project-0000000000000000').map(tool => tool.name==='portal_list_projects'?tool:({
     ...tool,
     inputSchema: {
       ...tool.inputSchema,

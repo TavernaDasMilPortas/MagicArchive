@@ -250,6 +250,7 @@ export class LocalHttpTransport implements PortalTransport {
   async callTool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T> {
     this.inFlight += 1;
     try {
+      if(args.expectedProjectId!==undefined&&args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
       const q = `?project=${encodeURIComponent(this.projectId)}`;
       const headers = { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' };
       // Same read/request contract as MCP. The HTTP fallback never approves or
@@ -297,14 +298,7 @@ export class LocalHttpTransport implements PortalTransport {
         const res = await fetch(`${this.baseUrl}/api/foundation/preview/artifact${q}&path=${p}&expectedProposalHash=${ph}&expectedPreviewHash=${prh}&offset=${off}&limit=${lim}`, { headers });
         return { content: [{ type: 'text', text: await res.text() }] } as T;
       }
-      if (name === 'portal_request_local_consent') {
-        const res = await fetch(`${this.baseUrl}/api/activation/request${q}`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ action: String(args.action || 'approve_foundation') })
-        });
-        return { content: [{ type: 'text', text: await res.text() }] } as T;
-      }
+      if(name==='portal_request_local_consent')throw Error('Use o painel administrativo local de contingência para esta decisão. O adaptador de leitura não confirma nem lança aprovação.');
       if (name.startsWith('open_arcane_')) {
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const mid=encodeURIComponent(String(args.missionId??''));

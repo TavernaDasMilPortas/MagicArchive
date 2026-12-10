@@ -829,7 +829,7 @@ export function mountNativeArcanePortal(
     statusBar.hidden = isOnboarding;
     workspace.hidden = isOnboarding;
     btnDrawer.hidden = isOnboarding;
-    btnConsent.hidden = isOnboarding;
+    btnConsent.hidden = isOnboarding||transport.mode==='local_http'||activeSurface!=='open_arcane_foundation';
 
     if (!isOnboarding) {
       workspace.className = drawerOpen ? 'workspace-grid' : 'workspace-grid drawer-collapsed';
@@ -932,7 +932,7 @@ export function mountNativeArcanePortal(
       onboardingError.textContent = 'Resposta inválida recebida do servidor MCP. Verifique a instalação do MagicArchive.';
       return;
     }
-    if (pinnedProject && d.projectId && pinnedProject !== d.projectId && d.activation?.status !== 'unregistered' && d.activation?.status !== 'unlinked') {
+    if (pinnedProject && d.projectId && pinnedProject !== d.projectId) {
       statusError.textContent = 'Projeto divergente; dados ignorados.';
       onboardingError.textContent = 'Projeto divergente detectado; dados bloqueados por isolamento.';
       return;
@@ -950,7 +950,7 @@ export function mountNativeArcanePortal(
 
     const nextUiState = derivePortalUiState(d, pinnedProject);
     applyLayoutStateVisibility(nextUiState);
-    if(external&&d.selectedMission?.id)selectedMissionId=d.selectedMission.id;
+    if(external)selectedMissionId=d.selectedMission?.id??null;
     root.dataset.presentation=d.presentation==='inline'?'inline':'full';
     options.onContext?.(d,nextUiState,external);
 
@@ -1122,6 +1122,7 @@ export function mountNativeArcanePortal(
   }
 
   async function identifyWorkspaceFromInput(workspaceRoot: string) {
+    const epoch=++viewEpoch;
     const clean = workspaceRoot.trim();
     if (!clean) {
       onboardingError.textContent = 'Informe o caminho absoluto da pasta raiz do projeto (ex.: C:\\Projetos\\MeuProjeto).';
@@ -1132,6 +1133,7 @@ export function mountNativeArcanePortal(
     setDisabled(btnBindWorkspace, true);
     try {
       const res = await transport.callTool('portal_check_activation', { workspaceRoot: clean });
+      if(destroyed||epoch!==viewEpoch)return;
       const data = toolValue(res) as PortalPayload;
       knownWorkspaceRoot = clean;
       if (data.activation && !data.activation.rootPath) data.activation.rootPath = clean;
@@ -1222,6 +1224,7 @@ export function mountNativeArcanePortal(
   }
 
   async function verifyConsentNow() {
+    const epoch=viewEpoch;
     if (!knownWorkspaceRoot && !pinnedProject) {
       onboardingError.textContent = 'Nenhum projeto selecionado para verificar.';
       return;
@@ -1234,6 +1237,7 @@ export function mountNativeArcanePortal(
         ...(knownWorkspaceRoot ? { workspaceRoot: knownWorkspaceRoot } : {}),
         ...(pinnedProject ? { expectedProjectId: pinnedProject } : {})
       });
+      if(destroyed||epoch!==viewEpoch)return;
       const data = toolValue(res) as PortalPayload;
       renderResult(data);
       if (data.activation?.status === 'awaiting_local_consent') {
@@ -1272,7 +1276,7 @@ export function mountNativeArcanePortal(
       });
       if (!destroyed&&epoch === viewEpoch) {const payload=toolValue(res) as PortalPayload;renderResult(payload);}
     } catch (err) {
-      if (epoch === viewEpoch) statusError.textContent = err instanceof Error ? err.message : 'Falha ao atualizar sala.';
+      if (!destroyed&&epoch === viewEpoch) statusError.textContent = err instanceof Error ? err.message : 'Falha ao atualizar sala.';
     }
   }
 

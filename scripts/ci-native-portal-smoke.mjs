@@ -207,6 +207,10 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     await frame.locator('#aa-search').fill('Browser fixture mission');
     await frame.locator('.aa-dialog').getByText('Browser fixture mission',{exact:true}).waitFor();
     await frame.locator('.aa-dialog').getByRole('button',{name:'Fechar'}).click();
+    await frame.locator('.aa-sidebar').getByRole('button',{name:'Configurações'}).click();
+    await frame.getByLabel('Tema',{exact:true}).selectOption('contrast');
+    assert.equal(await frame.locator('.arcane-shell').getAttribute('data-aa-theme'),'contrast');
+    await frame.getByLabel('Tema',{exact:true}).selectOption('arcane');
     assert(calls.includes('portal_get_desk'));
     // Map camera zoom, pan, hit-test and FPS measurement inside real Chromium
     await frame.locator('.aa-sidebar').getByRole('button', { name: 'Biblioteca Arcana', exact: true }).click();

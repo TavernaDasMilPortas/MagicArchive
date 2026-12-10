@@ -10,3 +10,20 @@
 .aa-project>div{min-width:0;overflow-wrap:anywhere}.aa-project button{margin-top:6px;font-size:11px}.aa-room-host{min-width:0;max-width:100%}.arcane-shell .aa-item h3{overflow-wrap:anywhere}
 
 .arcane-shell[data-presentation=inline]{grid-template-columns:minmax(0,1fr);min-height:0}.arcane-shell[data-presentation=inline] .aa-sidebar{display:none}.arcane-shell[data-presentation=inline] .aa-sidebar.open{display:flex;height:auto}.arcane-shell[data-presentation=inline] .aa-menu{display:inline-block}.arcane-shell[data-presentation=inline] .aa-content{padding:12px}.arcane-shell[data-presentation=inline] .ma-portal .workspace-grid{grid-template-columns:minmax(0,1fr)}.arcane-shell[data-presentation=inline] .ma-portal .inspector-drawer{display:none}
+
+/* Shared room inspector styling for both the MCP document and loopback dashboard. */
+.arcane-shell .ma-portal .onboarding-stage{max-width:740px;width:100%;margin:16px auto;display:flex;flex-direction:column;gap:14px}
+.arcane-shell .ma-portal .stepper{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.arcane-shell .ma-portal .step-item{padding:8px;border:1px solid var(--aa-border);border-radius:8px;font-size:12px;text-align:center}
+.arcane-shell .ma-portal .step-item.is-active,.arcane-shell .ma-portal .step-item.is-current{border-color:var(--aa-accent)}
+.arcane-shell .ma-portal .step-item.is-done{color:var(--aa-green)}
+.arcane-shell .ma-portal .bind-form,.arcane-shell .ma-portal .status-strip,.arcane-shell .ma-portal .room-panel,.arcane-shell .ma-portal .inspector-drawer,.arcane-shell .ma-portal .map-stage{display:flex;flex-direction:column;gap:10px;min-width:0}
+.arcane-shell .ma-portal .bind-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.arcane-shell .ma-portal .onboarding-actions,.arcane-shell .ma-portal .map-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.arcane-shell .ma-portal .metrics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:8px}
+.arcane-shell .ma-portal .metric-card{min-width:0;background:var(--aa-panel2);border:1px solid var(--aa-border);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:2px}
+.arcane-shell .ma-portal .metric-label{font-size:11px;color:var(--aa-muted)}
+.arcane-shell .ma-portal .context-banner{border-left:3px solid var(--aa-accent);padding:10px;background:var(--aa-panel2)}
+.arcane-shell .ma-portal #artifact-body{max-height:55vh;overflow:auto;font-family:Consolas,monospace;font-size:12px;white-space:pre-wrap}
+.arcane-shell .ma-portal .map-frame{border:1px solid var(--aa-border);border-radius:10px;background:#0e0c18;padding:4px}
+@media(max-width:640px){.arcane-shell .ma-portal .bind-row,.arcane-shell .ma-portal .stepper{grid-template-columns:minmax(0,1fr)}}
