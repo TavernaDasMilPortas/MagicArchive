@@ -1,8 +1,10 @@
 import {spawnSync} from 'node:child_process';
-import {lstatSync,readFileSync,realpathSync} from 'node:fs';
+import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
+import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {digest,fail} from '../domain/commands.mjs';
 import {resolveSafeProjectPath} from '../project-kit/safe-path.mjs';
+import {auditUnityMetaPairing,evaluateUnityVerificationState} from './coordination.mjs';
 const sha=s=>createHash('sha256').update(s).digest('hex');
 const VERSION=/\b(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)\b/;
 const cliNames=new Set(['command','commands','pipeline','recompile','test','status','job']);
@@ -85,4 +87,44 @@ export function planUnityOperation(report,operation,currentFingerprint,{now=()=>
  const editorConnected=report.editorManifest.status==='parsed_allowlist_subset'&&report.editorManifest.names.length>0;
  const selected=available?{backend:'unity_cli',command:name,observedHelpFlags:help.flags,mode:operation==='compile'?null:operation,requiresExplicitProjectBinding:true}:explicitFallback&&operation==='compile'?{backend:'legacy_upm_batch_compile',requiresLocalAuthorization:true}:null;
  return {operation,selected,state:selected?'review_required':'not_executed',executionAuthorized:false,editorConnected,reportHash,limitations:['CLI-first preview only. No raw arguments accepted.','Verify target Editor clean/idle, actual command schema, authorization and receipt before dispatch.','Legacy fallback is explicit and compilation-only; no fallback after ambiguous CLI execution.']};
+}
+
+export function getUnityPortalReadiness(root,{runner=spawnSync,now=()=>new Date().toISOString(),editorStatus=null}={}){
+ const canonical=realpathSync(root);
+ const hasProjectVersion=existsSync(join(canonical,'ProjectSettings','ProjectVersion.txt'));
+ const hasAssets=existsSync(join(canonical,'Assets'));
+ if(!hasProjectVersion&&!hasAssets){
+  return {schemaVersion:1,isUnityProject:false,status:'not_a_unity_project',editorConnected:false,editorVerified:false,staticAvailable:false,actions:{staticInspect:'unavailable',staticAudit:'unavailable',compile:'unavailable',editmode:'unavailable',playmode:'unavailable'},limitations:['Workspace is missing Unity Assets/ and ProjectSettings/ProjectVersion.txt.']};
+ }
+ const probe=probeUnityPortal(canonical,{runner,now});
+ const lockfilePresent=existsSync(join(canonical,'Temp','UnityLockfile'));
+ const editorConnected=editorStatus?.editorConnected===true||(probe.editorManifest.status==='parsed_allowlist_subset'&&probe.editorManifest.names.length>0);
+ const compilePlan=planUnityOperation(probe,'compile',probe.projectFingerprint,{now,explicitFallback:false});
+ const editPlan=planUnityOperation(probe,'editmode',probe.projectFingerprint,{now,explicitFallback:false});
+ const playPlan=planUnityOperation(probe,'playmode',probe.projectFingerprint,{now,explicitFallback:false});
+ const staticAudit=hasAssets?auditUnityMetaPairing(canonical,{maxFiles:2000}):null;
+ const verification=evaluateUnityVerificationState({editorConnected,compileSucceeded:editorStatus?.compileSucceeded??null,domainReloadSettled:editorStatus?.domainReloadSettled??null,staticAudit});
+ const actionState=plan=>lockfilePresent?'blocked_editor_lockfile':plan.state==='review_required'?'ready_for_authorized_dispatch':editorConnected?'cli_capability_unobserved':'unity_editor_unavailable';
+ return {
+  schemaVersion:1,
+  isUnityProject:true,
+  status:editorConnected?'editor_connected':probe.versionProbe.status==='observed'?'cli_discovered_editor_offline':'unity_editor_unavailable',
+  editorVersion:probe.project.editorVersion,
+  cliVersion:probe.cliVersion,
+  lockfilePresent,
+  editorConnected,
+  editorVerified:verification.editorVerified,
+  verificationStatus:verification.verificationStatus,
+  staticAvailable:hasAssets,
+  staticHealthy:staticAudit?.healthy??null,
+  probeHash:probe.reportHash,
+  actions:{
+   staticInspect:hasAssets?'available_static_only':'unavailable',
+   staticAudit:hasAssets?'available_static_only':'unavailable',
+   compile:actionState(compilePlan),
+   editmode:actionState(editPlan),
+   playmode:actionState(playPlan)
+  },
+  limitations:[...probe.limitations,verification.fallbackNotice].filter(Boolean)
+ };
 }
