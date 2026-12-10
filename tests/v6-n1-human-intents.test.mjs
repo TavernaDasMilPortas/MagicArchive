@@ -42,6 +42,12 @@ test('N1: intent is not authorization; only local creator commits a task-bound g
  assert.deepEqual(f.intents.decide(user,decision(i)).receipt,a.receipt);
  assert.throws(()=>f.intents.decide(user,decision(i,'decline')),{code:'REVISION_CONFLICT'});
  assert.equal(f.db.prepare('SELECT count(*) AS n FROM policy_approvals').get().n,1);
+ assert.equal(f.intents.current(agent,input.missionId,input.taskId).currentGrant,true);
+ f.policyApprovals.revoke(user,{approvalId:a.receipt.approvalId,expectedRevision:1,reason:'Creator revoked'});
+ assert.equal(f.intents.current(agent,input.missionId,input.taskId).currentGrant,false);
+ assert.equal(f.intents.current(agent,input.missionId,input.taskId).receipt.approvalId,a.receipt.approvalId);
+ f.resume.mission.plan.hash='c'.repeat(64);
+ assert.equal(f.intents.current(agent,input.missionId,input.taskId),null);
  }finally{f.db.close()}
 });
 test('N1: stale mission, expired intent, decline and atomic rollback cannot grant authority',()=>{

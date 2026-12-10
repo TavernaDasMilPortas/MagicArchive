@@ -73,7 +73,7 @@ export function runNativePortalSmoke() {
  * Playwright real Chromium sandboxed iframe host harness + real Core/MCP bridge.
  * Called by scripts/ci-dashboard-smoke.mjs in Linux CI.
  */
-export async function exerciseNativePortal(context, { projectId, port, mcp, screenshotDir }) {
+export async function exerciseNativePortal(context, { projectId, port, mcp, decideIntent, screenshotDir }) {
   const page = await context.newPage();
   const errors = [];
   const calls = [];
@@ -130,6 +130,14 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, scre
           'open_arcane_library',
           { port }
         );
+      }
+      // Only the transport is simulated; requests and receipts go through real stdio MCP and Core.
+      if(['portal_request_task_authority','portal_get_current_task_intent','portal_get_human_intent','portal_open_human_intent'].includes(name)){
+        const {expectedProjectId,...rest}=args;
+        const payload=name==='portal_request_task_authority'?mcp('request_task_authority_intent',rest):name==='portal_get_current_task_intent'?mcp('get_current_task_intent',rest):mcp('get_human_intent',rest);
+        if(name==='portal_request_task_authority'||name==='portal_open_human_intent')payload.dialog={launched:false,reason:'simulated_host_no_gui'};
+        assert(!JSON.stringify(payload).includes('decisionNonce'));
+        return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]};
       }
       if (!['get_foundation_preview', 'read_foundation_preview_artifact'].includes(name)) {
         throw Error('Fixture refuses non-read tools: ' + name);
@@ -241,6 +249,18 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, scre
         await card.getByRole('button', { name: 'Inspecionar missão' }).click();
         await frame.getByText('Missão selecionada', { exact: true }).waitFor();
         await frame.getByText('Exact baseline bytes', { exact: true }).waitFor();
+        if(decideIntent){
+          const authority=frame.locator('#room-items > .mage').filter({hasText:'Autoridade · Verify fixture'});
+          await authority.getByRole('textbox',{name:'Motivo para autorizar Verify fixture'}).fill('Review current fixture task');
+          await authority.getByRole('button',{name:'Solicitar confirmação local'}).click();
+          await authority.getByRole('status').filter({hasText:'Aguardando decisão humana'}).waitFor();
+          const pending=await decideIntent('inspect');assert.equal(pending.state,'pending');assert.equal(pending.receipt,null);
+          // Separate trusted fixture admin API, never a message from the iframe.
+          const approved=await decideIntent('approve');assert.equal(approved.state,'approved');
+          await authority.getByRole('button',{name:'Consultar decisão'}).click();
+          await authority.getByRole('status').filter({hasText:'Autorização registrada no Core'}).waitFor();
+          assert(calls.includes('portal_get_current_task_intent'));
+        }
       }
     }
 

@@ -168,7 +168,16 @@ try{
  panel=await open('Academia');await panel.getByText('Academia · experimentos controlados',{exact:true}).waitFor({state:'visible'});await close();
  panel=await open('Guardiões');await panel.getByText('Forja · pedidos de uso em missão',{exact:true}).waitFor({state:'visible'});await close();
  panel=await open('Grande Biblioteca');await panel.getByText('Grande Biblioteca · aprovação e adoção de resumos',{exact:true}).waitFor({state:'visible'});await close();
- await exerciseNativePortal(context,{projectId:p,port,mcp,screenshotDir:process.env.MA_SCREENSHOT_DIR});
+ await exerciseNativePortal(context,{projectId:p,port,mcp,screenshotDir:process.env.MA_SCREENSHOT_DIR,decideIntent:async action=>{
+   const {intent}=mcp('get_current_task_intent',{missionId:mission.missionId,taskId:'one'});
+   assert(intent);
+   if(action==='inspect')return intent;
+   const local=await api('/api/v1/human-intents?decisionPreview=1&intentId='+encodeURIComponent(intent.intentId));assert.equal(local.status,200);
+   const decision={intentId:intent.intentId,expectedRevision:intent.revision,previewHash:intent.previewHash,decisionNonce:local.payload.decisionNonce,decision:'approve'};
+   const denied=await api('/api/v1/human-intents/decide',agent,decision);assert.equal(denied.status,403);
+   const accepted=await api('/api/v1/human-intents/decide',admin,decision);assert.equal(accepted.status,200,JSON.stringify(accepted.payload));
+   return accepted.payload;
+ } });
  const pilotReport=await api('/api/v1/pilot/evidence');assert.equal(pilotReport.status,200);assert.equal(pilotReport.payload.projectId,p);assert.equal(pilotReport.payload.foundation.readyToMaterialize,false);assert.equal(pilotReport.payload.hostDiscovery,'not_tested');assert.equal((await api('/api/v1/pilot/evidence',agent)).status,403);
  // Disposable fixture reconciliation, approval, and separate materialization flow.
  mkdirSync(join(root,'docs/magicarchive'),{recursive:true});

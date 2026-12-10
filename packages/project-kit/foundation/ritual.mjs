@@ -914,7 +914,7 @@ export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {})
   id(projectId, 'projectId');
   const absRoot = realpathSync(resolve(root));
   const prior = loadSession(db, projectId);
-  if(opts.forceRediscover&& !opts.isRegeneration && (prior?.approval||prior?.materialization))throw Error('FOUNDATION_APPROVAL_PROTECTED: use reviewed regeneration or recovery');
+  if(opts.recover===false&&opts.forceRediscover&&!opts.isRegeneration&&(prior?.approval||prior?.materialization))throw Error('FOUNDATION_APPROVAL_PROTECTED: use reviewed regeneration or recovery');
   const recovery = opts.recover === false ? {recoveredFoundation:[],recoveredAcademy:[],conflicts:[],deferredToCoreRecovery:true} : recoverPendingFoundationJournals(db, dataDir, projectId, absRoot);
   const existing = loadSession(db, projectId);
   if (
