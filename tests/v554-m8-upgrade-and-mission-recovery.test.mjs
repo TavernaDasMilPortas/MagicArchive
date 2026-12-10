@@ -9,6 +9,8 @@ import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../apps/local-service/store.mjs';
+import { LATEST_SCHEMA_VERSION } from '../apps/local-service/migrations.mjs';
+import { V6_SCHEMA_TABLES } from '../apps/local-service/migration-v41.mjs';
 import { ensureProjectScope } from '../apps/local-service/services/scopes.mjs';
 import { createBackup } from '../scripts/backup.mjs';
 import { restoreBackup } from '../scripts/restore.mjs';
@@ -26,7 +28,7 @@ async function freePort() {
   return p;
 }
 
-test('M8: safely upgrades simulated V5.5.3 (schema v39) DB to v40, supports verified backup/rollback, and recovers Mission 1 without fabricating history', { timeout: 60000 }, async () => {
+test('M8: safely upgrades simulated V5.5.3 (schema v39) DB to current schema, supports verified backup/rollback, and recovers Mission 1 without fabricating history', { timeout: 60000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-m8-upgrade-'));
   const data = join(dir, 'data');
   const root = join(dir, 'project');
@@ -72,7 +74,8 @@ test('M8: safely upgrades simulated V5.5.3 (schema v39) DB to v40, supports veri
   {
     const st = openStore(join(data, 'events.sqlite'));
     st.db.exec('DROP TABLE IF EXISTS learning_experience_proposals; DROP TABLE IF EXISTS foundation_incremental_proposals;');
-    st.db.prepare('DELETE FROM schema_migrations WHERE version = 40').run();
+    for(const table of V6_SCHEMA_TABLES)st.db.exec('DROP TABLE IF EXISTS '+table);
+    st.db.prepare('DELETE FROM schema_migrations WHERE version > 39').run();
     st.db.exec('PRAGMA user_version = 39');
     ensureProjectScope(st.db, pid);
     st.db.prepare("INSERT OR IGNORE INTO scopes(scope_id, kind, parent_scope_id) VALUES(?, 'mission', ?)").run(`mission:${mid}`, `project:${pid}`);
@@ -117,14 +120,14 @@ test('M8: safely upgrades simulated V5.5.3 (schema v39) DB to v40, supports veri
     st.close();
   }
 
-  // 2. Create verified V5.5.3 backup BEFORE upgrading to V5.5.4 (v40)
+  // 2. Create verified V5.5.3 backup BEFORE upgrading to the current schema
   const backup = createBackup({ dataDir: data, targetDir: backupDir });
   assert.equal(backup.manifest.files.find(f => f.name === 'events.sqlite').schemaVersion, 39);
 
-  // 3. Upgrade DB to v40 and verify preservation without fabricating history
+  // 3. Upgrade DB to the current schema and verify preservation without fabricating history
   {
     const upgraded = openStore(join(data, 'events.sqlite'));
-    assert.equal(upgraded.schemaVersion(), 40);
+    assert.equal(upgraded.schemaVersion(), LATEST_SCHEMA_VERSION);
     const fsRow = upgraded.db.prepare('SELECT stage, body FROM foundation_sessions WHERE project_id=?').get(pid);
     assert.equal(fsRow.stage, 'completed');
     assert.equal(JSON.parse(fsRow.body).proposal.proposalVersion, 6);
@@ -146,7 +149,7 @@ test('M8: safely upgrades simulated V5.5.3 (schema v39) DB to v40, supports veri
   assert.equal(Number(rbDb.prepare('PRAGMA user_version').get().user_version), 39);
   rbDb.close();
 
-  // 5. Boot Core on upgraded v40 DB and execute full Mission 1 recovery via public MCP/HTTP interfaces
+  // 5. Boot Core on the upgraded DB and execute full Mission 1 recovery via public MCP/HTTP interfaces
   const env = { ...process.env, MAGICARCHIVE_DATA: data, MAGICARCHIVE_PORT: String(port), MAGICARCHIVE_CONFIG: configPath, MAGICARCHIVE_UPDATE_BOOT: '' };
   const srv = spawn(process.execPath, ['apps/local-service/server.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
