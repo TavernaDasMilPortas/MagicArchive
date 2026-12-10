@@ -162,7 +162,7 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
      </div>;
     })}</div>)}
     <p className="meta">Resultados históricos não equivalem a validação da missão; promoção bloqueada até revisão independente.</p>
-    <MissionCouncilPanel key={details.mission.missionId+':'+(details.mission.planVersion??0)} project={project} token={token} mission={details.mission}/>
+    <MissionCouncilPanel key={details.mission.missionId+':'+(details.mission.planVersion??0)} project={project} token={token} mission={details.mission} onMissionChange={()=>{void load(details.mission.missionId).catch(e=>onError(String(e)))}}/>
     {details.questions.items.map(q=><DecisionCard key={q.questionId+':'+q.revision} q={q} project={project} token={token} onChange={()=>load(details.mission.missionId)} onError={onError}/>)}
     {details.questions.nextCursor&&<button onClick={async()=>{try{const page=await dashboardApi.missionQuestions(project,token,details.mission.missionId,details.questions.nextCursor!);setDetails(old=>old&&old.mission.missionId===details.mission.missionId?{...old,questions:{items:[...old.questions.items,...page.items],nextCursor:page.nextCursor}}:old)}catch(e){onError(String(e))}}}>Mais consultas</button>}
    </div>;

@@ -133,6 +133,10 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
     // Refresh baseline cleanly and verify criterion
     m = await caller.call('revise_mission_plan', { missionId: m.missionId, expectedRevision: m.revision, expectedVersion: 1, reason: 'Refresh baseline after in-scope edit', idempotencyKey: 'm2-plan-2', plan });
     assert.equal(m.planVersion, 2);
+    const councilList=await caller.call('list_council_requests',{missionId:m.missionId});
+    const reissued=councilList.items.find(q=>q.planVersion===2&&q.supersedesRequestId===advisory.requestId);
+    assert.ok(reissued,'Blocking consultation survives replan');
+    assert.deepEqual((await caller.call('resume_mission',{missionId:m.missionId})).blockingTaskIds,['t1']);
     m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'executing', reason: 'Resume verification', idempotencyKey: 'm2-exec-2' });
     m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'review', reason: 'Check exact criterion', idempotencyKey: 'm2-rev-2' });
 
@@ -145,6 +149,13 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
       idempotencyKey: 'm2-chk-1'
     });
     assert.equal(chk.accepted, true);
+
+    const refs=await adminCall('/api/v1/council/'+reissued.requestId+'/evidence');
+    assert.equal(refs.status,200);assert.ok(refs.body.refs.length);
+    const resolved=await adminCall('/api/v1/council/'+reissued.requestId+'/resolve',{expectedRevision:reissued.revision,decision:'Continue with current reviewed bytes',reason:'Exact file receipt reviewed',evidenceRefs:refs.body.refs});
+    assert.equal(resolved.status,200,JSON.stringify(resolved.body));
+    assert.equal(resolved.body.resolution.acceptanceAuthorized,false);
+    assert.deepEqual((await caller.call('resume_mission',{missionId:m.missionId})).blockingTaskIds,[]);
 
     // Transition to implemented (pending human homologation)
     m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'implemented', reason: 'Implementation complete, awaiting human homologation', idempotencyKey: 'm2-impl' });

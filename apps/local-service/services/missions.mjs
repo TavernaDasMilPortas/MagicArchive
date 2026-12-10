@@ -285,6 +285,13 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    db.prepare('INSERT INTO mission_plans(project_id,mission_id,version,hash,body) VALUES(?,?,?,?,?)').run(pid,mid,version,hash,JSON.stringify(payload));
    const next=update(r,'planned',body,version);journal(ctx,next,'plan_revised',{version,hash,revision:next.revision,previousVersion:r.current_plan_version,provenance,...(replan?{replan}: {})},events);
    if(old){
+    // Replanning never silently clears a blocking Council decision. Preserve
+    // the old record and start a new consultation bound to the new plan.
+    for(const q of pendingCouncil(pid,r,old)){
+     const requestId='cnl-'+randomUUID(),replacement={...q,requestId,planVersion:version,planHash:hash,supersedesRequestId:q.requestId,requesterPrincipalId:ctx.principalId,requesterIdentityStatus:'authenticated_project_principal_not_native_instance',requesterSessionId:null,requesterRunId:null,deadlineAt:null,opinions:[],divergences:[],resolution:null,appeals:[],evidenceRefs:[],state:'open',revision:1,createdAt:at,updatedAt:at};
+     db.prepare('INSERT INTO council_requests VALUES(?,?,?,?,?,?,?,?,?)').run(pid,requestId,replacement.tier,'open',1,JSON.stringify(replacement),digest(replacement),at,at);
+     journal(ctx,next,'council_reissued',{requestId,previousRequestId:q.requestId,planVersion:version,taskId:q.taskId,blocking:true},events);
+    }
     const priorQuestions=db.prepare("SELECT question_id,body FROM mission_questions WHERE project_id=? AND mission_id=? AND plan_version=? AND state<>'acknowledged'").all(pid,mid,old.version);
     for(const q of priorQuestions){
      const previous=JSON.parse(q.body);if(!previous.blocking)continue;
@@ -487,22 +494,22 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const rows=db.prepare('SELECT * FROM mission_questions WHERE project_id=? AND mission_id=? AND question_id>? ORDER BY question_id LIMIT ?').all(p,mid,cursor??'',limit+1);
   return {items:rows.slice(0,limit).map(questionView),nextCursor:rows.length>limit?rows[limit-1].question_id:null};
  }
+ function pendingCouncil(p,m,cp){
+  if(!cp||!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='council_requests'").get())return [];
+  const requests=db.prepare("SELECT * FROM council_requests WHERE project_id=? AND json_extract(body,'$.missionId')=? AND json_extract(body,'$.planVersion')=? AND json_extract(body,'$.blocking')=1").all(p,m.mission_id,cp.version);
+  return requests.map(row=>{
+   const q=JSON.parse(row.body);
+   if(digest(q)!==row.body_hash||q.projectId!==p||q.requestId!==row.request_id||q.state!==row.state||q.revision!==row.revision||q.tier!==row.tier||q.planHash!==cp.hash||!cp.tasks.some(t=>t.id===q.taskId))fail('INTEGRITY_FAILED','Blocking Council request integrity failed',422);
+   return q;
+  }).filter(q=>q.state!=='resolved'||q.resolution?.authority!=='local_user'||q.resolution?.outcome!=='resolved'||!q.resolution?.verifiedEvidenceRefs?.length);
+ }
  function blockers(p,m){
   if(!m.current_plan_version)return [];
   // Unacknowledged decisions block only their declared task and descendants.
   // Expiry is not approval; expired questions stay blocked until replan.
   const rows=db.prepare("SELECT body FROM mission_questions WHERE project_id=? AND mission_id=? AND plan_version=? AND state<>'acknowledged'").all(p,m.mission_id,m.current_plan_version);
   const cp=plan(m),tasks=cp.tasks,blocked=new Set(rows.map(r=>JSON.parse(r.body)).filter(q=>q.blocking).map(q=>q.taskId));
-  // Council is advisory, but an explicitly blocking consultation fences its
-  // task and descendants until a current creator decision is recorded.
-  if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='council_requests'").get()){
-   const requests=db.prepare("SELECT * FROM council_requests WHERE project_id=? AND json_extract(body,'$.missionId')=? AND json_extract(body,'$.planVersion')=? AND json_extract(body,'$.blocking')=1").all(p,m.mission_id,cp.version);
-   for(const row of requests){
-    const q=JSON.parse(row.body);
-    if(digest(q)!==row.body_hash||q.projectId!==p||q.requestId!==row.request_id||q.state!==row.state||q.revision!==row.revision||q.tier!==row.tier||q.planHash!==cp.hash||!tasks.some(t=>t.id===q.taskId))fail('INTEGRITY_FAILED','Blocking Council request integrity failed',422);
-    if(q.state!=='resolved'||q.resolution?.authority!=='local_user'||q.resolution?.outcome!=='resolved'||!q.resolution?.verifiedEvidenceRefs?.length)blocked.add(q.taskId);
-   }
-  }
+  for(const q of pendingCouncil(p,m,cp))blocked.add(q.taskId);
   for(let i=0;i<tasks.length;i++)for(const t of tasks)if(t.dependsOn.some(d=>blocked.has(d)))blocked.add(t.id);
   return [...blocked].sort();
  }
