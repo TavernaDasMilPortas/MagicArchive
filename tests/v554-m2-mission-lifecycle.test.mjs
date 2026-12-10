@@ -101,6 +101,19 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
     m = await caller.call('bind_mission_session', { missionId: m.missionId, expectedRevision: m.revision, sessionId: 'sess-a', runId: 'run-a', idempotencyKey: 'm2-bind-a' });
     m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'executing', reason: 'Start work', idempotencyKey: 'm2-exec-1' });
 
+    // A live Core/MCP handoff binds the exact cooperative lease and real
+    // mission plan; it must never claim that the host ran a separate agent.
+    const lease=await caller.call('reserve_task',{contract:{missionId:m.missionId,planVersion:1,taskId:'t1',specialistId:'guild.artificer',goal:'Inspect studio',acceptance:'Review only',readScope:['Assets/Tools'],writeScope:[],parentRunId:'run-a'}});
+    const handoffRequest={missionId:m.missionId,delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision,expectedMissionRevision:m.revision,expectedPlanHash:m.plan.hash,sessionId:'sess-a',runId:'run-a'};
+    await assert.rejects(()=>caller.call('prepare_delegation_handoff',{...handoffRequest,runId:'unbound-run'}),{code:'SCOPE_DENIED'});
+    const handoff=await caller.call('prepare_delegation_handoff',handoffRequest);
+    assert.equal(handoff.executionMode,'cooperative_handoff_only');
+    assert.equal(handoff.hostDispatched,false);
+    assert.equal(handoff.executionAuthorized,false);
+    assert.equal((await caller.call('prepare_delegation_handoff',handoffRequest)).idempotentReplay,true);
+    await caller.call('release_task',{delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision,state:'cancelled',reason:'Finished read-only handoff fixture'});
+    await assert.rejects(()=>caller.call('prepare_delegation_handoff',handoffRequest),{code:'REVISION_CONFLICT'});
+
     // Edit file in scope
     writeFileSync(join(root, 'Assets', 'Tools', 'Studio.cs'), targetContent);
     m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'review', reason: 'Ready for review', idempotencyKey: 'm2-rev-1' });

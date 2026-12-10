@@ -256,6 +256,7 @@ export function createCoreToolCaller(config, {
       case 'suggest_specialist': return api('/api/delegations/suggest' + projectQuery, a);
       case 'list_delegations': return api('/api/delegations' + projectQuery + (a.state ? '&state=' + encodeURIComponent(a.state) : '') + (a.missionId ? '&missionId=' + encodeURIComponent(a.missionId) : ''));
       case 'reserve_task': return api('/api/delegations/reserve' + projectQuery, a.contract);
+      case 'prepare_delegation_handoff': return api('/api/v1/delegation-handoff'+projectQuery,a);
       case 'renew_task_lease': return api('/api/delegations/renew' + projectQuery, a);
       case 'release_task': return api('/api/delegations/release' + projectQuery, a);
       case 'record_task_result': return api('/api/delegations/result' + projectQuery, { delegationId: a.delegationId, ...a.result });

@@ -47,6 +47,8 @@ import {CommandError,assertShape,digest} from '../../packages/domain/commands.mj
 import {incident} from '../../packages/project-kit/knowledge.mjs';
 import {recordDossierReview} from '../../packages/project-kit/dossier-review.mjs';
 import { drain, queueStats } from '../../packages/adapter-antigravity/queue.mjs';
+import {createAntigravityAdapter} from '../../packages/adapter-antigravity/adapter.mjs';
+import {classifyArtifactKind} from '../../packages/domain/mages.mjs';
 import { id, hash } from '../../packages/domain/index.mjs';
 import { assertAgentIngress, assertHookIngress } from '../../packages/domain/authority.mjs';
 import { loadCatalog } from '../../packages/project-kit/importer.mjs';
@@ -128,6 +130,9 @@ const foundationGuidance=openFoundationGuidance(store.db);
 const portableIdentities=openPortableProjectIdentities(store.db);
 const delegations = openDelegations(store.db);
 const dagCoordination=openDagCoordination(store.db);
+// No native transport or capability is fabricated. The real Core can now
+// issue durable, lease-bound cooperative handoffs without starting an AI.
+const antigravityAdapter=createAntigravityAdapter({db:store.db,mode:'antigravity_host'});
 const metrics = openMetrics(store.db);
 const observatory=openObservatory(store.db,data);
 const assistedQuota=openAssistedQuota(store.db);
@@ -825,6 +830,36 @@ const server = createServer(async (req, res) => {
         return undefined;
       };
       return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project, risk:['R3','R4'].includes(policyReceipt.computedRisk)?'high':a.risk },{policyReceipt,beforePersist}));
+    }
+    if(req.method==='POST'&&u.pathname==='/api/v1/delegation-handoff'){
+      if(demo||!conf||sharedPeerExists(data,project))return json(res,403,{error:'Registered local-authority real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      const a=assertShape(await body(req),['missionId','delegationId','leaseId','fencingEpoch','expectedRevision','expectedMissionRevision','expectedPlanHash','sessionId','runId']);
+      const mid=id(a.missionId,'missionId'),did=id(a.delegationId,'delegationId'),session=id(a.sessionId,'sessionId'),run=id(a.runId,'runId');
+      const resume=missions.resume(ctx,mid),m=resume.mission;
+      if(m.state!=='executing'||!m.plan||resume.baselineChanged||m.revision!==a.expectedMissionRevision||m.plan.hash!==a.expectedPlanHash)throw new CommandError('REVISION_CONFLICT','Live executing mission and exact plan required',409);
+      const row=store.db.prepare('SELECT * FROM delegations WHERE project_id=? AND mission_id=? AND delegation_id=?').get(project,mid,did);
+      if(!row)throw new CommandError('NOT_FOUND','Mission reservation not found',404);
+      const d=JSON.parse(row.body);
+      if(d.projectId!==project||d.missionId!==mid||d.delegationId!==did||d.taskId!==row.task_id||d.specialistId!==row.specialist_id||d.state!==row.state||d.planVersion!==row.plan_version)throw new CommandError('INTEGRITY_FAILED','Reservation binding changed',422);
+      if(d.planVersion!==m.planVersion||d.leaseId!==a.leaseId||d.fencingEpoch!==a.fencingEpoch||d.revision!==a.expectedRevision||!['reserved','running_declared','waiting'].includes(d.state)||!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt<=Date.now())throw new CommandError('REVISION_CONFLICT','Current live reservation required',409);
+      if(!m.plan.tasks.some(t=>t.id===d.taskId)||resume.blockingTaskIds.includes(d.taskId)||!Array.isArray(d.writeScope)||d.writeScope.length!==0)throw new CommandError('POLICY_DENIED','Task blocked or write execution not authorized',403);
+      if(!store.db.prepare("SELECT 1 FROM session_bindings WHERE project_id=? AND mission_id=? AND session_id=? AND state='active' AND is_primary=1").get(project,mid,session)||!store.db.prepare('SELECT 1 FROM mission_run_links WHERE project_id=? AND mission_id=? AND session_id=? AND run_id=?').get(project,mid,session,run)||(d.parentRunId&&d.parentRunId!==run))throw new CommandError('SCOPE_DENIED','Explicit current mission/session/run binding required',403);
+      requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.writeScope,missionId:mid,planVersion:m.planVersion,targetHash:m.plan.hash});
+      const isTemporary=Boolean(d.temporaryMage)||d.specialistId.startsWith('temp-');
+      let artifactKind,definitionHash;
+      if(isTemporary){temporaryMages.guardLiveReservation(ctx,d);artifactKind='agent_definition';definitionHash=digest(d.temporaryMage);}
+      else{
+        const entry=loadCatalog(conf.root,{projectId:project}).agents.find(x=>x.id===d.specialistId&&(x.state??'active')==='active');
+        if(!entry)throw new CommandError('NOT_FOUND','Active canonical specialist required',404);
+        artifactKind=classifyArtifactKind(entry);definitionHash=digest({id:entry.id,version:entry.version,hash:entry.hash??null,artifactKind});
+      }
+      if(artifactKind==='service_checker')throw new CommandError('POLICY_DENIED','Use the checker service rather than a mage handoff',403);
+      const targetKind=artifactKind==='skill_only'?'skill_reference':artifactKind==='universal_protocol'?'single_execution':'custom_agent';
+      const binding={projectId:project,missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,delegationId:did,leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,sessionId:session,runId:run,taskId:d.taskId,specialistId:d.specialistId,definitionHash};
+      const dispatchId='dsp-'+digest({project,delegationId:did,leaseId:d.leaseId}).slice(0,40);
+      const dispatch=antigravityAdapter.dispatch({projectId:project,dispatchId,missionId:mid,runId:run,taskId:d.taskId,specialistId:d.specialistId,targetKind,promptDigest:digest(binding),allowCooperativeFallback:true});
+      return json(res,200,{...dispatch,binding,artifactKind,hostDispatched:false,hostAcknowledged:false,executionAuthorized:false,writeAuthorized:false,instructions:'Use the current mission and reserved read scope for cooperative guidance. No agent has been launched; do not declare execution or acceptance from this receipt.'});
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {
       const a = await body(req);

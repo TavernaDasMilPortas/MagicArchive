@@ -684,6 +684,9 @@ export const defs = {
       parentRunId: idStr
     }, ['taskId', 'specialistId', 'goal', 'acceptance'])
   }, ['contract']), 'Reserve cooperative task lease enforcing worker and write-scope limits'],
+  prepare_delegation_handoff: [object({
+    missionId:idStr,delegationId:idStr,leaseId:idStr,fencingEpoch:intGe1,expectedRevision:intGe1,expectedMissionRevision:intGe0,expectedPlanHash:sha256Str,sessionId:idStr,runId:idStr
+  },['missionId','delegationId','leaseId','fencingEpoch','expectedRevision','expectedMissionRevision','expectedPlanHash','sessionId','runId']), 'Prepare a durable read-only cooperative handoff from the current reservation and explicit mission/session/run binding; never launches an agent or grants write access'],
   renew_task_lease: [object({ delegationId: idStr, leaseId: idStr, fencingEpoch: intGe1, expectedRevision: intGe1 }, ['delegationId', 'leaseId', 'fencingEpoch', 'expectedRevision']), 'Renew an active cooperative task lease'],
   release_task: [object({
     delegationId: idStr,
