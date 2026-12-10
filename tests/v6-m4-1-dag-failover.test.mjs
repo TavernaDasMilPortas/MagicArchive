@@ -89,6 +89,18 @@ test('M4.1 / O01-O08 / R-V6-04: validates DAG topology, rejects cycles/missing d
     assert.equal(fenceCount, 1);
     assert.ok(replay.compensationReceipts.every(r => r.idempotentReplay === true));
 
+    const key='recovery-fixture';
+    const first=coord.executeCompensation({projectId:'proj_m41',missionId:'mis_m41',taskId:'build',planVersion:1,idempotencyKey:key,actionKind:'release_lease',compensateFn:()=>{
+      assert.equal(store.db.prepare('SELECT status FROM mission_compensations WHERE idempotency_key=?').get(key).status,'intent_recorded');
+      return {ok:true,released:true};
+    }});
+    assert.equal(first.status,'compensated');
+    assert.throws(()=>coord.executeCompensation({projectId:'proj_m41',missionId:'mis_m41',taskId:'test',idempotencyKey:key,actionKind:'release_lease'}),e=>e.code==='REVISION_CONFLICT');
+    store.db.prepare("UPDATE mission_compensations SET status='intent_recorded' WHERE idempotency_key=?").run(key);
+    const interrupted=coord.executeCompensation({projectId:'proj_m41',missionId:'mis_m41',taskId:'build',planVersion:1,idempotencyKey:key,actionKind:'release_lease',compensateFn:()=>{throw Error('must not run')}});
+    assert.equal(interrupted.status,'recovery_required');
+    assert.equal(interrupted.idempotentReplay,true);
+
     // 4. Max 2 correction rounds escalates to council unless structural replacementTasks provided
     const escalate = replanDagOnFailure({
       currentPlan: { version: 2, tasks: baseTasks },

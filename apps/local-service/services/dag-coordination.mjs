@@ -32,16 +32,18 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
       'SELECT * FROM mission_compensations WHERE project_id=? AND mission_id=? AND idempotency_key=?'
     ).get(p, m, idempotencyKey);
     if (existing) {
-      return {
-        compensationId: existing.compensation_id,
-        idempotentReplay: true,
-        status: existing.status,
-        receipt: JSON.parse(existing.receipt_json || 'null')
-      };
+      if(existing.task_id!==t||existing.plan_version!==planVersion||existing.action_kind!==actionKind)fail('REVISION_CONFLICT','Compensation key already binds a different action',409);
+      return {compensationId:existing.compensation_id,idempotentReplay:true,status:existing.status==='intent_recorded'?'recovery_required':existing.status,receipt:JSON.parse(existing.receipt_json||'null')};
     }
-
     const compensationId = `cmp-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const at = now();
+    // Durable intent precedes the effect. Interrupted effects require
+    // reconciliation instead of an automatic second invocation.
+    const intent={compensationId,actionKind,projectId:p,missionId:m,taskId:t,planVersion,status:'intent_recorded',at};
+    db.prepare(`INSERT INTO mission_compensations(
+      project_id, compensation_id, mission_id, task_id, plan_version,
+      idempotency_key, action_kind, status, receipt_json, created_at, updated_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(p,compensationId,m,t,planVersion,idempotencyKey,actionKind,'intent_recorded',JSON.stringify(intent),at,at);
     let resultPayload;
     let status = 'compensated';
     try {
@@ -73,12 +75,8 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
       at
     };
 
-    db.prepare(`
-      INSERT INTO mission_compensations(
-        project_id, compensation_id, mission_id, task_id, plan_version,
-        idempotency_key, action_kind, status, receipt_json, created_at, updated_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-    `).run(p, compensationId, m, t, planVersion, idempotencyKey, actionKind, status, JSON.stringify(receipt), at, at);
+    const updated=db.prepare("UPDATE mission_compensations SET status=?,receipt_json=?,updated_at=? WHERE compensation_id=? AND project_id=? AND status='intent_recorded'").run(status,JSON.stringify(receipt),now(),compensationId,p);
+    if(updated.changes!==1)fail('REVISION_CONFLICT','Compensation intent changed; reconcile before retry',409);
 
     return {
       compensationId,
@@ -119,7 +117,7 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
         missionId: m,
         taskId: act.targetTaskId || failedTaskId,
         planVersion: currentPlan.version ?? 1,
-        idempotencyKey: `${m}:${currentPlan.version ?? 1}:${failedTaskId}:${act.kind}`,
+        idempotencyKey: `${m}:${currentPlan.version ?? 1}:${failedTaskId}:${act.kind}:${act.targetTaskId || failedTaskId}`,
         actionKind: act.kind,
         compensateFn: compensateHandlers[act.kind]
       })
