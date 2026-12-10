@@ -271,7 +271,7 @@ const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluation
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const policyApprovals=openPolicyApprovals(store.db);
-const missions=openMissions(store.db,{catalogFor:pid=>loadCatalog(rootFor(pid),{projectId:pid}).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const missions=openMissions(store.db,{taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>loadCatalog(rootFor(pid),{projectId:pid}).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 // Council decisions are advisory; they never replace acceptance gates.
 function councilEvidence(ctx,request,refs=null){
   if(!request.missionId||!request.planHash)return [];

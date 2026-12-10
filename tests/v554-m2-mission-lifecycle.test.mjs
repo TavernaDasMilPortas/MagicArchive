@@ -116,6 +116,8 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
     assert.equal(lease.policyReceipt.taskAuthority.approvalId,grantResponse.body.approvalId);
     const revoked=await adminCall('/api/v1/policy/task-authorizations/revoke',{approvalId:grantResponse.body.approvalId,expectedRevision:grantResponse.body.revision,reason:'Fence this task'});
     assert.equal(revoked.status,200,JSON.stringify(revoked.body));
+    const blockedResume=await caller.call('resume_mission',{missionId:m.missionId});
+    assert.ok(blockedResume.authorityBlockedTaskIds.includes('t1'));
     await assert.rejects(()=>caller.call('renew_task_lease',{delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision}),{code:'POLICY_DENIED'});
     await assert.rejects(()=>caller.call('prepare_delegation_handoff',handoffRequest),{code:'POLICY_DENIED'});
     const advisory=await caller.call('open_council_request',{requestId:'m2-blocking-council',missionId:m.missionId,taskId:'t1',tier:'technical',blocking:true,requesterId:'guild.archmage',question:'Review before continuing'});
@@ -144,6 +146,8 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
     assert.equal(held.status,409);
     const renewedGrant=await adminCall('/api/v1/policy/task-authorizations',{missionId:m.missionId,planVersion:2,planHash:m.plan.hash,taskId:'t1',reason:'Explicit approval of reviewed new plan',expectedCurrentApprovalId:grantResponse.body.approvalId});
     assert.equal(renewedGrant.status,201,JSON.stringify(renewedGrant.body));
+    const authorizedResume=await caller.call('resume_mission',{missionId:m.missionId});
+    assert.ok(!authorizedResume.authorityBlockedTaskIds.includes('t1'));
     const councilList=await caller.call('list_council_requests',{missionId:m.missionId});
     const reissued=councilList.items.find(q=>q.planVersion===2&&q.supersedesRequestId===advisory.requestId);
     assert.ok(reissued,'Blocking consultation survives replan');

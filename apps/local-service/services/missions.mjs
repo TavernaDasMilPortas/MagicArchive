@@ -6,7 +6,7 @@ import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
 import {planStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
 import {buildMissionPlanningProjection} from './mission-planning.mjs';
 import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
-export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[]}={}){
+export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],taskAuthorityFor=null}={}){
  const get=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id=?');
  const current=db.prepare('SELECT * FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?');
  const event=db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)');
@@ -563,7 +563,9 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const bindings=db.prepare('SELECT session_id AS sessionId,binding_version AS version,state FROM session_bindings WHERE project_id=? AND mission_id=? ORDER BY session_id,binding_version LIMIT 200').all(p,mid);
   const runs=db.prepare('SELECT session_id AS sessionId,run_id AS runId,attribution FROM mission_run_links WHERE project_id=? AND mission_id=? ORDER BY session_id,run_id LIMIT 200').all(p,mid);
   const blockingTaskIds=blockers(p,r),acceptedTaskIds=currentTaskAcceptances(p,r,JSON.parse(r.body),m.plan,live,blockingTaskIds);
-  return {mission:m,questions:questions(ctx,mid),blockingTaskIds,acceptedTaskIds,liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),diagnostics:diagnoseRow(p,r),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
+  const taskAuthorities=taskAuthorityFor&&m.plan?m.plan.tasks.map(t=>({taskId:t.id,...taskAuthorityFor(ctx,{missionId:mid,planVersion:m.plan.version,planHash:m.plan.hash,taskId:t.id})})):[];
+  const authorityBlockedTaskIds=taskAuthorities.filter(t=>!t.authorized).map(t=>t.taskId);
+  return {mission:m,questions:questions(ctx,mid),blockingTaskIds,acceptedTaskIds,taskAuthorities,authorityBlockedTaskIds,liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),diagnostics:diagnoseRow(p,r),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
  }
  function checkCriterion(ctx,mid,input,key){
   assertShape(input,['expectedRevision','planVersion','taskId','criterionId']);const p=projectOf(ctx);

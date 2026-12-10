@@ -122,7 +122,7 @@ export function openRiskRegistry(db) {
     if(input.source!==undefined)fail('POLICY_DENIED','Risk provenance is assigned by Core',403);
     const state=input.state??'open';
     if(!local&&(state!=='open'||transition||previous))fail('POLICY_DENIED','Agent may register a new open risk; creator decisions cannot be overwritten',403);
-    if(local&&previous&&(transition||state!=='open')&&input.expectedUpdatedAt!==previous.updated_at)fail('REVISION_CONFLICT','Review the current risk before changing its state',409);
+    if(local&&previous&&input.expectedUpdatedAt!==previous.updated_at)fail('REVISION_CONFLICT','Review the current risk before changing its state',409);
     if(state==='mitigated'&&(!Array.isArray(input.evidenceRefs)||!input.evidenceRefs.length))fail('INSUFFICIENT_EVIDENCE','Mitigation requires evidence references; this remains a declared decision',422);
     if(transition)return transitionRisk(p,riskId,input);
     return upsertRisk(p,{...input,riskId,state,source:local?'local_user_reported':'agent_reported'});
@@ -133,8 +133,8 @@ export function openRiskRegistry(db) {
     for (const r of proposal?.knowledgeModel?.risks ?? proposal?.risks ?? []) {
       const msg = typeof r === 'string' ? r : (r.description || r.summary || r.title || '');
       if (!msg.trim()) continue;
-      const riskId=r.id?String(r.id):undefined;
-      if(riskId&&(riskId.startsWith('risk-gate-')||getStmt.get(projectId,riskId)))continue;
+      const riskId=r.id?String(r.id):`risk-${hash(`${projectId}:${r.category??'foundation_gap'}:${sanitizeText(msg.slice(0,120))}`).slice(0,14)}`;
+      if(riskId.startsWith('risk-gate-')||getStmt.get(projectId,riskId))continue;
       created.push(upsertRisk(projectId, {
         riskId,
         severity: r.severity ?? 'medium',
