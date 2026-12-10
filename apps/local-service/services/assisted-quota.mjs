@@ -37,3 +37,123 @@ export function openAssistedQuota(db,{now=()=>new Date().toISOString()}={}){
  function purge(ctx){const p=user(ctx);return {deleted:db.prepare('DELETE FROM assisted_quota_snapshots WHERE project_id=?').run(p).changes}}
  return {record,list,purge};
 }
+
+const VALID_EFFICIENCY=new Set(['economic','balanced','expedition','excellence']);
+const VALID_AUTONOMY=new Set(['supervised','balanced','expedition','custom']);
+
+export function evaluateBudgetAndModelGovernor({
+ efficiencyProfile='balanced',
+ autonomyProfile='balanced',
+ quotaSnapshot=null,
+ activeConcurrency=0,
+ maxConcurrency=null,
+ storageFreeBytes=null,
+ minStorageBytes=128*1024*1024,
+ requestedModel=null,
+ supportedModels=null,
+ hostModelSwitchSupported=false,
+ extraCreditsAuthorized=false,
+ approvalRevoked=false
+}={}){
+ if(!VALID_EFFICIENCY.has(efficiencyProfile))fail('INVALID_INPUT',`Unknown efficiencyProfile: ${efficiencyProfile}`);
+ if(!VALID_AUTONOMY.has(autonomyProfile))fail('INVALID_INPUT',`Unknown autonomyProfile: ${autonomyProfile}`);
+
+ const defaultCap=efficiencyProfile==='economic'?1:efficiencyProfile==='balanced'?2:3;
+ const cap=Math.min(4,Math.max(1,Number.isSafeInteger(maxConcurrency)?maxConcurrency:defaultCap));
+ const quotaStatus=!quotaSnapshot?'unknown':quotaSnapshot.status==='expired'?'expired':'reported_current';
+ const remainingPercent=quotaStatus==='reported_current'&&Number.isFinite(quotaSnapshot.remainingPercent)?quotaSnapshot.remainingPercent:null;
+
+ let paused=false;
+ let pauseReason=null;
+ if(approvalRevoked){
+  paused=true;pauseReason='approval_revoked';
+ }else if(storageFreeBytes!=null&&Number.isFinite(storageFreeBytes)&&storageFreeBytes<minStorageBytes){
+  paused=true;pauseReason='storage_low';
+ }else if(remainingPercent!==null&&remainingPercent<=5){
+  paused=true;pauseReason='quota_limit_reached';
+ }else if(activeConcurrency>=cap){
+  paused=true;pauseReason='concurrency_limit_reached';
+ }
+
+ let modelStatus='user_selected_or_host_default';
+ let modelSupported=true;
+ if(requestedModel){
+  if(!hostModelSwitchSupported){
+   modelSupported=false;modelStatus='model_switch_unsupported_by_host';
+  }else if(Array.isArray(supportedModels)&&supportedModels.length>0&&!supportedModels.includes(requestedModel)){
+   modelSupported=false;modelStatus='unsupported_model_requested';
+  }else{
+   modelStatus='host_verified_model_candidate';
+  }
+ }
+
+ const effectiveConcurrency=quotaStatus==='unknown'||quotaStatus==='expired'||efficiencyProfile==='economic'?1:cap;
+ return {
+  efficiencyProfile,
+  autonomyProfile,
+  profilesIndependent:true,
+  quota:{
+   status:quotaStatus,
+   remainingPercent,
+   tokens:{status:'unknown',value:null,derivedFromBytes:false}
+  },
+  concurrency:{active:activeConcurrency,maxAllowed:effectiveConcurrency,normativeCeiling:4},
+  storage:{freeBytes:storageFreeBytes,minRequiredBytes:minStorageBytes,sufficient:storageFreeBytes==null?true:storageFreeBytes>=minStorageBytes},
+  model:{requestedModel:requestedModel??null,status:modelStatus,supported:modelSupported,userChoiceRequired:!hostModelSwitchSupported},
+  extraCreditsAllowed:Boolean(extraCreditsAuthorized&&false===true),
+  paused,
+  pauseReason,
+  action:paused?'pause_safe_checkpoint':modelSupported?'proceed':'require_user_model_choice',
+  resumeCheckpointEligible:!approvalRevoked
+ };
+}
+
+export function openBudgetCheckpoints(db,{now=()=>new Date().toISOString()}={}){
+ db.exec(`
+  CREATE TABLE IF NOT EXISTS budget_checkpoints (
+   project_id TEXT NOT NULL,
+   checkpoint_id TEXT NOT NULL,
+   mission_id TEXT NOT NULL,
+   state TEXT NOT NULL,
+   body TEXT NOT NULL,
+   body_hash TEXT NOT NULL,
+   created_at TEXT NOT NULL,
+   PRIMARY KEY (project_id, checkpoint_id)
+  );
+ `);
+ const projectOf=ctx=>{
+  if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)){
+   fail('POLICY_DENIED','Authenticated project actor required',403);
+  }
+  return identifier(ctx.projectId);
+ };
+ function pause(ctx,{missionId,planVersion,reason,snapshot={}}){
+  const p=projectOf(ctx);
+  const mid=identifier(missionId);
+  if(!Number.isSafeInteger(planVersion)||planVersion<1)fail('INVALID_INPUT','Valid planVersion required');
+  const cleanReason=shortText(reason,500);
+  const checkpointId=`bchk-${digest({p,mid,planVersion,cleanReason,at:now()}).slice(0,16)}`;
+  const at=now();
+  const body={schemaVersion:1,projectId:p,checkpointId,missionId:mid,planVersion,reason:cleanReason,snapshot,state:'paused',createdAt:at};
+  db.exec('BEGIN IMMEDIATE');
+  try{
+   ensureProjectScope(db,p);
+   db.prepare('INSERT INTO budget_checkpoints VALUES(?,?,?,?,?,?,?)').run(p,checkpointId,mid,'paused',JSON.stringify(body),digest(body),at);
+   db.exec('COMMIT');
+  }catch(e){db.exec('ROLLBACK');throw e;}
+  return {...body,checkpointHash:digest(body)};
+ }
+ function resume(ctx,{checkpointId,approvalRevoked=false}){
+  const p=projectOf(ctx);
+  if(approvalRevoked)fail('POLICY_DENIED','Cannot resume checkpoint after approval revocation',403);
+  const row=db.prepare('SELECT * FROM budget_checkpoints WHERE project_id=? AND checkpoint_id=?').get(p,identifier(checkpointId));
+  if(!row)fail('NOT_FOUND','Checkpoint not found',404);
+  const body=JSON.parse(row.body);
+  if(digest(body)!==row.body_hash)fail('INTEGRITY_FAILED','Checkpoint integrity mismatch',422);
+  const at=now();
+  const next={...body,state:'resumed',resumedAt:at};
+  db.prepare('UPDATE budget_checkpoints SET state=?, body=?, body_hash=? WHERE project_id=? AND checkpoint_id=?').run('resumed',JSON.stringify(next),digest(next),p,body.checkpointId);
+  return {...next,checkpointHash:digest(next)};
+ }
+ return {pause,resume};
+}

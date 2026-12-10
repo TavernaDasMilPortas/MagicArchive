@@ -21,7 +21,7 @@
 | **M2.1** | D-V6-04 | A09, M07, M10, BL06, R-V6-06 | `apps/local-service/services/policy.mjs`, `tests/v6-m2-1-policy-autonomy.test.mjs` | `implemented_tested` | `7/7 pass` (`v6-m2-1-policy-autonomy`, `operations`, `operations-service`) |
 | **M2.2** | D-V6-05, D-V6-06 | O01–O05, AC09 | `packages/project-kit/delegation/strategy.mjs`, `tests/v6-m2-2-oracle-strategy.test.mjs` | `implemented_tested` | `10/10 pass` (`v6-m2-2-oracle-strategy`, `orchestration-dag`, `missions`) |
 | **M2.3** | D-V6-07 | M10, O01–O05, R-V6-06 | `apps/local-service/services/council.mjs`, `tests/v6-m2-3-council-correspondence.test.mjs` | `implemented_tested` | `3/3 pass` (`v6-m2-3-council-correspondence`, `v554-m4-council-questions`) |
-| **M2.4** | D-V6-06, D-V6-11, D-V6-13 | AC09–AC13, BL03, R-V6-12 | `apps/local-service/services/observatory.mjs`, `assisted-quota.mjs`, `apps/dashboard/` | `pending` | — |
+| **M2.4** | D-V6-06, D-V6-11, D-V6-13 | AC09–AC13, BL03, R-V6-12 | `apps/local-service/services/assisted-quota.mjs`, `apps/dashboard/src/components/PersistentMissionsPanel.tsx`, `tests/v6-m2-4-quota-efficiency.test.mjs` | `implemented_tested` | `5/5 pass` (`v6-m2-4-quota-efficiency`, `assisted-quota`, `v554-hotfix-dashboard`) + dashboard `typecheck`/`build` exit 0 |
 | **M3.1** | D-V6-01, D-V6-14 | M04, M08, M09, R-V6-05 | `packages/adapter-antigravity/`, `packages/mcp-server/` | `pending` | — |
 | **M3.2** | D-V6-01, D-V6-02, D-V6-14 | M01, M02, BL02, R-V6-05 | `packages/adapter-antigravity/`, `packages/mcp-server/` | `pending` | — |
 | **M3.3** | D-V6-05, D-V6-06, D-V6-14 | M01, O01–O05, BL02 | `packages/adapter-antigravity/` | `pending` | — |
