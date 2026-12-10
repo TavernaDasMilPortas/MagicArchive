@@ -463,6 +463,8 @@ const server = createServer(async (req, res) => {
           return json(res, 400, { error: 'packageHash inválido: informe um digest SHA-256 de 64 caracteres hexadecimais ou omita o campo para recuperar automaticamente do staging.' });
         }
         const eConf = configs().find(c => c.projectId === e.projectId);
+        const previous=store.replay(e.projectId).candidates.find(c=>c.candidateId===e.payload.candidateId);
+        let verifiedStaging=false;
         if (eConf) {
           let staged = null;
           try { staged = getCandidateDiff(data, e.projectId, eConf.root, e.payload.candidateId, e.payload.version); }
@@ -471,14 +473,15 @@ const server = createServer(async (req, res) => {
             if (!staged.integrityOk) {
               return json(res, 409, { error: 'Falha de integridade no pacote em staging; execute prepare_candidate novamente antes de propor.' });
             }
-            if (!e.payload.packageHash) {
-              e.payload.packageHash = staged.computedHash;
-              if (e.payload.version === undefined) e.payload.version = staged.manifest.version;
-            } else if (String(e.payload.packageHash).toLowerCase() !== staged.computedHash.toLowerCase()) {
+            if (e.payload.packageHash && String(e.payload.packageHash).toLowerCase() !== staged.computedHash.toLowerCase()) {
               return json(res, 409, { error: `packageHash proposto (${e.payload.packageHash}) diverge do pacote em staging (${staged.computedHash}). Omita packageHash para preenchimento automático ou execute prepare_candidate novamente.` });
             }
+            e.payload.packageHash=staged.computedHash;
+            e.payload.version=staged.manifest.version;
+            verifiedStaging=true;
           }
         }
+        if(previous?.lastActivation&&!verifiedStaging)return json(res,409,{error:'Successor requires an intact staged package with a higher version.'});
       }
       return json(res, 200, publish(e));
     }
@@ -593,6 +596,10 @@ const server = createServer(async (req, res) => {
         q = s.questions.find(q => q.questionId === x.payload?.questionId);
         if (!q) throw Error('Unknown question');
       }
+      if(x.eventType.startsWith('candidate.')){
+        const cand=s.candidates.find(c=>c.candidateId===x.payload?.candidateId);
+        if(cand?.successorOf&&(x.payload.expectedCandidateRevision!==cand.revision||x.payload.version!==cand.version||x.payload.packageHash!==cand.packageHash))throw new CommandError('REVISION_CONFLICT','Atualize a candidata e confirme a versão e hash exatos.',409);
+      }
       if (x.eventType === 'candidate.approved' && conf && x.payload?.candidateId) {
         const cand = s.candidates.find(c => c.candidateId === x.payload.candidateId);
         let staged = null;
@@ -693,10 +700,12 @@ const server = createServer(async (req, res) => {
       if (a.expectedHash && a.expectedHash !== cand.approvedHash) {
         throw Error('Client expectedHash does not match approved candidate packageHash');
       }
-      const staged=getCandidateDiff(data,project,conf.root,cid,a.version);
+      if(cand.successorOf&&(a.expectedCandidateRevision!==cand.revision||a.version!==cand.version||a.expectedHash!==cand.approvedHash))throw new CommandError('REVISION_CONFLICT','Successor install requires exact revision, version and approved hash',409);
+      const staged=getCandidateDiff(data,project,conf.root,cid,a.version??cand.version??undefined);
       if(!staged.integrityOk||staged.computedHash!==cand.approvedHash)throw new CommandError('REVISION_CONFLICT','Staged package differs from approved hash',409);
-      const replacesExisting=staged.diff.some(f=>f.action==='modify');
+      const replacesExisting=Boolean(cand.successorOf)||staged.diff.some(f=>f.action==='modify');
       const gateProof=promotionGate.requireInstall({projectId:project,kind:'local_user',principalId:'local-user'},{candidateId:cid,packageHash:cand.approvedHash,gateId:a.gateId,gateHash:a.gateHash,replacesExisting});
+      if(cand.successorOf&&(!gateProof||gateProof.version!==cand.version))throw new CommandError('POLICY_DENIED','Successor requires exact behavioral promotion gate',403);
       if(gateProof&&a.overwriteConflicts===true)throw new CommandError('POLICY_DENIED','Behavioral gate never permits forced overwrite',403);
       const op = installCandidate(data, project, conf.root, cid, {
         version: gateProof?.version??staged.manifest.version,
@@ -713,7 +722,7 @@ const server = createServer(async (req, res) => {
         sessionId: a.sessionId ?? 'academy',
         runId: a.runId ?? op.operationId,
         agentDefinitionId: 'local-user',
-        payload: { candidateId: cid, packageHash: op.packageHash, operationId: op.operationId, version: op.version, ...(gateProof?{promotionGate:gateProof}:{}) },
+        payload: { candidateId: cid, packageHash: op.packageHash, operationId: op.operationId, version: op.version, ...(cand.successorOf?{expectedCandidateRevision:cand.revision}:{}), ...(gateProof?{promotionGate:gateProof}:{}) },
         evidenceRefs: ['academy-journal:' + op.operationId]
       });
       return json(res, 200, op);
@@ -740,7 +749,7 @@ const server = createServer(async (req, res) => {
             sessionId: a.sessionId ?? 'academy',
             runId: a.runId ?? rb.operationId,
             agentDefinitionId: 'local-user',
-            payload: { candidateId: rb.candidateId, operationId: rb.operationId, targetOperationId: rb.targetOperationId, reason: rb.reason },
+            payload: { candidateId: rb.candidateId, operationId: rb.operationId, targetOperationId: rb.targetOperationId, reason: rb.reason, ...(cand.successorOf?{expectedCandidateRevision:cand.revision,version:cand.version,packageHash:cand.packageHash}:{}) },
             evidenceRefs: ['academy-journal:' + rb.operationId]
           });
         }
