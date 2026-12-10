@@ -683,6 +683,7 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'){
        if(closingForUpdate||maintenanceState(data).frozen)throw new CommandError('RECOVERY_REQUIRED','Maintenance active',503);
        const a=await body(req),{missionId,...input}=a;
+       if(u.pathname==='/api/v1/expedition/compare')return json(res,200,chamber.compareExpedition(ctx,{missionId,...input}));
        if(u.pathname==='/api/v1/expedition/contribution')return json(res,201,expeditionContributions.stage(ctx,missionId,input));
        if(u.pathname==='/api/v1/expedition/advance')return json(res,201,expedition.reserve(ctx,missionId,input));
        if(u.pathname==='/api/v1/expedition/checkpoint')return json(res,200,expedition.checkpoint(ctx,missionId,input,req.headers['idempotency-key']));

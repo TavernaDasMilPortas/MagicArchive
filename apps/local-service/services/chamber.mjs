@@ -78,7 +78,26 @@ export function openChamber(db,{missions,worktrees,now=()=>new Date().toISOStrin
    requiresLocalUserApproval:true
   };
  }
+ // Reuses the same immutable Chamber ledger for two concrete contribution
+ // candidates. Project actors may request observations, never select a winner.
+ function compareExpedition(ctx,input){
+  if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project required',403);
+  const p=identifier(ctx.projectId);assertShape(input,['missionId','firstResourceId','firstManifestHash','secondResourceId','secondManifestHash']);
+  const m=missions.read(ctx,identifier(input.missionId));
+  if(!m.plan||['archived','validated'].includes(m.state)||input.firstResourceId===input.secondResourceId)fail('INVALID_TRANSITION','Two current distinct alternatives required',422);
+  const a=worktrees.observeExpeditionCandidate(p,m,identifier(input.firstResourceId),hashValue(input.firstManifestHash)),b=worktrees.observeExpeditionCandidate(p,m,identifier(input.secondResourceId),hashValue(input.secondManifestHash));
+  if(a.taskId!==b.taskId||a.parentCommit!==b.parentCommit||a.environmentHash!==b.environmentHash||a.planHash!==b.planHash||a.criteria.length!==b.criteria.length||a.criteria.some((x,i)=>x.criterionHash!==b.criteria[i].criterionHash))fail('INCOMPARABLE','Alternatives must share task, predecessor baseline, plan and criteria',422);
+  // No weighted score can compensate for a failed or missing required check.
+  const alternatives=[a,b].map(x=>({id:x.resourceId,resourceId:x.resourceId,approach:'Observed contribution '+x.commit,worktree:{resourceId:x.resourceId,manifestHash:x.manifestHash,commit:x.commit,state:'created'},report:x}));
+  const results=alternatives.map(x=>({id:x.id,passed:x.report.criteria.filter(c=>c.status==='passed').length,failed:x.report.criteria.filter(c=>c.status==='failed').length,unexecuted:x.report.criteria.filter(c=>c.status==='not_executed').length,humanPending:x.report.criteria.filter(c=>c.status==='human_review_required').length}));
+  const comparison={kind:'expedition_artifact_comparison',results,eligibleForTechnicalReview:results.filter(x=>x.failed===0&&x.unexecuted===0&&x.passed>0).map(x=>x.id),independenceVerified:false,requiresLocalUserApproval:true,acceptanceAuthorized:false,mergeAuthorized:false};
+  const requestHash=digest({input,observations:[a.observationHash,b.observationHash]}),chamberId='expc-'+requestHash.slice(0,40);
+  return tx(()=>{ensureProjectScope(db,p);const old=latest(p,chamberId);if(old)return view(old);
+   if(db.prepare('SELECT COUNT(DISTINCT chamber_id) AS n FROM chamber_revisions WHERE project_id=?').get(p).n>=100)fail('CAPACITY_EXCEEDED','Chamber archive limit reached',409);
+   return insert({projectId:p,chamberId,missionId:m.missionId,planVersion:m.planVersion,planHash:m.plan.hash,commit:m.plan.baseline.commit,alternatives,comparison,requestHash,revision:1,state:'compared',previousHash:null,createdAt:now(),updatedAt:now()});
+  });
+ }
  function read(ctx,id){return view(latest(user(ctx),id))}
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM chamber_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM chamber_revisions b WHERE b.project_id=a.project_id AND b.chamber_id=a.chamber_id) ORDER BY a.chamber_id LIMIT 100').all(p).map(view)}}
- return {prepare,action,recommendChamberChoice,read,list};
+ return {prepare,action,compareExpedition,recommendChamberChoice,read,list};
 }

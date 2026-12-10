@@ -406,6 +406,22 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const observed=inspection.run(inspection.validate({paths:[path]}),{...ctx,binding}).files[0];
   return {...observed,artifact:artifact.binding};
  }
+ function observeExpeditionCandidate(projectId,mission,resourceId,expectedManifestHash){
+  const b=view(row(projectId,resourceId)),plan=mission.plan;
+  if(b.state!=='created'||b.missionId!==mission.missionId||b.planHash!==plan.hash||b.manifestHash!==expectedManifestHash||b.contribution?.observed!==true)fail('REVISION_CONFLICT','Current contribution artifact required',409);
+  const task=plan.tasks.find(t=>t.id===b.taskId),s=source(projectId,b.resourceId),owned=inspectOwned(b,s);
+  if(!task||owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Candidate changed',409);
+  const criteria=task.criteria.map(c=>{
+   const common={criterionId:c.id,criterionHash:digest(c),type:c.type};
+   if(c.type==='human')return {...common,status:'human_review_required'};
+   if(c.check?.kind==='unity_test')try{return {...common,status:'passed',evidence:unityEvidence(projectId,mission,resourceId,c.check.mode,c.check.minimumTests)}}catch(e){return {...common,status:e.code==='CHECK_FAILED'?'failed':'not_executed',reason:e.code??'UNAVAILABLE'};}
+   if(c.check?.kind!=='file_sha256')return {...common,status:'not_executed'};
+   try{const f=resolveSafeProjectPath(owned.target,c.check.path,{allowMissingLeaf:false}).fullPath,st=lstatSync(f);if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)throw Error('Invalid file');const sha256=createHash('sha256').update(readFileSync(f)).digest('hex');return {...common,status:sha256===c.check.sha256?'passed':'failed',sha256};}catch{return {...common,status:'not_executed'};}
+  });
+  if(owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Candidate changed during comparison',409);
+  const result={resourceId,manifestHash:b.manifestHash,missionId:b.missionId,planHash:plan.hash,taskId:b.taskId,commit:b.commit,parentCommit:b.contribution.parentCommit??b.baseCommit,environmentHash:digest({checker:'expedition-chamber-v1',platform:process.platform,node:process.versions.node}),criteria,sourceMerged:false};
+  return {...result,observationHash:digest(result)};
+ }
  function expeditionUnity(projectId,mission,taskId,criterion){
   const a=expeditionArtifact(projectId,mission,taskId),proof=unityEvidence(projectId,mission,a.binding.resourceId,criterion.check.mode,criterion.check.minimumTests);
   return {artifact:a.binding,sha256:proof.reportHash,unity:proof};
@@ -577,5 +593,5 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
  }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {unityPreview,unityEvidence,expeditionUnity,expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
+ return {observeExpeditionCandidate,unityPreview,unityEvidence,expeditionUnity,expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
 }

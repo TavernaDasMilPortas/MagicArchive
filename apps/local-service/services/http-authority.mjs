@@ -147,6 +147,7 @@ const groups=[
       "/api/v1/delegation-handoff",
       "/api/v1/expedition/advance",
       "/api/v1/expedition/contribution",
+      "/api/v1/expedition/compare",
       "/api/v1/expedition/checkpoint",
       "/api/v1/expedition/escalate",
       "/api/foundation/recover-session",

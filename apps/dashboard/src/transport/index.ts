@@ -279,6 +279,7 @@ export class LocalHttpTransport implements PortalTransport {
           else if(action==='check'){path=m+'/criteria'+q;body=rest}
           else if(action==='reserve'){path='/api/v1/expedition/advance'+q;body={...a}}
           else if(action==='escalate'){path='/api/v1/expedition/escalate'+q;body={...a}}
+          else if(action==='compare'){path='/api/v1/expedition/compare'+q;body={...a}}
           else if(action==='pause'||action==='review'){path='/api/v1/expedition/checkpoint'+q;body={missionId,...rest,action}}
           else throw Error('INVALID_ACTION');
         }
