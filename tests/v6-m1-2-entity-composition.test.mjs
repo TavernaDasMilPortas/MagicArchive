@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStore } from '../apps/local-service/store.mjs';
 import {
-  applyIncrementalEvolution,
+  applyIncrementalEvolution, previewIncrementalEvolution, rollbackIncrementalEvolution,
   proposeIncrementalEvolution,
   validateEntityCompositionQuality
 } from '../packages/project-kit/foundation/incremental-evolution.mjs';
@@ -138,4 +138,24 @@ test('M1.2: heals missing dossier reference on expand and supports JS/TS and gen
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
+});
+
+test('N5.8: stale evidence rejects before writing and rollback preserves unrelated bytes',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-n58-')),root=join(dir,'project'),data=join(dir,'data');
+ mkdirSync(join(root,'src','billing'),{recursive:true});mkdirSync(join(root,'docs','magicarchive'),{recursive:true});mkdirSync(data,{recursive:true});
+ const source=join(root,'src','billing','invoice.ts'),catalog=join(root,'docs','magicarchive','guild-catalog.json');
+ writeFileSync(source,'export const invoice = 1;\n');const before='{"schemaVersion":1,"agents":[]}';writeFileSync(catalog,before);
+ const store=openStore(join(data,'events.sqlite')),pid='project-n58-rollback';
+ try{
+  const p=proposeIncrementalEvolution(store.db,pid,root,{targetPaths:['src/billing'],reason:'Bound source'});const opts={evolutionId:p.evolutionId,expectedHash:p.proposalHash,actor:'local-user'};
+  const preview=previewIncrementalEvolution(store.db,pid,root,opts);
+  writeFileSync(source,'export const invoice = 2;\n');assert.throws(()=>applyIncrementalEvolution(store.db,data,pid,root,{...opts,expectedPreviewHash:preview.previewHash}),{code:'REVISION_CONFLICT'});assert.equal(readFileSync(catalog,'utf8'),before);
+  writeFileSync(source,'export const invoice = 1;\n');const applied=applyIncrementalEvolution(store.db,data,pid,root,{...opts,expectedPreviewHash:preview.previewHash});
+  assert.equal(applied.state,'applied');assert.equal(applied.baselineFoundationPreserved,true);
+  const appliedCatalog=readFileSync(catalog,'utf8');writeFileSync(catalog,appliedCatalog+' ');
+  assert.throws(()=>rollbackIncrementalEvolution(store.db,pid,root,{evolutionId:p.evolutionId,expectedHash:applied.proposalHash,reason:'Undo',actor:'local-user'}),{code:'ROLLBACK_CONFLICT'});
+  assert.equal(readFileSync(catalog,'utf8'),appliedCatalog+' ');writeFileSync(catalog,appliedCatalog);
+  const rolled=rollbackIncrementalEvolution(store.db,pid,root,{evolutionId:p.evolutionId,expectedHash:applied.proposalHash,reason:'Undo',actor:'local-user'});
+  assert.equal(rolled.state,'rolled_back');assert.equal(readFileSync(catalog,'utf8'),before);assert.equal(readFileSync(source,'utf8'),'export const invoice = 1;\n');
+ }finally{store.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:50});}
 });

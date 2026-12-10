@@ -277,7 +277,10 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
       .split(/[^a-z0-9]+/)
       .filter(t => t.length >= 3 && !GENERIC_TOKENS.has(t));
 
-  const candidateSpecialists = existingAgents.filter(a => a.id.startsWith('artifice-') || a.role === 'builder' || a.role === 'specialist');
+  // Only an existing managed local owner can actually be expanded. General
+  // reference agents and unowned extension layers are never promoted by this route.
+  const localIds=new Set(jsonFile(absRoot,'docs/magicarchive/guild-catalog.json',{agents:[]}).agents.map(a=>a.id));
+  const candidateSpecialists = existingAgents.filter(a => localIds.has(a.id)&&(a.id.startsWith('artifice-') || a.role === 'builder' || a.role === 'specialist'));
 
   // Auto-detect project-level container prefixes shared by >50% of specialists (e.g. "Assets", "Assets/MyProject")
   const segmentSpecialistFreq = new Map();
@@ -512,6 +515,14 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
     ]
   };
 
+  // Include recovery of a missing dossier explicitly in the reviewed proposal,
+  // not as an unreviewed extra write during application.
+  if(expandDelta){
+    const raw=existingAgents.find(a=>a.id===expandDelta.targetSpecialistId);
+    if(raw?.dossier&&!expandDelta.deltaFiles.some(f=>f.path===raw.dossier)&&fileHash(absRoot,raw.dossier,true)===null){
+      expandDelta.deltaFiles.push({path:raw.dossier,action:'create',content:buildDossierMarkdown({domainSlug:raw.id.replace(/^artifice-/,''),title:raw.title??raw.id,targetPaths:[...new Set([...(raw.paths??[]),...expandDelta.addedPaths])],systems:specificSystems,fileCount,runtimeFiles,editorFiles,dependencies,reason:'Recuperação explícita de referência ausente: '+reason})});
+    }
+  }
   const alternatives = [expandDelta, dedicatedDelta].filter(Boolean);
   if (!expandDelta) {
     dedicatedDelta.recommended = true;
@@ -628,13 +639,13 @@ function fileBytes(root,path,managed=false){
  const target=resolveSafeProjectPath(root,path,managed?{allowedPrefixes:managedPrefixes}:{}).fullPath;
  if(!existsSync(target))return null;
  const st=lstatSync(target);
- if(!st.isFile()||st.isSymbolicLink())fail('SCOPE_DENIED','Expected safe regular file: '+path,403);
+ if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1)fail('SCOPE_DENIED','Expected safe regular file: '+path,403);
  if(st.size>16*1024*1024)fail('EVIDENCE_LIMIT','File exceeds exact incremental evidence budget: '+path,422);
  return readFileSync(target);
 }
 function fileHash(root,path,managed=false){const b=fileBytes(root,path,managed);return b===null?null:hash(b);}
 function sourceManifest(root,targetPaths){
- const paths=scanTargetSubtree(root,targetPaths,251).filter(p=>!THIRD_PARTY_RE.test(p));
+ const scanned=scanTargetSubtree(root,targetPaths,251);if(scanned.length>250)fail('EVIDENCE_LIMIT','Narrow incremental scope to 250 discovered files',422);const paths=scanned.filter(p=>!THIRD_PARTY_RE.test(p));
  if(paths.length>250)fail('EVIDENCE_LIMIT','Narrow incremental scope to 250 authored files',422);
  let total=0;const files=paths.map(path=>{const b=fileBytes(root,path);if(b===null)fail('REVISION_CONFLICT','Source disappeared: '+path,409);total+=b.length;if(total>32*1024*1024)fail('EVIDENCE_LIMIT','Narrow incremental scope to 32 MiB authored bytes',422);return {path,sha256:hash(b)};});
  return {files,manifestHash:digest(files)};
