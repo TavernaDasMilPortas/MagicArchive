@@ -459,7 +459,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
     if(hash!==c.check.sha256)fail('CHECK_FAILED','Integration criterion mismatch: '+c.id,422);
     checks.push({taskId:t.id,criterionId:c.id,sha256:hash});
    }
-   const unity=existsSync(join(owned.target,'ProjectSettings','ProjectVersion.txt'))?auditUnityMetaPairing(owned.target,{maxFiles:50000}):null;
+   const unity=existsSync(join(owned.target,'ProjectSettings','ProjectVersion.txt'))?auditUnityMetaPairing(owned.target,{maxFiles:50000,requireAllAssets:true}):null;
    if(unity&&(!unity.scanned||unity.complete!==true||!unity.healthy))fail('CHECK_FAILED','Unity global meta/GUID audit incomplete or failed',422);
    if(owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Integration changed during verification',409);
    return {resourceId:b.resourceId,commit:b.commit,planHash:plan.hash,checks,unity:unity?{visited:unity.visited,healthy:unity.healthy,complete:unity.complete}:null,sourceMerged:false};

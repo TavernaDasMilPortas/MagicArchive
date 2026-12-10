@@ -139,7 +139,7 @@ export function createUnityCoordinationGuard({ db, projectRoot, now = () => Date
 /**
  * Bounded static pairing audit checking orphan .meta files, missing .meta siblings, and duplicate GUIDs.
  */
-export function auditUnityMetaPairing(projectRoot, { maxFiles = 4000 } = {}) {
+export function auditUnityMetaPairing(projectRoot, { maxFiles = 4000, requireAllAssets = false } = {}) {
   const root = realpathSync(projectRoot);
   const assetsRoot = resolveSafeProjectPath(root, 'Assets', { allowedPrefixes: ['Assets'], allowMissingLeaf: true }).fullPath;
   if (!existsSync(assetsRoot)) {
@@ -159,6 +159,8 @@ export function auditUnityMetaPairing(projectRoot, { maxFiles = 4000 } = {}) {
     for (const entry of readdirSync(full, { withFileTypes: true })) {
       if (++visited > maxFiles) {incomplete=true;break;}
       if (entry.isSymbolicLink()) {incomplete=true;continue;}
+      // Unity ignores hidden names, temporary backup files and directories ending in ~.
+      if(requireAllAssets&&(entry.name.startsWith('.')||entry.name.endsWith('~')||entry.name.toLowerCase().endsWith('.tmp')))continue;
       const childRel = `${rel}/${entry.name}`;
       allEntries.add(childRel);
       if (entry.isDirectory()) {
@@ -194,7 +196,7 @@ export function auditUnityMetaPairing(projectRoot, { maxFiles = 4000 } = {}) {
   const missingMetas = [];
   for (const rel of allEntries) {
     if (rel === 'Assets' || rel.endsWith('.meta')) continue;
-    if (UNITY_SERIALIZED_EXTS.some(ext => rel.toLowerCase().endsWith(ext))) {
+    if (requireAllAssets || UNITY_SERIALIZED_EXTS.some(ext => rel.toLowerCase().endsWith(ext))) {
       if (!allEntries.has(`${rel}.meta`)) {
         missingMetas.push(rel);
       }
