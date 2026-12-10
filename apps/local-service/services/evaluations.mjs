@@ -31,7 +31,7 @@ export function openEvaluations(db,data,{now=()=>new Date().toISOString()}={}){
   const environmentHash=environmentFor(staged);
   return transaction(()=>{
    const prior=db.prepare('SELECT body FROM evaluation_trials WHERE project_id=? AND suite_id=? AND suite_version=? AND package_hash=? AND environment_hash=?').get(p,s.suiteId,s.version,packageHash,environmentHash);
-   if(prior)return JSON.parse(prior.body);
+   if(prior){const old=JSON.parse(prior.body);if(old.candidateVersion!==input.candidateVersion||old.packageHash!==packageHash||digest(old.cases)!==digest(runSuite(s,staged)))fail('INTEGRITY_FAILED','Cached trial differs from staged artifact',422);return old;}
    const record={trialId:randomUUID(),suiteId:s.suiteId,suiteVersion:s.version,suiteHash:s.suiteHash,entityId:s.entityId,packageHash,candidateVersion:input.candidateVersion,environmentHash,evaluatorVersion,modelName:null,cases:runSuite(s,staged),at:now(),authority:'core_static_artifact_checks',promotion:'blocked'};
    db.prepare('INSERT INTO evaluation_trials VALUES(?,?,?,?,?,?,?)').run(p,record.trialId,s.suiteId,s.version,packageHash,environmentHash,JSON.stringify(record));return record;
   });

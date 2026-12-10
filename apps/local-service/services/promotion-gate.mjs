@@ -2,8 +2,8 @@ import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/c
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {promotionPaths} from '../../../packages/project-kit/academy/promotion-paths.mjs';
-const POLICY={version:'academy-promotion-v1',riskByKind:{skill:'R2',agent:'R2',workflow:'R2',rule:'R4',decree:'R4'},requireHeldoutGain:true,requireAllHeldout:true,requireNoRegressions:true,requireBehavioralEvidence:true,automaticActivation:false};
-export function openPromotionGate(db,{history,evaluations,worktrees,missions,now=()=>new Date().toISOString()}={}){
+const POLICY={version:'academy-promotion-v1',riskByKind:{skill:'R2',agent:'R2',workflow:'R2',custom_agent:'R2',dossier:'R2',rule:'R4',decree:'R4'},requireHeldoutGain:true,requireAllHeldout:true,requireNoRegressions:true,requireBehavioralEvidence:true,automaticActivation:false};
+export function openPromotionGate(db,{history,evaluations,worktrees,missions,curationFor,now=()=>new Date().toISOString()}={}){
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Promotion gate requires independent local user',403);return identifier(ctx.projectId)}
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
  const latest=(p,id)=>db.prepare('SELECT * FROM academy_promotion_gate_revisions WHERE project_id=? AND gate_id=? ORDER BY revision DESC LIMIT 1').get(p,identifier(id));
@@ -17,6 +17,13 @@ export function openPromotionGate(db,{history,evaluations,worktrees,missions,now
   const p=user(ctx),b=archive(ctx,spec.baseline),c=archive(ctx,spec.candidate);
   if(b.entityId!==c.entityId||b.kind!==c.kind||b.role!==c.role||b.version>=c.version||!c.parents.some(x=>x.entityId===b.entityId&&x.version===b.version&&x.snapshotHash===b.snapshotHash))fail('INVALID_INPUT','Candidate must be newer exact successor of baseline');
   if(db.prepare('SELECT MAX(version) AS v FROM academy_entity_versions WHERE project_id=? AND entity_id=?').get(p,c.entityId).v!==c.version)fail('REVISION_CONFLICT','Candidate no longer latest archived version',409);
+  let learningBinding=null;
+  if(c.reviewContext){
+   if(!curationFor)fail('CAPABILITY_UNAVAILABLE','Curated successor requires Academy source validation',503);
+   const linked=curationFor(ctx,c.reviewContext.proposalId);
+   if(linked.state!=='candidate_linked'||linked.candidate?.snapshotHash!==c.snapshotHash||linked.candidate?.packageHash!==c.packageHash||linked.candidate?.linkedFromRecordHash!==c.reviewContext.recordHash)fail('REVISION_CONFLICT','Curated successor source changed',409);
+   learningBinding={proposalId:linked.proposalId,revision:linked.revision,recordHash:linked.recordHash,sourceRecordHash:c.reviewContext.recordHash};
+  }
   const bt=evaluations.verifyTrial(ctx,spec.baselineTrialId),ct=evaluations.verifyTrial(ctx,spec.candidateTrialId);
   if(bt.entityId!==b.entityId||ct.entityId!==c.entityId||bt.candidateVersion!==b.version||ct.candidateVersion!==c.version||bt.packageHash!==b.packageHash||ct.packageHash!==c.packageHash)fail('INVALID_INPUT','Trial version/archive mismatch');
   const cmp=evaluations.compare(ctx,{baselineTrialId:bt.trialId,candidateTrialId:ct.trialId});
@@ -31,7 +38,7 @@ export function openPromotionGate(db,{history,evaluations,worktrees,missions,now
   if(conflicts.length)blockers.push('active_baseline_changed');
   const staticEligible=blockers.length===0;
   blockers.push('independent_behavioral_gate_unavailable');
-  return {policyHash:digest(POLICY),risk,baselineTrialHash:digest(bt),candidateTrialHash:digest(ct),suiteHash:ct.suiteHash,environmentHash:ct.environmentHash,comparison:{heldoutGain:cmp.heldoutGain,heldoutCount:heldout.length,heldoutPassed:heldout.filter(x=>x.passed).length,regressions:cmp.regressions,criticalFailed:cmp.criticalFailed},previewHash:preview.previewHash,rootFingerprint:preview.rootFingerprint,conflicts,blockers,staticEligible,promotionAuthorized:false};
+  return {policyHash:digest(POLICY),risk,...(learningBinding?{learningBinding}:{}),baselineTrialHash:digest(bt),candidateTrialHash:digest(ct),suiteHash:ct.suiteHash,environmentHash:ct.environmentHash,comparison:{heldoutGain:cmp.heldoutGain,heldoutCount:heldout.length,heldoutPassed:heldout.filter(x=>x.passed).length,regressions:cmp.regressions,criticalFailed:cmp.criticalFailed},previewHash:preview.previewHash,rootFingerprint:preview.rootFingerprint,conflicts,blockers,staticEligible,promotionAuthorized:false};
  }
  function current(ctx,old){
   const evidence=observe(ctx,old.spec);
@@ -95,6 +102,7 @@ export function openPromotionGate(db,{history,evaluations,worktrees,missions,now
   if(refs.baseline.resourceId===refs.candidate.resourceId)fail('INVALID_INPUT','Two separate worktrees required');
   assertShape(input.environment,['hostVersion','model','protocol']);
   const environment={hostVersion:shortText(input.environment.hostVersion,100),model:shortText(input.environment.model,100),protocol:shortText(input.environment.protocol,2000)};
+  if(old.preparedVariants&&['baseline','candidate'].some(arm=>refs[arm].resourceId!==old.preparedVariants[arm].resourceId||refs[arm].expectedManifestHash!==old.preparedVariants[arm].expectedManifestHash))fail('REVISION_CONFLICT','Use the exact prepared variants',409);
   if(!Array.isArray(input.cases)||input.cases.length<2||input.cases.length>16)fail('INVALID_INPUT','Preregister 2–16 independent behavioral cases');
   const cases=input.cases.map(x=>{assertShape(x,['id','scenario','expected','critical']);if(typeof x.critical!=='boolean')fail('INVALID_INPUT','Critical flag required');return {id:identifier(x.id),scenario:shortText(x.scenario,1000),expected:shortText(x.expected,1000),critical:x.critical}});
   if(new Set(cases.map(x=>x.id)).size!==cases.length||new Set(cases.map(x=>x.scenario.trim().toLowerCase())).size!==cases.length||!cases.some(x=>x.critical))fail('INVALID_INPUT','Distinct scenarios and a critical case required');
@@ -148,7 +156,7 @@ export function openPromotionGate(db,{history,evaluations,worktrees,missions,now
   const a=archive(ctx,old.spec.candidate);
   if(a.packageHash!==h||!current(ctx,old).staticEligible)fail('POLICY_DENIED','Package or current evidence changed',403);
   for(const arm of ['baseline','candidate'])if(digest(variant(ctx,old,arm,false))!==digest(old.behavior.record.final[arm]))fail('STALE_BASELINE','Behavioral variant changed before installation',409);
-  return {gateId:old.gateId,gateHash:old.gateHash,version:a.version,packageHash:a.packageHash,receiptHash:old.behavior.receiptHash};
+  return {gateId:old.gateId,gateHash:old.gateHash,version:a.version,packageHash:a.packageHash,receiptHash:old.behavior.receiptHash,...(a.reviewContext?{snapshotHash:a.snapshotHash,kind:a.kind,baseline:old.spec.baseline}: {})};
  }
  function prepare(ctx,input){
   const p=user(ctx);assertShape(input,['gateId','baseline','candidate','baselineTrialId','candidateTrialId']);

@@ -14,6 +14,7 @@ export function normalizeSuite(spec){
   const expected=c.check==='sha256'?hashValue(c.expected):['contains','not_contains'].includes(c.check)?shortText(c.expected,500):null;
   return {id:identifier(c.id),split:c.split,critical:c.critical,path,check:c.check,expected};
  });
+ if(new Set(cases.map(c=>digest({path:c.path,check:c.check,expected:c.expected}))).size!==cases.length)fail('INVALID_INPUT','Duplicate static check cannot count as independent reserved coverage');
  if(new Set(cases.map(c=>c.id)).size!==cases.length||!cases.some(c=>c.split==='heldout')||!cases.some(c=>c.split==='development')||!cases.some(c=>c.check==='not_contains'||c.check==='absent'))fail('INVALID_INPUT','Require distinct IDs, development, heldout and negative case');
  return {suiteId,entityId,description,cases,evaluatorVersion};
 }

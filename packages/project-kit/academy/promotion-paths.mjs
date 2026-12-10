@@ -5,6 +5,7 @@ export function promotionPaths(kind,entityId){
  if(kind==='skill')return ['.agents/skills/'+id+'/SKILL.md'];
  if(kind==='workflow')return ['.agents/workflows/'+id+'.md'];
  if(kind==='agent')return ['docs/magicarchive/agents/'+id+'.json','docs/magicarchive/agents/'+id+'.md'];
+ if(kind==='custom_agent'||kind==='dossier')return archivePaths(kind,id);
  fail('POLICY_DENIED','Rules and decrees require separate R4 security policy',403);
 }
 export function promotionBundle(kind,entityId,files,{content=false}={}){

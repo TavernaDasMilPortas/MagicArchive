@@ -44,6 +44,7 @@ import {buildPilotEvidence} from './services/pilot-evidence.mjs';
 import {openContractCandidates} from './services/contract-candidates.mjs';
 import {openEntityHistory} from './services/entity-history.mjs';
 import {openPromotionGate} from './services/promotion-gate.mjs';
+import {openGraduationProjection} from './services/graduation-projection.mjs';
 import {openEntityEvolution} from './services/entity-evolution.mjs';
 import {openGlobalGuild} from './services/global-guild.mjs';
 import {openForgeMissionUse} from './services/forge-mission-use.mjs';
@@ -277,7 +278,7 @@ if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row re
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
 const entityHistory=openEntityHistory(store.db,data,{inspection:missionInspection,rootFor});
 const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evaluations});
-const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations,worktrees:{observePromotionVariant:(...args)=>managedWorktrees.observePromotionVariant(...args),create:(...args)=>managedWorktrees.create(...args),applyPromotionVariant:(...args)=>managedWorktrees.applyPromotionVariant(...args),observePromotionBundle:(...args)=>managedWorktrees.observePromotionBundle(...args),applyPromotionBundle:(...args)=>managedWorktrees.applyPromotionBundle(...args)},missions:{read:(...args)=>missions.read(...args)}});
+const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations,curationFor:(ctx,id)=>learningCuration.read(ctx,id),worktrees:{observePromotionVariant:(...args)=>managedWorktrees.observePromotionVariant(...args),create:(...args)=>managedWorktrees.create(...args),applyPromotionVariant:(...args)=>managedWorktrees.applyPromotionVariant(...args),observePromotionBundle:(...args)=>managedWorktrees.observePromotionBundle(...args),applyPromotionBundle:(...args)=>managedWorktrees.applyPromotionBundle(...args)},missions:{read:(...args)=>missions.read(...args)}});
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const policyApprovals=openPolicyApprovals(store.db);
@@ -349,6 +350,7 @@ const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporary
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
+const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
 const academySuccessors=openAcademySuccessors({data,history:entityHistory,curation:learningCuration,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection});
 const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
 const controlledExperiments=openControlledExperiments(store.db,{missions,worktrees:managedWorktrees,entityHistory});
@@ -1336,6 +1338,10 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/version')return json(res,200,globalGuild.read(ctx,gid,v));
       if(req.method==='GET'&&u.pathname==='/api/v1/global-guild/origin')return json(res,200,globalGuild.readOrigin(ctx,gid,v));
       return json(res,404,{error:'Global promotion unavailable'});
+    }
+    if(req.method==='GET'&&u.pathname==='/api/v1/academy/graduation'){
+      if(demo||!conf||!actor.admin)throw new CommandError('POLICY_DENIED','Creator review required',403);
+      return json(res,200,graduationProjection.read({projectId:project,kind:'local_user',principalId:'local-user'},{gateId:u.searchParams.get('gateId'),expectedGateHash:u.searchParams.get('expectedGateHash')}));
     }
     if(u.pathname==='/api/v1/promotion-gates'||u.pathname.startsWith('/api/v1/promotion-gates/')){
       if(demo||!conf||!actor.admin)return json(res,403,{error:'Promotion gate requires local user'});
