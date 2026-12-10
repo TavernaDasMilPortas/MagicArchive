@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M6.2
-currentSlice: M6.3
+lastCompletedSlice: M6.3
+currentSlice: M6.4
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -34,20 +34,23 @@ commits:
   - ac8dfbd8298058b8ab076c172521704f972b21c5
   - 3b307c58f28d2bd5f3623f2be2b67a224419b4fc
   - 3c106d21cca7fdb69fe283f1af1e9c48eeeae10c
+  - 7a54d85b8eb8a7aeb06be42695584e2992d8b19d
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - apps/local-service/services/continuous-improvement.mjs
-  - tests/v6-m6-2-continuous-improvement.test.mjs
+  - apps/dashboard/src/v6Labels.ts
+  - apps/dashboard/src/components/feedback/ActionCenterBanner.tsx
+  - apps/dashboard/src/App.tsx
+  - tests/v6-m6-3-dashboard-ux.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
-  - command: "node --test tests/v6-m6-2-continuous-improvement.test.mjs tests/v6-m1-2-entity-composition.test.mjs"
-    result: "pass 3/3 (exit 0, 1.70s) em 2026-12-10"
+  - command: "npm.cmd --prefix apps/dashboard run typecheck && npm.cmd --prefix apps/dashboard run build && node --test tests/v6-m6-3-dashboard-ux.test.mjs tests/v554-hotfix-dashboard.test.mjs"
+    result: "pass typecheck + vite build (80 modules) + 3/3 testes (exit 0) em 2026-12-10"
 blockers:
   - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
-nextSlice: "M6.3 — Reformulação visual e de usabilidade do Dashboard (apps/dashboard/src/)"
-nextAction: "Aprimorar Mesa do Arquimago / ActionBar com perfis V6 e centro de ação sem botões placebo, validando typecheck, build e testes do dashboard"
+nextSlice: "M6.4 — Observatório e Métricas honestas (apps/local-service/services/observatory.mjs, packages/project-kit/metrics/)"
+nextAction: "Inspecionar observatory.mjs e packages/project-kit/metrics/ para separar unavailable vs 0, leituras internas vs contexto retornado, e vetar token sintético de bytes"
 ```
 
 ## Ledger de Fatias V6
@@ -81,7 +84,8 @@ nextAction: "Aprimorar Mesa do Arquimago / ActionBar com perfis V6 e centro de a
 | **M5.3** | `implemented_tested` | `ac8dfbd` | Adicionado `getUnityPortalReadiness` em `packages/portal-unity/capabilities.mjs`: consolida probe CLI, presença de `UnityLockfile`, inspeção estática `.meta`/YAML, e estado honesto `unity_editor_unavailable` quando offline (BL04). Verificado com `v6-m5-3`, `portal-unity`, `unity-integration` e `v6-m4-4` (`6/6 pass`). | Avançar para `M5.4` (Forja de Ferramentas / Arsenal). |
 | **M5.4** | `implemented_tested` | `3b307c5` | Adicionados `verifyPackageGate` em `apps/local-service/services/tool-forge.mjs` e `recommendArsenalPromotion` em `apps/local-service/services/forge-mission-use.mjs`: validação estrita de `packageHash`, bloqueio pós-quarentena, exigência de usos em múltiplas missões e proibição de promoção automática (BL01). Verificado com `v6-m5-4`, `forge-mission-use`, `tool-forge` e `forge-sandbox` (`6/6 pass`). | **Gate M5 atingido em fixtures!** Avançar para `M6.1` (Academia v1->v2). |
 | **M6.1** | `implemented_tested` | `3c106d2` | Criado `apps/local-service/services/academy-graduation.mjs` (`openAcademyGraduation`, tabela `academy_graduations`): progressão controlada `v1 -> v2+`, bloqueio automático em regressão ou falha crítica, verificação independente anti-simulação, aprovação humana obrigatória e rollback transacional (`rollbackGraduation`) com genealogia preservada. Verificado com `v6-m6-1`, `v6-m5-2` e `evaluations` (`3/3 pass`). | Avançar para `M6.2` (Integração Fundação + Academia). |
-| **M6.2** | `implemented_tested` | *(commit desta fatia)* | Criado `apps/local-service/services/continuous-improvement.mjs` (`openContinuousImprovement`: `collectSignals`, `proposeFoundationFromSignals`, tabela `foundation_academy_links`) conectando falhas recorrentes e compensações DAG reais à evolução incremental da Fundação sem auto-aplicação (`local-user` obrigatório). Verificado com `v6-m6-2` e `v6-m1-2` (`3/3 pass`). | Avançar para `M6.3` (Reformulação visual UI/UX Dashboard). |
+| **M6.2** | `implemented_tested` | `7a54d85` | Criado `apps/local-service/services/continuous-improvement.mjs` (`openContinuousImprovement`: `collectSignals`, `proposeFoundationFromSignals`, tabela `foundation_academy_links`) conectando falhas recorrentes e compensações DAG reais à evolução incremental da Fundação sem auto-aplicação (`local-user` obrigatório). Verificado com `v6-m6-2` e `v6-m1-2` (`3/3 pass`). | Avançar para `M6.3` (Reformulação visual UI/UX Dashboard). |
+| **M6.3** | `implemented_tested` | *(commit desta fatia)* | Criados `apps/dashboard/src/v6Labels.ts` (tradução integral PT-BR de estados/perfis V6, `formatActionError` para remediação de erros e `buildActionButtonState` contra botões placebo) e `ActionCenterBanner.tsx`, integrados em `App.tsx`. Verificado com `tsc`, `vite build` (80 módulos) e `v6-m6-3` + `v554-hotfix-dashboard` (`3/3 pass`). | Avançar para `M6.4` (Observatório & Métricas honestas). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.

@@ -37,6 +37,7 @@ import { Inspector } from './components/shell/Inspector';
 import { ReplayBar } from './components/shell/ReplayBar';
 import { WorldViewport } from './components/world/WorldViewport';
 import { ErrorBoundary } from './components/feedback/ErrorBoundary';
+import { ActionCenterBanner } from './components/feedback/ActionCenterBanner';
 
 const EMPTY_SNAPSHOT: SnapshotState = {
   cursor: 0,
@@ -475,10 +476,11 @@ export const App: React.FC = () => {
         </div>
       )}
       {errorText && (
-        <div className="status-strip error" role="alert">
-          <span>{errorText}</span>
-          <button type="button" onClick={() => setErrorText(null)}>Dispensar</button>
-        </div>
+        <ActionCenterBanner
+          errorText={errorText}
+          onDismiss={() => setErrorText(null)}
+          onOpenDiagnostics={() => setActiveDrawer('diagnostics')}
+        />
       )}
 
       <main className="world-stage">

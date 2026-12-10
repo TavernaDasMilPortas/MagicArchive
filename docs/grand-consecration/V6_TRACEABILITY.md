@@ -36,7 +36,7 @@
 | **M5.4** | D-V6-12 | P07–P11, BL01, R-V6-09 | `apps/local-service/services/tool-forge.mjs`, `forge-mission-use.mjs`, `tests/v6-m5-4-tool-forge.test.mjs` | `implemented_tested` | `node --test tests/v6-m5-4-tool-forge.test.mjs tests/forge-mission-use.test.mjs tests/tool-forge.test.mjs tests/forge-sandbox.test.mjs` (6/6 pass) |
 | **M6.1** | D-V6-03, D-V6-10 | B01–B12, R-V6-02 | `apps/local-service/services/academy-graduation.mjs`, `tests/v6-m6-1-academy-graduation.test.mjs` | `implemented_tested` | `node --test tests/v6-m6-1-academy-graduation.test.mjs tests/v6-m5-2-chamber-evaluations.test.mjs tests/evaluations.test.mjs` (3/3 pass) |
 | **M6.2** | D-V6-10 | E01–E12, B01–B12, R-V6-03 | `apps/local-service/services/continuous-improvement.mjs`, `tests/v6-m6-2-continuous-improvement.test.mjs` | `implemented_tested` | `node --test tests/v6-m6-2-continuous-improvement.test.mjs tests/v6-m1-2-entity-composition.test.mjs` (3/3 pass) |
-| **M6.3** | D-V6-11 | UI01–UI14, R-V6-10 | `apps/dashboard/src/` | `pending` | — |
+| **M6.3** | D-V6-11 | UI01–UI14, R-V6-10 | `apps/dashboard/src/v6Labels.ts`, `ActionCenterBanner.tsx`, `App.tsx`, `tests/v6-m6-3-dashboard-ux.test.mjs` | `implemented_tested` | `typecheck` + `vite build` + `v6-m6-3` + `v554-hotfix-dashboard` (3/3 pass) |
 | **M6.4** | D-V6-11, D-V6-13 | AC09–AC13, BL03, R-V6-12 | `apps/local-service/services/observatory.mjs`, `packages/project-kit/metrics/`, `apps/dashboard/` | `pending` | — |
 | **M6.5** | D-V6-11, D-V6-14 | G01–G12, UI01–UI14, R-V6-11 | `apps/dashboard/src/components/LivingLibraryPanel.tsx`, Transfer Portal UI | `pending` | — |
 | **M7.1** | D-V6-01–D-V6-14 | R-V6-01–R-V6-12, A07, A10 | `tests/`, `scripts/ci-run-tests.mjs`, `scripts/release/build-release.mjs` | `pending` | — |
