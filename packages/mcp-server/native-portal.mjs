@@ -11,6 +11,7 @@ export const PORTAL_TOOL_NAMES = [
 export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_check_activation',
   'portal_get_summary',
+  'portal_get_desk',
   'portal_get_room_data',
   'portal_get_entity_detail',
   'portal_get_preview_artifact',
@@ -21,7 +22,7 @@ export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_get_current_task_intent',
   'portal_open_human_intent'
 ];
-const titles = ['Biblioteca Arcana', 'Fundação Arcana', 'Missões e Conselho', 'Academia e Genealogia', 'Forja Arcana'];
+const titles = ['Mesa do Arquimago', 'Fundação Arcana', 'Missões e Conselho', 'Academia e Genealogia', 'Forja Arcana'];
 const MIME = 'text/html;profile=mcp-app';
 
 export function portalTools(projectId) {
@@ -88,6 +89,9 @@ export function appOnlyPortalTools(projectId) {
         additionalProperties: false
       },
       _meta: appMeta
+    },
+    {
+      name:'portal_get_desk',description:'Read project-scoped Desk, attention and search projection.',inputSchema:{type:'object',properties:{expectedProjectId:pin,cursor:{type:'string'},query:{type:'string',maxLength:160}},required:['expectedProjectId'],additionalProperties:false},_meta:appMeta
     },
     {
       name: 'portal_get_summary',

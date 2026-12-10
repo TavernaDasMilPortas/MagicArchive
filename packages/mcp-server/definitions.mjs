@@ -303,6 +303,7 @@ export const defs = {
   }), 'Create durable mission; server observes Git baseline; not permission to edit'],
   read_mission: [object({ missionId: idStr }, ['missionId']), 'Read persistent mission and immutable current plan'],
   request_task_authority_intent: [object({missionId:idStr,taskId:idStr,reason:{...nonEmptyStr,maxLength:500},idempotencyKey:{...nonEmptyStr,maxLength:128}},['missionId','taskId','reason','idempotencyKey']), 'Request a human decision on a current task. Never grants authority, executes a task or confirms a decision.'],
+  get_arcane_desk: [object({cursor:idStr,query:{type:'string',maxLength:160}},[]), 'Read bounded project-scoped Desk, attention and search projection. No privileged effect.'],
   get_current_task_intent: [object({missionId:idStr,taskId:idStr},['missionId','taskId']), 'Read latest task intent for current plan; never returns a confirmation nonce.'],
   get_human_intent: [object({intentId:idStr},['intentId']), 'Read the project-scoped intent and its canonical receipt if decided. No human approval capability.'],
   resume_mission: [object({ missionId: idStr }, ['missionId']), 'Read mission, explicit bindings, diagnostics, current baseline and change warning; no implicit rebind'],

@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
 import {openHumanIntents} from './services/human-intents.mjs';
+import {buildArcaneDesk} from './services/arcane-desk.mjs';
 import {authorizeFoundationJob} from './services/foundation-job-authority.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -508,6 +509,24 @@ const server = createServer(async (req, res) => {
     if(!actor.admin&&!conf)return json(res,403,{error:'Project registration unavailable',code:'SCOPE_DENIED'});
     if(!demo&&conf&&sharedPeerExists(data,project)&&((req.method!=='GET'&&!['/api/v1/shared-authority','/api/v1/project-identity','/api/knowledge/search','/api/knowledge/context'].includes(u.pathname))||/^\/api\/v1\/(?:missions|questions|learning|orchestration|council)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
 
+    if(req.method==='GET'&&u.pathname==='/api/v1/portal/desk'){
+      if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local authorized project required',403);
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      const query=u.searchParams.get('q')??'',cursor=u.searchParams.get('cursor');
+      if(query.length>160||(cursor!==null&&!/^[a-zA-Z0-9._:-]{1,128}$/.test(cursor)))throw new CommandError('INVALID_INPUT','Invalid desk query or cursor',400);
+      return json(res,200,buildArcaneDesk(ctx,{
+        missions:cursor=>missions.list(ctx,{cursor,limit:25}),
+        resume:mid=>{const v=missions.resume(ctx,mid);return {...v,humanIntents:humanIntents.currentSummaries(ctx,v)}},
+        council:()=>council.listRequests(ctx,{limit:30}),
+        learning:()=>learningCuration.list(ctx,{limit:30}),
+        catalog:()=>loadCatalog(conf.root,{projectId:project}),
+        tools:()=>toolForge.list(ctx),
+        foundation:()=>getFoundationStatus(store.db,project),
+        unity:()=>portalCapabilities.read(ctx),
+        guardians:()=>listCheckers(),
+        knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
+      },{cursor,query:query.trim()}));
+    }
     if(u.pathname==='/api/v1/human-intents'||u.pathname==='/api/v1/human-intents/decide'){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Registered local project required',403);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};

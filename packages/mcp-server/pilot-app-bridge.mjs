@@ -257,6 +257,7 @@ function getCachedCaller(pilot) {
 const APP_TOOL_ALLOWED_KEYS = {
   portal_check_activation: new Set(['expectedProjectId', 'workspaceRoot']),
   portal_get_summary: new Set(['expectedProjectId']),
+  portal_get_desk:new Set(['expectedProjectId','cursor','query']),
   portal_get_room_data: new Set(['expectedProjectId', 'room', 'section', 'cursor', 'limit', 'missionId']),
   portal_get_entity_detail: new Set(['expectedProjectId', 'entityId', 'entityKind']),
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
@@ -639,6 +640,13 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
         setupUiAvailable: Boolean(findInstalledSetupExe(opts.installRoot, opts.bootstrapDataDir))
       };
       return snap;
+    }
+    case 'portal_get_desk': {
+      if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
+      const res=await callTool('get_arcane_desk',{...(args.cursor?{cursor:args.cursor}:{}),...(args.query?{query:args.query}:{})});
+      const payload=JSON.parse(res.content[0].text);
+      if(payload.projectId!==pinned)throw Error('PORTAL_PROJECT_MISMATCH');
+      return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
     }
     case 'portal_get_summary': {
       const [statusRes, catalogRes] = await Promise.all([

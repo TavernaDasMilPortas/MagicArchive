@@ -173,6 +173,7 @@ export function createCoreToolCaller(config, {
       case 'create_mission': return api('/api/v1/missions' + projectQuery, { objective: a.objective, scope: a.scope }, a.idempotencyKey);
       case 'read_mission': return api(missionPath(a.missionId) + projectQuery);
       case 'request_task_authority_intent': return api('/api/v1/human-intents'+projectQuery,{operationKind:'task.authorize',...a});
+      case 'get_arcane_desk': return api('/api/v1/portal/desk'+projectQuery+(a.cursor?'&cursor='+encodeURIComponent(a.cursor):'')+(a.query?'&q='+encodeURIComponent(a.query):''));
       case 'get_current_task_intent': return api('/api/v1/human-intents'+projectQuery+'&missionId='+encodeURIComponent(a.missionId)+'&taskId='+encodeURIComponent(a.taskId));
       case 'get_human_intent': return api('/api/v1/human-intents'+projectQuery+'&intentId='+encodeURIComponent(a.intentId));
       case 'resume_mission': return api(missionPath(a.missionId) + '/resume' + projectQuery);
