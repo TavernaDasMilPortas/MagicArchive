@@ -147,7 +147,15 @@ test('M6: hooks resolve MAGICARCHIVE_PLUGIN_DATA & LOCALAPPDATA fallback, correl
     assert.equal(tempList.items.find(x=>x.temporaryId===temp.temporaryId).state,'active');
     const lease=await caller.call('reserve_task',{contract:{missionId:m.missionId,planVersion:m.planVersion,taskId:'t1',specialistId:temp.temporaryId,goal:'Read Player',acceptance:'Human review',paths:['Assets/Player.cs'],readScope:['Assets/Player.cs'],writeScope:[]}});
     assert.equal(lease.temporaryMage.hostInvoked,false);
-    await caller.call('release_task',{delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision,state:'cancelled'});
+    const compensationUrl=`http://127.0.0.1:${port}/api/v1/missions/${m.missionId}/compensations?project=${pid}`;
+    const compensationInput={delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision,reason:'Fixture releases only cooperative reservation'};
+    const localToken=readFileSync(join(data,'token'),'utf8').trim();
+    const compensate=auth=>fetch(compensationUrl,{method:'POST',headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json'},body:JSON.stringify(compensationInput)});
+    assert.equal((await compensate(token)).status,403);
+    const released=await compensate(localToken);assert.equal(released.status,200,await released.clone().text());
+    const receipt=await released.json();assert.equal(receipt.status,'compensated');assert.equal(receipt.receipt.result.workspaceReverted,false);assert.equal(receipt.receipt.result.hostCancelled,false);
+    const replay=await (await compensate(localToken)).json();assert.equal(replay.idempotentReplay,true);assert.equal(replay.compensationId,receipt.compensationId);
+    const ledger=await (await fetch(compensationUrl,{headers:{Authorization:`Bearer ${token}`}})).json();assert.equal(ledger.items.length,1);
     const afterTemp=await caller.call('list_temporary_mages',{missionId:m.missionId});
     assert.equal(afterTemp.items[0].budget.usedRuns,1);
     await caller.call('archive_temporary_mage',{temporaryId:temp.temporaryId,expectedRevision:afterTemp.items[0].revision,reason:'Fixture release'});
