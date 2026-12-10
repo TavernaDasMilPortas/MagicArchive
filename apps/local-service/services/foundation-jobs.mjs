@@ -107,7 +107,7 @@ export function openFoundationJobs(db, { dbFile, rootFor, isPaused = () => false
     };
   }
 
-  function submit(projectId, input) {
+  function submit(projectId, input, coreAuthority=null) {
     id(projectId, 'projectId');
     if (isPaused()) fail('FOUNDATION_JOB_PAUSED', 'Foundation is paused');
     if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !['requestKey', 'revision'].includes(k))) throw Error('Invalid revision job request');
@@ -122,11 +122,11 @@ export function openFoundationJobs(db, { dbFile, rootFor, isPaused = () => false
     if (oneRev.get(projectId) || oneGen.get(projectId)) fail('FOUNDATION_JOB_ACTIVE', 'A revision is already queued/running for this project');
     if (countRev.get(projectId).n >= 256) fail('FOUNDATION_JOB_HISTORY_LIMIT', 'Revision history limit reached; export/review history before maintenance');
     const jobId = 'fjob-' + randomUUID(), at = now();
-    insert.run(projectId, jobId, input.requestKey, digest, JSON.stringify({ revision: input.revision, progress: { phase: 'queued' } }), at, at);
+    insert.run(projectId, jobId, input.requestKey, digest, JSON.stringify({ revision: input.revision, coreAuthority, progress: { phase: 'queued' } }), at, at);
     return view(read.get(projectId, jobId));
   }
 
-  function submitJob(projectId, input = {}) {
+  function submitJob(projectId, input = {}, coreAuthority=null) {
     id(projectId, 'projectId');
     if (isPaused()) fail('FOUNDATION_JOB_PAUSED', 'Foundation is paused');
     if (!input || typeof input !== 'object' || Array.isArray(input)) fail('INVALID_JOB_REQUEST', 'Invalid job request');
@@ -211,7 +211,7 @@ export function openFoundationJobs(db, { dbFile, rootFor, isPaused = () => false
 
     const jobId = `job-${randomUUID()}`;
     const at = now();
-    const bodyObj = { ...canonicalInput, applySignature };
+    const bodyObj = { ...canonicalInput, applySignature, coreAuthority };
     insertGen.run(
       projectId,
       jobId,

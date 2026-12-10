@@ -1,4 +1,5 @@
 import { workerData } from 'node:worker_threads';
+import {verifyFoundationJobAuthority} from './foundation-job-authority.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -42,6 +43,8 @@ try {
   const absRoot = realpathSync(root);
   const dataDir = dirname(dbFile);
   const payload = body.payload ?? {};
+  const canonicalInput={jobKind:body.jobKind,payload,dryRun:body.dryRun,expectedProposalHash:body.expectedProposalHash,expectedGuidanceHash:body.expectedGuidanceHash};
+  if(body.jobKind!==row.job_kind||hash(JSON.stringify(canonicalInput))!==row.input_hash)throw Error('Foundation job input integrity failed');
 
   setPhase('revalidating_preconditions');
   const current = getFoundationStatus(db, projectId);
@@ -52,6 +55,7 @@ try {
     throw err;
   }
 
+  verifyFoundationJobAuthority(projectId,canonicalInput,current.session,body.coreAuthority);
   let result = null;
   let receipt = null;
   let commitPersist = null;
@@ -237,7 +241,10 @@ try {
   }
   db.exec('BEGIN IMMEDIATE');
   try {
-    if (commitPersist) commitPersist();
+    if (commitPersist){
+      verifyFoundationJobAuthority(projectId,canonicalInput,getFoundationStatus(db,projectId).session,body.coreAuthority);
+      commitPersist();
+    }
     if (finish.run(raw, now(), projectId, jobId).changes !== 1) {
       throw new Error('Job state changed before atomic commit');
     }
