@@ -142,9 +142,12 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
   function captureExperience(ctx, p, input) {
     assertShape(
       input,
-      ['proposalId', 'missionId', 'runId', 'sessionId', 'targetKind', 'epistemicStatus', 'title', 'summary', 'attempt', 'errorObserved', 'rootCause', 'fixApplied', 'reproduction', 'entityIds', 'evidenceRefs', 'idempotencyKey'],
+      ['proposalKind', 'proposalId', 'missionId', 'runId', 'sessionId', 'targetKind', 'epistemicStatus', 'title', 'summary', 'attempt', 'errorObserved', 'rootCause', 'fixApplied', 'reproduction', 'entityIds', 'evidenceRefs', 'idempotencyKey'],
       ['targetKind', 'epistemicStatus', 'title', 'summary', 'evidenceRefs']
     );
+    if (input.proposalKind !== undefined && input.proposalKind !== 'mission_experience') {
+      fail('INVALID_INPUT', 'proposalKind must be "mission_experience" when capturing a structured mission experience');
+    }
     if (!VALID_TARGET_KINDS.has(input.targetKind)) {
       fail('INVALID_INPUT', `Invalid targetKind "${input.targetKind}". Expected one of: ${[...VALID_TARGET_KINDS].join(', ')}`);
     }
@@ -259,10 +262,21 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
 
   function capture(ctx, input) {
     const p = project(ctx);
-    if (input && (input.targetKind !== undefined || input.epistemicStatus !== undefined || input.title !== undefined)) {
+    const hasExpFields = input && (input.targetKind !== undefined || input.epistemicStatus !== undefined || input.title !== undefined || input.summary !== undefined);
+    const hasCoreFields = input && (input.sourceId !== undefined || input.sourceHash !== undefined);
+    if (hasExpFields && hasCoreFields) {
+      fail('INVALID_INPUT', 'Ambiguous proposal: do not mix core_receipt fields (sourceId/sourceHash) with mission_experience fields (targetKind/epistemicStatus/title/summary)');
+    }
+    if (input?.proposalKind === 'mission_experience' || (!input?.proposalKind && hasExpFields)) {
       return captureExperience(ctx, p, input);
     }
-    assertShape(input, ['sourceId', 'sourceHash', 'proposalId']);
+    if (input?.proposalKind !== undefined && input.proposalKind !== 'core_receipt') {
+      fail('INVALID_INPUT', 'proposalKind must be "core_receipt" or "mission_experience"');
+    }
+    if (hasExpFields) {
+      fail('INVALID_INPUT', 'core_receipt proposals must not include mission_experience fields');
+    }
+    assertShape(input, ['proposalKind', 'sourceId', 'sourceHash', 'proposalId', 'idempotencyKey'], ['sourceId', 'sourceHash', 'proposalId']);
     identifier(input.sourceId);
     hashValue(input.sourceHash);
     hashValue(input.proposalId);

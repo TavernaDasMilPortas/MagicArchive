@@ -216,6 +216,7 @@ export const defs = {
   list_learning: [object({ missionId: idStr, limit: { type: 'integer', minimum: 1, maximum: 200 }, cursor: intGe0 }, []), 'Read bounded Core criterion experience history; no promotion'],
   classify_learning: [object({ missionId: idStr, limit: { type: 'integer', minimum: 1, maximum: 200 }, cursor: intGe0 }, []), 'Review proposed learning destinations from Core receipts; no facts, promotion or execution granted'],
   capture_learning_proposal: [object({
+    proposalKind: { type: 'string', enum: ['core_receipt', 'mission_experience'], description: 'Optional explicit variant discriminator ("core_receipt" or "mission_experience").' },
     sourceId: idStr,
     sourceHash: sha256Str,
     proposalId: idStr,
@@ -236,9 +237,20 @@ export const defs = {
     idempotencyKey: { ...nonEmptyStr, maxLength: 128 }
   }, [], {
     oneOf: [
-      { required: ['sourceId', 'sourceHash', 'proposalId'] },
-      { required: ['targetKind', 'epistemicStatus', 'title', 'summary', 'evidenceRefs'] }
-    ]
+      {
+        properties: { proposalKind: { type: 'string', const: 'core_receipt' }, proposalId: sha256Str },
+        required: ['sourceId', 'sourceHash', 'proposalId'],
+        not: { anyOf: [{ required: ['targetKind'] }, { required: ['epistemicStatus'] }, { required: ['title'] }, { required: ['summary'] }] },
+        description: 'Variant A (core_receipt): curate Core learning observation by sourceId + sourceHash + 64-hex proposalId.'
+      },
+      {
+        properties: { proposalKind: { type: 'string', const: 'mission_experience' } },
+        required: ['targetKind', 'epistemicStatus', 'title', 'summary', 'evidenceRefs'],
+        not: { anyOf: [{ required: ['sourceId'] }, { required: ['sourceHash'] }] },
+        description: 'Variant B (mission_experience): capture structured mission experience (do not include sourceId/sourceHash).'
+      }
+    ],
+    description: 'Persist either a Core-receipt curation (sourceId, sourceHash, proposalId) OR a structured mission experience (targetKind, epistemicStatus, title, summary, evidenceRefs).'
   }), 'Persist a Core-derived or structured mission experience learning proposal for independent Academy review; never auto-promotes.'],
   list_learning_curation: [object({
     limit: { type: 'integer', minimum: 1, maximum: 100 },
@@ -302,7 +314,7 @@ export const defs = {
       plan: { tasks: [{ id: 'task-1', title: 'Implement feature', weight: 1, dependsOn: [], criteria: [{ id: 'crit-1', description: 'Manual review', type: 'human' }] }] }
     }]
   }), 'Register immutable weighted DAG and criteria; existing criteria cannot be dropped or changed'],
-  record_mission_strategy: [object({ missionId: idStr, expectedRevision: intGe0, expectedStrategyHash: sha256Str, reason: { ...nonEmptyStr, maxLength: 500 }, idempotencyKey: { ...nonEmptyStr, maxLength: 128 } }, ['missionId', 'expectedRevision', 'expectedStrategyHash', 'reason', 'idempotencyKey']), 'Journal a current orchestration preview; no dispatch or write authorization'],
+  record_mission_strategy: [object({ missionId: idStr, expectedRevision: intGe0, expectedStrategyHash: { type: ['string', 'null'], pattern: '^[a-f0-9]{64}$', description: 'Current strategyHash from resume_mission/list_mission_strategy; omit or pass null ONLY when no strategy has been recorded yet for this mission.' }, reason: { ...nonEmptyStr, maxLength: 500 }, idempotencyKey: { ...nonEmptyStr, maxLength: 128 } }, ['missionId', 'expectedRevision', 'reason', 'idempotencyKey']), 'Journal a current orchestration preview; no dispatch or write authorization'],
   list_mission_strategy: [object({ missionId: idStr, cursor: intGe0, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['missionId']), 'Read bounded strategy and replan timeline'],
   bind_mission_session: [object({ missionId: idStr, expectedRevision: intGe0, sessionId: idStr, runId: idStr, replacePrimary: bool, expectedPrimaryVersion: intGe1, idempotencyKey: { ...nonEmptyStr, maxLength: 128 } }, ['missionId', 'expectedRevision', 'sessionId', 'idempotencyKey']), 'Explicitly bind session and optionally run; no host-observation inference'],
   branch_mission: [object({ missionId: idStr, objective: { ...nonEmptyStr, maxLength: 2000 }, scope: missionScopeSchema, idempotencyKey: { ...nonEmptyStr, maxLength: 128 } }, ['missionId', 'objective', 'scope', 'idempotencyKey']), 'Create child mission with independent scope; not a Git worktree'],
@@ -826,7 +838,10 @@ export const defs = {
   record_entity_usage: [object({
     ...context,
     entityId: idStr,
-    entityVersion: intGe1,
+    entityVersion: {
+      oneOf: [intGe1, { type: 'string', pattern: '^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$' }],
+      description: 'Positive integer (>= 1) or canonical semver string (e.g. "1.0.0").'
+    },
     entityHash: nonEmptyStr,
     executionMode: { type: 'string', enum: ['skill_reference_only', 'native_subagent', 'primary_agent_role', 'service_checker_role', 'local_service_allowlisted'] },
     entityKind: { type: 'string', enum: ['skill', 'skill_only', 'specialist', 'agent', 'guardian', 'sentinel', 'primary_agent_role'] },

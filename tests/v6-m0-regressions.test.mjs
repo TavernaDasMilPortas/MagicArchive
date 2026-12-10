@@ -77,7 +77,7 @@ test('R-V6-02 / PE-07: baseline documents v1 activated -> v2 reproposal block be
   );
 });
 
-test('R-V6-04 / PE-11: baseline documents initial record_mission_strategy CAS friction before M0.3', () => {
+test('R-V6-04 / PE-11: initial record_mission_strategy requires a plan and allows omitting expectedStrategyHash only once', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-v6-m0-'));
   const data = join(dir, 'data');
   mkdirSync(data, { recursive: true });
@@ -93,17 +93,41 @@ test('R-V6-04 / PE-11: baseline documents initial record_mission_strategy CAS fr
     const agentCtx = { kind: 'project_agent', principalId: `agent:${pid}`, projectId: pid };
 
     const created = missions.create(userCtx, {
-      objective: 'Test initial strategy CAS baseline',
+      objective: 'Test initial strategy CAS contract',
       scope: { included: ['README.md'], excluded: [] }
     }, 'key-create-1');
 
-    // Pre-M0.3: recordStrategy unconditionally requires expectedStrategyHash even on initial strategy
+    // Before a plan exists, recording strategy fails with actionable INVALID_TRANSITION
     assert.throws(
       () => missions.recordStrategy(agentCtx, created.missionId, {
         expectedRevision: created.revision,
-        reason: 'Initial strategy without prior hash'
-      }, 'k-init-strat-1'),
-      /Missing|expectedStrategyHash|SCHEMA|INVALID_INPUT/i
+        reason: 'No plan yet'
+      }, 'k-init-strat-noplan'),
+      /no current plan/i
+    );
+
+    const planned = missions.revise(agentCtx, created.missionId, {
+      expectedRevision: created.revision,
+      expectedVersion: 0,
+      reason: 'Initial plan',
+      plan: { tasks: [{ id: 't1', title: 'Task 1', weight: 1, dependsOn: [], criteria: [{ id: 'c1', description: 'Human review', type: 'human' }] }] }
+    }, 'key-plan-1');
+
+    // First strategy omits expectedStrategyHash -> succeeds in M0.3
+    const first = missions.recordStrategy(agentCtx, created.missionId, {
+      expectedRevision: planned.revision,
+      reason: 'Initial strategy without prior hash'
+    }, 'k-init-strat-1');
+    assert.ok(first.strategyHash);
+    assert.equal(first.executionAuthorized, false);
+
+    // Second strategy without expectedStrategyHash -> fails REVISION_CONFLICT
+    assert.throws(
+      () => missions.recordStrategy(agentCtx, created.missionId, {
+        expectedRevision: planned.revision,
+        reason: 'Second strategy missing expectedStrategyHash'
+      }, 'k-init-strat-2'),
+      /expectedStrategyHash is required/i
     );
   } finally {
     store.close();

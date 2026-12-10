@@ -63,6 +63,21 @@ function defaultHint(schema, field) {
 function validateNode(value, schema, path, tool, issues) {
   if (!schema || typeof schema !== 'object') return;
 
+  if (schema.not && typeof schema.not === 'object') {
+    const notIssues = [];
+    validateNode(value, schema.not, path, tool, notIssues);
+    if (notIssues.length === 0) {
+      issues.push({
+        code: 'INVALID_INPUT',
+        tool,
+        field: path,
+        expected: describeType(schema),
+        message: `Value at "${path}" includes mutually exclusive fields forbidden by this variant`,
+        hint: defaultHint(schema, path)
+      });
+    }
+  }
+
   if (Array.isArray(schema.oneOf) || Array.isArray(schema.anyOf)) {
     const variants = schema.oneOf ?? schema.anyOf;
     const branchIssues = [];

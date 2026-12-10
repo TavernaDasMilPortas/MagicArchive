@@ -80,6 +80,14 @@ export function validateLifecycle(e,s){
  }
  if(type==='entity.used'){
   if(!hasText(p.entityId)||!hasText(p.entityHash))throw Error('Entity usage requires entityId and entityHash');
+  if(p.entityVersion!==undefined){
+   const validInt=Number.isSafeInteger(p.entityVersion)&&p.entityVersion>=1;
+   const validSemver=typeof p.entityVersion==='string'&&/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(p.entityVersion);
+   if(!validInt&&!validSemver)throw Error('Entity usage entityVersion must be integer >= 1 or semver string');
+  }
+  if(p.executionMode!==undefined&&!['skill_reference_only','native_subagent','primary_agent_role','service_checker_role','local_service_allowlisted'].includes(p.executionMode)){
+   throw Error('Invalid entity executionMode');
+  }
   if(p.entityKind==='skill_only'&&p.executionMode==='native_subagent')throw Error('Skill-only entity cannot claim native_subagent execution');
  }
 }

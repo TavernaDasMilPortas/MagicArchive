@@ -398,13 +398,21 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   });
  }
  function recordStrategy(ctx,mid,input,key){
-  assertShape(input,['expectedRevision','expectedStrategyHash','reason']);const p=projectOf(ctx),reason=shortText(input.reason,500),request={mid,...input,reason};
+  assertShape(input,['expectedRevision','expectedStrategyHash','reason'],['expectedRevision','reason']);const p=projectOf(ctx),reason=shortText(input.reason,500),request={mid,...input,reason};
   const previous=retry(ctx,'strategy',key,request);if(previous)return previous;
   const observed=resume(ctx,mid);checkRev({revision:observed.mission.revision},input.expectedRevision);
   return command(ctx,'strategy',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);
+   const priorStrategy=db.prepare("SELECT 1 FROM events WHERE project=? AND scope_id=? AND json_extract(body,'$.eventType')='mission.strategy_recorded' LIMIT 1").get(pid,r.scope_id);
    const preview=planStrategy(observed,results(ctx,mid),leaseView(pid,r));
-   if(!preview.strategyHash||preview.strategyHash!==input.expectedStrategyHash)fail('REVISION_CONFLICT','Strategy changed; prepare a fresh preview',409,true);
+   if(!preview.strategyHash)fail('INVALID_TRANSITION','Mission has no current plan; register a plan via revise_mission_plan before recording a strategy',422);
+   const providedHash=input.expectedStrategyHash??null;
+   if(priorStrategy){
+    if(!providedHash)fail('REVISION_CONFLICT','expectedStrategyHash is required because an initial strategy already exists; call list_mission_strategy or resume_mission to inspect it',409,true);
+    if(preview.strategyHash!==providedHash)fail('REVISION_CONFLICT','Strategy changed; prepare a fresh preview',409,true);
+   }else if(providedHash!==null&&preview.strategyHash!==providedHash){
+    fail('REVISION_CONFLICT','Strategy changed; prepare a fresh preview',409,true);
+   }
    const record={strategy:preview.strategy,strategyHash:preview.strategyHash,planVersion:preview.planVersion,planHash:preview.planHash,missionRevision:preview.missionRevision,reason,taskStates:preview.tasks.map(t=>({taskId:t.taskId,state:t.state,criteria:t.criteria})),executionAuthorized:false};
    const e=journal(ctx,r,'strategy_recorded',record,events);return {...record,eventId:e.eventId,at:e.occurredAt};
   });
