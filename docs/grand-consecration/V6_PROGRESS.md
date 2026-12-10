@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M5.1
-currentSlice: M5.2
+lastCompletedSlice: M5.2
+currentSlice: M5.3
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -29,21 +29,22 @@ commits:
   - d345ec315f1ab1dd6cd6b3e868b5ec41f3621979
   - 9f814dd1a093440e82e521f5a9a820e31c7755ce
   - 94279cb687608dbe6e5987fe964ede4585c9a228
+  - f5553a81d223ea0e2a02c49615df1ab7c5c9ea9d
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - packages/project-kit/checkers/guardian-gate.mjs
-  - packages/project-kit/checkers/runner.mjs
-  - tests/v6-m5-1-checkers.test.mjs
+  - apps/local-service/services/evaluations.mjs
+  - apps/local-service/services/chamber.mjs
+  - tests/v6-m5-2-chamber-evaluations.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
-  - command: "node --test tests/v6-m5-1-checkers.test.mjs tests/checkers.test.mjs"
-    result: "pass 4/4 (exit 0, 1.60s) em 2026-12-10"
+  - command: "node --test tests/v6-m5-2-chamber-evaluations.test.mjs tests/evaluations.test.mjs tests/v081-evals.test.mjs"
+    result: "pass 4/4 (exit 0, 0.71s) em 2026-12-10"
 blockers:
   - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
-nextSlice: "M5.2 — Câmara de Verificação & Avaliações independentes anti-simulação (apps/local-service/services/chamber.mjs, evaluations.mjs)"
-nextAction: "Inspecionar apps/local-service/services/chamber.mjs e evaluations.mjs para reforçar guarda anti-simulação, proveniência e bloqueio author == reviewer"
+nextSlice: "M5.3 — Portal Unity endurecido (packages/portal-unity/capabilities.mjs, test-runner.mjs)"
+nextAction: "Adicionar getUnityPortalReadiness integrando probe CLI, estado do Editor, inspeção estática e degradação honesta unity_editor_unavailable (BL04)"
 ```
 
 ## Ledger de Fatias V6
@@ -72,7 +73,8 @@ nextAction: "Inspecionar apps/local-service/services/chamber.mjs e evaluations.m
 | **M4.2** | `implemented_tested` | `d345ec3` | Endurecido `packages/project-kit/safe-path.mjs` (bloqueio de nomes curtos 8.3 `~1`, ADS `:stream`, UNC, colisões por case-folding Windows em `validateSafeBatchPaths`) e criado `apps/local-service/services/safe-leases.mjs` (`createSafeLeaseGuard`: bloqueio de symlinks/junctions em leases, conflitos compostos `.meta`/pasta e expiração segura com `fencingEpoch`). Verificado com `v6-m4-2`, `delegation` e `v6-m4-1` (`4/4 pass`). | Avançar para `M4.3` (Worktrees gerenciadas e gate de merge). |
 | **M4.3** | `implemented_tested` | `9f814dd` | Adicionados `preMergeCheck` (validação read-only de árvore limpa, origem limpa e `git merge-tree --write-tree` com exigência de aprovação humana) e `recoverInterruptedWorktree` (reconciliação segura sem apagar arquivos sujos) em `apps/local-service/services/managed-worktrees.mjs`. Verificado com `tests/v6-m4-3-managed-worktrees.test.mjs` e `integration-worktree` (`2/2 pass`). | Avançar para `M4.4` (Protocolo de coordenação Unity). |
 | **M4.4** | `implemented_tested` | `94279cb` | Criado `packages/portal-unity/coordination.mjs` (`createUnityCoordinationGuard`, `auditUnityMetaPairing`, `evaluateUnityVerificationState`, tabela `unity_asset_locks`): escrita exclusiva `.unity`/`.prefab`/`.meta`, bloqueio em PlayMode/compilação, auditoria estática de `.meta` órfãos/ausentes/GUIDs duplicados e honestidade BL04 quando Unity Editor está offline. Verificado com `v6-m4-4`, `portal-unity` e `unity-integration` (`5/5 pass`). | **Gate M4 atingido em fixtures!** Avançar para `M5.1` (Guardiões & Verificadores). |
-| **M5.1** | `implemented_tested` | *(commit desta fatia)* | Criado `packages/project-kit/checkers/guardian-gate.mjs` (`evaluateGuardianGate`) e endurecido `packages/project-kit/checkers/runner.mjs`: emissões explícitas de `baselineDigest`, `trustClass: 'observed_not_acceptance'`, `acceptanceAuthorized: false`, tratamento `incomplete_coverage` e bloqueio estrito de autoaceitação (`author == reviewer`). Verificado com `v6-m5-1` e `checkers` (`4/4 pass`). | Avançar para `M5.2` (Câmara & Avaliações independentes anti-simulação). |
+| **M5.1** | `implemented_tested` | `f5553a8` | Criado `packages/project-kit/checkers/guardian-gate.mjs` (`evaluateGuardianGate`) e endurecido `packages/project-kit/checkers/runner.mjs`: emissões explícitas de `baselineDigest`, `trustClass: 'observed_not_acceptance'`, `acceptanceAuthorized: false`, tratamento `incomplete_coverage` e bloqueio estrito de autoaceitação (`author == reviewer`). Verificado com `v6-m5-1` e `checkers` (`4/4 pass`). | Avançar para `M5.2` (Câmara & Avaliações independentes anti-simulação). |
+| **M5.2** | `implemented_tested` | *(commit desta fatia)* | Adicionados `evaluateWithIndependence` em `apps/local-service/services/evaluations.mjs` e `recommendChamberChoice` em `apps/local-service/services/chamber.mjs`: bloqueio explícito de `author == reviewer` (`INDEPENDENT_REVIEWER_REQUIRED`), rejeição de proveniência `simulated`/`self_attested`/`mock`/`synthetic` (`ANTI_SIMULATION_BLOCKED`) e preservação integral do gate humano (`acceptanceAuthorized: false`, `promotion: 'blocked'`). Verificado com `v6-m5-2`, `evaluations` e `v081-evals` (`4/4 pass`). | Avançar para `M5.3` (Portal Unity endurecido). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.

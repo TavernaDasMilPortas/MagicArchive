@@ -97,6 +97,32 @@ export function openEvaluations(db,data,{now=()=>new Date().toISOString()}={}){
   }
   return {entityId,version:input.version,snapshotHash,packageHash:row.package_hash,strata,unavailable,truncated:rows.length>50,staticTrialCount:strata.length,distinctSuiteCount:new Set(strata.map(s=>s.suiteHash)).size,distinctEnvironmentCount:new Set(strata.map(s=>s.environmentHash)).size,behavioralSampleCount:0,grade:null,ranking:null,graduationAuthorized:false,competenceInherited:false,limitations:['Only exact archived version and replayed static checks; no ancestor metrics, host trials or independent behavioral competence.','Multiple suites may overlap; counts are not independent sample sizes. Graduation remains blocked.']};
  }
+ function evaluateWithIndependence(ctx,input){
+  const p=user(ctx);assertShape(input,['trialId','authorPrincipalId','reviewerPrincipalId','evidenceProvenance'],['trialId','authorPrincipalId','reviewerPrincipalId']);
+  const author=String(input.authorPrincipalId).trim(),reviewer=String(input.reviewerPrincipalId).trim();
+  if(!author||!reviewer)fail('INVALID_INPUT','Author and reviewer principals required');
+  if(author===reviewer)fail('INDEPENDENT_REVIEWER_REQUIRED','Author cannot review its own candidate evaluation (BL06/R-V6-06)',403);
+  if(input.evidenceProvenance&&['simulated','self_attested','mock','synthetic'].includes(String(input.evidenceProvenance).toLowerCase()))fail('ANTI_SIMULATION_BLOCKED','Simulated or self-attested evaluation verdicts are forbidden',422);
+  const t=verifyTrial(ctx,input.trialId);
+  if(t.authority!=='core_static_artifact_checks'||t.promotion!=='blocked')fail('ANTI_SIMULATION_BLOCKED','Trial lacks verified Core static provenance',422);
+  const heldout=t.cases.filter(c=>c.split==='heldout');
+  const heldoutFailed=heldout.filter(c=>!c.passed).length;
+  const criticalFailed=t.cases.filter(c=>c.critical&&!c.passed).length;
+  return {
+   projectId:p,
+   trialId:t.trialId,
+   authorPrincipalId:author,
+   reviewerPrincipalId:reviewer,
+   independenceVerified:true,
+   heldoutCount:heldout.length,
+   heldoutFailed,
+   criticalFailed,
+   eligibleForHumanPromotionDecision:heldoutFailed===0&&criticalFailed===0,
+   acceptanceAuthorized:false,
+   promotion:'blocked',
+   authority:t.authority
+  };
+ }
  function list(ctx){const p=user(ctx);return {suites:db.prepare('SELECT suite_id AS suiteId,version,suite_hash AS suiteHash FROM evaluation_suites WHERE project_id=? ORDER BY suite_id,version DESC LIMIT 200').all(p),trials:db.prepare('SELECT trial_id AS trialId,suite_id AS suiteId,suite_version AS suiteVersion,package_hash AS packageHash FROM evaluation_trials WHERE project_id=? ORDER BY rowid DESC LIMIT 200').all(p),limitations:['Listing limited to 200 each; no promotion permission']}}
- return {prepare,trial,read,compare,list,reproduce,readReproduction,competenceEvidence,verifyTrial};
+ return {prepare,trial,read,compare,list,reproduce,readReproduction,competenceEvidence,verifyTrial,evaluateWithIndependence};
 }

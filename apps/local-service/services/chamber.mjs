@@ -56,7 +56,25 @@ export function openChamber(db,{missions,worktrees,now=()=>new Date().toISOStrin
   }else b.state='cancelled';
   return tx(()=>{const r=latest(p,input.chamberId);if(r.body_hash!==old.chamberHash)fail('REVISION_CONFLICT','Chamber changed during action',409,true);b.revision++;b.previousHash=old.chamberHash;b.lastActionHash=actionHash;b.updatedAt=now();return insert(b)})
  }
+ function recommendChamberChoice(ctx,input){
+  const p=user(ctx);assertShape(input,['chamberId','authorPrincipalId','reviewerPrincipalId','preferredAlternativeId','evidenceProvenance'],['chamberId','authorPrincipalId','reviewerPrincipalId','preferredAlternativeId']);
+  if(String(input.authorPrincipalId).trim()===String(input.reviewerPrincipalId).trim())fail('INDEPENDENT_REVIEWER_REQUIRED','Author cannot review its own chamber alternatives',403);
+  if(input.evidenceProvenance&&['simulated','self_attested','mock','synthetic'].includes(String(input.evidenceProvenance).toLowerCase()))fail('ANTI_SIMULATION_BLOCKED','Simulated chamber verdict is forbidden',422);
+  const c=view(latest(p,input.chamberId));
+  if(c.state!=='compared'||!c.comparison)fail('INVALID_TRANSITION','Chamber must reach compared state before review',422);
+  const eligible=c.comparison.eligibleForTechnicalReview??[];
+  const recommendedEligible=eligible.includes(input.preferredAlternativeId);
+  return {
+   chamberId:c.chamberId,
+   reviewerPrincipalId:input.reviewerPrincipalId,
+   preferredAlternativeId:input.preferredAlternativeId,
+   recommendedEligible,
+   acceptanceAuthorized:false,
+   mergeAuthorized:false,
+   requiresLocalUserApproval:true
+  };
+ }
  function read(ctx,id){return view(latest(user(ctx),id))}
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM chamber_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM chamber_revisions b WHERE b.project_id=a.project_id AND b.chamber_id=a.chamber_id) ORDER BY a.chamber_id LIMIT 100').all(p).map(view)}}
- return {prepare,action,read,list};
+ return {prepare,action,recommendChamberChoice,read,list};
 }
