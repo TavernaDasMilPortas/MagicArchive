@@ -20,6 +20,7 @@ import { resolveAppBinding, resolvePersistentAppBinding } from '../../scripts/pi
 import { readPilotJson } from '../../scripts/pilot-resume.mjs';
 import {
   getProjectActivationSummary,
+  listAuthorizedProjects,
   requestProjectConsentForWorkspace,
   resolveAuthorizedProject
 } from '../../scripts/project-bootstrap.mjs';
@@ -255,6 +256,7 @@ function getCachedCaller(pilot) {
 }
 
 const APP_TOOL_ALLOWED_KEYS = {
+  portal_list_projects: new Set(),
   portal_check_activation: new Set(['expectedProjectId', 'workspaceRoot']),
   portal_get_summary: new Set(['expectedProjectId']),
   portal_get_desk:new Set(['expectedProjectId','cursor','query']),
@@ -595,6 +597,10 @@ async function handleBootstrapOnboardingAppTool(name, args, opts) {
 
 async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
   const args = validateAppOnlyToolArgs(name, rawArgs);
+  if(name==='portal_list_projects'){
+    const payload=opts.bootstrapDataDir&&!opts.persistentReceipt?listAuthorizedProjects(opts.bootstrapDataDir):{items:pinned?[{projectId:pinned,label:pinned}]:[],truncated:false};
+    return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
+  }
   if (opts.bootstrapDataDir && !opts.persistentReceipt && (name === 'portal_check_activation' || name === 'portal_request_local_consent')) {
     return handleBootstrapOnboardingAppTool(name, args, opts);
   }
@@ -798,7 +804,7 @@ export async function bridgeCallAsync(name, args, {
 
   if (APP_ONLY_PORTAL_TOOL_NAMES.includes(name)) {
     if (bootstrapDataDir && !persistentReceipt) {
-      if (name === 'portal_check_activation' || name === 'portal_request_local_consent') {
+      if (name === 'portal_check_activation' || name === 'portal_request_local_consent' || name==='portal_list_projects') {
         return handleAppOnlyPortalTool(name, args, args?.expectedProjectId ?? null, opts);
       }
       if (!args?.expectedProjectId) throw Error('PORTAL_PROJECT_SELECTOR_INVALID');

@@ -76,6 +76,7 @@ export function runNativePortalSmoke() {
  */
 export async function exerciseNativePortal(context, { projectId, port, mcp, decideIntent, screenshotDir }) {
   const page = await context.newPage();
+  await page.setViewportSize({width:1440,height:900});
   const errors = [];
   const calls = [];
   let inFlight = 0;
@@ -181,7 +182,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     assert.equal(await page.evaluate(() => window.openedDashboard), 'http://127.0.0.1:' + port + '/');
 
     // Foundation preview + paginated artifact read
-    await frame.getByRole('button', { name: 'Fundação', exact: true }).click();
+    await frame.locator('.aa-sidebar').getByRole('button', { name: 'Fundação', exact: true }).click();
     await frame.getByRole('heading', { name: 'Inspeção de artefatos propostos' }).waitFor();
     await frame.getByRole('button', { name: 'Carregar lista de artefatos' }).click();
     await frame.getByRole('button', { name: 'Ler', exact: true }).waitFor({ state: 'visible' });
@@ -201,7 +202,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     assert(calls.includes('portal_request_local_consent'));
 
     // Map camera zoom, pan, hit-test and FPS measurement inside real Chromium
-    await frame.getByRole('button', { name: 'Biblioteca Arcana', exact: true }).click();
+    await frame.locator('.aa-sidebar').getByRole('button', { name: 'Biblioteca Arcana', exact: true }).click();
     await frame.getByRole('heading', { name: 'Mapa da Biblioteca' }).waitFor();
     if (await frame.locator('#map-controls').isVisible()) {
       await frame.getByRole('button', { name: 'Ampliar mapa' }).click();

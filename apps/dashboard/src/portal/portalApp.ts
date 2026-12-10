@@ -229,7 +229,7 @@ export function mountNativeArcanePortal(
     atlasImages.set(p.page, img);
   }
 
-  // Construct DOM purely with createElement + textContent (zero innerHTML)
+  // Construct DOM purely with createElement + textContent (sem HTML arbitrário)
   container.replaceChildren();
   const root = makeEl('div', { id: 'ma-portal-root', className: 'ma-portal', attrs: { 'data-theme': 'arcane', 'data-ui-state': uiState } });
 
@@ -1386,9 +1386,10 @@ export function mountNativeArcanePortal(
   btnRequestOnboardingConsent.addEventListener('click', () => { void requestConsentFromUi('activate_project'); });
   btnReopenConsent.addEventListener('click', () => { void requestConsentFromUi('activate_project'); });
   btnVerifyConsent.addEventListener('click', () => { void verifyConsentNow(); });
-  btnSwitchWorkspace.addEventListener('click', () => {
+  function resetWorkspace() {
     stopConsentPolling();
     ++viewEpoch;++artifactEpoch;
+    knownWorkspaceRoot=null;workspaceInput.value='';
     pinnedProject = null;lastPayload=null;selectedMissionId=null;currentWorld=null;currentLayout=null;previewData=null;artifactPage=null;localDashboardUrl=null;
     roomItems.replaceChildren();sectionItems.replaceChildren();artifactBody.textContent='';agentsGrid.replaceChildren();proposedGrid.replaceChildren();
     options.onContext?.(null,'no_project',true);
@@ -1400,9 +1401,17 @@ export function mountNativeArcanePortal(
       scope: 'read_only',
       projectId: null,
       surface: 'open_arcane_library',
-      activation: { status: 'unlinked', rootPath: knownWorkspaceRoot }
+      activation: { status: 'unlinked' }
     });
-  });
+  }
+  btnSwitchWorkspace.addEventListener('click',resetWorkspace);
+  async function selectAuthorizedProject(projectId:string){
+    resetWorkspace();const epoch=++viewEpoch;
+    const res=await transport.callTool('portal_check_activation',{expectedProjectId:projectId});
+    const data=toolValue(res) as PortalPayload;
+    if(data.projectId!==projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+    if(!destroyed&&epoch===viewEpoch)renderResult(data);
+  }
 
   const openLocalDashHandler = async () => {
     if (!localDashboardUrl) {
@@ -1514,6 +1523,8 @@ export function mountNativeArcanePortal(
     drawMap,
     renderResult,
     openSurface,
+    resetWorkspace,
+    selectAuthorizedProject,
     getUiState: () => uiState,
     destroy() {
       destroyed = true;

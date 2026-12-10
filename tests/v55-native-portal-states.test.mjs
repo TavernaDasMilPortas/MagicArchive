@@ -504,7 +504,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       // State 5: library_ready with real world layout -> map controls active, room tabs switch cleanly
       window.pushActiveWorld();
       await waitFor(() => root.getAttribute('data-ui-state') === 'library_ready');
-      doc.querySelector('[data-surface="open_arcane_foundation"]').click();
+      doc.querySelector('[data-page-target="foundation"]').click();
       await waitFor(() => doc.getElementById('room-title').textContent === 'Fundação');
       const state5 = {
         uiState: root.getAttribute('data-ui-state'),
@@ -512,7 +512,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
         inspectVisibleOnFoundation: !doc.getElementById('inspect-panel').hidden,
         zoomDisabledAfterBackToMap: null
       };
-      doc.querySelector('[data-surface="open_arcane_library"]').click();
+      doc.querySelector('[data-page-target="library"]').click();
       await waitFor(() => doc.getElementById('room-title').textContent === 'Mapa da Biblioteca');
       state5.zoomDisabledAfterBackToMap = doc.getElementById('zoom-in').disabled;
 

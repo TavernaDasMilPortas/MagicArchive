@@ -10,6 +10,7 @@ export const PORTAL_TOOL_NAMES = [
   'open_arcane_forge'
 ];
 export const APP_ONLY_PORTAL_TOOL_NAMES = [
+  'portal_list_projects',
   'portal_check_activation',
   'portal_get_summary',
   'portal_get_desk',
@@ -55,6 +56,7 @@ export function appOnlyPortalTools(projectId) {
   const pin = { type: 'string', enum: [projectId], description: 'Pinned authorized project ID.' };
   const appMeta = { ui: { visibility: ['app'] } };
   return [
+    {name:'portal_list_projects',description:'List locally authorized project IDs and display labels; never selects a project automatically.',inputSchema:{type:'object',properties:{},additionalProperties:false},_meta:appMeta},
     {
       name:'portal_request_task_authority',
       description:'Prepare one task authorization intent only, then request the separate local confirmation GUI. Never approves.',

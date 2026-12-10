@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations } from '../apps/local-service/migrations.mjs';
 import {
@@ -134,6 +134,14 @@ export function resolveAuthorizedProject(expectedProjectId, { dataDir, requireHm
   } finally {
     db.close();
   }
+}
+
+// Only previously granted, reverified local projects. No filesystem paths or tokens.
+export function listAuthorizedProjects(dataDir){
+ const dir=join(dataDir,'projects');if(!existsSync(dir))return {items:[],truncated:false};
+ const entries=readdirSync(dir,{withFileTypes:true}).filter(e=>e.isFile()&&/^project-[a-f0-9]{16}\.json$/.test(e.name)).sort((a,b)=>a.name.localeCompare(b.name));
+ const items=[];for(const e of entries.slice(0,100)){try{const v=resolveAuthorizedProject(e.name.slice(0,-5),{dataDir});items.push({projectId:v.projectId,label:basename(v.root).slice(0,120)});}catch{/* no revoked, invalid or unverified projects */}}
+ return {items,truncated:entries.length>100};
 }
 
 export function getProjectActivationSummary(dataDir, { workspaceRoot = null, expectedProjectId = null, port = 47831 } = {}) {
