@@ -49,8 +49,22 @@ test('M6: hooks resolve MAGICARCHIVE_PLUGIN_DATA & LOCALAPPDATA fallback, correl
 
   // Verify resolveObserverDataDir supports MAGICARCHIVE_PLUGIN_DATA and LOCALAPPDATA fallback
   assert.equal(resolveObserverDataDir({ workspacePaths: [root] }, { MAGICARCHIVE_PLUGIN_DATA: data }), data);
-  assert.equal(resolveObserverDataDir({ workspacePaths: [root] }, { LOCALAPPDATA: dir }), data);
-  assert.equal(resolveObserverDataDir({ workspacePaths: [join(dir, 'unregistered')] }, { LOCALAPPDATA: dir }), null);
+  // LOCALAPPDATA is a Windows convention. On POSIX exercise the actual
+  // isolated HOME fallback rather than changing production path resolution.
+  if (process.platform === 'win32') {
+    assert.equal(resolveObserverDataDir({ workspacePaths: [root] }, { LOCALAPPDATA: dir }), data);
+    assert.equal(resolveObserverDataDir({ workspacePaths: [join(dir, 'unregistered')] }, { LOCALAPPDATA: dir }), null);
+  } else {
+    const home = join(dir, 'isolated-home');
+    const posixData = join(home, '.local', 'share', 'magicarchive', 'data');
+    mkdirSync(join(posixData, 'projects'), {recursive:true});
+    writeFileSync(join(posixData, 'projects', `${pid}.json`), JSON.stringify({projectId:pid,root,token,port,data:posixData}));
+    const probe = spawnSync(process.execPath, ['--input-type=module','-e',
+      "import {resolveObserverDataDir} from './plugins/antigravity/scripts/observe.mjs'; console.log(JSON.stringify([resolveObserverDataDir({workspacePaths:[process.argv[1]]},{}),resolveObserverDataDir({workspacePaths:[process.argv[2]]},{})]));",
+      root, join(dir,'unregistered')], {env:{...process.env,HOME:home},encoding:'utf8',timeout:5000});
+    assert.equal(probe.status,0,probe.stderr);
+    assert.deepEqual(JSON.parse(probe.stdout),[posixData,null]);
+  }
 
   const env = { ...process.env, MAGICARCHIVE_DATA: data, MAGICARCHIVE_PORT: String(port), MAGICARCHIVE_CONFIG: configPath, MAGICARCHIVE_UPDATE_BOOT: '' };
   const srv = spawn(process.execPath, ['apps/local-service/server.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -157,6 +171,23 @@ test('M6: hooks resolve MAGICARCHIVE_PLUGIN_DATA & LOCALAPPDATA fallback, correl
     assert.equal(metrics.hookDiagnostics.status, 'active');
     assert.equal(metrics.hookDiagnostics.eventsObserved, 1);
     assert.equal(metrics.hookDiagnostics.correlatedEventsCount, 1);
+
+    // M6.4: the scoped live HTTP API actually exposes the new projection,
+    // while retaining the legacy metrics contract and separate consent.
+    const apiMetrics = async projectId => fetch(`http://127.0.0.1:${port}/api/metrics?project=${encodeURIComponent(projectId)}`,{headers:{Authorization:`Bearer ${token}`}});
+    const live = await apiMetrics(pid);
+    assert.equal(live.status,200);
+    const payload = await live.json();
+    const report = payload.observatoryReport;
+    assert.equal(report.schemaVersion,1);
+    assert.equal(report.contextEconomy.internalCoreBytesRead.value,payload.internalCoreBytesRead);
+    assert.equal(report.contextEconomy.contextBytesReturned.value,payload.contextBytesReturned);
+    assert.equal(report.invocations.totalObservations.status,'unavailable');
+    assert.equal(report.tokens.value,null);
+    assert.equal(report.quota.remaining,null);
+    assert.equal(report.hostVerified,false);
+    assert.equal((await apiMetrics('project-0000000000000001')).status,403);
+
 
     const caps = await caller.call('get_companion_capabilities', {});
     assert.equal(caps.core.hookDiagnostics.eventsObserved, 1);
