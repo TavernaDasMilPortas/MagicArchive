@@ -794,6 +794,10 @@ const server = createServer(async (req, res) => {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
       try {
+        const target=listAcademyJournal(data,project).find(op=>op.type==='install'&&op.operationId===a.operationId);
+        if(!target)throw new CommandError('NOT_FOUND','Install operation not found in project',404);
+        requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.rollback',targetPaths:(target.files??[]).map(f=>f.relativePath),targetHash:target.packageHash});
+        if(a.force===true)throw new CommandError('POLICY_DENIED','Forced rollback cannot overwrite post-install customizations; resolve conflicts explicitly',403);
         const rb = rollbackCandidate(data, project, conf.root, id(a.operationId, 'operationId'), {
           reason: a.reason,
           force: a.force === true,
@@ -1391,10 +1395,10 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/foundation/status') {
       const viewMode = u.searchParams.get('view') === 'compact' ? 'compact' : 'full';
       if (viewMode === 'compact') {
-        const summary = getFoundationStatus(store.db, project, { ...(conf ? { dataDir: data, root: conf.root } : {}), view: 'compact' });
+        const summary = getFoundationStatus(store.db, project, { ...(conf ? { dataDir: data, root: conf.root } : {}), view: 'compact',recover:false });
         return json(res, 200, { ...summary, latestJob: demo ? null : (foundationJobs.latestJob(project) ?? foundationJobs.latest(project)) });
       }
-      const st = getFoundationStatus(store.db, project, conf ? { dataDir: data, root: conf.root } : {});
+      const st = getFoundationStatus(store.db, project, conf ? { dataDir: data, root: conf.root,recover:false } : {});
       return json(res, 200, {...st,guidance:demo?null:foundationGuidance.get(project),revisionJob:demo?null:foundationJobs.latest(project)});
     }
     if (req.method === 'GET' && u.pathname === '/api/foundation/section') {
@@ -1638,14 +1642,14 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/foundation/preview') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot preview project foundation' });
       if (!conf) throw Error('Project not registered');
-      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
+      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root,recover:false });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
       return json(res, 200, buildFoundationPreview(conf.root, st.session, previewSelectionForSession(st.session), null, { db: store.db }));
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/preview') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot preview project foundation' });
       if (!conf) throw Error('Project not registered');
-      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
+      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root,recover:false });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
       const a = await body(req);
       const sel = previewSelectionFromBody(a);
@@ -1828,7 +1832,7 @@ const server = createServer(async (req, res) => {
         if(plan.resumed)return json(res,200,{resumed:true,session:plan.session});
         const prior=getFoundationStatus(store.db,project).session;
         if(prior?.approval||prior?.stage==='approval'||prior?.materialization)return json(res,409,{error:'Approved or materialized Foundation requires reviewed regeneration or recovery',code:'REVISION_CONFLICT'});
-        const result=startOrResumeFoundation(store.db,data,project,conf.root,{...plan.opts,cacheFile});
+        const result=startOrResumeFoundation(store.db,data,project,conf.root,{...plan.opts,cacheFile,recover:false});
         metrics.recordContextBytes(project,'foundation_propose',result.session.observableCosts.discoveryBytesRead);
         return json(res,200,result);
       }
@@ -1836,6 +1840,7 @@ const server = createServer(async (req, res) => {
       if(a.force===true){const prior=getFoundationStatus(store.db,project).session;if(prior?.approval||prior?.stage==='approval')return json(res,409,{error:'Approved Foundation cannot be replaced by force discovery; use reviewed regeneration or recovery',code:'REVISION_CONFLICT'});if(prior?.materialization)return json(res,409,{error:'Use a regeneração com continuidade de aprendizado para uma biblioteca já fundada'});if(prior?.proposal?.revisions?.length)return json(res,409,{error:'Preserve accepted semantic revisions; use continuity-aware regeneration instead of force'});}
       const resFound = startOrResumeFoundation(store.db, data, project, conf.root, {
         forceRediscover: a.force === true,
+        recover:false,
         cacheFile,
         maxFiles: a.maxFiles,
         focusPaths:a.focusPaths,rootScopes:a.rootScopes,
@@ -1885,6 +1890,10 @@ const server = createServer(async (req, res) => {
       if (demo || !actor.admin) return json(res, 403, { error: 'Foundation materialization requires local user token' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
+      const current=getFoundationStatus(store.db,project).session;
+      if(!current?.approval||current.approval.proposalHash!==current.proposal?.proposalHash)throw new CommandError('POLICY_DENIED','Current reviewed Foundation approval required',403);
+      if(a.expectedProposalHash!==undefined&&a.expectedProposalHash!==current.proposal.proposalHash)throw new CommandError('REVISION_CONFLICT','Foundation proposal changed',409);
+      requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'foundation.materialize',targetHash:current.proposal.proposalHash});
       const session = materializeFoundation(store.db, data, project, conf.root, {
         approvedDocConflicts: a.approvedDocConflicts ?? {},
         reconciliationDecisions: a.reconciliationDecisions
@@ -1894,6 +1903,10 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/foundation/activate') {
       if (demo || !actor.admin || !conf) return json(res, 403, { error: 'Foundation activation requires registered project and local user token' });
       const a = await body(req);
+      const current=getFoundationStatus(store.db,project).session;
+      if(!current?.materialization||current.materialization.proposalHash!==current.proposal?.proposalHash)throw new CommandError('POLICY_DENIED','Current materialized Foundation required',403);
+      if(a.expectedProposalHash!==undefined&&a.expectedProposalHash!==current.proposal.proposalHash)throw new CommandError('REVISION_CONFLICT','Foundation proposal changed',409);
+      requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'foundation.activate',targetHash:current.proposal.proposalHash});
       const session = confirmFoundationActivation(store.db, project, {
         confirmations: a.confirmations,
         confirmedHostIds: a.confirmedHostIds,
@@ -1916,7 +1929,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && u.pathname === '/api/foundation/quality') {
       if (demo) return json(res, 403, { error: 'Demo mode cannot inspect project quality gates' });
       if (!conf) throw Error('Project not registered');
-      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root });
+      const st = getFoundationStatus(store.db, project, { dataDir: data, root: conf.root,recover:false });
       if (!st.session) return json(res, 404, { error: 'Foundation session not found' });
       const wantsCompact = u.searchParams.get('compact') === 'true' && u.searchParams.get('full') !== 'true';
       const wantsRecompute = u.searchParams.get('recompute') === 'true' || !st.session.qualityReport;
@@ -2353,6 +2366,7 @@ process.on('SIGTERM',()=>beginShutdown('signal'));
 server.listen(port, '127.0.0.1', () => {
   if (!demo && !process.env.MAGICARCHIVE_UPDATE_BOOT) {
     for (const c of configs()) {
+      if(sharedPeerExists(data,c.projectId))continue;
       try {
         recoverPendingFoundationJournals(store.db, data, c.projectId, c.root);
       } catch {

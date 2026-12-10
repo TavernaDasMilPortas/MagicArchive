@@ -100,7 +100,7 @@ try {
       });
       const composed = plan.resumed
         ? { resumed: true, session: plan.session }
-        : startOrResumeFoundation(db, dataDir, projectId, absRoot, { ...plan.opts, cacheFile });
+        : startOrResumeFoundation(db, dataDir, projectId, absRoot, { ...plan.opts, cacheFile,recover:false });
       const proposalHash = composed.session?.proposal?.proposalHash ?? null;
       receipt = {
         receiptId: `rcpt-comp-${hash(`${jobId}:${proposalHash}`).slice(0, 16)}`,

@@ -884,7 +884,7 @@ export function recoverPendingFoundationJournals(db, dataDir, projectId, root) {
 }
 
 export function getFoundationStatus(db, projectId, opts = {}) {
-  if (opts.dataDir && opts.root) {
+  if (opts.dataDir && opts.root && opts.recover !== false) {
     recoverPendingFoundationJournals(db, opts.dataDir, projectId, opts.root);
   }
   if (opts.view === 'compact') {
@@ -913,7 +913,9 @@ export function canRecomposeMigratedFoundation(session){
 export function startOrResumeFoundation(db, dataDir, projectId, root, opts = {}) {
   id(projectId, 'projectId');
   const absRoot = realpathSync(resolve(root));
-  const recovery = recoverPendingFoundationJournals(db, dataDir, projectId, absRoot);
+  const prior = loadSession(db, projectId);
+  if(opts.forceRediscover&& !opts.isRegeneration && (prior?.approval||prior?.materialization))throw Error('FOUNDATION_APPROVAL_PROTECTED: use reviewed regeneration or recovery');
+  const recovery = opts.recover === false ? {recoveredFoundation:[],recoveredAcademy:[],conflicts:[],deferredToCoreRecovery:true} : recoverPendingFoundationJournals(db, dataDir, projectId, absRoot);
   const existing = loadSession(db, projectId);
   if (
     existing &&
