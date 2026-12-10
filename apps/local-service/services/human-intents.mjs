@@ -113,5 +113,12 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    return publicView(next);
   });
  }
- return {request,read,current,currentSummaries,readForDecision,decide};
+ function pendingForMission(ctx,m){
+  const p=principal(ctx);if(!m.plan||['archived','validated','cancelled'].includes(m.state))return {items:[],truncated:false};
+  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND json_extract(body,'$.preview.missionId')=? AND json_extract(body,'$.preview.planHash')=? ORDER BY rowid DESC LIMIT 513").all(p,m.missionId,m.plan.hash);
+  const seen=new Set(),items=[];
+  for(const entry of rows.slice(0,512)){const b=view(entry),taskId=b.preview.taskId;if(seen.has(taskId)||!m.plan.tasks.some(t=>t.id===taskId))continue;seen.add(taskId);const v=publicView(b);if(v.state==='pending'||v.state==='expired')items.push({intentId:v.intentId,taskId,state:v.state,planVersion:v.preview.planVersion});}
+  return {items:items.slice(0,30),truncated:rows.length>512||items.length>30};
+ }
+ return {request,read,current,currentSummaries,pendingForMission,readForDecision,decide};
 }

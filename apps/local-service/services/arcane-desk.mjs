@@ -18,8 +18,14 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  const guardians=safe(sources.guardians,v=>page(v,g=>row('guardian',g.id??g.checkerId,g.title??g.name??g.id,null,g.description),30));
  const attention=new Map();function add(x){if(x?.id)attention.set(x.kind+':'+x.id,x)}
  if(foundation.available&&foundation.eligible&&!foundation.approval)add(row('foundation',foundation.proposalHash,'Revisar proposta da Fundação','pending','Aprovação local necessária',null,null,1));
- for(const q of focus?.questions?.items??[])if(!terminal.has(q.state))add(q);
- for(const q of focus?.intents??[])add(q);
+ let attentionPartial=false,attentionTruncated=false;
+ for(const m of missions.items.filter(x=>!terminal.has(x.state))){
+  const result=safe(()=>sources.missionAttention(m.id),v=>({questions:page(v.questions,q=>row('question',q.questionId,q.question??q.context,q.stale?'stale':q.expired?'expired':q.state,q.blocking?'Bloqueante':'Consultiva',m.id,q.taskId,q.blocking?0:2),30),intents:page(v.intents,x=>row('intent',x.intentId,'Autorização de tarefa '+x.taskId,x.state,'Decisão humana pelo canal local',m.id,x.taskId,1),30),truncated:v.intents?.truncated===true}));
+  if(!result.available){attentionPartial=true;continue;}
+  attentionTruncated||=result.truncated||result.questions.truncated||result.intents.truncated;
+  for(const q of result.questions.items)if(!terminal.has(q.state))add(q);
+  for(const q of result.intents.items)add(q);
+ }
  for(const q of council.items)if(!terminal.has(q.state))add(q);
  for(const m of missions.items)if(['blocked','awaiting_creator','review','implemented'].includes(m.state))add({...m,priority:m.state==='blocked'?0:2});
  for(const q of learning.items)if(!terminal.has(q.state))add(q);
@@ -28,5 +34,5 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  const all=[...missions.items,...guild.items,...council.items,...learning.items,...tools.items,...guardians.items,...inbox,...(knowledge?.items??[])];
  const norm=s=>s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
  const matches=new Map();if(query)for(const x of all)if(x.kind==='knowledge'||norm([x.title,x.id,x.detail,x.kind].join(' ')).includes(norm(query)))matches.set(x.kind+':'+x.id,x);
- return {contractVersion:1,projectId:ctx.projectId,availability:'available',generatedAt:new Date().toISOString(),scope:'read_only',missions,focus,council,learning,guild,tools,foundation,unity,guardians,attention:{items:inbox.slice(0,80),truncated:inbox.length>80||missions.truncated||Boolean(focus?.questions?.truncated)||council.truncated||learning.truncated,partial:!missions.available||!council.available||!learning.available||!foundation.available||Boolean(focus&&!focus.available),scope:'current_mission_page_and_first_active_mission'},search:query?{query,items:[...matches.values()].slice(0,60),truncated:matches.size>60||missions.truncated||guild.truncated||council.truncated||learning.truncated||Boolean(knowledge?.truncated),knowledgeAvailable:knowledge?.available===true}:null,limitations:['Atenção e busca abrangem a página consultada e a primeira missão ativa, não todo o acervo.','Relatos e definições não comprovam instâncias de execução.']};
+ return {contractVersion:1,projectId:ctx.projectId,availability:'available',generatedAt:new Date().toISOString(),scope:'read_only',missions,focus,council,learning,guild,tools,foundation,unity,guardians,attention:{items:inbox.slice(0,80),truncated:inbox.length>80||missions.truncated||attentionTruncated||council.truncated||learning.truncated,partial:!missions.available||!council.available||!learning.available||!foundation.available||Boolean(focus&&!focus.available)||attentionPartial,scope:'current_mission_page'},search:query?{query,items:[...matches.values()].slice(0,60),truncated:matches.size>60||missions.truncated||guild.truncated||council.truncated||learning.truncated||Boolean(knowledge?.truncated),knowledgeAvailable:knowledge?.available===true}:null,limitations:['Atenção e busca abrangem todas as missões da página consultada, não todo o acervo.','Relatos e definições não comprovam instâncias de execução.']};
 }

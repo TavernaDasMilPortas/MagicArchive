@@ -291,7 +291,7 @@ const fixedReads=new Set([
 ]);
 const dynamicReads=[
  /^\/api\/v1\/council\/[a-zA-Z0-9._:-]{1,128}(?:\/evidence)?$/,
- /^\/api\/v1\/missions\/[a-zA-Z0-9._:-]{1,128}(?:\/(?:resume|plan|evidence|tasks|questions|events|history|handoff|acceptance|strategy|bindings|branches|transitions|criteria|compensations))?$/,
+ /^\/api\/v1\/missions\/[a-zA-Z0-9._:-]{1,128}(?:\/(?:resume|diagnose|handoff|results|strategy|compensations))?$/,
  /^\/api\/v1\/questions\/[a-zA-Z0-9._:-]{1,128}$/,
  /^\/api\/v1\/operations\/[a-zA-Z0-9._:-]{1,128}$/,
  /^\/api\/v1\/human-intents\/[a-zA-Z0-9._:-]{1,128}$/,

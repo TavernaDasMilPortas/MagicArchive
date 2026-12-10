@@ -517,6 +517,7 @@ const server = createServer(async (req, res) => {
       return json(res,200,buildArcaneDesk(ctx,{
         missions:cursor=>missions.list(ctx,{cursor,limit:25}),
         resume:mid=>{const v=missions.resume(ctx,mid);return {...v,humanIntents:humanIntents.currentSummaries(ctx,v)}},
+        missionAttention:mid=>{const m=missions.read(ctx,mid);return {questions:missions.questions(ctx,mid,{limit:30}),intents:humanIntents.pendingForMission(ctx,m)}},
         council:()=>council.listRequests(ctx,{limit:30}),
         learning:()=>learningCuration.list(ctx,{limit:30}),
         catalog:()=>loadCatalog(conf.root,{projectId:project}),

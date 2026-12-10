@@ -44,6 +44,7 @@ export class McpAppTransport implements PortalTransport {
   private readonly timeoutMs: number;
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private readonly waitQueue: Array<() => void> = [];
+  private disposed=false;
   private readonly notifHandlers = new Set<(method: string, params: unknown) => void>();
   private readonly stateHandlers = new Set<(state: PortalSessionState, detail?: string) => void>();
   private readonly targetWindow: Window;
@@ -91,7 +92,7 @@ export class McpAppTransport implements PortalTransport {
 
   private handleMessage(e: MessageEvent) {
     const parentWin = this.targetWindow.parent;
-    if (parentWin && parentWin !== this.targetWindow && e.source !== parentWin) return;
+    if (this.disposed||!parentWin||parentWin===this.targetWindow||e.source!==parentWin)return;
     const msg = e.data;
     if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0') return;
     if (msg.id !== undefined && this.pending.has(msg.id) && !msg.method) {
@@ -116,6 +117,7 @@ export class McpAppTransport implements PortalTransport {
 
   private sendRequest<T>(method: string, params?: Record<string, unknown>): Promise<T> {
     return new Promise<T>((resolve, reject) => {
+      if(this.disposed)return reject(new Error('Transport encerrado'));
       const id = ++this.nextId;
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -152,14 +154,14 @@ export class McpAppTransport implements PortalTransport {
   async initialize(): Promise<{ hostInfo?: unknown; variables?: HostThemeVariables }> {
     this.setState('connecting', 'Conectando ao host MCP Apps...');
     try {
-      const result = await this.sendRequest<{ hostInfo?: unknown; styles?: { variables?: HostThemeVariables } }>('ui/initialize', {
+      const result = await this.sendRequest<{ hostInfo?: unknown; styles?: { variables?: HostThemeVariables };hostContext?:{styles?:{variables?:HostThemeVariables}} }>('ui/initialize', {
         protocolVersion: '2026-01-26',
         appInfo: { name: 'MagicArchive', version: '0.9.0' },
         appCapabilities: {}
       });
       this.sendRaw({ method: 'ui/notifications/initialized' });
       this.setState('ready', 'Conectado via MCP Apps');
-      return { hostInfo: result?.hostInfo, variables: result?.styles?.variables };
+      return { hostInfo: result?.hostInfo, variables: result?.hostContext?.styles?.variables??result?.styles?.variables };
     } catch (err) {
       this.setState('degraded', err instanceof Error ? err.message : 'Host MCP Apps indisponível');
       throw err;
@@ -168,6 +170,7 @@ export class McpAppTransport implements PortalTransport {
 
   async callTool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T> {
     await this.acquireSlot();
+    if(this.disposed){this.releaseSlot();throw Error('Transport encerrado');}
     const prevState = this._state;
     if (prevState === 'ready') this.setState('busy', name);
     try {
@@ -190,13 +193,15 @@ export class McpAppTransport implements PortalTransport {
   }
 
   dispose() {
+    this.disposed=true;
     this.targetWindow.removeEventListener('message', this.messageListener);
     for (const [, p] of this.pending) {
       clearTimeout(p.timer);
       p.reject(new Error('Transport encerrado'));
     }
     this.pending.clear();
-    this.waitQueue.length = 0;
+    for(const wake of this.waitQueue.splice(0))wake();
+    this.notifHandlers.clear();this.stateHandlers.clear();
   }
 }
 
@@ -319,7 +324,8 @@ export class LocalHttpTransport implements PortalTransport {
   }
 
   async openLink(url: string): Promise<void> {
-    window.open(url, '_blank', 'noopener');
+    const target=new URL(url);if(target.origin!==new URL(this.baseUrl).origin)throw Error('Somente fallback local autorizado');
+    window.open(target.href, '_blank', 'noopener');
   }
 
   dispose() {}
