@@ -313,7 +313,8 @@ const council=openCouncil(store.db,{
   if(input.taskId&&!m.plan.tasks.some(t=>t.id===input.taskId))throw new CommandError('INVALID_INPUT','Council task is outside current mission plan',400);
   return m;
  },
- resolveEvidence:councilEvidence
+ resolveEvidence:councilEvidence,
+ verifyNativeReview:(ctx,request,dispatchId)=>nativeExecution.verifyReview(ctx,request,dispatchId)
 });
 const temporaryMages=openTemporaryMages(store.db,{missions,rootFor,catalogFor:p=>loadCatalog(rootFor(p),{projectId:p}).agents,resolveEvidence:councilEvidence});
 // Merge durable permanent definitions into the same catalog consumed by
@@ -333,7 +334,7 @@ function canonicalCatalog(root,pid){
  return {...base,agents,conflicts};
 }
 const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,dataDir:data});
-const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data});
+const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
 const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
