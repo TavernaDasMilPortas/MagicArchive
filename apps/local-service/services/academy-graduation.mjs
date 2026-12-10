@@ -23,8 +23,10 @@ export function openAcademyGraduation(db, { history, evaluations, now = () => ne
   function view(row) {
     if (!row) fail('NOT_FOUND', 'Graduation record not found', 404);
     const body = JSON.parse(row.body);
-    if (digest(body) !== row.body_hash) fail('INTEGRITY_FAILED', 'Graduation record tampered', 422);
-    return { ...body, graduationHash: row.body_hash };
+    if (digest(body) !== row.body_hash || body.projectId !== row.project_id || body.graduationId !== row.graduation_id || body.entityId !== row.entity_id || body.fromVersion !== row.from_version || body.toVersion !== row.to_version || body.state !== row.state) fail('INTEGRITY_FAILED', 'Graduation record tampered', 422);
+    // Historical graduation records are not installation receipts. Preserve their
+    // stored bytes, but never expose an unverified activation as canonical fact.
+    return { ...body, recordedState: body.state, state: 'canonical_activation_unverified', activeVersion: null, graduated: false, eligibleForGraduation: false, independenceVerified: false, activationVerified: false, graduationHash: row.body_hash };
   }
 
   function evaluateV1ToV2(ctx, input) {
@@ -62,6 +64,11 @@ export function openAcademyGraduation(db, { history, evaluations, now = () => ne
       fail('INVALID_INPUT', 'Strict monotonic v1 -> v2 progression required (toVersion > fromVersion)');
     }
 
+    const baseline = evaluations.verifyTrial(ctx, input.baselineTrialId);
+    const candidate = evaluations.verifyTrial(ctx, input.candidateTrialId);
+    if (baseline.entityId !== entityId || candidate.entityId !== entityId || baseline.candidateVersion !== fromVersion || candidate.candidateVersion !== toVersion || baseline.trialId === candidate.trialId || baseline.packageHash === candidate.packageHash) {
+      fail('INVALID_INPUT', 'Trials must bind to the exact distinct entity versions');
+    }
     const independence = evaluations.evaluateWithIndependence(ctx, {
       trialId: input.candidateTrialId,
       authorPrincipalId: input.authorPrincipalId,
@@ -90,7 +97,9 @@ export function openAcademyGraduation(db, { history, evaluations, now = () => ne
         regressions,
         criticalFailed,
         genealogyLink: { entityId, parentVersion: fromVersion, childVersion: toVersion },
-        activeVersion: fromVersion
+        activeVersion: null,
+        activationVerified: false,
+        independenceVerified: false
       };
     }
 
@@ -98,18 +107,20 @@ export function openAcademyGraduation(db, { history, evaluations, now = () => ne
     let historyLink = null;
     if (history) {
       const v2Archive = db
-        .prepare('SELECT snapshot_hash, package_hash FROM academy_entity_versions WHERE project_id=? AND entity_id=? AND version=?')
+        .prepare('SELECT snapshot_hash, package_hash, body FROM academy_entity_versions WHERE project_id=? AND entity_id=? AND version=?')
         .get(p, entityId, toVersion);
       if (!v2Archive) {
         fail('NOT_FOUND', `Archived version v${toVersion} for ${entityId} not found`, 404);
       }
+      const archived = JSON.parse(v2Archive.body);
+      if (digest(archived) !== v2Archive.snapshot_hash || archived.projectId !== p || archived.entityId !== entityId || archived.version !== toVersion || archived.packageHash !== candidate.packageHash || v2Archive.package_hash !== candidate.packageHash) fail('INTEGRITY_FAILED', 'Candidate trial does not bind to archived version', 422);
       historyLink = { snapshotHash: v2Archive.snapshot_hash, packageHash: v2Archive.package_hash };
     }
 
     const confirm = input.confirmHumanApproval === true;
     const graduationId = input.graduationId ? identifier(input.graduationId) : `grad-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const at = now();
-    const state = confirm ? 'graduated_v2' : 'awaiting_human_graduation_approval';
+    const state = 'canonical_activation_unverified';
 
     const record = {
       projectId: p,
@@ -117,12 +128,15 @@ export function openAcademyGraduation(db, { history, evaluations, now = () => ne
       entityId,
       fromVersion,
       toVersion,
-      activeVersion: confirm ? toVersion : fromVersion,
+      activeVersion: null,
+      activationVerified: false,
+      humanApprovalRequested: confirm,
       rollbackTargetVersion: fromVersion,
       state,
       autoGraduated: false,
-      eligibleForGraduation: independence.eligibleForHumanPromotionDecision,
-      independenceVerified: true,
+      eligibleForGraduation: false,
+      staticChecksPassed: independence.staticChecksPassed === true,
+      independenceVerified: false,
       heldoutPassed: independence.heldoutCount - independence.heldoutFailed,
       heldoutCount: independence.heldoutCount,
       regressions,
@@ -155,7 +169,7 @@ export function openAcademyGraduation(db, { history, evaluations, now = () => ne
 
     return {
       ...record,
-      graduated: confirm,
+      graduated: false,
       graduationHash: bodyHash
     };
   }
@@ -165,36 +179,10 @@ export function openAcademyGraduation(db, { history, evaluations, now = () => ne
     const gid = identifier(graduationId);
     if (typeof reason !== 'string' || !reason.trim()) fail('INVALID_INPUT', 'Rollback reason required');
 
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const row = db.prepare('SELECT * FROM academy_graduations WHERE project_id=? AND graduation_id=?').get(p, gid);
-      const cur = view(row);
-      if (expectedHash && cur.graduationHash !== expectedHash) {
-        fail('REVISION_CONFLICT', 'Graduation record changed before rollback', 409);
-      }
-      if (cur.state !== 'graduated_v2') {
-        fail('INVALID_TRANSITION', `Only graduated_v2 records can be rolled back (current: ${cur.state})`, 422);
-      }
-      const at = now();
-      const { graduationHash: _ignored, ...cleanCur } = cur;
-      const updated = {
-        ...cleanCur,
-        state: 'rolled_back_to_v1',
-        activeVersion: cur.rollbackTargetVersion,
-        rolledBackReason: shortText(reason, 500),
-        revision: cur.revision + 1,
-        updatedAt: at
-      };
-      const nextHash = digest(updated);
-      db.prepare(`
-        UPDATE academy_graduations SET state=?, body=?, body_hash=?, updated_at=? WHERE project_id=? AND graduation_id=?
-      `).run(updated.state, JSON.stringify(updated), nextHash, at, p, gid);
-      db.exec('COMMIT');
-      return { ...updated, graduated: false, graduationHash: nextHash };
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
+    const cur = view(db.prepare('SELECT * FROM academy_graduations WHERE project_id=? AND graduation_id=?').get(p, gid));
+    if (typeof expectedHash !== 'string' || expectedHash !== cur.graduationHash) fail('REVISION_CONFLICT', 'Exact graduation hash required', 409);
+    // Only the canonical installation service can restore actual artifact bytes.
+    fail('INVALID_TRANSITION', 'Rollback requires canonical installation and activation receipts; graduation record alone cannot restore an entity', 422);
   }
 
   function read(ctx, graduationId) {

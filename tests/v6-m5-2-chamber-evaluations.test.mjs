@@ -100,10 +100,12 @@ test('M5.2 / A09 / BL06 / R-V6-06 / R-V6-08: evaluations & chamber block author=
       reviewerPrincipalId: 'mage_reviewer',
       evidenceProvenance: 'core_static_artifact_checks'
     });
-    assert.equal(okEval.independenceVerified, true);
+    assert.equal(okEval.independenceVerified, false);
+    assert.equal(okEval.staticChecksPassed, true);
+    assert.equal(okEval.reviewProvenance, 'declared_distinct_principals_unverified');
     assert.equal(okEval.heldoutCount, 1);
     assert.equal(okEval.heldoutFailed, 0);
-    assert.equal(okEval.eligibleForHumanPromotionDecision, true);
+    assert.equal(okEval.eligibleForHumanPromotionDecision, false);
     assert.equal(okEval.acceptanceAuthorized, false);
     assert.equal(okEval.promotion, 'blocked');
 
@@ -194,7 +196,9 @@ test('M5.2 / A09 / BL06 / R-V6-06 / R-V6-08: evaluations & chamber block author=
       preferredAlternativeId: 'alt_a',
       evidenceProvenance: 'observed_worktree_comparison'
     });
-    assert.equal(rec.recommendedEligible, true);
+    assert.equal(rec.staticReviewEligible, true);
+    assert.equal(rec.independenceVerified, false);
+    assert.equal(rec.recommendedEligible, false);
     assert.equal(rec.acceptanceAuthorized, false);
     assert.equal(rec.mergeAuthorized, false);
     assert.equal(rec.requiresLocalUserApproval, true);

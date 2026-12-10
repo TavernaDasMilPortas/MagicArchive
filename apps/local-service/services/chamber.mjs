@@ -63,12 +63,16 @@ export function openChamber(db,{missions,worktrees,now=()=>new Date().toISOStrin
   const c=view(latest(p,input.chamberId));
   if(c.state!=='compared'||!c.comparison)fail('INVALID_TRANSITION','Chamber must reach compared state before review',422);
   const eligible=c.comparison.eligibleForTechnicalReview??[];
-  const recommendedEligible=eligible.includes(input.preferredAlternativeId);
+  current(ctx,c);
+  const staticReviewEligible=eligible.includes(input.preferredAlternativeId);
   return {
    chamberId:c.chamberId,
    reviewerPrincipalId:input.reviewerPrincipalId,
    preferredAlternativeId:input.preferredAlternativeId,
-   recommendedEligible,
+   staticReviewEligible,
+   independenceVerified:false,
+   reviewProvenance:'declared_distinct_principals_unverified',
+   recommendedEligible:false,
    acceptanceAuthorized:false,
    mergeAuthorized:false,
    requiresLocalUserApproval:true

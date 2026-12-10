@@ -89,7 +89,7 @@ test('M6.1 / B01-B12 / R-V6-02: Academy v1->v2 graduation blocks regressions & s
     });
     assert.equal(regressed.eligibleForGraduation, false);
     assert.equal(regressed.graduated, false);
-    assert.equal(regressed.activeVersion, 1);
+    assert.equal(regressed.activeVersion, null);
 
     // 2. Agents cannot self-graduate
     assert.throws(() => academy.evaluateV1ToV2(agent, {
@@ -102,7 +102,7 @@ test('M6.1 / B01-B12 / R-V6-02: Academy v1->v2 graduation blocks regressions & s
       reviewerPrincipalId: 'mage_sentinel'
     }), { code: 'POLICY_DENIED' });
 
-    // 3. Clean v1->v3Good without human confirmation awaits approval (autoGraduated: false)
+    // 3. Static success is not verified independent review or activation.
     const awaiting = academy.evaluateV1ToV2(user, {
       entityId: 'mage_scribe',
       fromVersion: 1,
@@ -113,12 +113,13 @@ test('M6.1 / B01-B12 / R-V6-02: Academy v1->v2 graduation blocks regressions & s
       reviewerPrincipalId: 'mage_sentinel',
       confirmHumanApproval: false
     });
-    assert.equal(awaiting.eligibleForGraduation, true);
+    assert.equal(awaiting.eligibleForGraduation, false);
+    assert.equal(awaiting.staticChecksPassed, true);
     assert.equal(awaiting.graduated, false);
-    assert.equal(awaiting.state, 'awaiting_human_graduation_approval');
-    assert.equal(awaiting.activeVersion, 1);
+    assert.equal(awaiting.state, 'canonical_activation_unverified');
+    assert.equal(awaiting.activeVersion, null);
 
-    // 4. With human approval -> graduated_v2 + valid genealogy + transactional rollback to v1
+    // 4. A declared approval cannot substitute for canonical installation/rollback.
     const graduated = academy.evaluateV1ToV2(user, {
       graduationId: 'grad_m61',
       entityId: 'mage_scribe',
@@ -131,19 +132,26 @@ test('M6.1 / B01-B12 / R-V6-02: Academy v1->v2 graduation blocks regressions & s
       confirmHumanApproval: true,
       reason: 'Approved clean upgrade'
     });
-    assert.equal(graduated.graduated, true);
+    assert.equal(graduated.graduated, false);
+    assert.equal(graduated.humanApprovalRequested, true);
+    assert.equal(graduated.independenceVerified, false);
     assert.equal(graduated.autoGraduated, false);
-    assert.equal(graduated.activeVersion, 3);
+    assert.equal(graduated.activeVersion, null);
     assert.equal(graduated.genealogyLink.parentVersion, 1);
     assert.equal(graduated.genealogyLink.childVersion, 3);
 
-    const rolled = academy.rollbackGraduation(user, {
+    assert.throws(() => academy.rollbackGraduation(user, {
       graduationId: 'grad_m61',
       expectedHash: graduated.graduationHash,
       reason: 'Restore v1 baseline'
-    });
-    assert.equal(rolled.state, 'rolled_back_to_v1');
-    assert.equal(rolled.activeVersion, 1);
+    }), { code: 'INVALID_TRANSITION' });
+    assert.equal(academy.read(user, 'grad_m61').activeVersion, null);
+    assert.throws(() => academy.evaluateV1ToV2(user, {
+      entityId: 'mage_scribe', fromVersion: 1, toVersion: 2,
+      baselineTrialId: t1.trialId, candidateTrialId: t3Good.trialId,
+      authorPrincipalId: 'mage_scribe', reviewerPrincipalId: 'mage_sentinel',
+      confirmHumanApproval: true
+    }), { code: 'INVALID_INPUT' });
   } finally {
     store.close();
     rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
