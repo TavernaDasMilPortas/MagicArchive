@@ -11,6 +11,12 @@ O ledger anterior registra testes de módulos, não necessariamente jornadas de 
 
 Objetivo: fechar as lacunas de integração, não reescrever os sistemas existentes. Core é autoridade única; Antigravity é o único executor de IA; nenhum runtime de inferência externo. Não iniciar M3 do Pixel Art Studio, modificar Biblioteca real, instalação ativa, main ou publicar releases. Não criar benchmarks contrafactuais em missões. Não tratar fixtures como host real.
 
+## Emenda de escopo autorizada pelo criador — 10/12/2026
+
+A coleta, cálculo, estimativa, previsão de renovação, controle de consumo e automação de cotas/créditos do Antigravity não fazem parte da conclusão da V6: o acesso à cota não funcionou nos pilotos. Não investir em novos probes, painéis ou integração de quota. BL03 fica **fora do escopo desta V6 por decisão explícita**, não verificado; preservar a documentação histórica, a compatibilidade e os registros existentes sem exigir seu uso. Não inferir tokens por bytes, nem autorizar créditos adicionais.
+
+Permanecem obrigatórios: diferenciação de modelos e esforço de raciocínio por tarefa, identidade do mago separada de modelo, seleção/recomendação condicionada à capacidade real do host, limites de concorrência/recursos/escopo, políticas de risco e revogação, pausa segura e retomada quando o host reportar uma interrupção. O fallback sequencial depende da capacidade e autorização do host, não de percentual de cota. CLOSE-06/20/23 e os itens correspondentes de D-V6-06/13, R-V6-12 e BL03 são interpretados conforme esta emenda; nenhum outro gate é relaxado. Não declarar suporte de troca de modelo ou execução nativa antes de prova.
+
 ## Marcos (todos propostos, nenhum declarado concluído por este documento)
 
 ### Fase 1 — Alicerce da integração
