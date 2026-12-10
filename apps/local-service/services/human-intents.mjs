@@ -1,7 +1,7 @@
 // Durable, project-scoped intent broker. Requesting an intent is not approval.
 // Initial allowlist is intentionally narrow: authorize one current task.
 // The Core transaction commits the canonical grant and its intent receipt together.
-import {randomUUID} from 'node:crypto';
+import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
 import {assertShape,assertKey,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
 import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs';
@@ -26,7 +26,7 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
   const expired=b.state==='pending'&&now()>=b.expiresAt;
   // Neither requestKey nor any secret is needed by the UI. Status is derived;
   // read never mutates the ledger.
-  const {requestKey,requestHash,...v}=b;
+  const {requestKey,requestHash,decisionNonce,...v}=b;
   return {...v,state:expired?'expired':b.state,decisionAllowed:!expired&&b.state==='pending',humanAuthorityVerified:false};
  }
  function snapshot(ctx,a){
@@ -55,19 +55,21 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    const duplicate=pending.find(b=>b.previewHash===previewHash);
    if(duplicate)fail('REVISION_CONFLICT','An identical pending intent exists; recover it using the original request key',409);
    if(pending.length>=20)fail('POLICY_DENIED','Too many pending human intents',429);
-   const b={schemaVersion:HUMAN_INTENT_CONTRACT_VERSION,projectId:p,intentId:'intent-'+randomUUID(),requestKey,requestHash,requestedBy:ctx.principalId,preview,previewHash,state:'pending',revision:1,createdAt:at,expiresAt:at+TTL,decision:null,receipt:null};
+   const b={schemaVersion:HUMAN_INTENT_CONTRACT_VERSION,projectId:p,intentId:'intent-'+randomUUID(),requestKey,requestHash,requestedBy:ctx.principalId,preview,previewHash,state:'pending',revision:1,createdAt:at,expiresAt:at+TTL,decision:null,receipt:null,decisionNonce:randomBytes(32).toString('hex')};
    db.prepare('INSERT INTO human_intents VALUES(?,?,?,?,?,?,?)').run(p,b.intentId,requestKey,b.state,b.revision,JSON.stringify(b),digest(b));
    return publicView(b);
   });
  }
  function read(ctx,intentId){return publicView(view(row(principal(ctx),intentId)))}
+ function readForDecision(ctx,intentId){const b=view(row(principal(ctx,true),intentId));const v=publicView(b);return {...v,decisionNonce:v.decisionAllowed?b.decisionNonce??null:null};}
  function decide(ctx,input){
   const p=principal(ctx,true);
-  const a=assertShape(input,['intentId','expectedRevision','previewHash','decision']);
+  const a=assertShape(input,['intentId','expectedRevision','previewHash','decision','decisionNonce']);
   assertRevision(a.expectedRevision);hashValue(a.previewHash);
   if(!['approve','decline'].includes(a.decision))fail('INVALID_INPUT','Explicit approve or decline required');
   return tx(()=>{
    const b=view(row(p,a.intentId));
+   if(typeof b.decisionNonce!=='string'||typeof a.decisionNonce!=='string'||!/^[a-f0-9]{64}$/.test(b.decisionNonce)||!/^[a-f0-9]{64}$/.test(a.decisionNonce)||!timingSafeEqual(Buffer.from(a.decisionNonce),Buffer.from(b.decisionNonce)))fail('POLICY_DENIED','Local confirmation nonce required',403);
    if(b.previewHash!==a.previewHash)fail('REVISION_CONFLICT','Preview changed',409);
    // A repeated identical decision returns the same immutable receipt.
    if(b.state!=='pending'){
@@ -89,5 +91,5 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    return publicView(next);
   });
  }
- return {request,read,decide};
+ return {request,read,readForDecision,decide};
 }

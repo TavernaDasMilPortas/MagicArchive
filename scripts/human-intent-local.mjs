@@ -12,9 +12,9 @@ function safeFile(path,max){
  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>max)throw Error('UNSAFE_LOCAL_AUTHORITY_FILE');
  return readFileSync(path,'utf8');
 }
-export async function localHumanIntent({dataDir,projectId,intentId,decision=null,previewHash,expectedRevision}={}){
+export async function localHumanIntent({dataDir,projectId,intentId,decision=null,previewHash,expectedRevision,decisionNonce}={}){
  if(!/^project-[a-f0-9]{16}$/.test(projectId??'')||!/^intent-[a-f0-9-]{36}$/.test(intentId??''))throw Error('INVALID_INTENT_BINDING');
- if(decision!==null&&(!['approve','decline'].includes(decision)||!/^[a-f0-9]{64}$/.test(previewHash??'')||!Number.isSafeInteger(expectedRevision)||expectedRevision<1))throw Error('INVALID_INTENT_DECISION');
+ if(decision!==null&&(!['approve','decline'].includes(decision)||!/^[a-f0-9]{64}$/.test(previewHash??'')||!/^[a-f0-9]{64}$/.test(decisionNonce??'')||!Number.isSafeInteger(expectedRevision)||expectedRevision<1))throw Error('INVALID_INTENT_DECISION');
  const data=realpathSync.native(resolve(dataDir));
  const cfg=JSON.parse(safeFile(join(data,'projects',projectId+'.json'),65536));
  const lock=readLiveServiceLock(data);
@@ -26,7 +26,7 @@ export async function localHumanIntent({dataDir,projectId,intentId,decision=null
  const health=await fetch(base+'/api/health/fast',{headers,redirect:'error',signal:AbortSignal.timeout(5000)}).then(x=>x.json());
  if(!health.ok||health.identityVerified!==true||health.bootId!==lock.bootId||health.runtimeFingerprint!==computeRuntimeFingerprint(runtime)||realpathSync.native(health.installRoot)!==runtime||health.schemaVersion<42)throw Error('CORE_IDENTITY_UNVERIFIED');
  const q='?project='+encodeURIComponent(projectId);
- const result=await fetch(base+'/api/v1/human-intents'+(decision?'/decide'+q:q+'&intentId='+encodeURIComponent(intentId)),{headers,method:decision?'POST':'GET',...(decision?{body:JSON.stringify({intentId,expectedRevision,previewHash,decision})}:{}),redirect:'error',signal:AbortSignal.timeout(10000)});
+ const result=await fetch(base+'/api/v1/human-intents'+(decision?'/decide'+q:q+'&decisionPreview=1&intentId='+encodeURIComponent(intentId)),{headers,method:decision?'POST':'GET',...(decision?{body:JSON.stringify({intentId,expectedRevision,previewHash,decision,decisionNonce})}:{}),redirect:'error',signal:AbortSignal.timeout(10000)});
  const body=await result.json();
  if(!result.ok||body.projectId!==projectId||body.intentId!==intentId)throw Error('LOCAL_INTENT_FAILED');
  return body;

@@ -17,11 +17,15 @@ function fixture(){
  const intents=openHumanIntents(db,{missions:{resume:()=>resume},policyApprovals,now:()=>clock});
  return {db,policyApprovals,resume,intents,advance:ms=>{clock+=ms}};
 }
-const decision=(i,d='approve')=>({intentId:i.intentId,expectedRevision:i.revision,previewHash:i.previewHash,decision:d});
+const decision=(i,d='approve')=>({intentId:i.intentId,expectedRevision:i.revision,previewHash:i.previewHash,decisionNonce:i.decisionNonce,decision:d});
 test('N1: intent is not authorization; only local creator commits a task-bound grant and immutable receipt',()=>{
  const f=fixture();
  try{
- const i=f.intents.request(agent,input);
+ const requested=f.intents.request(agent,input);
+ assert.equal(requested.decisionNonce,undefined);
+ assert.throws(()=>f.intents.readForDecision(agent,requested.intentId),{code:'POLICY_DENIED'});
+ const i=f.intents.readForDecision(user,requested.intentId);
+ assert.throws(()=>f.intents.decide(user,{...decision(i),decisionNonce:'0'.repeat(64)}),{code:'POLICY_DENIED'});
  assert.equal(i.state,'pending');assert.equal(i.receipt,null);
  assert.equal(f.db.prepare('SELECT count(*) AS n FROM policy_approvals').get().n,0);
  assert.equal(f.intents.request(agent,input).intentId,i.intentId);
@@ -43,15 +47,15 @@ test('N1: intent is not authorization; only local creator commits a task-bound g
 test('N1: stale mission, expired intent, decline and atomic rollback cannot grant authority',()=>{
  const f=fixture();
  try{
- const i=f.intents.request(agent,input);
+ const i=f.intents.readForDecision(user,f.intents.request(agent,input).intentId);
  f.resume.mission.revision++;
  assert.throws(()=>f.intents.decide(user,decision(i)),{code:'REVISION_CONFLICT'});
  assert.equal(f.intents.decide(user,decision(i,'decline')).state,'declined');
- const e=f.intents.request(agent,{...input,idempotencyKey:'expire'});
+ const e=f.intents.readForDecision(user,f.intents.request(agent,{...input,idempotencyKey:'expire'}).intentId);
  f.advance(600001);
  assert.equal(f.intents.read(agent,e.intentId).state,'expired');
  assert.throws(()=>f.intents.decide(user,decision(e)),{code:'REVISION_CONFLICT'});
- const a=f.intents.request(agent,{...input,idempotencyKey:'atomic'});
+ const a=f.intents.readForDecision(user,f.intents.request(agent,{...input,idempotencyKey:'atomic'}).intentId);
  f.db.exec("CREATE TRIGGER abort_intent BEFORE UPDATE ON human_intents BEGIN SELECT RAISE(ABORT,'forced transaction failure'); END");
  assert.throws(()=>f.intents.decide(user,decision(a)),/forced transaction failure/);
  assert.equal(f.db.prepare('SELECT count(*) AS n FROM policy_approvals').get().n,0);

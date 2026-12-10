@@ -151,7 +151,13 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
     assert.equal(intent.receipt,null);
     assert.ok((await caller.call('resume_mission',{missionId:m.missionId})).authorityBlockedTaskIds.includes('t1'));
     assert.equal((await caller.call('request_task_authority_intent',intentRequest)).intentId,intent.intentId);
-    const decision={intentId:intent.intentId,expectedRevision:intent.revision,previewHash:intent.previewHash,decision:'approve'};
+    assert.equal(intent.decisionNonce,undefined);
+    const localPreview=await adminCall('/api/v1/human-intents',undefined); // query below is bound to exact project and intent
+    assert.notEqual(localPreview.status,200);
+    const localRes=await fetch(`http://127.0.0.1:${port}/api/v1/human-intents?project=${pid}&intentId=${intent.intentId}&decisionPreview=1`,{headers:{Authorization:`Bearer ${adminToken}`}});
+    assert.equal(localRes.status,200);
+    const localIntent=await localRes.json();
+    const decision={intentId:intent.intentId,expectedRevision:intent.revision,previewHash:intent.previewHash,decisionNonce:localIntent.decisionNonce,decision:'approve'};
     const forged=await fetch(`http://127.0.0.1:${port}/api/v1/human-intents/decide?project=${pid}`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(decision)});
     assert.equal(forged.status,403);
     const renewedGrant=await adminCall('/api/v1/human-intents/decide',decision);

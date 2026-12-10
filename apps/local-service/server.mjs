@@ -512,7 +512,7 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
       if(req.method==='POST'&&u.pathname.endsWith('/decide'))return json(res,200,humanIntents.decide(ctx,await body(req)));
       if(u.pathname.endsWith('/decide'))return json(res,404,{error:'Not found'});
-      if(req.method==='GET')return json(res,200,humanIntents.read(ctx,u.searchParams.get('intentId')));
+      if(req.method==='GET')return json(res,200,u.searchParams.get('decisionPreview')==='1'?humanIntents.readForDecision(ctx,u.searchParams.get('intentId')):humanIntents.read(ctx,u.searchParams.get('intentId')));
       if(req.method==='POST')return json(res,201,humanIntents.request(ctx,await body(req)));
       return json(res,405,{error:'Method not allowed'});
     }

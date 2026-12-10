@@ -36,6 +36,7 @@ namespace MagicArchive.Setup
         public static int Main(string[] args)
         {
             var opts = ParseArgs(args);
+            if (opts.ContainsKey("human-intent")) return RunHumanIntent(opts);
             if (opts.ContainsKey("headless-test"))
             {
                 bool hasEmb = HasEmbeddedPayload();
@@ -74,7 +75,6 @@ namespace MagicArchive.Setup
                 if (!string.IsNullOrEmpty(r.Stderr)) Console.Error.WriteLine(r.Stderr.TrimEnd());
                 return r.ExitCode;
             }
-            if (opts.ContainsKey("human-intent")) return RunHumanIntent(opts);
             if (opts.ContainsKey("consent"))
             {
                 return RunConsent(opts);
@@ -668,13 +668,14 @@ namespace MagicArchive.Setup
             }
         }
 
-        internal static ProcessResult RunNodeCommand(List<string> rawArgs)
+        internal static ProcessResult RunNodeCommand(List<string> rawArgs, string stdin = null)
         {
             var psi = new ProcessStartInfo("node", string.Join(" ", rawArgs.ToArray()))
             {
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                RedirectStandardInput = stdin != null,
                 CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
@@ -712,6 +713,7 @@ namespace MagicArchive.Setup
                 proc.Start();
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
+                if (stdin != null) { proc.StandardInput.Write(stdin); proc.StandardInput.Close(); }
 
                 if (!proc.WaitForExit(120000))
                 {
@@ -962,6 +964,7 @@ namespace MagicArchive.Setup
         private readonly Button reload = new Button { Text="Atualizar estado", AutoSize=true };
         private readonly Button close = new Button { Text="Fechar", AutoSize=true };
         private string previewHash;
+        private string decisionNonce;
         private int revision;
         private bool busy;
         private bool pending;
@@ -995,12 +998,12 @@ namespace MagicArchive.Setup
             approve.Enabled=!busy&&pending&&input.Text.Trim()==challenge;
             decline.Enabled=!busy&&pending; reload.Enabled=!busy; close.Enabled=!busy;
         }
-        private Dictionary<string,object> Call(string decision,string expected,int rev)
+        private Dictionary<string,object> Call(string decision,string expected,int rev,string nonce=null)
         {
             string module=new Uri(Path.Combine(runtime,"scripts","human-intent-local.mjs")).AbsoluteUri;
-            string code="import {localHumanIntent} from "+new JavaScriptSerializer().Serialize(module)+"; const [dataDir,projectId,intentId,decision,previewHash,revision]=process.argv.slice(1); try { console.log(JSON.stringify(await localHumanIntent({dataDir,projectId,intentId,decision:decision||null,previewHash,expectedRevision:Number(revision)}))); } catch { console.error('LOCAL_INTENT_FAILED'); process.exitCode=1; }";
+            string code="import {localHumanIntent} from "+new JavaScriptSerializer().Serialize(module)+"; const [dataDir,projectId,intentId,decision,previewHash,revision]=process.argv.slice(1); const {readFileSync}=await import(\'node:fs\'); const decisionNonce=readFileSync(0,\'utf8\'); try { console.log(JSON.stringify(await localHumanIntent({dataDir,projectId,intentId,decision:decision||null,previewHash,expectedRevision:Number(revision),decisionNonce}))); } catch { console.error('LOCAL_INTENT_FAILED'); process.exitCode=1; }";
             var args=new List<string>{"--input-type=module","-e",Program.QuoteWin32Arg(code),"--",Program.QuoteWin32Arg(data),Program.QuoteWin32Arg(pid),Program.QuoteWin32Arg(intent),Program.QuoteWin32Arg(decision??""),Program.QuoteWin32Arg(expected??""),rev.ToString(System.Globalization.CultureInfo.InvariantCulture)};
-            var result=Program.RunNodeCommand(args);
+            var result=Program.RunNodeCommand(args,nonce??"");
             if(result.ExitCode!=0)throw new InvalidOperationException("Core indisponível, autorização recusada ou versão alterada. Atualize o estado; não repita às cegas.");
             return new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(result.Stdout);
         }
@@ -1008,7 +1011,8 @@ namespace MagicArchive.Setup
         {
             if(!value.ContainsKey("projectId")||!value.ContainsKey("intentId")||Convert.ToString(value["projectId"])!=pid||Convert.ToString(value["intentId"])!=intent)throw new InvalidOperationException("Projeto ou intenção divergente.");
             previewHash=Convert.ToString(value["previewHash"]); revision=Convert.ToInt32(value["revision"]);
-            pending=Convert.ToString(value["state"])=="pending"&&value.ContainsKey("decisionAllowed")&&Convert.ToBoolean(value["decisionAllowed"]);
+            decisionNonce=value.ContainsKey("decisionNonce")?Convert.ToString(value["decisionNonce"]):null;
+            pending=Convert.ToString(value["state"])=="pending"&&value.ContainsKey("decisionAllowed")&&Convert.ToBoolean(value["decisionAllowed"])&&!string.IsNullOrEmpty(decisionNonce);
             var p=value["preview"] as Dictionary<string,object>;
             if(p==null)throw new InvalidOperationException("Prévia indisponível.");
             var text=new StringBuilder();
@@ -1033,9 +1037,9 @@ namespace MagicArchive.Setup
         private async Task Decide(string choice)
         {
             busy=true;pending=false;UpdateButtons();status.Text="Registrando decisão no Core...";
-            string expected=previewHash;int rev=revision;
+            string expected=previewHash;int rev=revision;string nonce=decisionNonce;
             try{
-                var result=await Task.Run(()=>Call(choice,expected,rev));
+                var result=await Task.Run(()=>Call(choice,expected,rev,nonce));
                 Render(result);
                 if(Convert.ToString(result["state"])=="approved"||Convert.ToString(result["state"])=="declined"){busy=false;DialogResult=DialogResult.OK;}
             }catch(Exception ex){status.Text=ex.Message+" Use Atualizar estado para recuperar o recibo.";}
