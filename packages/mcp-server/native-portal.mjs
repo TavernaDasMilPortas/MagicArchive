@@ -7,7 +7,8 @@ export const PORTAL_TOOL_NAMES = [
   'open_arcane_foundation',
   'open_arcane_missions',
   'open_arcane_academy',
-  'open_arcane_forge'
+  'open_arcane_forge',
+  'open_arcane_decision'
 ];
 export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_list_projects',
@@ -24,7 +25,7 @@ export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_get_current_task_intent',
   'portal_open_human_intent'
 ];
-const titles = ['Mesa do Arquimago', 'Biblioteca Arcana', 'Fundação Arcana', 'Missões e Conselho', 'Academia e Genealogia', 'Forja Arcana'];
+const titles = ['Mesa do Arquimago', 'Biblioteca Arcana', 'Fundação Arcana', 'Missões e Conselho', 'Academia e Genealogia', 'Forja Arcana','Decisão de tarefa'];
 const MIME = 'text/html;profile=mcp-app';
 
 export function portalTools(projectId) {
@@ -42,12 +43,14 @@ export function portalTools(projectId) {
   return PORTAL_TOOL_NAMES.map((name, i) => ({
     name,
     description: 'Read-only ' + titles[i] + ' for the locally authorized project. No approval, execution or materialization.',
-    inputSchema: name === 'open_arcane_missions'
+    inputSchema: name==='open_arcane_decision'
+      ? {...inputSchema,properties:{...inputSchema.properties,missionId:{type:'string',minLength:1,maxLength:128},taskId:{type:'string',minLength:1,maxLength:128}},required:['missionId','taskId']}
+      : name === 'open_arcane_missions'
       ? { ...inputSchema, properties: { ...inputSchema.properties, missionId: { type: 'string', description: 'Optional selected durable mission ID in the pinned project' } } }
       : inputSchema,
     _meta: {
       ui: { resourceUri: PORTAL_URI },
-      'com.google.antigravity/ui': { entrypoints: [{ type: i ? 'aux_pane' : 'global', title: titles[i] }] }
+      'com.google.antigravity/ui': { entrypoints: [{ type: name==='open_arcane_decision'?'inline':i ? 'aux_pane' : 'global', title: titles[i] }] }
     }
   }));
 }
@@ -188,7 +191,7 @@ export function appOnlyPortalTools(projectId) {
 }
 
 export function portalResource() {
-  return { uri: PORTAL_URI, name: 'MagicArchive · Biblioteca Arcana', mimeType: MIME, _meta: { ui: {} } };
+  return { uri: PORTAL_URI, name: 'MagicArchive · Mesa do Arquimago', mimeType: MIME, _meta: { ui: {} } };
 }
 
 export function portalRead(uri) {

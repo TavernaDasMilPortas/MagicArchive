@@ -81,6 +81,7 @@ function bootstrapPortalTools() {
   const base = portalTools('project-0000000000000000').map(tool => ({
     ...tool,
     inputSchema: {
+      ...tool.inputSchema,
       type: 'object',
       properties: {
         ...(tool.inputSchema?.properties ?? {}),
@@ -787,7 +788,7 @@ export async function bridgeCallAsync(name, args, {
         return buildOnboardingPortalPayload({ surface: name, summary, installRoot, dataDir: bootstrapDataDir });
       }
       const verified = resolveAuthorizedProject(summary.projectId, { dataDir: bootstrapDataDir });
-      const snapArgs = requestedWorkspace ? { expectedProjectId: verified.projectId, ...(args?.missionId ? { missionId: args.missionId } : {}) } : args;
+      const snapArgs = requestedWorkspace ? { expectedProjectId: verified.projectId, ...(args?.missionId ? { missionId: args.missionId } : {}),...(args?.taskId ? {taskId:args.taskId}: {}) } : args;
       return loadActivatedPortalSnapshot({
         surface: name,
         summary,

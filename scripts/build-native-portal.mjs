@@ -143,7 +143,7 @@ export function buildNativePortal({ runVite = true, outputPath = outHtmlPath } =
     '<html lang="pt-BR"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:;">',
-    '<title>MagicArchive · Biblioteca Arcana</title>',
+    '<title>MagicArchive · Mesa do Arquimago</title>',
     `<style>${css}\n${compiledCss.replace(/<\/style/gi,'<\\/style')}</style></head><body>`,
     '<div id="ma-mount"></div>',
     `<script id="ma-atlas" type="application/json">${atlasJson}</script>`,
@@ -151,7 +151,8 @@ export function buildNativePortal({ runVite = true, outputPath = outHtmlPath } =
     '</body></html>\n'
   ].join('');
 
-  if(/<script[^>]+src=|<link[^>]+href=/i.test(html))throw Error('Portal must be self-contained');
+  const markup=html.replace(/(<script\b[^>]*>)[\s\S]*?<\/script>/gi,(_m,tag)=>tag+'</script>');
+  if(/<script[^>]+src=|<link[^>]+href=/i.test(markup))throw Error('Portal must be self-contained');
   const bytes = Buffer.byteLength(html, 'utf8');
   if (bytes >= 10 * 1024 * 1024) {
     throw new Error(`MCP_APP_CAP_EXCEEDED: native-portal.html is ${bytes} bytes (>= 10 MiB)`);

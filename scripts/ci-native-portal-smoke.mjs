@@ -176,7 +176,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
 
     await frame.getByText('Conectado · leitura e solicitações de decisão', { exact: true }).waitFor({ timeout: 30000 });
     await frame.getByRole('heading',{name:'Mesa do Arquimago',exact:true}).waitFor();
-    await frame.getByRole('heading',{name:'Próximo passo',exact:true}).count();
+    await frame.locator('.aa-hero').waitFor();
     await frame.getByRole('button', { name: 'Abrir dashboard local' }).click();
     await frame.locator('#dashboard-status').filter({ hasText: 'Solicitação enviada' }).waitFor();
     assert.equal(await page.evaluate(() => window.openedDashboard), 'http://127.0.0.1:' + port + '/');
@@ -201,6 +201,13 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     await frame.locator('#connection').filter({ hasText: 'Solicitação registrada' }).waitFor();
     assert(calls.includes('portal_request_local_consent'));
 
+    await frame.locator('.aa-sidebar').getByRole('button',{name:'Minha atenção'}).click();
+    await frame.getByRole('heading',{name:'Minha atenção',exact:true}).waitFor();
+    await frame.getByRole('button',{name:'Buscar'}).click();
+    await frame.locator('#aa-search').fill('Browser fixture mission');
+    await frame.locator('.aa-dialog').getByText('Browser fixture mission',{exact:true}).waitFor();
+    await frame.locator('.aa-dialog').getByRole('button',{name:'Fechar'}).click();
+    assert(calls.includes('portal_get_desk'));
     // Map camera zoom, pan, hit-test and FPS measurement inside real Chromium
     await frame.locator('.aa-sidebar').getByRole('button', { name: 'Biblioteca Arcana', exact: true }).click();
     await frame.getByRole('heading', { name: 'Mapa da Biblioteca' }).waitFor();

@@ -44,6 +44,8 @@ export interface PortalPayload {
   scope?: string;
   projectId?: string | null;
   surface?: PortalSurface;
+  presentation?:'inline';
+  focusedTaskId?:string;
   stage?: string;
   proposalVersion?: number | null;
   activation?: ActivationSummaryPayload;
@@ -949,6 +951,7 @@ export function mountNativeArcanePortal(
     const nextUiState = derivePortalUiState(d, pinnedProject);
     applyLayoutStateVisibility(nextUiState);
     if(external&&d.selectedMission?.id)selectedMissionId=d.selectedMission.id;
+    root.dataset.presentation=d.presentation==='inline'?'inline':'full';
     options.onContext?.(d,nextUiState,external);
 
     if (nextUiState === 'no_project' || nextUiState === 'unregistered' || nextUiState === 'awaiting_local_consent') {

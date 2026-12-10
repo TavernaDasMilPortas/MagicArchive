@@ -97,6 +97,18 @@ function buildPortalData(pinned, surface, binding, { catalog, status, read, spec
   return { data, agents, proposed };
 }
 
+function validateDecisionArgs(args,pinned){
+ if(!args||typeof args!=='object'||Array.isArray(args)||Object.keys(args).some(k=>!['expectedProjectId','missionId','taskId'].includes(k))||(args.expectedProjectId!==undefined&&args.expectedProjectId!==pinned)||![args.missionId,args.taskId].every(v=>typeof v==='string'&&/^[a-zA-Z0-9._:-]{1,128}$/.test(v)))throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
+}
+function focusDecision(result,taskId){
+ const d=result.structuredContent,sm=d.selectedMission;
+ if(!sm?.available||!sm.tasks?.some(t=>t.id===taskId))throw Error('PORTAL_TASK_UNAVAILABLE');
+ // Presentation only. Scope, baseline and intent policy are still enforced in Core.
+ d.presentation='inline';d.focusedTaskId=taskId;sm.tasks=sm.tasks.filter(t=>t.id===taskId);
+ d.missions={available:true,items:[],truncated:false};d.council={available:true,items:[],truncated:false};
+ sm.results={...sm.results,items:(sm.results?.items??[]).filter(x=>x.taskId===taskId)};sm.questions={available:false,items:[],reason:'use_mission_pane'};
+ return result;
+}
 function validatePortalArgs(args, pinned, surface) {
   if (
     !args || typeof args !== 'object' || Array.isArray(args) ||
@@ -130,6 +142,9 @@ function mapWorldLayout(v, pinned, agents, activityData) {
 const mapList = (v, map) => ({ items: (Array.isArray(v.items) ? v.items : []).slice(0, 60).map(map), truncated: (v.items?.length ?? 0) > 60 || Boolean(v.nextCursor ?? v.nextOffset) });
 
 export function portalSnapshot(args, pinned, call, surface = 'open_arcane_foundation', binding = {}) {
+  if(surface==='open_arcane_decision'){
+    validateDecisionArgs(args,pinned);return focusDecision(portalSnapshot({expectedProjectId:pinned,missionId:args.missionId},pinned,call,'open_arcane_missions',binding),args.taskId);
+  }
   validatePortalArgs(args, pinned, surface);
   const selector = { expectedProjectId: pinned };
   const catalog = parse(call('get_catalog', selector));
@@ -189,6 +204,9 @@ export function portalSnapshot(args, pinned, call, surface = 'open_arcane_founda
 }
 
 export async function portalSnapshotAsync(args, pinned, callAsync, surface = 'open_arcane_foundation', binding = {}) {
+  if(surface==='open_arcane_decision'){
+    validateDecisionArgs(args,pinned);const result=await portalSnapshotAsync({expectedProjectId:pinned,missionId:args.missionId},pinned,callAsync,'open_arcane_missions',binding);return focusDecision(result,args.taskId);
+  }
   validatePortalArgs(args, pinned, surface);
   const selector = { expectedProjectId: pinned };
   const readAsync = async (name, params, project) => {

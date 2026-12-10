@@ -114,7 +114,7 @@ test('M7: single-file native-portal.html enforces CSP, size < 10 MiB, no applica
   assert.ok(html.includes('read_foundation_preview_artifact'), 'artifact pagination required');
   assert.ok(html.includes('expectedPreviewHash'), 'preview hash binding required');
   // Must not load remote CDNs
-  const withoutCsp = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, '');
+  const withoutCsp = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]+>/, '').replace(/(<script\b[^>]*>)[\s\S]*?<\/script>/gi,(_m,tag)=>tag+'</script>');
   assert.equal(/<script[^>]+src=["']https?:/i.test(withoutCsp), false);
   assert.equal(/<link[^>]+href=["']https?:/i.test(withoutCsp), false);
 });

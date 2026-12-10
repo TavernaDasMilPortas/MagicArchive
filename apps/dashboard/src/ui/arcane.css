@@ -8,3 +8,5 @@
 @media(prefers-reduced-motion:reduce){.arcane-shell *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}@media(forced-colors:active){.arcane-shell button[aria-current=page]{outline:2px solid Highlight}.arcane-shell .aa-status,.arcane-shell .aa-notice{border:1px solid CanvasText}}
 
 .aa-project>div{min-width:0;overflow-wrap:anywhere}.aa-project button{margin-top:6px;font-size:11px}.aa-room-host{min-width:0;max-width:100%}.arcane-shell .aa-item h3{overflow-wrap:anywhere}
+
+.arcane-shell[data-presentation=inline]{grid-template-columns:minmax(0,1fr);min-height:0}.arcane-shell[data-presentation=inline] .aa-sidebar{display:none}.arcane-shell[data-presentation=inline] .aa-sidebar.open{display:flex;height:auto}.arcane-shell[data-presentation=inline] .aa-menu{display:inline-block}.arcane-shell[data-presentation=inline] .aa-content{padding:12px}.arcane-shell[data-presentation=inline] .ma-portal .workspace-grid{grid-template-columns:minmax(0,1fr)}.arcane-shell[data-presentation=inline] .ma-portal .inspector-drawer{display:none}
