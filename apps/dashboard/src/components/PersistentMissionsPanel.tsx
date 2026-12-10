@@ -74,8 +74,10 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
   {cursor&&<button onClick={()=>void refresh(cursor).catch(e=>onError(String(e)))}>Mais missões</button>}
   {details&&details.mission.missionId===selected&&(()=>{
    const baselineMatches=details.diagnostics?.baselineMatches??!details.baselineChanged;
-   const canValidate=['implemented','review'].includes(details.mission.state)&&!(details.blockingTaskIds??[]).length;
-   const canArchive=details.mission.state!=='archived';
+   const gates=details.diagnostics?.closureGates;
+   const canValidate=gates?.canValidate??(['implemented','review'].includes(details.mission.state)&&!(details.blockingTaskIds??[]).length);
+   const canArchive=gates?.canArchive??(details.mission.state!=='archived'&&details.mission.state!=='executing');
+   const pendingHumanCount=gates?.pendingHumanCriteria?.length??0;
    const recordManual=async(taskId:string,criterionId:string,outcome:'passed'|'failed')=>{
     const notes=window.prompt(`Observação da validação manual (${outcome==='passed'?'passou':'falhou'})`);
     if(!notes?.trim())return;
@@ -94,14 +96,17 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
      await Promise.all([load(details.mission.missionId),refresh()]);
     }catch(e){onError(e instanceof Error?e.message:String(e))}finally{setBusy(false)}
    };
-   const validateMission=async()=>{
-    const reason=window.prompt('Motivo da homologação humana da missão');
+   const validateMission=async(acceptAllHumanCriteria=false)=>{
+    const reason=window.prompt(acceptAllHumanCriteria?'Motivo da homologação humana e aceite dos critérios humanos pendentes':'Motivo da homologação humana da missão');
     if(!reason?.trim())return;
     const ref=window.prompt('Referência de evidência (opcional)');
     setBusy(true);
     try{
      await dashboardApi.validateMission(project,token,details.mission.missionId,{
       expectedRevision:details.mission.revision,
+      ...(details.mission.planVersion!==null?{expectedPlanVersion:details.mission.planVersion}:{}),
+      ...(details.mission.plan?.hash?{expectedPlanHash:details.mission.plan.hash}:{}),
+      ...(acceptAllHumanCriteria?{acceptAllHumanCriteria:true}:{}),
       reason:reason.trim(),
       evidenceRefs:ref?.trim()?[ref.trim()]:[]
      },crypto.randomUUID());
@@ -126,10 +131,13 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
     <p className="meta">ID: {details.mission.missionId} · revisão {details.mission.revision} · plano v{details.mission.planVersion??0}</p>
     <p className="meta">{baselineMatches?'Baseline observado coincide com o plano.':'Baseline diferente ou desconhecido: revise antes de executar.'} ({details.liveBaseline.status}{details.liveBaseline.commit?' · '+details.liveBaseline.commit.slice(0,12):''}{details.liveBaseline.reason?' · '+details.liveBaseline.reason:''})</p>
     <p className="meta">Sessões declaradas: {details.bindings.filter(b=>b.state==='active').length} · tarefas bloqueadas: {(details.blockingTaskIds??[]).join(', ')||'nenhuma'}</p>
+    {gates&&<p className="meta">Gates de encerramento: run {gates.runFinished?'encerrado':'em aberto'} · pendentes humanos {gates.pendingHumanCriteria?.length??0} · pendentes técnicos {gates.pendingTechnicalCriteria?.length??0} · falhos {(gates.failedHumanCriteria?.length??0)+(gates.failedTechnicalCriteria?.length??0)} · próxima ação: {gates.nextAction}</p>}
     {details.mission.humanHomologation?.approved&&<p className="meta">Homologação humana: aprovada por {details.mission.humanHomologation.actor} ({details.mission.humanHomologation.reason})</p>}
+    {details.mission.archive&&<p className="meta">Arquivo oficial: {details.mission.archive.closureKind} (origem: {details.mission.archive.archivedFromState})</p>}
     <div className="btn-row">
      <button disabled={busy} onClick={()=>void load(details.mission.missionId).catch(e=>onError(String(e)))}>Atualizar missão</button>
-     {canValidate&&<button disabled={busy} className="btn-gold" onClick={()=>void validateMission()}>Validar missão (Homologação humana)</button>}
+     {canValidate&&<button disabled={busy} className="btn-gold" onClick={()=>void validateMission(false)}>Validar missão (Homologação humana)</button>}
+     {canValidate&&pendingHumanCount>0&&<button disabled={busy} onClick={()=>void validateMission(true)}>Homologar + aceitar {pendingHumanCount} critério(s) humano(s)</button>}
      {canArchive&&<button disabled={busy} onClick={()=>void archiveMission()}>Arquivar missão</button>}
     </div>
     {details.mission.plan?.tasks.map(t=><div key={t.id} className="entry"><strong>{t.title}</strong><p className="meta">Peso {Math.round(t.weight*100)}% · dependências: {(t.dependsOn??[]).join(', ')||'nenhuma'}</p>{t.criteria.map(c=>{

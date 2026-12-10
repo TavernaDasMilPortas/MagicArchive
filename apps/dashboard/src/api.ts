@@ -138,13 +138,23 @@ export interface MissionView {
  scope:{included:string[];excluded:string[]};
  plan:{version:number;hash:string;tasks:{id:string;title:string;weight:number;dependsOn:string[];criteria:MissionCriterion[]}[]}|null;
  manualEvidence?:ManualEvidenceEntry[];
- humanHomologation?:{approved:boolean;reason:string;evidenceRefs?:string[];actor:string;at:string};
+ humanHomologation?:{approved:boolean;planVersion?:number;planHash?:string;reason:string;evidenceRefs?:string[];actor:string;at:string};
+ archive?:{archivedFromState:string;closureKind:string;validated:boolean;archivedAt:string;archivedBy:string;reason:string};
+}
+export interface MissionClosureGates {
+ runFinished:boolean;openRunIds?:string[];implemented:boolean;validated:boolean;archived:boolean;closureKind:string|null;staleHomologation?:boolean;
+ blockingDecisions:string[];
+ pendingHumanCriteria:Array<{taskId:string;criterionId:string;description:string}>;
+ failedHumanCriteria:Array<{taskId:string;criterionId:string;description:string}>;
+ pendingTechnicalCriteria:Array<{taskId:string;criterionId:string;description:string;checkKind?:string}>;
+ failedTechnicalCriteria:Array<{taskId:string;criterionId:string;description:string}>;
+ canValidate:boolean;canArchive:boolean;nextAction:string;
 }
 export interface MissionQuestionView {
  questionId:string;missionId:string;planVersion:number;taskId:string|null;context:string;blocking:boolean;options:{id:string;label:string;impact:string}[];recommendation:string;revision:number;state:string;stale:boolean;expired:boolean;
  answer:{answerId:string;choiceId:string|null;notes:string;action:string;technicalValidation:false}|null;supersedesQuestionId?:string;
 }
-export interface MissionResume {mission:MissionView;baselineChanged:boolean;liveBaseline:{status:string;commit:string|null;dirtyDigest:string|null;reason?:string};bindings:{sessionId:string;version:number;state:string}[];blockingTaskIds:string[];questions:{items:MissionQuestionView[];nextCursor:string|null};diagnostics?:{baselineMatches:boolean;allowedTransitions?:string[];inconsistencies?:Array<{code:string;severity:string;message:string}>};limitations:string[]}
+export interface MissionResume {mission:MissionView;baselineChanged:boolean;liveBaseline:{status:string;commit:string|null;dirtyDigest:string|null;reason?:string};bindings:{sessionId:string;version:number;state:string}[];blockingTaskIds:string[];questions:{items:MissionQuestionView[];nextCursor:string|null};diagnostics?:{baselineMatches:boolean;allowedTransitions?:string[];inconsistencies?:Array<{code:string;severity:string;message:string}>;closureGates?:MissionClosureGates};limitations:string[]}
 export interface CriterionResult {resultId:string;planVersion:number;taskId:string;criterionId:string;accepted:boolean;reasonCodes:string[];gateVersion:string}
 export interface ObservatorySummary {enabled:boolean;provenance:string;hostDiscovery:string;tokens:{status:string;value:null};quota:{status:string;value:null};attribution:string;observations:number;identifiedInvocations:number;unidentifiedObservations:number;models:{modelName:string|null;count:number}[];conflictingModelInvocations?:number}
 export interface CodexEntry {preferenceId:string;revision:number;type:'rule'|'preference'|'hypothesis'|'context_decision';subject:string;text:string;state:'active'|'disabled';authority:string}
@@ -162,7 +172,7 @@ export const dashboardApi = {
  missionResults: (project:string,token:string,id:string,signal?:AbortSignal) => apiFetch<{items:CriterionResult[]}>(`/api/v1/missions/${encodeURIComponent(id)}/results?project=${encodeURIComponent(project)}`,token,undefined,signal),
  missionQuestions: (project:string,token:string,id:string,cursor:string) => apiFetch<{items:MissionQuestionView[];nextCursor:string|null}>(`/api/v1/questions?project=${encodeURIComponent(project)}&missionId=${encodeURIComponent(id)}&cursor=${encodeURIComponent(cursor)}`,token),
  recordManualEvidence: (project:string,token:string,id:string,body:{expectedRevision:number;planVersion:number;taskId:string;criterionId:string;outcome:'passed'|'failed';notes:string;evidenceRefs?:string[]},key:string) => apiFetch<{recorded:boolean;evidenceId:string;mission:MissionView}>(`/api/v1/missions/${encodeURIComponent(id)}/manual-evidence?project=${encodeURIComponent(project)}`,token,body,undefined,'POST',key),
- validateMission: (project:string,token:string,id:string,body:{expectedRevision:number;reason:string;evidenceRefs?:string[]},key:string) => apiFetch<MissionView>(`/api/v1/missions/${encodeURIComponent(id)}/validate?project=${encodeURIComponent(project)}`,token,body,undefined,'POST',key),
+ validateMission: (project:string,token:string,id:string,body:{expectedRevision:number;expectedPlanVersion?:number;expectedPlanHash?:string;acceptAllHumanCriteria?:boolean;acceptCriterionIds?:string[];reason:string;evidenceRefs?:string[]},key:string) => apiFetch<MissionView>(`/api/v1/missions/${encodeURIComponent(id)}/validate?project=${encodeURIComponent(project)}`,token,body,undefined,'POST',key),
  transitionMission: (project:string,token:string,id:string,body:{expectedRevision:number;targetState:string;reason:string},key:string) => apiFetch<MissionView>(`/api/v1/missions/${encodeURIComponent(id)}/transitions?project=${encodeURIComponent(project)}`,token,body,undefined,'POST',key),
  answerMissionQuestion: (project:string,token:string,q:MissionQuestionView,action:'choose'|'defer',choiceId:string|null,notes:string,key:string) => apiFetch<MissionQuestionView>(`/api/v1/questions/${encodeURIComponent(q.questionId)}/answers?project=${encodeURIComponent(project)}`,token,{expectedRevision:q.revision,planVersion:q.planVersion,action,choiceId,notes},undefined,'POST',key),
  operations: (project:string,token:string,cursor?:string) => apiFetch<{items:OperationView[];nextCursor:string|null}>(`/api/v1/operations?project=${encodeURIComponent(project)}${cursor?'&cursor='+encodeURIComponent(cursor):''}`,token),
