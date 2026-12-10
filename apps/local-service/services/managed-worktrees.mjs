@@ -450,7 +450,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   });
   if(!required.length)return null;
   const rows=db.prepare("SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.missionId')=?").all(p,mission.missionId).map(view);
-  const candidates=rows.filter(b=>(!resourceId||b.resourceId===resourceId)&&b.state==='created'&&(b.planHash===plan.hash||required.some(a=>a.resourceId===b.resourceId&&a.planHash===b.planHash))&&(b.contribution?.observed&&required.some(a=>a.resourceId===b.resourceId)||Array.isArray(b.expeditionReceipts)&&b.expeditionReceipts.every(x=>required.some(a=>a.resourceId===x.resourceId))));
+  const candidates=rows.filter(b=>b.state==='created'&&(b.planHash===plan.hash||required.some(a=>a.resourceId===b.resourceId&&a.planHash===b.planHash))&&(b.contribution?.observed&&required.some(a=>a.resourceId===b.resourceId)||Array.isArray(b.expeditionReceipts)&&b.expeditionReceipts.every(x=>required.some(a=>a.resourceId===x.resourceId))));
   for(const b of candidates.sort((a,b)=>a.resourceId.localeCompare(b.resourceId))){
    try{
     const owned=inspectOwned(b,source(p,b.resourceId));if(owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))continue;
@@ -534,7 +534,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const p=identifier(projectId),plan=mission.plan,required=plan.tasks.filter(t=>t.work?.mode==='contribution').map(t=>expeditionArtifact(p,mission,t.id));
   if(!required.length)return null;
   const rows=db.prepare("SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.missionId')=?").all(p,mission.missionId).map(view);
-  const candidates=rows.filter(b=>b.state==='created'&&b.planHash===plan.hash&&Array.isArray(b.expeditionReceipts)&&b.expeditionReceipts.length===required.length&&required.every(a=>b.expeditionReceipts.some(x=>x.resourceId===a.binding.resourceId&&x.commit===a.binding.commit)));
+  const candidates=rows.filter(b=>(!resourceId||b.resourceId===resourceId)&&b.state==='created'&&b.planHash===plan.hash&&Array.isArray(b.expeditionReceipts)&&b.expeditionReceipts.length===required.length&&required.every(a=>b.expeditionReceipts.some(x=>x.resourceId===a.binding.resourceId&&x.commit===a.binding.commit)));
   for(const b of candidates){
    const s=source(p,b.resourceId),owned=inspectOwned(b,s);
    if(owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))continue;
