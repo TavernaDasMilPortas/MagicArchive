@@ -3,6 +3,7 @@ import { existsSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { id } from '../../domain/index.mjs';
+import {normalizeSafeRelPath,resolveSafeProjectPath} from '../safe-path.mjs';
 
 export const DELEGATION_STATES = new Set([
   'planned', 'queued', 'reserved', 'running_declared',
@@ -23,29 +24,20 @@ export const COOPERATIVE_BOUNDARY_NOTE =
   'Cooperative package-level lease only; does not sandbox OS processes or lock files outside MagicArchive.';
 
 export function normalizeScopedPath(rawPath, projectRoot = null) {
-  if (typeof rawPath !== 'string' || !rawPath.trim()) {
-    throw new Error('Delegation path must be a non-empty string');
-  }
-  const clean = rawPath.trim().replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '');
-  if (!clean || clean === '.' || clean.startsWith('/') || /^[a-zA-Z]:/.test(clean) || clean.split('/').includes('..')) {
-    throw new Error('Unsafe delegation path outside project: ' + rawPath);
-  }
-  if (projectRoot) {
-    const rootReal = realpathSync(projectRoot);
-    const full = resolve(rootReal, clean);
-    if (full !== rootReal && !full.startsWith(rootReal + sep)) {
-      throw new Error('Delegation path escapes project root: ' + rawPath);
+  try {
+    const norm=normalizeSafeRelPath(rawPath);
+    // Validate the original casing against the filesystem. The lower-case
+    // value below is only the conservative cross-platform conflict key.
+    if(projectRoot)resolveSafeProjectPath(projectRoot,norm,{allowMissingLeaf:true});
+    return norm.toLowerCase();
+  } catch(err) {
+    if(err?.code==='SYMLINK_ESCAPE') {
+      const error=new Error('Symlink detected in delegation scope: Symbolic link / junction blocked',{cause:err});
+      error.code=err.code;throw error;
     }
-    const parts = relative(rootReal, full).split(sep).filter(Boolean);
-    let cur = rootReal;
-    for (const part of parts) {
-      cur = join(cur, part);
-      if (existsSync(cur) && lstatSync(cur).isSymbolicLink()) {
-        throw new Error('Symlink detected in delegation scope: ' + rawPath);
-      }
-    }
+    const error=new Error('Unsafe delegation path outside project: '+String(rawPath),{cause:err});
+    error.code=err?.code??'UNSAFE_PATH';throw error;
   }
-  return clean.toLowerCase();
 }
 
 export function expandCompoundAssetPaths(normalizedPath) {
@@ -218,8 +210,14 @@ export function openDelegations(dbOrPath) {
     }
 
     const paths = (Array.isArray(contract.paths) ? contract.paths : []).map(p => normalizeScopedPath(p, projectRoot));
-    const readScope = (Array.isArray(contract.readScope) ? contract.readScope : paths).map(p => normalizeScopedPath(p, projectRoot));
+    const readScope = Array.isArray(contract.readScope) ? contract.readScope.map(p => normalizeScopedPath(p, projectRoot)) : [...paths];
     const writeScope = (Array.isArray(contract.writeScope) ? contract.writeScope : []).map(p => normalizeScopedPath(p, projectRoot));
+    // Validate the actual paired asset/meta path as well as its conflict key.
+    for(const raw of [...(contract.paths??[]),...(contract.readScope??[]),...(contract.writeScope??[])]) {
+      const norm=normalizeSafeRelPath(raw);
+      if(norm.toLowerCase().endsWith('.meta'))normalizeScopedPath(norm.slice(0,-5),projectRoot);
+      else if(COMPOUND_ASSET_EXTS.some(ext=>norm.toLowerCase().endsWith(ext)))normalizeScopedPath(norm+'.meta',projectRoot);
+    }
 
     db.exec('BEGIN IMMEDIATE');
     try {
