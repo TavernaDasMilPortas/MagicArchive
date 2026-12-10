@@ -1,17 +1,26 @@
 import {digest,fail} from '../../../packages/domain/commands.mjs';
 import {corePolicyVersion,corePolicyDigest} from './policy.mjs';
-const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan']);
+const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode']);
 export function openExpeditionControl(db,{expedition,missions,delegations,worktrees,dagCoordination,now=()=>Date.now()}){
  function preview(ctx,a){
   if(!kinds.has(a.operationKind))fail('INVALID_INPUT','Unknown expedition control operation');
-  const control=expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
+  const control=a.operationKind.startsWith('expedition.unity.')?(()=>{const u=worktrees.unityPreview(ctx,a.targetId,a.operationKind.endsWith('editmode')?'EditMode':'PlayMode');return {...u,targetRevision:u.revision,targetId:u.resourceId,operation:a.operationKind};})():expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
   if(control.targetRevision!==a.targetRevision)fail('REVISION_CONFLICT','Control target changed',409);
   return control;
  }
  const key=intent=>'expcontrol:'+digest(intent.intentId);
  function effect(ctx,intent){
   if(intent.projectId!==ctx.projectId||intent.state!=='approved'||intent.receipt?.kind!=='canonical_expedition_control')return null;
-  const v=intent.preview.control,r=db.prepare('SELECT * FROM mission_compensations WHERE project_id=? AND mission_id=? AND idempotency_key=?').get(ctx.projectId,v.missionId,key(intent));
+  const v=intent.preview.control;
+  if(v.operation.startsWith('expedition.unity.')){
+   const row=db.prepare('SELECT body,body_hash FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1').get(ctx.projectId,v.resourceId);
+   if(!row)return {state:'approved_not_applied'};const b=JSON.parse(row.body);if(digest(b)!==row.body_hash)fail('INTEGRITY_FAILED','Unity worktree manifest altered',422);
+   const requestHash=digest({resourceId:v.resourceId,expectedRevision:v.revision,expectedManifestHash:v.manifestHash,mode:v.mode,timeoutSeconds:v.timeoutSeconds,confirmTrustedCommittedCode:true});
+   const result=(b.testHistory??[]).find(x=>x.requestHash===requestHash)?.result;
+   if(result)return {state:result.uncertain?'recovery_required':result.status,resourceId:v.resourceId,report:result.report??null,reason:result.reason??null};
+   return {state:b.testRequestHash===requestHash?(b.state==='testing'?'testing':b.state==='recovery_required'?'recovery_required':b.testResult?.status??b.state):'approved_not_applied',resourceId:v.resourceId};
+  }
+  const r=db.prepare('SELECT * FROM mission_compensations WHERE project_id=? AND mission_id=? AND idempotency_key=?').get(ctx.projectId,v.missionId,key(intent));
   if(!r)return {state:'approved_not_applied'};
   const receipt=JSON.parse(r.receipt_json??'null');
   if(r.status==='compensated'&&(receipt?.status!=='compensated'||receipt.compensationId!==r.compensation_id||digest(receipt.result)!==receipt.digest))fail('INTEGRITY_FAILED','Control effect receipt altered',422);
@@ -22,6 +31,10 @@ export function openExpeditionControl(db,{expedition,missions,delegations,worktr
   const previous=effect(ctx,intent);if(previous?.state!=='approved_not_applied')return previous;
   const a=intent.preview,control=preview(ctx,a);
   if(now()>=intent.expiresAt||a.policyVersion!==corePolicyVersion||a.policyDigest!==corePolicyDigest||digest(control)!==digest(a.control))fail('REVISION_CONFLICT','Control authorization expired or changed',409);
+  if(a.operationKind.startsWith('expedition.unity.')){
+   // The test service writes its durable testing intent before its first await.
+   return worktrees.testUnity(ctx,{resourceId:control.resourceId,expectedRevision:control.revision,expectedManifestHash:control.manifestHash,mode:control.mode,timeoutSeconds:control.timeoutSeconds,confirmTrustedCommittedCode:true}).then(()=>effect(ctx,intent));
+  }
   dagCoordination.executeCompensation({projectId:ctx.projectId,missionId:control.missionId,taskId:control.taskId,planVersion:control.planVersion,idempotencyKey:key(intent),actionKind:a.operationKind,compensateFn:()=>{
    if(a.operationKind==='expedition.resume'){
     const m=expedition.checkpoint(ctx,control.missionId,{expectedSnapshotHash:control.snapshotHash,action:'resume',reason:a.reason},key(intent));

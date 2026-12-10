@@ -32,7 +32,7 @@ export async function localHumanIntent({dataDir,projectId,intentId,decision=null
  const body=await result.json();
  if(!result.ok||body.projectId!==projectId||body.intentId!==intentId)throw Error('LOCAL_INTENT_FAILED');
  if(body.state==='approved'&&['canonical_contribution_authorization','canonical_integration_authorization','canonical_expedition_control'].includes(body.receipt?.kind)&&decision==='approve'){
-  const applied=await fetch(base+'/api/v1/human-intents/apply-contribution'+q,{headers,method:'POST',body:JSON.stringify({intentId}),redirect:'error',signal:AbortSignal.timeout(120000)});
+  const applied=await fetch(base+'/api/v1/human-intents/apply-contribution'+q,{headers,method:'POST',body:JSON.stringify({intentId}),redirect:'error',signal:AbortSignal.timeout(360000)});
   const effect=await applied.json();
   return {...body,effect:applied.ok?effect:{state:'approved_not_applied',code:effect.error?.code??'APPLY_FAILED'}};
  }

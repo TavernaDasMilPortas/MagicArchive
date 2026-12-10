@@ -292,18 +292,38 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const result={resourceId:b.resourceId,manifestHash:b.manifestHash,commit:b.commit,planHash:b.planHash,environmentHash:digest({checker:'exact-file-sha256-v1',platform:process.platform,node:process.versions.node}),gitVisibleDigest:before,criteria,coverage:'exact_file_criteria_only',acceptanceAuthorized:false};
   return {...result,observationHash:digest(result),observedAt:now()};
  }
+ function unityPreview(ctx,resourceId,mode){
+  const p=identifier(ctx.projectId),b=view(row(p,resourceId)),m=missions.read(ctx,b.missionId);
+  if(!allowUnityTests(p)||!['EditMode','PlayMode'].includes(mode)||b.state!=='created'||!m.plan||m.plan.hash!==b.planHash||['archived','validated'].includes(m.state))fail('POLICY_DENIED','Local Unity execution configuration and current clean worktree required',403);
+  const s=source(p,b.resourceId),owned=inspectOwned(b,s);
+  if(owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all'])||existsSync(join(s.root,'Temp','UnityLockfile'))||existsSync(join(owned.target,'Temp','UnityLockfile')))fail('RECOVERY_REQUIRED','Source/target Editor open or worktree changed; no additional Editor launched',409);
+  if(!existsSync(join(owned.target,'ProjectSettings','ProjectVersion.txt')))fail('CAPABILITY_UNAVAILABLE','Unity project absent',422);
+  return {resourceId:b.resourceId,missionId:b.missionId,revision:b.revision,manifestHash:b.manifestHash,planHash:b.planHash,commit:b.commit,mode,timeoutSeconds:300,rootHash:owned.rootHash,executionAuthorized:false};
+ }
+ function unityEvidence(projectId,mission,resourceId,mode,minTests=1){
+  const b=view(row(projectId,resourceId)),s=source(projectId,resourceId),owned=inspectOwned(b,s);
+  if(b.state!=='created'||b.missionId!==mission.missionId||b.planHash!==mission.plan.hash||owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Unity test artifact no longer current',409);
+  const latest=(b.testHistory??[]).filter(x=>x.mode===mode).at(-1)??(b.testMode===mode&&b.testResult?{mode,reportRel:b.testReportRel,result:b.testResult}:null);
+  const r=latest?.result;
+  if(!r||r.status!=='passed'||r.stale||r.uncertain||r.baselineCommit!==b.commit||r.planHash!==b.planHash||r.evidence?.mode!==mode||!r.report)fail('INSUFFICIENT_EVIDENCE','No current successful Unity '+mode+' observation',422);
+  const path=resolveSafeProjectPath(s.dataRoot,latest.reportRel,{allowMissingLeaf:false,allowedPrefixes:['artifacts/unity-tests']}).fullPath,st=lstatSync(path);
+  if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)fail('INTEGRITY_FAILED','Invalid NUnit artifact',422);
+  const bytes=readFileSync(path),sha=createHash('sha256').update(bytes).digest('hex'),summary=readNUnitSummary(bytes);
+  if(sha!==r.report.sha256||digest(summary)!==digest(r.report.summary)||summary.total<minTests||summary.total!==summary.passed||summary.verdict!=='Passed')fail('CHECK_FAILED','NUnit evidence failed, stale or incomplete',422);
+  return {resourceId,commit:b.commit,planHash:b.planHash,mode,reportHash:sha,summary,minimumTests:minTests,coverage:'all_reported_cases_not_full_behavior',authority:'local_user_authorized_cli_observation'};
+ }
  async function testUnity(ctx,input){
   const p=user(ctx);assertShape(input,['resourceId','expectedRevision','expectedManifestHash','mode','timeoutSeconds','confirmTrustedCommittedCode']);
   assertRevision(input.expectedRevision);hashValue(input.expectedManifestHash);
   if(input.confirmTrustedCommittedCode!==true||!allowUnityTests(p))fail('POLICY_DENIED','Explicit local config and trusted committed code confirmation required',403);
   if(!['EditMode','PlayMode'].includes(input.mode)||!Number.isInteger(input.timeoutSeconds)||input.timeoutSeconds<30||input.timeoutSeconds>900)fail('INVALID_INPUT','Explicit mode and bounded timeout required');
   const old=view(row(p,input.resourceId)),requestHash=digest(input);
-  if(old.testRequestHash===requestHash)return old;
-  if(old.revision!==input.expectedRevision||old.manifestHash!==input.expectedManifestHash||old.state!=='created'||old.testRequestHash)fail('REVISION_CONFLICT','Fresh dedicated worktree required',409);
+  if(old.testRequestHash===requestHash||(old.testHistory??[]).some(x=>x.requestHash===requestHash))return old;
+  if(old.revision!==input.expectedRevision||old.manifestHash!==input.expectedManifestHash||old.state!=='created')fail('REVISION_CONFLICT','Current dedicated worktree required',409);
   const m=missions.read(ctx,old.missionId);
   if(!m.plan||m.plan.hash!==old.planHash||m.plan.version!==old.planVersion||m.plan.baseline?.commit!==(old.baseCommit??old.commit)||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Mission plan changed',409);
   const s=source(p,old.resourceId),owned=inspectOwned(old,s);
-  if(!owned.clean||owned.rootHash!==old.worktreeRootHash)fail('DIRTY_WORKTREE','Tests require clean owned committed-only worktree',422);
+  if(owned.run(['status','--porcelain=v1','-z','--untracked-files=all'])||owned.rootHash!==old.worktreeRootHash||existsSync(join(s.root,'Temp','UnityLockfile'))||existsSync(join(owned.target,'Temp','UnityLockfile')))fail('DIRTY_WORKTREE','Tests require clean owned committed-only worktree and closed Editors',422);
   const rel='artifacts/unity-tests/'+digest({p,resourceId:old.resourceId,requestHash});
   const outputRel=rel+'/results.xml';
   const testPolicyReceipt=requireCoreAction(ctx,{operationKind:'worktree.unity_test',missionId:old.missionId,planVersion:old.planVersion,targetHash:old.manifestHash});
@@ -314,7 +334,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    if(existsSync(folder))fail('RECOVERY_REQUIRED','Test report directory already exists',409);
    ensureSafeDirectory(s.dataRoot,rel);
    const target=inspectOwned(pending,s);
-   if(!target.clean||target.rootHash!==old.worktreeRootHash)fail('DIRTY_WORKTREE','Worktree changed before execution',422);
+   if(target.run(['status','--porcelain=v1','-z','--untracked-files=all'])||target.rootHash!==old.worktreeRootHash||existsSync(join(s.root,'Temp','UnityLockfile'))||existsSync(join(target.target,'Temp','UnityLockfile')))fail('DIRTY_WORKTREE','Worktree changed or Editor opened before execution',422);
    const reportPath=resolveSafeProjectPath(s.dataRoot,outputRel).fullPath;
    const result=await unityTests({root:target.target,reportPath,mode:input.mode,timeoutSeconds:input.timeoutSeconds});
    const final=inspectOwned(pending,s);
@@ -322,7 +342,8 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    const stale=!plan||plan.hash!==old.planHash||plan.version!==old.planVersion||final.rootHash!==old.worktreeRootHash||final.run(['status','--porcelain=v1','-z','--untracked-files=all']).length!==0;
    // An import or concurrent edit of tracked/nonignored content invalidates the committed-only evidence.
    const evidence=stale?{...result,reportedStatus:result.status,status:'infrastructure_error',reason:'committed_baseline_changed'}:result;
-   return next(pending,result.uncertain||stale?'recovery_required':'created',{testResult:{...evidence,baselineCommit:old.commit,planHash:old.planHash,stale,missionAcceptance:false,authority:'local_user_authorized_cli_observation',limitations:['Trusted committed project code only, not OS sandbox. Original project not opened. Generated files preserved.','No automatic merge, rerun or criterion acceptance. Child process tree isolation not established.']},testFinishedAt:now()});
+   const testResult={...evidence,baselineCommit:old.commit,planHash:old.planHash,stale,missionAcceptance:false,authority:'local_user_authorized_cli_observation',limitations:['Trusted committed project code only, not OS sandbox. Original project not opened. Generated files preserved.','No automatic merge, rerun or criterion acceptance. Child process tree isolation not established.']};
+   return next(pending,result.uncertain||stale?'recovery_required':'created',{testResult,testHistory:[...(old.testHistory??[]),{requestHash,mode:input.mode,reportRel:outputRel,result:testResult}].slice(-20),testFinishedAt:now()});
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'UNITY_TEST_EXECUTION_UNCERTAIN'})}
  }
  // Internal Core observation, never accepts caller-declared hashes or paths.
@@ -551,5 +572,5 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
  }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
+ return {unityPreview,unityEvidence,expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
 }

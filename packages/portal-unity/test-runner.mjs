@@ -99,6 +99,7 @@ export async function runUnityTests({root,reportPath,mode,timeoutSeconds},{probe
  // Injected test executors do not launch Unity and use no machine lock.
  const guard=execute===processRun?acquireManagedUnityExecution({root:canonical}):null;
  if(guard&&!guard.acquired)return notExecuted(guard.reason);
+ const startedAt=Date.now();
  let proc;
  try{proc=await execute(args,{cwd:canonical,timeoutMs:(timeoutSeconds+30)*1000})}
  catch(err){/* Unknown child lifetime: retain the lock. */throw err}
@@ -109,7 +110,7 @@ export async function runUnityTests({root,reportPath,mode,timeoutSeconds},{probe
  if(existsSync(join(canonical,'Temp','UnityLockfile')))return bad('editor_lock_after_test',true);
  let bytes,summary;
  try{
-  const s=lstatSync(reportPath);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>MAX_REPORT)throw Error('Invalid report');
+  const s=lstatSync(reportPath);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size>MAX_REPORT||s.mtimeMs<startedAt-2000)throw Error('Invalid or stale report');
   bytes=readFileSync(reportPath);if(bytes.length!==s.size)throw Error('Changed report');
   summary=readNUnitSummary(bytes);
  }catch{return bad('missing_or_invalid_nunit_report')}

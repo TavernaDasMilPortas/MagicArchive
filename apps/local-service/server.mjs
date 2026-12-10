@@ -564,7 +564,7 @@ const server = createServer(async (req, res) => {
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);
       const intent=humanIntents.read(ctx,a.intentId);
-      return json(res,200,intent.preview.operationKind==='expedition.integration'?expeditionContributions.applyIntegration(ctx,intent):intent.preview.operationKind==='expedition.contribution'?expeditionContributions.apply(ctx,intent):expeditionControl.apply(ctx,intent));
+      return json(res,200,await (intent.preview.operationKind==='expedition.integration'?expeditionContributions.applyIntegration(ctx,intent):intent.preview.operationKind==='expedition.contribution'?expeditionContributions.apply(ctx,intent):expeditionControl.apply(ctx,intent)));
     }
     if(u.pathname==='/api/v1/human-intents/apply-native'&&req.method==='POST'){
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
