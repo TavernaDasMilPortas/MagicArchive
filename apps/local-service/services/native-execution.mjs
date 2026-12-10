@@ -112,5 +112,22 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   if(!controller){settle(p,v.targetId,'recovery_required',{reason:'owned_process_unavailable',hostExecutionVerified:false});return read(ctx,v.targetId)}
   db.prepare("UPDATE adapter_dispatches SET status='cancel_intent',updated_at=? WHERE project_id=? AND dispatch_id=?").run(clock(),p,v.targetId);controller.abort();return read(ctx,v.targetId);
  }
- return {prepare,start,cancel,cancelPreview,read,list,recoverInterrupted,hasActive:()=>running.size>0};
+ function reconcilePreview(ctx,id){
+  const v=read(ctx,id);if(v.state!=='recovery_required'||running.has(id))fail('INVALID_TRANSITION','Only interrupted non-running execution may be reconciled',422);
+  return {dispatchId:v.dispatchId,missionId:v.missionId,taskId:v.taskId,bindingHash:digest(v.binding),receiptHash:digest(v.receipt),state:v.state};
+ }
+ function reconcile(ctx,intent){
+  const p=actor(ctx,true),v=intent.preview;
+  if(intent.projectId!==p||intent.state!=='approved'||intent.receipt?.kind!=='canonical_native_reconcile_authorization')fail('POLICY_DENIED','Approved reconciliation intent required',403);
+  const current=read(ctx,v.targetId);if(current.state==='reconciled')return current;
+  if(digest(reconcilePreview(ctx,v.targetId))!==digest(v.nativeRun))fail('REVISION_CONFLICT','Native recovery record changed',409);
+  db.prepare("UPDATE adapter_dispatches SET status='reconciled',updated_at=?,cancel_receipt_json=? WHERE project_id=? AND dispatch_id=? AND status='recovery_required'").run(clock(),JSON.stringify({authority:'local-user',reason:v.reason,priorEffect:'unknown_not_retried',intentId:intent.intentId}),p,v.targetId);
+  return read(ctx,v.targetId);
+ }
+ function effect(ctx,intent){
+  if(intent.state!=='approved'||!intent.preview.operationKind.startsWith('native.'))return null;
+  const p=actor(ctx),id=intent.preview.operationKind==='native.run'?'native-'+digest(intent.intentId).slice(0,40):intent.preview.targetId;
+  const r=row(p,id);return r?view(r):{state:'approved_not_started',dispatchId:id,hostExecutionVerified:false};
+ }
+ return {prepare,start,cancel,cancelPreview,reconcile,reconcilePreview,effect,read,list,recoverInterrupted,hasActive:()=>running.size>0};
 }
