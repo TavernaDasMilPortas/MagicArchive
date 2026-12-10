@@ -23,8 +23,10 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   if(request.projectId!==r.project_id||request.dispatchId!==r.dispatch_id||digest(request.binding)!==request.bindingHash||completion&&completion.bindingHash!==request.bindingHash)fail('INTEGRITY_FAILED','Native execution ledger changed',422);
   return {projectId:r.project_id,dispatchId:r.dispatch_id,missionId:r.mission_id,taskId:r.task_id,instanceId:r.instance_id,specialistId:r.specialist_id,executionMode:r.execution_mode,state:r.status,programmaticInvocation:Boolean(r.programmatic_invocation),binding:request.binding,receipt:completion,hostExecutionVerified:completion?.hostExecutionVerified===true&&r.status==='completed',executionAuthorized:false,acceptanceAuthorized:false,writeAuthorized:false,updatedAt:r.updated_at};
  }
- function prepare(ctx,targetId,reviewSpec=null){
+ function prepare(ctx,targetId,reviewSpec=null,modelSelection={modelId:null,effort:null}){
   const p=actor(ctx),id=identifier(targetId);
+  const modelId=modelSelection?.modelId??null,effort=modelSelection?.effort??null;
+  if(modelId!==null&&(typeof modelId!=='string'||! /^[a-zA-Z0-9._-]{1,100}$/.test(modelId))||effort!==null&&!['low','medium','high','xhigh','max'].includes(effort))fail('INVALID_INPUT','Invalid explicit model or effort');
   const raw=db.prepare('SELECT * FROM delegations WHERE project_id=? AND delegation_id=?').get(p,id);
   if(!raw)fail('NOT_FOUND','Reservation not found',404);
   const d=JSON.parse(raw.body);
@@ -52,7 +54,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    if(!refs.length||reviewSpec.evidenceRefs.some(x=>!refs.includes(x)))fail('INSUFFICIENT_EVIDENCE','Exact verified Council review evidence required',422);
    review={requestId:q.requestId,revision:q.revision,requestHash:q.requestHash,question:q.question,evidenceRefs:refs,requesterPrincipalId:q.requesterPrincipalId,requesterSessionId:q.requesterSessionId,requesterRunId:q.requesterRunId,requesterId:q.requesterId};
   }
-  const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,review,executionMode:'isolated_readonly_cli',hostProofRequired:true,modelSelection:'host_default',writeAuthorized:false,acceptanceAuthorized:false};
+  const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,review,executionMode:'isolated_readonly_cli',hostProofRequired:true,modelSelection:{modelId,effort,observedModel:null},writeAuthorized:false,acceptanceAuthorized:false};
   return {binding,definition};
  }
  function read(ctx,id){return view(row(actor(ctx),id))}
@@ -78,7 +80,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   if(intent.projectId!==p||intent.state!=='approved'||intent.receipt?.kind!=='canonical_native_run_authorization')fail('POLICY_DENIED','Approved native execution intent required',403);
   const existing=row(p,id);if(existing)return view(existing);
   if(now()>=intent.expiresAt)fail('REVISION_CONFLICT','Native approval expired before execution',409);
-  const fresh=prepare(ctx,v.targetId,v.nativeRun.review?{requestId:v.nativeRun.review.requestId,revision:v.nativeRun.review.revision,evidenceRefs:v.nativeRun.review.evidenceRefs}:null);
+  const fresh=prepare(ctx,v.targetId,v.nativeRun.review?{requestId:v.nativeRun.review.requestId,revision:v.nativeRun.review.revision,evidenceRefs:v.nativeRun.review.evidenceRefs}:null,v.nativeRun.modelSelection);
   if(digest(fresh.binding)!==digest(v.nativeRun))fail('REVISION_CONFLICT','Native task, scope, lease or baseline changed',409);
   if(db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required') LIMIT 1").get(p))fail('RECOVERY_REQUIRED','Reconcile existing native execution before launching another',409);
   const root=realpathSync.native(rootFor(p)),executable=findExecutable();
@@ -102,17 +104,17 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    const agentName='ma-'+digest({id,definition:binding.definitionHash}).slice(0,30);
    const preview=previewAgentMaterialization({root:scratch,definition:{...definition,id:agentName},toolScope:['read_file'],hostContract:{syntaxVersion:'antigravity-documented-v1'},projectToHostAgentsDir:true,documentedCandidate:true});
    for(const file of preview.files)writeAtomicSafe(scratch,file.path,file.content);
-   if(digest(prepare(ctx,binding.delegationId,reviewSpec).binding)!==digest(binding))fail('REVISION_CONFLICT','Live authority changed before invocation',409);
+   if(digest(prepare(ctx,binding.delegationId,reviewSpec,binding.modelSelection).binding)!==digest(binding))fail('REVISION_CONFLICT','Live authority changed before invocation',409);
    if(controller.signal.aborted){settle(p,id,'cancelled',{reason:'cancelled_before_invocation',hostExecutionVerified:false});return}
    db.prepare("UPDATE adapter_dispatches SET status='running',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='dispatch_intent'").run(clock(),p,id);
    const prompt=['Read-only MagicArchive task. Use only the copied files; do not edit or execute commands. Return findings and exact file references, not an acceptance decision.',JSON.stringify(binding.brief),...(binding.review?['Council question: '+binding.review.question,'Verified evidence IDs: '+binding.review.evidenceRefs.join(', ')]:[]),'Files: '+binding.files.map(f=>f.path).join(', ')].join('\n');
-   hostResult=await invoke({executable,workspace:scratch,agentName,prompt,signal:controller.signal});
+   hostResult=await invoke({executable,workspace:scratch,agentName,prompt,signal:controller.signal,modelId:binding.modelSelection.modelId,effort:binding.modelSelection.effort});
    if(hostResult.state==='completed'&&(hostResult.hostExecutionVerified!==true||invoke!==invokeDocumentedAgy)){settle(p,id,'mock_completed',{reason:'fixture_only',hostExecutionVerified:false});return}
    if(hostResult.state!=='completed'){settle(p,id,hostResult.state,{reason:hostResult.reason,hostExecutionVerified:false});return}
    const duplicate=db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND dispatch_id<>? AND execution_mode='native_cli_observed' AND json_extract(completion_receipt_json,'$.externalRunRef')=? LIMIT 1").get(p,id,hostResult.externalRunRef);
    if(duplicate)fail('INTEGRITY_FAILED','Host conversation reused',422);
-   if(digest(prepare(ctx,binding.delegationId,reviewSpec).binding)!==digest(binding))fail('REVISION_CONFLICT','Live authority changed during invocation',409);
-   settle(p,id,'completed',{...hostResult,authority:'core_observed_cli_process_not_task_acceptance',instanceId:'inst-'+digest(id).slice(0,24)},true);
+   if(digest(prepare(ctx,binding.delegationId,reviewSpec,binding.modelSelection).binding)!==digest(binding))fail('REVISION_CONFLICT','Live authority changed during invocation',409);
+   settle(p,id,'completed',{...hostResult,response:hostResult.response.replace(/Bearer\s+[\w.-]{16,}/gi,'[redacted]'),authority:'core_observed_cli_process_not_task_acceptance',instanceId:'inst-'+digest(id).slice(0,24)},true);
    if(binding.review&&onReviewCompleted){try{onReviewCompleted(ctx,{requestId:binding.review.requestId,expectedRevision:binding.review.revision,dispatchId:id})}catch{/* Review remains unattached; receipt stays visible, never auto-resolve. */}}
   }catch(e){settle(p,id,controller.signal.aborted?'cancelled':'recovery_required',{reason:e.code??'native_effect_unverified',hostExecutionVerified:false,externalRunRef:hostResult?.externalRunRef??null});}
   finally{if(scratch&&scratchIdentity){try{const current=lstatSync(scratch);if(!current.isSymbolicLink()&&current.dev===scratchIdentity.dev&&current.ino===scratchIdentity.ino)rmSync(scratch,{recursive:true,force:true})}catch{}}}
