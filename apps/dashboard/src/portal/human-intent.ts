@@ -1,5 +1,6 @@
 import type {PortalTransport} from '../transport/index.ts';
 type IntentState='pending'|'approved'|'declined'|'expired';
+export interface IntentSummary {taskId:string;intentId:string;state:IntentState;planVersion:number;currentGrant:boolean|null;approvalId:string|null}
 interface IntentView {
  projectId:string; intentId:string; previewHash:string; revision:number; state:IntentState;
  preview:{missionId:string;taskId:string;planVersion:number;planHash:string;reason:string};
@@ -15,7 +16,7 @@ function value(raw:unknown):IntentView{
  return v;
 }
 function key(){return 'ui-intent-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')}
-export function mountTaskAuthorityCard({transport,projectId,missionId,taskId,title,stillCurrent}:{transport:PortalTransport;projectId:string;missionId:string;taskId:string;title:string;stillCurrent:()=>boolean}):HTMLElement{
+export function mountTaskAuthorityCard({transport,projectId,missionId,taskId,title,initialIntent,stillCurrent}:{transport:PortalTransport;projectId:string;missionId:string;taskId:string;title:string;initialIntent?:IntentSummary|null;stillCurrent:()=>boolean}):HTMLElement{
  const card=document.createElement('section');card.className='mage';
  const heading=document.createElement('strong');heading.textContent='Autoridade · '+title;
  const desc=document.createElement('p');desc.className='muted';desc.textContent='Solicite uma autorização explícita de reserva cooperativa. Nenhuma execução, escrita ou aprovação acontece neste painel.';
@@ -54,7 +55,7 @@ export function mountTaskAuthorityCard({transport,projectId,missionId,taskId,tit
     if(!payload.intent){intent=null;requestKey=null;requestReason='';status.textContent='Nenhuma solicitação para este plano.';return;}
     render(payload.intent);
    }else render(value(raw));
-  }catch(e){if(stillCurrent()&&card.isConnected)status.textContent=(e instanceof Error?e.message:'Operação indisponível')+' · Consulte ou repita a mesma solicitação, sem aprovar pelo chat.'}
+  }catch(e){if(stillCurrent()&&card.isConnected){status.textContent=(e instanceof Error?e.message:'Operação indisponível')+' · Consulte ou repita a mesma solicitação, sem aprovar pelo chat.';if(name==='portal_request_task_authority')queueMicrotask(()=>{if(stillCurrent()&&card.isConnected)void action('portal_get_current_task_intent',{missionId,taskId});});}}
   finally{busy=false;update();if(intent?.state==='pending'&&stillCurrent()&&card.isConnected)schedulePoll();}
  }
  let poll:ReturnType<typeof setTimeout>|null=null;
@@ -65,5 +66,11 @@ export function mountTaskAuthorityCard({transport,projectId,missionId,taskId,tit
  });
  refresh.addEventListener('click',()=>void action('portal_get_current_task_intent',{missionId,taskId}));
  reopen.addEventListener('click',()=>{if(intent)void action('portal_open_human_intent',{intentId:intent.intentId})});
+ if(initialIntent){
+  // The room already carries one bounded Core projection, so reload needs no fan-out.
+  if(initialIntent.state==='pending'){status.textContent='Aguardando decisão humana · recuperando solicitação...';queueMicrotask(()=>{if(card.isConnected&&stillCurrent())void action('portal_get_current_task_intent',{missionId,taskId});});}
+  else if(initialIntent.state==='approved')status.textContent=initialIntent.currentGrant?'Autorização registrada no Core · recibo '+initialIntent.approvalId:'Recibo histórico: a autorização não está mais vigente.';
+  else status.textContent=initialIntent.state==='declined'?'Solicitação recusada.':'Solicitação expirada.';
+ }
  return card;
 }

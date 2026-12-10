@@ -27,7 +27,7 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
   // Neither requestKey nor any secret is needed by the UI. Status is derived;
   // read never mutates the ledger.
   const {requestKey,requestHash,decisionNonce,...v}=b;
-  return {...v,state:expired?'expired':b.state,decisionAllowed:!expired&&b.state==='pending',humanAuthorityVerified:false};
+  return {...v,contractVersion:1,availability:'available',correlationId:b.intentId,state:expired?'expired':b.state,decisionAllowed:!expired&&b.state==='pending',humanAuthorityVerified:false};
  }
  function snapshot(ctx,a){
   const m=missions.resume(ctx,a.missionId);
@@ -76,6 +76,13 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
   const r=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND json_extract(body,'$.preview.missionId')=? AND json_extract(body,'$.preview.taskId')=? AND json_extract(body,'$.preview.planHash')=? ORDER BY rowid DESC LIMIT 1").get(p,missionId,taskId,m.plan.hash);
   return r?read(ctx,r.intent_id):null;
  }
+ function currentSummaries(ctx,resumed){
+  const p=principal(ctx),m=resumed.mission;if(!m.plan)return [];
+  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND json_extract(body,'$.preview.missionId')=? AND json_extract(body,'$.preview.planHash')=? ORDER BY rowid DESC LIMIT 512").all(p,m.missionId,m.plan.hash);
+  const seen=new Set(),items=[];
+  for(const row of rows){const b=view(row),taskId=b.preview.taskId;if(seen.has(taskId)||!m.plan.tasks.some(t=>t.id===taskId))continue;seen.add(taskId);const v=publicView(b);const a=resumed.taskAuthorities?.find(t=>t.taskId===taskId);items.push({taskId,intentId:v.intentId,state:v.state,planVersion:v.preview.planVersion,currentGrant:v.state==='approved'?Boolean(a?.authorized&&a.approvalId===v.receipt?.approvalId&&a.approvalHash===v.receipt?.approvalHash):null,approvalId:v.receipt?.approvalId??null});}
+  return items;
+ }
  function readForDecision(ctx,intentId){const b=view(row(principal(ctx,true),intentId));const v=publicView(b);return {...v,decisionNonce:v.decisionAllowed?b.decisionNonce??null:null};}
  function decide(ctx,input){
   const p=principal(ctx,true);
@@ -106,5 +113,5 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    return publicView(next);
   });
  }
- return {request,read,current,readForDecision,decide};
+ return {request,read,current,currentSummaries,readForDecision,decide};
 }

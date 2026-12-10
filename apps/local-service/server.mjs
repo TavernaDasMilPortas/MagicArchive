@@ -609,7 +609,7 @@ const server = createServer(async (req, res) => {
        const [,mid,action]=match;
        if(req.method==='GET'){
         if(!action)return json(res,200,missions.read(ctx,mid));
-        if(action==='resume')return json(res,200,missions.resume(ctx,mid));
+        if(action==='resume'){const resumed=missions.resume(ctx,mid);return json(res,200,{...resumed,humanIntents:humanIntents.currentSummaries(ctx,resumed)});}
         if(action==='diagnose')return json(res,200,missions.diagnose(ctx,mid));
         if(action==='handoff')return json(res,200,missions.prepareHandoff(ctx,mid));
         if(action==='results')return json(res,200,{items:missions.results(ctx,mid)});

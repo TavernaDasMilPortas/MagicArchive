@@ -244,6 +244,18 @@ export class LocalHttpTransport implements PortalTransport {
     try {
       const q = `?project=${encodeURIComponent(this.projectId)}`;
       const headers = { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' };
+      // Same read/request contract as MCP. The HTTP fallback never approves or
+      // launches a desktop process; legacy admin decisions remain separate.
+      if(['portal_get_current_task_intent','portal_get_human_intent','portal_request_task_authority'].includes(name)){
+        if(args.expectedProjectId!==this.projectId)throw new Error('PORTAL_PROJECT_MISMATCH');
+        const post=name==='portal_request_task_authority';
+        const query=post?'':name==='portal_get_current_task_intent'?'&missionId='+encodeURIComponent(String(args.missionId??''))+'&taskId='+encodeURIComponent(String(args.taskId??'')):'&intentId='+encodeURIComponent(String(args.intentId??''));
+        const res=await fetch(this.baseUrl+'/api/v1/human-intents'+q+query,{headers,method:post?'POST':'GET',...(post?{body:JSON.stringify({operationKind:'task.authorize',missionId:args.missionId,taskId:args.taskId,reason:args.reason,idempotencyKey:args.idempotencyKey})}:{}),signal:AbortSignal.timeout(15000),redirect:'error'});
+        const v=await res.json();
+        if(!res.ok)return {isError:true,structuredContent:{error:{code:v.error?.code??v.code??'HTTP_ERROR',message:v.error?.message??String(v.error??res.status),retryable:v.error?.retryable===true,correlationId:v.requestId??null}},content:[{type:'text',text:v.error?.message??String(v.error??res.status)}]} as T;
+        const payload=post?{...v,dialog:{launched:false,reason:'local_http_no_gui'}}:v;
+        return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
+      }
       const mapGet: Record<string, string> = {
         get_foundation_status: `/api/foundation/status${q}&view=compact`,
         portal_get_summary: `/api/foundation/status${q}&view=compact`,
