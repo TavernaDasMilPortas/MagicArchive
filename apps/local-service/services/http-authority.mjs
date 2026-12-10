@@ -184,9 +184,6 @@ const creatorFamilies=['/api/v1/core-improvements','/api/v1/promotion-gates','/a
 const creatorFamily=path=>path!=='/api/v1/global-guild/summary'&&creatorFamilies.some(x=>path===x||path.startsWith(x+'/'));
 const creatorExact=new Set(['/api/v1/learning/continuous-signals/propose']);
 const creatorReads=new Set(['/api/export','/api/v1/pilot/evidence','/api/v1/policy/task-authorizations','/api/v1/shared-authority','/api/v1/project-identity','/api/v1/observatory/quota']);
-// Authenticated reads are explicitly enumerated; caches and metrics are not
-// equivalent to authority for workspace writes. Health/proof/assets are handled
-// by the server's dedicated pre-authentication boundary.
 const fixedReads=new Set([
   "/api/academy/diff",
   "/api/academy/journal",
@@ -292,269 +289,14 @@ const fixedReads=new Set([
   "/api/v1/worktrees/read",
   "/api/world/layout"
 ]);
-const readId='[a-zA-Z0-9._:-]{1,128}';
 const dynamicReads=[
- new RegExp('^/api/v1/council/'+readId+'(?:/evidence)?
-const exact=new Map();
-for(const g of groups)for(const path of g.paths){
- if(exact.has('POST '+path))throw Error('Duplicate mutation route '+path);
- exact.set('POST '+path,Object.freeze({role:creatorFamily(path)||creatorExact.has(path)?'local_user':g.role,effect:g.effect}));
-}
-for(const path of ['/api/v1/observatory','/api/v1/observatory/quota','/api/metrics/telemetry'])exact.set('DELETE '+path,Object.freeze({role:'local_user',effect:'consent_or_presentation'}));
-exact.set('PATCH /api/foundation/risks',Object.freeze({role:'project_scoped',effect:'declaration_or_proposal'}));
-const id='[a-zA-Z0-9._:-]{1,128}';
-const dynamic=[
- [new RegExp('^/api/v1/council/'+id+'/resolve$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/council/'+id+'/(opinion|appeal)$'),'project_scoped','declaration_or_proposal'],
- [new RegExp('^/api/v1/questions/'+id+'/answers$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/questions/'+id+'/ack$'),'project_scoped','cooperative_continuation'],
- [new RegExp('^/api/v1/missions/'+id+'/(manual-evidence|task-acceptance|validate|handoff)$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/missions/'+id+'/(plans|strategy|bindings|branches|transitions|criteria|compensations)$'),'project_scoped','contextual_mission_command'],
- [new RegExp('^/api/v1/operations/'+id+'/reconcile$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/operations/'+id+'/cancel$'),'project_scoped','cooperative_continuation']
-];
-export function mutationRule(method,path){
- const fixed=exact.get(method+' '+path);if(fixed)return fixed;
- if(method!=='POST')return null;
- const rule=dynamic.find(([pattern])=>pattern.test(path));
- return rule?{role:rule[1],effect:rule[2]}:null;
-}
-export function mutationInventory(){return {fixed:[...exact].map(([route,r])=>({route,...r})),dynamic:dynamic.map(([pattern,role,effect])=>({method:'POST',pattern:pattern.source,role,effect}))};}
-export function authorizeMutation(actor,method,path){
- if(method==='GET'||method==='HEAD'){
-  const r=readRule(path);
-  if(!r)fail('NOT_FOUND','No registered read route',404);
-  if(r.role==='local_user'&&actor?.admin!==true)fail('POLICY_DENIED','Local creator authority required for this read',403);
-  return null;
- }
- const rule=mutationRule(method,path);
- if(!rule)fail('NOT_FOUND','No registered mutation route',404);
- if(!actor||(rule.role==='local_user'&&actor.admin!==true)||(!actor.admin&&typeof actor.project!=='string'))fail('POLICY_DENIED','Local creator authority required for this route',403);
- return rule;
-}
-function equal(header,token){
- if(typeof header!=='string'||typeof token!=='string'||!token.length)return false;
- const a=Buffer.from(header),b=Buffer.from('Bearer '+token);
- return a.length===b.length&&timingSafeEqual(a,b);
-}
-export function authenticateHttpPrincipal(header,adminToken,configs){
- if(typeof header!=='string'||!header.startsWith('Bearer '))return null;
- const isAdmin=equal(header,adminToken),matches=configs.filter(c=>typeof c.token==='string'&&c.token.length===64&&equal(header,c.token));
- // A duplicate credential must not select an arbitrary project or silently
- // become the administrator. Preserve config bytes; require local rotation.
- if(matches.length>1||(isAdmin&&matches.length))return null;
- if(isAdmin)return {admin:true};
- return matches.length===1?{admin:false,project:matches[0].projectId}:null;
-}
-),
- new RegExp('^/api/v1/missions/'+readId+'(?:/(resume|diagnose|handoff|results|compensations|strategy))?
-const exact=new Map();
-for(const g of groups)for(const path of g.paths){
- if(exact.has('POST '+path))throw Error('Duplicate mutation route '+path);
- exact.set('POST '+path,Object.freeze({role:creatorFamily(path)||creatorExact.has(path)?'local_user':g.role,effect:g.effect}));
-}
-for(const path of ['/api/v1/observatory','/api/v1/observatory/quota','/api/metrics/telemetry'])exact.set('DELETE '+path,Object.freeze({role:'local_user',effect:'consent_or_presentation'}));
-exact.set('PATCH /api/foundation/risks',Object.freeze({role:'project_scoped',effect:'declaration_or_proposal'}));
-const id='[a-zA-Z0-9._:-]{1,128}';
-const dynamic=[
- [new RegExp('^/api/v1/council/'+id+'/resolve$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/council/'+id+'/(opinion|appeal)$'),'project_scoped','declaration_or_proposal'],
- [new RegExp('^/api/v1/questions/'+id+'/answers$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/questions/'+id+'/ack$'),'project_scoped','cooperative_continuation'],
- [new RegExp('^/api/v1/missions/'+id+'/(manual-evidence|task-acceptance|validate|handoff)$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/missions/'+id+'/(plans|strategy|bindings|branches|transitions|criteria|compensations)$'),'project_scoped','contextual_mission_command'],
- [new RegExp('^/api/v1/operations/'+id+'/reconcile$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/operations/'+id+'/cancel$'),'project_scoped','cooperative_continuation']
-];
-export function mutationRule(method,path){
- const fixed=exact.get(method+' '+path);if(fixed)return fixed;
- if(method!=='POST')return null;
- const rule=dynamic.find(([pattern])=>pattern.test(path));
- return rule?{role:rule[1],effect:rule[2]}:null;
-}
-export function mutationInventory(){return {fixed:[...exact].map(([route,r])=>({route,...r})),dynamic:dynamic.map(([pattern,role,effect])=>({method:'POST',pattern:pattern.source,role,effect}))};}
-export function authorizeMutation(actor,method,path){
- if(method==='GET'||method==='HEAD'){
-  const r=readRule(path);
-  if(r.role==='local_user'&&actor?.admin!==true)fail('POLICY_DENIED','Local creator authority required for this read',403);
-  return null;
- }
- const rule=mutationRule(method,path);
- if(!rule)fail('NOT_FOUND','No registered mutation route',404);
- if(!actor||(rule.role==='local_user'&&actor.admin!==true)||(!actor.admin&&typeof actor.project!=='string'))fail('POLICY_DENIED','Local creator authority required for this route',403);
- return rule;
-}
-function equal(header,token){
- if(typeof header!=='string'||typeof token!=='string'||!token.length)return false;
- const a=Buffer.from(header),b=Buffer.from('Bearer '+token);
- return a.length===b.length&&timingSafeEqual(a,b);
-}
-export function authenticateHttpPrincipal(header,adminToken,configs){
- if(typeof header!=='string'||!header.startsWith('Bearer '))return null;
- const isAdmin=equal(header,adminToken),matches=configs.filter(c=>typeof c.token==='string'&&c.token.length===64&&equal(header,c.token));
- // A duplicate credential must not select an arbitrary project or silently
- // become the administrator. Preserve config bytes; require local rotation.
- if(matches.length>1||(isAdmin&&matches.length))return null;
- if(isAdmin)return {admin:true};
- return matches.length===1?{admin:false,project:matches[0].projectId}:null;
-}
-),
- new RegExp('^/api/v1/operations/'+readId+'
-const exact=new Map();
-for(const g of groups)for(const path of g.paths){
- if(exact.has('POST '+path))throw Error('Duplicate mutation route '+path);
- exact.set('POST '+path,Object.freeze({role:creatorFamily(path)||creatorExact.has(path)?'local_user':g.role,effect:g.effect}));
-}
-for(const path of ['/api/v1/observatory','/api/v1/observatory/quota','/api/metrics/telemetry'])exact.set('DELETE '+path,Object.freeze({role:'local_user',effect:'consent_or_presentation'}));
-exact.set('PATCH /api/foundation/risks',Object.freeze({role:'project_scoped',effect:'declaration_or_proposal'}));
-const id='[a-zA-Z0-9._:-]{1,128}';
-const dynamic=[
- [new RegExp('^/api/v1/council/'+id+'/resolve$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/council/'+id+'/(opinion|appeal)$'),'project_scoped','declaration_or_proposal'],
- [new RegExp('^/api/v1/questions/'+id+'/answers$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/questions/'+id+'/ack$'),'project_scoped','cooperative_continuation'],
- [new RegExp('^/api/v1/missions/'+id+'/(manual-evidence|task-acceptance|validate|handoff)$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/missions/'+id+'/(plans|strategy|bindings|branches|transitions|criteria|compensations)$'),'project_scoped','contextual_mission_command'],
- [new RegExp('^/api/v1/operations/'+id+'/reconcile$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/operations/'+id+'/cancel$'),'project_scoped','cooperative_continuation']
-];
-export function mutationRule(method,path){
- const fixed=exact.get(method+' '+path);if(fixed)return fixed;
- if(method!=='POST')return null;
- const rule=dynamic.find(([pattern])=>pattern.test(path));
- return rule?{role:rule[1],effect:rule[2]}:null;
-}
-export function mutationInventory(){return {fixed:[...exact].map(([route,r])=>({route,...r})),dynamic:dynamic.map(([pattern,role,effect])=>({method:'POST',pattern:pattern.source,role,effect}))};}
-export function authorizeMutation(actor,method,path){
- if(method==='GET'||method==='HEAD'){
-  const r=readRule(path);
-  if(r.role==='local_user'&&actor?.admin!==true)fail('POLICY_DENIED','Local creator authority required for this read',403);
-  return null;
- }
- const rule=mutationRule(method,path);
- if(!rule)fail('NOT_FOUND','No registered mutation route',404);
- if(!actor||(rule.role==='local_user'&&actor.admin!==true)||(!actor.admin&&typeof actor.project!=='string'))fail('POLICY_DENIED','Local creator authority required for this route',403);
- return rule;
-}
-function equal(header,token){
- if(typeof header!=='string'||typeof token!=='string'||!token.length)return false;
- const a=Buffer.from(header),b=Buffer.from('Bearer '+token);
- return a.length===b.length&&timingSafeEqual(a,b);
-}
-export function authenticateHttpPrincipal(header,adminToken,configs){
- if(typeof header!=='string'||!header.startsWith('Bearer '))return null;
- const isAdmin=equal(header,adminToken),matches=configs.filter(c=>typeof c.token==='string'&&c.token.length===64&&equal(header,c.token));
- // A duplicate credential must not select an arbitrary project or silently
- // become the administrator. Preserve config bytes; require local rotation.
- if(matches.length>1||(isAdmin&&matches.length))return null;
- if(isAdmin)return {admin:true};
- return matches.length===1?{admin:false,project:matches[0].projectId}:null;
-}
-),
- new RegExp('^/api/v1/research/'+readId+'
-const exact=new Map();
-for(const g of groups)for(const path of g.paths){
- if(exact.has('POST '+path))throw Error('Duplicate mutation route '+path);
- exact.set('POST '+path,Object.freeze({role:creatorFamily(path)||creatorExact.has(path)?'local_user':g.role,effect:g.effect}));
-}
-for(const path of ['/api/v1/observatory','/api/v1/observatory/quota','/api/metrics/telemetry'])exact.set('DELETE '+path,Object.freeze({role:'local_user',effect:'consent_or_presentation'}));
-exact.set('PATCH /api/foundation/risks',Object.freeze({role:'project_scoped',effect:'declaration_or_proposal'}));
-const id='[a-zA-Z0-9._:-]{1,128}';
-const dynamic=[
- [new RegExp('^/api/v1/council/'+id+'/resolve$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/council/'+id+'/(opinion|appeal)$'),'project_scoped','declaration_or_proposal'],
- [new RegExp('^/api/v1/questions/'+id+'/answers$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/questions/'+id+'/ack$'),'project_scoped','cooperative_continuation'],
- [new RegExp('^/api/v1/missions/'+id+'/(manual-evidence|task-acceptance|validate|handoff)$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/missions/'+id+'/(plans|strategy|bindings|branches|transitions|criteria|compensations)$'),'project_scoped','contextual_mission_command'],
- [new RegExp('^/api/v1/operations/'+id+'/reconcile$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/operations/'+id+'/cancel$'),'project_scoped','cooperative_continuation']
-];
-export function mutationRule(method,path){
- const fixed=exact.get(method+' '+path);if(fixed)return fixed;
- if(method!=='POST')return null;
- const rule=dynamic.find(([pattern])=>pattern.test(path));
- return rule?{role:rule[1],effect:rule[2]}:null;
-}
-export function mutationInventory(){return {fixed:[...exact].map(([route,r])=>({route,...r})),dynamic:dynamic.map(([pattern,role,effect])=>({method:'POST',pattern:pattern.source,role,effect}))};}
-export function authorizeMutation(actor,method,path){
- if(method==='GET'||method==='HEAD'){
-  const r=readRule(path);
-  if(r.role==='local_user'&&actor?.admin!==true)fail('POLICY_DENIED','Local creator authority required for this read',403);
-  return null;
- }
- const rule=mutationRule(method,path);
- if(!rule)fail('NOT_FOUND','No registered mutation route',404);
- if(!actor||(rule.role==='local_user'&&actor.admin!==true)||(!actor.admin&&typeof actor.project!=='string'))fail('POLICY_DENIED','Local creator authority required for this route',403);
- return rule;
-}
-function equal(header,token){
- if(typeof header!=='string'||typeof token!=='string'||!token.length)return false;
- const a=Buffer.from(header),b=Buffer.from('Bearer '+token);
- return a.length===b.length&&timingSafeEqual(a,b);
-}
-export function authenticateHttpPrincipal(header,adminToken,configs){
- if(typeof header!=='string'||!header.startsWith('Bearer '))return null;
- const isAdmin=equal(header,adminToken),matches=configs.filter(c=>typeof c.token==='string'&&c.token.length===64&&equal(header,c.token));
- // A duplicate credential must not select an arbitrary project or silently
- // become the administrator. Preserve config bytes; require local rotation.
- if(matches.length>1||(isAdmin&&matches.length))return null;
- if(isAdmin)return {admin:true};
- return matches.length===1?{admin:false,project:matches[0].projectId}:null;
-}
-),
- new RegExp('^/api/v1/codex/history/'+readId+'
-const exact=new Map();
-for(const g of groups)for(const path of g.paths){
- if(exact.has('POST '+path))throw Error('Duplicate mutation route '+path);
- exact.set('POST '+path,Object.freeze({role:creatorFamily(path)||creatorExact.has(path)?'local_user':g.role,effect:g.effect}));
-}
-for(const path of ['/api/v1/observatory','/api/v1/observatory/quota','/api/metrics/telemetry'])exact.set('DELETE '+path,Object.freeze({role:'local_user',effect:'consent_or_presentation'}));
-exact.set('PATCH /api/foundation/risks',Object.freeze({role:'project_scoped',effect:'declaration_or_proposal'}));
-const id='[a-zA-Z0-9._:-]{1,128}';
-const dynamic=[
- [new RegExp('^/api/v1/council/'+id+'/resolve$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/council/'+id+'/(opinion|appeal)$'),'project_scoped','declaration_or_proposal'],
- [new RegExp('^/api/v1/questions/'+id+'/answers$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/questions/'+id+'/ack$'),'project_scoped','cooperative_continuation'],
- [new RegExp('^/api/v1/missions/'+id+'/(manual-evidence|task-acceptance|validate|handoff)$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/missions/'+id+'/(plans|strategy|bindings|branches|transitions|criteria|compensations)$'),'project_scoped','contextual_mission_command'],
- [new RegExp('^/api/v1/operations/'+id+'/reconcile$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/operations/'+id+'/cancel$'),'project_scoped','cooperative_continuation']
-];
-export function mutationRule(method,path){
- const fixed=exact.get(method+' '+path);if(fixed)return fixed;
- if(method!=='POST')return null;
- const rule=dynamic.find(([pattern])=>pattern.test(path));
- return rule?{role:rule[1],effect:rule[2]}:null;
-}
-export function mutationInventory(){return {fixed:[...exact].map(([route,r])=>({route,...r})),dynamic:dynamic.map(([pattern,role,effect])=>({method:'POST',pattern:pattern.source,role,effect}))};}
-export function authorizeMutation(actor,method,path){
- if(method==='GET'||method==='HEAD'){
-  const r=readRule(path);
-  if(r.role==='local_user'&&actor?.admin!==true)fail('POLICY_DENIED','Local creator authority required for this read',403);
-  return null;
- }
- const rule=mutationRule(method,path);
- if(!rule)fail('NOT_FOUND','No registered mutation route',404);
- if(!actor||(rule.role==='local_user'&&actor.admin!==true)||(!actor.admin&&typeof actor.project!=='string'))fail('POLICY_DENIED','Local creator authority required for this route',403);
- return rule;
-}
-function equal(header,token){
- if(typeof header!=='string'||typeof token!=='string'||!token.length)return false;
- const a=Buffer.from(header),b=Buffer.from('Bearer '+token);
- return a.length===b.length&&timingSafeEqual(a,b);
-}
-export function authenticateHttpPrincipal(header,adminToken,configs){
- if(typeof header!=='string'||!header.startsWith('Bearer '))return null;
- const isAdmin=equal(header,adminToken),matches=configs.filter(c=>typeof c.token==='string'&&c.token.length===64&&equal(header,c.token));
- // A duplicate credential must not select an arbitrary project or silently
- // become the administrator. Preserve config bytes; require local rotation.
- if(matches.length>1||(isAdmin&&matches.length))return null;
- if(isAdmin)return {admin:true};
- return matches.length===1?{admin:false,project:matches[0].projectId}:null;
-}
-)
+ /^\/api\/v1\/council\/[a-zA-Z0-9._:-]{1,128}(?:\/evidence)?$/,
+ /^\/api\/v1\/missions\/[a-zA-Z0-9._:-]{1,128}(?:\/(?:resume|plan|evidence|tasks|questions|events|history|handoff|acceptance|strategy|bindings|branches|transitions|criteria|compensations))?$/,
+ /^\/api\/v1\/questions\/[a-zA-Z0-9._:-]{1,128}$/,
+ /^\/api\/v1\/operations\/[a-zA-Z0-9._:-]{1,128}$/,
+ /^\/api\/v1\/human-intents\/[a-zA-Z0-9._:-]{1,128}$/,
+ /^\/api\/v1\/research\/[a-zA-Z0-9._:-]{1,128}$/,
+ /^\/api\/v1\/codex\/history\/[a-zA-Z0-9._:-]{1,128}$/
 ];
 const cacheReads=new Set(['/api/foundation/preview','/api/foundation/preview/artifact','/api/knowledge','/api/knowledge/read','/api/metrics','/api/v1/pilot/evidence']);
 export function readRule(path){
@@ -590,6 +332,7 @@ export function mutationInventory(){return {fixed:[...exact].map(([route,r])=>({
 export function authorizeMutation(actor,method,path){
  if(method==='GET'||method==='HEAD'){
   const r=readRule(path);
+  if(!r)fail('NOT_FOUND','No registered read route',404);
   if(r.role==='local_user'&&actor?.admin!==true)fail('POLICY_DENIED','Local creator authority required for this read',403);
   return null;
  }
