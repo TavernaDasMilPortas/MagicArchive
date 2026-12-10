@@ -47,15 +47,17 @@ test('M4.1 / O01-O08 / R-V6-04: validates DAG topology, rejects cycles/missing d
       compensateHandlers: {
         release_lease: () => {
           releaseCount += 1;
-          return { released: true };
+          return { ok:true,released: true };
         },
         fence_partial_artifacts: () => {
           fenceCount += 1;
-          return { fenced: true };
+          return { ok:true,fenced: true };
         }
       }
     });
 
+    assert.equal(failover.compensationReady,true);
+    assert.equal(failover.executionAuthorized,false);
     assert.equal(failover.action, 'failover_specialist');
     assert.equal(failover.nextVersion, 2);
     assert.deepEqual(failover.preservedValidatedTasks, ['scan']);
@@ -77,11 +79,11 @@ test('M4.1 / O01-O08 / R-V6-04: validates DAG topology, rejects cycles/missing d
       compensateHandlers: {
         release_lease: () => {
           releaseCount += 1;
-          return { released: true };
+          return { ok:true,released: true };
         },
         fence_partial_artifacts: () => {
           fenceCount += 1;
-          return { fenced: true };
+          return { ok:true,fenced: true };
         }
       }
     });
@@ -100,6 +102,13 @@ test('M4.1 / O01-O08 / R-V6-04: validates DAG topology, rejects cycles/missing d
     const interrupted=coord.executeCompensation({projectId:'proj_m41',missionId:'mis_m41',taskId:'build',planVersion:1,idempotencyKey:key,actionKind:'release_lease',compensateFn:()=>{throw Error('must not run')}});
     assert.equal(interrupted.status,'recovery_required');
     assert.equal(interrupted.idempotentReplay,true);
+
+    const args={projectId:'proj_m41',missionId:'mis_m41',taskId:'build',planVersion:1,actionKind:'release_lease'};
+    const ambiguous=coord.executeCompensation({...args,idempotencyKey:'ambiguous',compensateFn:()=>({released:true})});
+    assert.equal(ambiguous.status,'recovery_required');
+    const thrown=coord.executeCompensation({...args,idempotencyKey:'throw',compensateFn:()=>{throw Error('uncertain effect')}});
+    assert.equal(thrown.status,'recovery_required');
+    assert.equal(coord.executeCompensation({...args,idempotencyKey:'throw',compensateFn:()=>{assert.fail('unsafe repeat')}}).status,'recovery_required');
 
     // 4. Max 2 correction rounds escalates to council unless structural replacementTasks provided
     const escalate = replanDagOnFailure({

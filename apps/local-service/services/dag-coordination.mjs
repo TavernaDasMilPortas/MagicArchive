@@ -14,6 +14,11 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
   if (!db) throw new Error('SQLite db required for DAG coordination');
   ensureDagCoordinationTables(db);
 
+  function effectiveStatus(row,receipt){
+    if(['intent_recorded','compensation_unverified','recovery_required'].includes(row.status))return 'recovery_required';
+    if(row.status==='compensated'&&(receipt?.status!=='compensated'||receipt?.compensationId!==row.compensation_id||receipt?.actionKind!==row.action_kind||receipt?.result?.ok!==true||digest(receipt.result)!==receipt.digest))return 'recovery_required';
+    return row.status;
+  }
   function executeCompensation({
     projectId,
     missionId,
@@ -35,7 +40,8 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
     ).get(p, m, idempotencyKey);
     if (existing) {
       if(existing.task_id!==t||existing.plan_version!==planVersion||existing.action_kind!==actionKind)fail('REVISION_CONFLICT','Compensation key already binds a different action',409);
-      return {compensationId:existing.compensation_id,idempotentReplay:true,status:existing.status==='intent_recorded'?'recovery_required':existing.status,receipt:JSON.parse(existing.receipt_json||'null')};
+      const receipt=JSON.parse(existing.receipt_json||'null');
+      return {compensationId:existing.compensation_id,idempotentReplay:true,status:effectiveStatus(existing,receipt),receipt};
     }
     const compensationId = `cmp-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const at = now();
@@ -47,7 +53,7 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
       idempotency_key, action_kind, status, receipt_json, created_at, updated_at
     ) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(p,compensationId,m,t,planVersion,idempotencyKey,actionKind,'intent_recorded',JSON.stringify(intent),at,at);
     let resultPayload;
-    let status = 'compensated';
+    let status = 'recovery_required';
     try {
       if (typeof compensateFn !== 'function') {
         status = 'not_executed';
@@ -57,15 +63,18 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
         if (!resultPayload || typeof resultPayload !== 'object' || typeof resultPayload.then === 'function') {
           // A missing or asynchronous receipt is not proof of a completed
           // side effect. Production handlers must supply a synchronous receipt.
-          status = 'compensation_unverified';
+          status = 'recovery_required';
           resultPayload = {ok:false,reason:'missing_synchronous_receipt'};
-        } else if (resultPayload.ok === false) {
+        } else if (resultPayload.ok === true) {
+          status = 'compensated';
+        } else if (resultPayload.ok === false && resultPayload.effectNotApplied === true) {
           status = 'compensation_failed';
         }
       }
     } catch (err) {
-      status = 'compensation_failed';
-      resultPayload = {ok:false,error:err instanceof Error?err.message:String(err)};
+      // A throw may happen after a side effect. Never infer non-execution.
+      status = 'recovery_required';
+      resultPayload = {ok:false,reason:'handler_effect_uncertain'};
     }
 
     const receipt = {
@@ -127,6 +136,8 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
 
     return {
       ...replan,
+      compensationReady:compensationReceipts.every(r=>r.status==='compensated'),
+      executionAuthorized:false,
       compensationReceipts
     };
   }
@@ -159,7 +170,7 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
   function listCompensations(ctx,mid,{missions}){
     const p=id(ctx.projectId,'projectId'),m=id(mid,'missionId');missions.read(ctx,m);
     return db.prepare('SELECT compensation_id,task_id,plan_version,action_kind,status,receipt_json,created_at,updated_at FROM mission_compensations WHERE project_id=? AND mission_id=? ORDER BY created_at DESC LIMIT 200').all(p,m).map(row=>({
-      compensationId:row.compensation_id,taskId:row.task_id,planVersion:row.plan_version,actionKind:row.action_kind,status:row.status==='intent_recorded'?'recovery_required':row.status,receipt:JSON.parse(row.receipt_json),createdAt:row.created_at,updatedAt:row.updated_at
+      compensationId:row.compensation_id,taskId:row.task_id,planVersion:row.plan_version,actionKind:row.action_kind,status:effectiveStatus(row,JSON.parse(row.receipt_json)),receipt:JSON.parse(row.receipt_json),createdAt:row.created_at,updatedAt:row.updated_at
     }));
   }
   return {
