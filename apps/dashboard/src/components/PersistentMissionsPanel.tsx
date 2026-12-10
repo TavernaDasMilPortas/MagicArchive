@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {apiFetch,dashboardApi,type MissionView,type MissionResume,type MissionQuestionView,type CriterionResult} from '../api';
 import {MissionCouncilPanel} from './MissionCouncilPanel';
 import {MissionOraclePanel} from './MissionOraclePanel';
+import {TemporaryMagesPanel} from './TemporaryMagesPanel';
 
 function DecisionCard({q,project,token,onChange,onError}:{q:MissionQuestionView;project:string;token:string;onChange:()=>Promise<void>;onError:(s:string)=>void}){
  const [choice,setChoice]=useState(q.recommendation);
@@ -135,6 +136,7 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
     <p className="meta">Sessões declaradas: {details.bindings.filter(b=>b.state==='active').length} · tarefas bloqueadas: {(details.blockingTaskIds??[]).join(', ')||'nenhuma'}</p>
     {gates&&<p className="meta">Gates de encerramento: run {gates.runFinished?'encerrado':'em aberto'} · pendentes humanos {gates.pendingHumanCriteria?.length??0} · pendentes técnicos {gates.pendingTechnicalCriteria?.length??0} · falhos {(gates.failedHumanCriteria?.length??0)+(gates.failedTechnicalCriteria?.length??0)} · próxima ação: {gates.nextAction}</p>}
     <MissionOraclePanel project={project} token={token} mission={details.mission}/>
+    <TemporaryMagesPanel key={details.mission.missionId} project={project} token={token} mission={details.mission}/>
     {details.mission.humanHomologation?.approved&&<p className="meta">Homologação humana: aprovada por {details.mission.humanHomologation.actor} ({details.mission.humanHomologation.reason})</p>}
     {details.mission.archive&&<p className="meta">Arquivo oficial: {details.mission.archive.closureKind} (origem: {details.mission.archive.archivedFromState})</p>}
     <div className="btn-row">
