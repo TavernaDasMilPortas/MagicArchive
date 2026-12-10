@@ -18,6 +18,7 @@ test('M2.1 / R-V6-06: Core computes R1-R4 risk independently and ignores clientD
   assert.equal(computeRiskLevel({ operationKind: 'scope.expand', scopeChanged: true }), 'R3');
   assert.equal(computeRiskLevel({ operationKind: 'mission.plan', targetPaths: ['ProjectSettings/TagManager.asset'] }), 'R3');
   assert.equal(computeRiskLevel({ operationKind: 'mission.plan', targetPaths: ['apps/local-service/services/policy.mjs'] }), 'R4');
+  for(const path of ['apps/local-service/services/human-intents.mjs','apps/local-service/services/http-authority.mjs','apps/local-service/services/foundation-job-authority.mjs','apps/local-service/migration-v42.mjs','packages/mcp-server/pilot-app-bridge.mjs','scripts/human-intent-local.mjs','installer/windows/MagicArchiveSetup.cs'])assert.equal(computeRiskLevel({operationKind:'worktree.integrate',targetPaths:[path]}),'R4',path);
 
   const agent = { kind: 'project_agent', principalId: 'agent:p1', projectId: 'p1' };
 

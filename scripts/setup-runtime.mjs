@@ -26,6 +26,8 @@ export function computeRuntimeFingerprint(runtimeDir) {
     'package.json',
     'apps/local-service/server.mjs',
     'apps/local-service/services/human-intents.mjs',
+    'apps/local-service/services/foundation-job-authority.mjs',
+    'scripts/human-intent-local.mjs',
     'apps/local-service/services/policy.mjs',
     'apps/local-service/services/http-authority.mjs',
     'apps/local-service/migrations.mjs',
