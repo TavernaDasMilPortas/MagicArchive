@@ -63,5 +63,20 @@ test('N3 ascension: approved proposal preserves genealogy and is not activation'
  assert.equal(record.state,'ascension_approved');
  assert.equal(record.promotionAuthorized,false);
  assert.equal(record.experiences.length,1);
+ const activation=f.intents.request(agent,{operationKind:'mage.ascension.activate',targetId:t.temporaryId,targetRevision:record.revision,reason:'Activate scoped definition',idempotencyKey:'activate'});
+ assert.equal(activation.preview.activationPreview.hostMaterialized,false);
+ assert.equal(f.temporaryMages.permanentDefinitions(agent).length,0);
+ assert.throws(()=>decide(f,activation,'approve',agent),{code:'POLICY_DENIED'});
+ const activated=decide(f,activation);
+ assert.equal(activated.receipt.kind,'canonical_ascension_activation');
+ const permanent=f.temporaryMages.permanentDefinitions(agent);
+ assert.equal(permanent.length,1);assert.equal(permanent[0].id,'mage-combat');
+ assert.deepEqual(permanent[0].paths,['Assets/Combat']);
+ const active=f.temporaryMages.read(agent,t.temporaryId);
+ assert.equal(active.hostInvocationVerified,false);
+ const rollback=f.intents.request(agent,{operationKind:'mage.ascension.rollback',targetId:t.temporaryId,targetRevision:active.revision,reason:'Retire definition',idempotencyKey:'rollback'});
+ assert.equal(decide(f,rollback).receipt.kind,'canonical_ascension_rollback');
+ assert.equal(f.temporaryMages.permanentDefinitions(agent).length,0);
+ assert.equal(f.temporaryMages.read(agent,t.temporaryId).experiences.length,1);
  }finally{f.db.close()}
 });
