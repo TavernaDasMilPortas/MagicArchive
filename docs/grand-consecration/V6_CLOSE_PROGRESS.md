@@ -122,3 +122,7 @@ Adendo: CI Ubuntu de `6420637` encontrou três regressões de fixture de identid
 
 ## Replanejamento Antigravity First — 10/12/2026
 Base 5f5992573536cb02c30e091983d8dddc6e08aea8; CI 48598678257 Ubuntu success, Windows em execução na consulta; CI 48597183020 verde em ambos SO e package. Novo plano [N1–N7](V6_ANTIGRAVITY_FIRST_ROADMAP.md), [matrizes de UX](V6_ANTIGRAVITY_FIRST_UX.md) e referência HTML original. Próxima ação N1: reconsultar CI, fechar autoridade humana da UI sem confiar em app-only, negociar capability explicitamente, inventário transversal e testes. Ainda não há nova implementação neste replanejamento. Não classificar nenhum grande marco como aceito por esta revisão documental.
+
+
+## Encerramento de implementação N1 — 10/12/2026
+N1 concluído para avanço de implementação, **homologation_pending** por decisão expressa do criador (testes finais no N7). Relatório [V6_N1_IMPLEMENTATION_CLOSE.md](V6_N1_IMPLEMENTATION_CLOSE.md), inventário [V6_N1_AUTHORITY_INVENTORY.md](V6_N1_AUTHORITY_INVENTORY.md). SHA de código `0bcbb4d9a6a264dcca0e316a22f46744ad5688f8`; baseline `7085aad` CI Windows/Ubuntu/package verde, final CI 48618385396 ainda em execução na última consulta. Schema 42, política 3, broker e fluxo task.authorize, proteção de jobs, inventário e contratos implementados. CLOSE-01/02/03/05 ainda sujeitos a aceite N7, nenhum requisito dispensado. Próxima etapa de implementação N2; nenhum release ou instalação real.

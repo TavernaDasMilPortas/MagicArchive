@@ -80,3 +80,7 @@ Fonte: [novo plano executivo](V6_ANTIGRAVITY_FIRST_ROADMAP.md), [matrizes de UX 
 | CLOSE-24 | N7 | R-V6-01/11 | package intermediário; RC do SHA aceito |
 
 Gate adicional de aceite D-V6-11: as 18 jornadas sem navegador da matriz UX (J01–18) são critérios de fechamento, não novos IDs normativos substitutivos. N7 liga cada uma a execução Core, teste de UI/MCP e prova App real. A matriz de 108 requisitos, F01–27, C01–30 e BL existentes deve permanecer integral; BL03 fora de escopo por emenda anterior. Nenhum outro requisito dispensado.
+
+
+## Encerramento de implementação N1 — 10/12/2026
+N1 concluído para avanço de implementação, **homologation_pending** por decisão expressa do criador (testes finais no N7). Relatório [V6_N1_IMPLEMENTATION_CLOSE.md](V6_N1_IMPLEMENTATION_CLOSE.md), inventário [V6_N1_AUTHORITY_INVENTORY.md](V6_N1_AUTHORITY_INVENTORY.md). SHA de código `0bcbb4d9a6a264dcca0e316a22f46744ad5688f8`; baseline `7085aad` CI Windows/Ubuntu/package verde, final CI 48618385396 ainda em execução na última consulta. Schema 42, política 3, broker e fluxo task.authorize, proteção de jobs, inventário e contratos implementados. CLOSE-01/02/03/05 ainda sujeitos a aceite N7, nenhum requisito dispensado. Próxima etapa de implementação N2; nenhum release ou instalação real.

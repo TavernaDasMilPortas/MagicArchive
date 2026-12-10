@@ -86,3 +86,7 @@ Sequência N1→N2→N3→N4→N5→N6→N7. Cada gate CLOSE tem um único propr
 
 ## 3. Ordem de execução e disciplina
 Dentro de cada N: inventário/contrato → implementação por fatia → testes unitários/integração/negativos → UI real e E2E quando aplicável → CI e relatório → reconciliação de rastreabilidade. Não gastar tempo reconstruindo serviço já testado; preferir integrar e provar. Testes não podem reduzir cobertura para obter verde. Estado: pending, implemented, integrated, verified_ci, host_pending, host_verified, accepted; blocked/partial/not_executed/inapplicable com motivo. Um marco pode ter código completo e prova local pendente; não usar isso para afirmar fechamento integral. A auditoria final deverá repetir gates transversais sem repetir implementação.
+
+
+## Encerramento de implementação N1 — 10/12/2026
+N1 concluído para avanço de implementação, **homologation_pending** por decisão expressa do criador (testes finais no N7). Relatório [V6_N1_IMPLEMENTATION_CLOSE.md](V6_N1_IMPLEMENTATION_CLOSE.md), inventário [V6_N1_AUTHORITY_INVENTORY.md](V6_N1_AUTHORITY_INVENTORY.md). SHA de código `0bcbb4d9a6a264dcca0e316a22f46744ad5688f8`; baseline `7085aad` CI Windows/Ubuntu/package verde, final CI 48618385396 ainda em execução na última consulta. Schema 42, política 3, broker e fluxo task.authorize, proteção de jobs, inventário e contratos implementados. CLOSE-01/02/03/05 ainda sujeitos a aceite N7, nenhum requisito dispensado. Próxima etapa de implementação N2; nenhum release ou instalação real.
