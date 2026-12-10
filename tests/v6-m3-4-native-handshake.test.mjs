@@ -52,6 +52,7 @@ test('M3.4 / M11: native handshake enforces explicit version/protocol compatibil
     assert.equal(okInit.result._meta.magicarchiveDiscovery.discoveryState, 'ready_native_portal');
     assert.equal(okInit.result._meta.magicarchiveDiscovery.portalInteractive, true);
     assert.ok(okInit.result.capabilities.resources);
+    assert.equal(okInit.result._meta.magicarchiveDiscovery.humanAuthorityVerified,false);
 
     // 4. Bridge JSON-RPC initialize with MCP App UI disabled omits resources and flags placebo suppression
     const noUiInit = await dispatchBridgeJsonRpc({

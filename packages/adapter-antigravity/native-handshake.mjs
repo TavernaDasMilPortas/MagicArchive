@@ -17,9 +17,9 @@ export function negotiatePortalCapability(params={}) {
   const client=typeof params.clientInfo?.name==='string'?params.clientInfo.name.toLowerCase():'';
   const version=params.clientInfo?.version;
   const antigravity=client.includes('antigravity');
-  const textual=antigravity&&/\\b(?:cli|ide)\\b/.test(client);
+  const textual=antigravity&&/\b(?:cli|ide)\b/.test(client);
   const mime=Boolean(ext&&typeof ext==='object'&&Array.isArray(ext.mimeTypes)&&ext.mimeTypes.includes(MCP_APP_MIME));
-  const versionOk=!antigravity||(!textual&&typeof version==='string'&&/^\\d+\\.\\d+\\.\\d+(?:[-+].*)?$/.test(version)&&compareSemver(version,MIN_ANTIGRAVITY_APP_VERSION)>=0);
+  const versionOk=!antigravity||(!textual&&typeof version==='string'&&/^\d+\.\d+\.\d+(?:[-+].*)?$/.test(version)&&compareSemver(version,MIN_ANTIGRAVITY_APP_VERSION)>=0);
   return {supported:mime&&versionOk,extensionAdvertised:ext!==undefined,mimeSupported:mime,clientClass:textual?'textual':antigravity?'antigravity_app_claim':'other_client',humanAuthorityVerified:false};
 }
 
