@@ -141,6 +141,9 @@ export interface HelpRequestProjection {
 }
 
 export interface CandidateProjection {
+  successorOf?: {version:number|null;packageHash:string|null}|null;
+  lastActivation?: {version:number|null;packageHash:string|null;hostDefinitionId:string;provenance:string}|null;
+  installedRecord?: {version:number|null;packageHash:string|null;operationId:string|null}|null;
   candidateId: string;
   title?: string;
   reason?: string;
