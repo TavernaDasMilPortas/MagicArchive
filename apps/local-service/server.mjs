@@ -16,6 +16,7 @@ import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
 import {requireCoreAction} from './services/policy.mjs';
+import {openTemporaryMages} from './services/temporary-mages.mjs';
 import {openCouncil} from './services/council.mjs';
 import {openManagedWorktrees} from './services/managed-worktrees.mjs';
 import {openControlledExperiments} from './services/controlled-experiments.mjs';
@@ -308,6 +309,7 @@ const council=openCouncil(store.db,{
  },
  resolveEvidence:councilEvidence
 });
+const temporaryMages=openTemporaryMages(store.db,{missions,rootFor,catalogFor:p=>loadCatalog(rootFor(p),{projectId:p}).agents,resolveEvidence:councilEvidence});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
@@ -531,6 +533,23 @@ const server = createServer(async (req, res) => {
         }
       }
       return json(res,404,{error:'Council route not found'});
+    }
+    if(u.pathname==='/api/v1/temporary-mages'||u.pathname.startsWith('/api/v1/temporary-mages/')){
+      if(demo||!conf||sharedPeerExists(data,project))return json(res,403,{error:'Registered local-authority real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(req.method==='GET'&&u.pathname==='/api/v1/temporary-mages'){
+        const missionId=u.searchParams.get('missionId');if(!missionId)throw new CommandError('INVALID_INPUT','Mission ID required',400);
+        missions.read(ctx,missionId);return json(res,200,{items:temporaryMages.list(ctx,{missionId}),executionAuthorized:false});
+      }
+      if(req.method==='POST'&&u.pathname==='/api/v1/temporary-mages')return json(res,201,temporaryMages.spawn(ctx,await body(req)));
+      if(req.method==='POST'){
+        const a=await body(req);
+        if(u.pathname.endsWith('/experience'))return json(res,201,temporaryMages.recordExperience(ctx,a));
+        if(u.pathname.endsWith('/archive'))return json(res,200,temporaryMages.archive(ctx,a));
+        if(u.pathname.endsWith('/ascension/propose'))return json(res,201,temporaryMages.proposeAscension(ctx,a));
+        if(u.pathname.endsWith('/ascension/approve'))return json(res,200,temporaryMages.approveAscension(ctx,a));
+      }
+      return json(res,404,{error:'Temporary mage route not found'});
     }
     if(u.pathname==='/api/v1/questions'||u.pathname.startsWith('/api/v1/questions/')){
       if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
@@ -794,7 +813,10 @@ const server = createServer(async (req, res) => {
         const resume=missions.resume(ctx,a.missionId);
         guardMissionLease(resume,a,planStrategy(resume,missions.results(ctx,a.missionId),resume.leaseReconciliation));
       }
-      return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project, risk:['R3','R4'].includes(policyReceipt.computedRisk)?'high':a.risk },{policyReceipt}));
+      const isTemporary=typeof a.specialistId==='string'&&(a.specialistId.startsWith('temp-')||Boolean(store.db.prepare('SELECT 1 FROM temporary_mages WHERE project_id=? AND temporary_id=?').get(project,a.specialistId)));
+      if(isTemporary&&!durable)throw new CommandError('POLICY_DENIED','Temporary definitions require a durable mission',403);
+      const beforePersist=isTemporary?record=>temporaryMages.bindReservation(ctx,record):undefined;
+      return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project, risk:['R3','R4'].includes(policyReceipt.computedRisk)?'high':a.risk },{policyReceipt,beforePersist}));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {
       const a = await body(req);

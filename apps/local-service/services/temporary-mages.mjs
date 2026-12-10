@@ -1,8 +1,9 @@
 import { ensureV6SchemaGroup } from '../migration-v41.mjs';
 import { randomUUID } from 'node:crypto';
 import { assertShape, assertRevision, digest, fail } from '../../../packages/domain/commands.mjs';
-import { identifier, shortText } from '../../../packages/domain/missions.mjs';
-import { normalizeSafeRelPath } from '../../../packages/project-kit/safe-path.mjs';
+import { identifier, shortText, scopeAllows } from '../../../packages/domain/missions.mjs';
+import { requireCoreAction } from './policy.mjs';
+import { normalizeSafeRelPath, resolveSafeProjectPath } from '../../../packages/project-kit/safe-path.mjs';
 import { ensureProjectScope } from './scopes.mjs';
 
 const CATCHALL_ROOTS = new Set(['.', 'assets', 'src', 'source', 'packages', 'lib']);
@@ -11,7 +12,7 @@ function ensureTempTables(db) {
   ensureV6SchemaGroup(db, 'temporaryMages');
 }
 
-export function openTemporaryMages(db, { now = () => new Date().toISOString() } = {}) {
+export function openTemporaryMages(db, { now = () => new Date().toISOString(), missions=null, rootFor=null, catalogFor=()=>[], resolveEvidence=()=>[] } = {}) {
   ensureTempTables(db);
 
   function projectOf(ctx) {
@@ -43,11 +44,37 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString() } 
     const row = db.prepare('SELECT * FROM temporary_mages WHERE project_id=? AND temporary_id=?').get(p, identifier(tid));
     if (!row) fail('NOT_FOUND', 'Temporary mage not found', 404);
     const body = JSON.parse(row.body);
-    if (digest(body) !== row.body_hash || body.projectId !== row.project_id || body.temporaryId !== row.temporary_id) {
+    if (digest(body) !== row.body_hash || body.projectId !== row.project_id || body.temporaryId !== row.temporary_id || body.missionId!==row.mission_id || body.state!==row.state || body.revision!==row.revision) {
       fail('INTEGRITY_FAILED', 'Temporary mage record altered', 422);
     }
-    const exps = db.prepare('SELECT body FROM temporary_mage_experiences WHERE project_id=? AND temporary_id=? ORDER BY created_at ASC').all(p, row.temporary_id).map(r => JSON.parse(r.body));
-    return { ...body, recordHash: row.body_hash, experiences: exps };
+    const exps = db.prepare('SELECT * FROM temporary_mage_experiences WHERE project_id=? AND temporary_id=? ORDER BY created_at ASC').all(p,row.temporary_id).map(r=>{
+      const e=JSON.parse(r.body);
+      if(digest(e)!==r.body_hash||e.projectId!==r.project_id||e.temporaryId!==r.temporary_id||e.missionId!==r.mission_id||e.experienceId!==r.experience_id||(e.runId??null)!==(r.run_id??null))fail('INTEGRITY_FAILED','Temporary mage experience changed',422);
+      return e;
+    });
+    const effectiveState=body.state==='active'&&body.budget.expiresAt&&Date.parse(body.budget.expiresAt)<=Date.parse(now())?'expired_observed':body.state==='promoted_to_permanent'&&!body.activationReceipt?'promotion_unverified':body.state;
+    return {...body,recordHash:row.body_hash,experiences:exps,effectiveState,hostInvocationVerified:false,executionAuthorized:false};
+  }
+
+  const inside=(p,r)=>{p=p.toLowerCase();r=r.toLowerCase();return p===r||p.startsWith(r+'/')};
+  function bounded(m,paths){
+    return paths.every(p=>scopeAllows(m.scope,p)&&!(m.scope.excluded??[]).some(ex=>inside(ex,p)));
+  }
+  function cleanView(v){
+    const {recordHash,experiences,effectiveState,hostInvocationVerified,executionAuthorized,...body}=v;
+    return body;
+  }
+  function persist(old,next){
+    const body=cleanView(next);
+    const changes=db.prepare('UPDATE temporary_mages SET state=?,revision=?,body=?,body_hash=?,updated_at=? WHERE project_id=? AND temporary_id=? AND revision=?')
+      .run(body.state,body.revision,JSON.stringify(body),digest(body),body.updatedAt,old.projectId,old.temporaryId,old.revision).changes;
+    if(changes!==1)fail('REVISION_CONFLICT','Temporary mage changed',409);
+    return readRow(old.projectId,old.temporaryId);
+  }
+  function ensureNoLiveReservations(cur){
+    const rows=db.prepare("SELECT body FROM delegations WHERE project_id=? AND mission_id=? AND specialist_id=? AND state IN ('reserved','running_declared','waiting')").all(cur.projectId,cur.missionId,cur.temporaryId);
+    if(rows.some(r=>{const d=JSON.parse(r.body);return !Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt>Date.parse(now())}))fail('POLICY_DENIED','Release or reconcile current cooperative reservations first',403);
+  
   }
 
   function spawn(ctx, input) {
@@ -73,9 +100,25 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString() } 
     const parentDefinitionId = input.parentDefinitionId ? identifier(input.parentDefinitionId) : null;
     const temporaryId = input.temporaryId ? identifier(input.temporaryId) : `temp-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const at = now();
+    if(input.budget.expiresAt!=null&&(!Number.isFinite(Date.parse(input.budget.expiresAt))||Date.parse(input.budget.expiresAt)<=Date.parse(at)))fail('INVALID_INPUT','Temporary mage expiry must be a future timestamp');
+    let planVersion=null,planHash=null;
+    if(missions){
+      if(!temporaryId.startsWith('temp-'))fail('INVALID_INPUT','Temporary mage IDs require temp- prefix');
+      const m=missions.read(ctx,missionId);
+      if(!m.plan||!['planned','executing','review'].includes(m.state))fail('INVALID_TRANSITION','Temporary mage needs a current live mission plan',422);
+      if(!bounded(m,paths))fail('SCOPE_DENIED','Temporary mage paths exceed the mission scope or overlap an exclusion',403);
+      const root=rootFor?.(p);if(!root)fail('INVALID_INPUT','Workspace unavailable');
+      for(const path of paths)resolveSafeProjectPath(root,path);
+      const cat=catalogFor(p);
+      if(parentDefinitionId&&!cat.some(e=>e.id===parentDefinitionId&&e.routingEligible!==false&&!['superseded','retired','historical'].includes(e.lifecycleState)))fail('NOT_FOUND','Parent specialist not in current catalog',404);
+      if(cat.some(e=>e.id===temporaryId))fail('REVISION_CONFLICT','Temporary ID collides with catalog',409);
+      requireCoreAction(ctx,{operationKind:'temporary_mage.spawn',targetPaths:[],missionId,planVersion:m.planVersion,targetHash:m.plan.hash});
+      planVersion=m.planVersion;planHash=m.plan.hash;
+    }
 
     return tx(() => {
       ensureProjectScope(db, p);
+      if(db.prepare("SELECT COUNT(*) AS n FROM temporary_mages WHERE project_id=? AND mission_id=? AND state='active'").get(p,missionId).n>=10)fail('CAPACITY_EXCEEDED','Archive existing temporary definitions before creating more',409);
       if (db.prepare('SELECT 1 FROM temporary_mages WHERE project_id=? AND temporary_id=?').get(p, temporaryId)) {
         fail('REVISION_CONFLICT', 'Temporary mage ID already exists', 409);
       }
@@ -86,10 +129,13 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString() } 
         temporaryId,
         lifecycleKind: 'temporary',
         missionId,
+        planVersion,planHash,
+        executionMode:'cooperative_reference_only',
+        reservationReceipts:[],
         role,
         paths,
         competencies,
-        budget: { maxTasks: input.budget.maxTasks, maxRuns: input.budget.maxRuns, usedTasks: 0, usedRuns: 0, expiresAt: input.budget.expiresAt ?? null },
+        budget: { maxTasks: input.budget.maxTasks, maxRuns: input.budget.maxRuns, usedTasks: 0, usedRuns: 0, expiresAt: input.budget.expiresAt ? new Date(input.budget.expiresAt).toISOString() : null, accounting:'cooperative_reservations_not_provider_usage' },
         lease: { leaseId, state: 'leased', missionId, paths },
         genealogy: { parentDefinitionId, spawnedBy: ctx.principalId, originMissionId: missionId, promotedToPermanentId: null },
         state: 'active',
@@ -118,11 +164,37 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString() } 
 
     return tx(() => {
       const cur = readRow(p, input.temporaryId);
+      if(missions){
+        const m=missions.read(ctx,cur.missionId);
+        if(!m.plan||m.planVersion!==cur.planVersion||m.plan.hash!==cur.planHash||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Temporary mage experience belongs to an older or closed plan',409);
+        const tasks=[...new Set((cur.reservationReceipts??[]).map(r=>r.taskId))];
+        const available=new Set(tasks.flatMap(taskId=>resolveEvidence(ctx,{missionId:cur.missionId,planVersion:cur.planVersion,planHash:cur.planHash,taskId},refs)));
+        if(refs.some(r=>!available.has(r)))fail('INSUFFICIENT_EVIDENCE','Experience must resolve to current Core evidence from a reserved task',422);
+        if(runId&&!db.prepare('SELECT 1 FROM mission_run_links WHERE project_id=? AND mission_id=? AND run_id=?').get(p,cur.missionId,runId))fail('SCOPE_DENIED','Run is not linked to this mission',403);
+      }
       const expId = `texp-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-      const body = { experienceId: expId, projectId: p, temporaryId: cur.temporaryId, missionId: cur.missionId, runId, summary, evidenceRefs: refs, actor: ctx.principalId, at };
+      const body = { experienceId: expId, projectId: p, temporaryId: cur.temporaryId, missionId: cur.missionId, runId, summary, evidenceRefs: refs, provenance:missions?'core_task_receipts_not_native_attribution':'reported_unverified', actor: ctx.principalId, at };
       db.prepare('INSERT INTO temporary_mage_experiences VALUES(?,?,?,?,?,?,?,?)').run(p, expId, cur.temporaryId, cur.missionId, runId, JSON.stringify(body), digest(body), at);
       return body;
     });
+  }
+
+  // Called only inside the canonical delegation reservation transaction.
+  // A successful reservation is not a host invocation.
+  function bindReservation(ctx,record){
+    const p=projectOf(ctx),cur=readRow(p,record.specialistId);
+    if(!missions)fail('CAPABILITY_UNAVAILABLE','Canonical mission service required for temporary reservation',503);
+    const m=missions.read(ctx,record.missionId);
+    if(cur.effectiveState!=='active'||cur.lease.state!=='leased'||cur.missionId!==m.missionId||cur.planVersion!==m.planVersion||cur.planHash!==m.plan?.hash||record.planVersion!==m.planVersion||m.state!=='executing')fail('POLICY_DENIED','Temporary mage is expired, archived, or bound to a different mission plan',403);
+    if(record.writeScope.length||![...record.paths,...record.readScope].every(path=>cur.paths.some(root=>inside(path,root)))||!bounded(m,[...record.paths,...record.readScope]))fail('SCOPE_DENIED','Temporary reservation exceeds its read-only scoped definition',403);
+    if(!m.plan.tasks.some(t=>t.id===record.taskId))fail('INVALID_INPUT','Unknown temporary mage task');
+    const prior=cur.reservationReceipts??[];
+    if(prior.some(x=>x.delegationId===record.delegationId))fail('REVISION_CONFLICT','Temporary reservation already recorded',409);
+    const usedTasks=new Set([...prior.map(x=>x.taskId),record.taskId]).size,usedRuns=prior.length+1;
+    if(usedTasks>cur.budget.maxTasks||usedRuns>cur.budget.maxRuns)fail('CAPACITY_EXCEEDED','Temporary mage operational reservation limit reached',409);
+    const receipt={delegationId:record.delegationId,leaseId:record.leaseId,taskId:record.taskId,planVersion:record.planVersion,at:now(),hostInvoked:false};
+    persist(cur,{...cur,budget:{...cur.budget,usedTasks,usedRuns},reservationReceipts:[...prior,receipt],revision:cur.revision+1,updatedAt:receipt.at});
+    return {temporaryId:cur.temporaryId,definitionRevision:cur.revision+1,hostInvoked:false,mode:'cooperative_reference_only'};
   }
 
   function archive(ctx, { temporaryId, expectedRevision, reason }) {
@@ -134,6 +206,8 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString() } 
       const cur = readRow(p, temporaryId);
       if (cur.revision !== expectedRevision) fail('REVISION_CONFLICT', 'Temporary mage revision changed', 409);
       if (cur.state === 'archived') return cur;
+      if(!['active','ascension_proposed','ascension_approved'].includes(cur.state))fail('INVALID_TRANSITION','Temporary definition cannot be archived from this state',422);
+      ensureNoLiveReservations(cur);
       const next = {
         ...cur,
         state: 'archived',
@@ -143,8 +217,8 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString() } 
         archivedAt: at,
         updatedAt: at
       };
-      delete next.recordHash;
-      delete next.experiences;
+      Object.assign(next,cleanView(next));
+      delete next.recordHash;delete next.experiences;delete next.effectiveState;delete next.hostInvocationVerified;delete next.executionAuthorized;
       db.prepare('UPDATE temporary_mages SET state=?, revision=?, body=?, body_hash=?, updated_at=? WHERE project_id=? AND temporary_id=?')
         .run('archived', next.revision, JSON.stringify(next), digest(next), at, p, cur.temporaryId);
       return readRow(p, cur.temporaryId);
@@ -161,17 +235,22 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString() } 
     return tx(() => {
       const cur = readRow(p, temporaryId);
       if (cur.revision !== expectedRevision) fail('REVISION_CONFLICT', 'Temporary mage revision changed', 409);
+      if(!['active','archived'].includes(cur.state))fail('INVALID_TRANSITION','Temporary mage already has an ascension decision',422);
+      ensureNoLiveReservations(cur);
       if (cur.experiences.length < 1) fail('INSUFFICIENT_EVIDENCE', 'Cannot propose ascension without recorded mission experience', 422);
+      const observed=new Set(cur.experiences.filter(e=>!missions||e.provenance==='core_task_receipts_not_native_attribution').flatMap(e=>e.evidenceRefs));
+      if(evidenceRefs.some(ref=>!observed.has(ref)))fail('INSUFFICIENT_EVIDENCE','Ascension requires preserved scoped experience references',422);
       const next = {
         ...cur,
         state: 'ascension_proposed',
+        lease:{...cur.lease,state:'released',releasedAt:at},
         revision: cur.revision + 1,
         promotionAuthorized: false,
         ascensionProposal: { targetPermanentId: permId, reason: cleanReason, evidenceRefs: evidenceRefs.map(x => shortText(x, 300)), proposedBy: ctx.principalId, at },
         updatedAt: at
       };
-      delete next.recordHash;
-      delete next.experiences;
+      Object.assign(next,cleanView(next));
+      delete next.recordHash;delete next.experiences;delete next.effectiveState;delete next.hostInvocationVerified;delete next.executionAuthorized;
       db.prepare('UPDATE temporary_mages SET state=?, revision=?, body=?, body_hash=?, updated_at=? WHERE project_id=? AND temporary_id=?')
         .run('ascension_proposed', next.revision, JSON.stringify(next), digest(next), at, p, cur.temporaryId);
       return readRow(p, cur.temporaryId);
@@ -193,16 +272,16 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString() } 
       const permId = cur.ascensionProposal.targetPermanentId;
       const next = {
         ...cur,
-        state: 'promoted_to_permanent',
+        state: 'ascension_approved',
         revision: cur.revision + 1,
-        promotionAuthorized: true,
-        genealogy: { ...cur.genealogy, promotedToPermanentId: permId, promotedAt: at, approvedBy: 'local-user', approvalReason: cleanReason },
+        promotionAuthorized: false,
+        ascensionApproval:{targetPermanentId:permId,approvedBy:'local-user',reason:cleanReason,at,requiresCanonicalMaterialization:true},
         updatedAt: at
       };
-      delete next.recordHash;
-      delete next.experiences;
+      Object.assign(next,cleanView(next));
+      delete next.recordHash;delete next.experiences;delete next.effectiveState;delete next.hostInvocationVerified;delete next.executionAuthorized;
       db.prepare('UPDATE temporary_mages SET state=?, revision=?, body=?, body_hash=?, updated_at=? WHERE project_id=? AND temporary_id=?')
-        .run('promoted_to_permanent', next.revision, JSON.stringify(next), digest(next), at, p, cur.temporaryId);
+        .run('ascension_approved', next.revision, JSON.stringify(next), digest(next), at, p, cur.temporaryId);
       return readRow(p, cur.temporaryId);
     });
   }
@@ -215,5 +294,5 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString() } 
     return rows.map(r => readRow(p, r.temporary_id));
   }
 
-  return { spawn, recordExperience, archive, proposeAscension, approveAscension, read: (ctx, tid) => readRow(projectOf(ctx), tid), list };
+  return { spawn, recordExperience, bindReservation, archive, proposeAscension, approveAscension, read: (ctx, tid) => readRow(projectOf(ctx), tid), list };
 }

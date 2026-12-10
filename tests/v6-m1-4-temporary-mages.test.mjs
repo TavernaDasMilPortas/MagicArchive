@@ -115,9 +115,10 @@ test('M1.4: temporary mage enforces bounded scope/budget, preserves experiences 
       expectedRevision: proposed.revision,
       reason: 'Creator approved permanent ascension'
     });
-    assert.equal(promoted.state, 'promoted_to_permanent');
-    assert.equal(promoted.promotionAuthorized, true);
-    assert.equal(promoted.genealogy.promotedToPermanentId, 'artifice-pixel-export');
+    assert.equal(promoted.state, 'ascension_approved');
+    assert.equal(promoted.promotionAuthorized, false);
+    assert.equal(promoted.genealogy.promotedToPermanentId, null);
+    assert.equal(promoted.ascensionApproval.targetPermanentId, 'artifice-pixel-export');
     assert.equal(promoted.experiences.length, 1);
   } finally {
     store.close();

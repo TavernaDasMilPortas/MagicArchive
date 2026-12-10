@@ -284,6 +284,7 @@ export function openDelegations(dbOrPath) {
         cooperativeNotice: COOPERATIVE_BOUNDARY_NOTE
       };
 
+      if(typeof opts.beforePersist==='function')record.temporaryMage=opts.beforePersist(record);
       upsert.run(delegationId, projectId, missionId, planVersion, taskId, specialistId, record.state, JSON.stringify(record), now);
       db.exec('COMMIT');
       return record;
