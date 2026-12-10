@@ -1,7 +1,10 @@
 // Canonical catalog -> documented Custom Agent projection. The creator approves
 // a fresh byte-level preview. Disk effects never occur in the SQLite decision transaction.
-import {realpathSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {realpathSync,readFileSync,existsSync} from 'node:fs';
 import {digest,fail} from '../../../packages/domain/commands.mjs';
+import {resolveSafeProjectPath} from '../../../packages/project-kit/safe-path.mjs';
+import {corePolicyVersion,corePolicyDigest} from './policy.mjs';
 import {identifier} from '../../../packages/domain/missions.mjs';
 import {previewAgentMaterialization,applyAgentMaterialization,rollbackAgentMaterialization,listAgentMaterializations} from '../../../packages/adapter-antigravity/agent-materializer.mjs';
 export function openAgentProjections({rootFor,catalogFor,dataDir}){
@@ -38,6 +41,7 @@ export function openAgentProjections({rootFor,catalogFor,dataDir}){
    // An identical completed operation may be read again, but never replayed after rollback.
    const operationId='mat-'+digest(intent.intentId).slice(0,40),prior=list(ctx).find(x=>x.materializationId===operationId);
    if(prior){if(prior.state==='materialized'&&prior.previewHash===v.projection.previewHash&&v.projection.rootFingerprint===digest(r))return prior;fail('RECOVERY_REQUIRED','Projection already applied or recovery required',409)}
+   if(Date.now()>=intent.expiresAt||v.policyVersion!==corePolicyVersion||v.policyDigest!==corePolicyDigest)fail('REVISION_CONFLICT','Projection approval expired or policy changed',409);
    const fresh=prepare(ctx,v.targetId);
    if(digest(fresh.binding)!==digest(v.projection))fail('REVISION_CONFLICT','Catalog, workspace or preview changed; request new confirmation',409);
    return applyAgentMaterialization({root:r,dataDir,projectId:p,preview:fresh.preview,expectedPreviewHash:fresh.preview.previewHash,confirm:true,operationId});
@@ -45,10 +49,23 @@ export function openAgentProjections({rootFor,catalogFor,dataDir}){
   if(v.operationKind==='mage.projection.rollback'){
    const record=list(ctx).find(x=>x.materializationId===v.targetId);
    if(record?.state==='rolled_back'&&v.projection.rootFingerprint===digest(r))return record;
+   if(Date.now()>=intent.expiresAt||v.policyVersion!==corePolicyVersion||v.policyDigest!==corePolicyDigest)fail('REVISION_CONFLICT','Rollback approval expired or policy changed',409);
    if(digest(rollbackPreview(ctx,v.targetId))!==digest(v.projection))fail('REVISION_CONFLICT','Rollback preview changed',409);
    return rollbackAgentMaterialization({root:r,dataDir,projectId:p,materializationId:v.targetId,confirm:true});
   }
   fail('POLICY_DENIED','Unknown projection intent',403);
  }
- return {prepare,rollbackPreview,list,apply};
+ function effect(ctx,intent){
+  if(intent.state!=='approved'||intent.receipt?.kind!=='canonical_projection_authorization')return null;
+  const p=project(ctx),v=intent.preview,id=v.operationKind==='mage.projection.install'?'mat-'+digest(intent.intentId).slice(0,40):v.targetId;
+  const record=list(ctx).find(x=>x.materializationId===id);
+  if(!record)return {state:'approved_not_applied',materializationId:id,hostDiscoveryStatus:'not_tested'};
+  let state=record.state;
+  if(state==='materialized'){
+   try{const r=root(p);if(record.rootFingerprint&&record.rootFingerprint!==digest(r)||record.files.some(f=>{const path=resolveSafeProjectPath(r,f.path).fullPath;return !existsSync(path)||createHash('sha256').update(readFileSync(path)).digest('hex')!==f.nextHash}))state='customization_changed';}
+   catch{state='recovery_required';}
+  }
+  return {state,materializationId:id,hostDiscoveryStatus:record.hostDiscoveryStatus,hostExecutionVerified:false};
+ }
+ return {prepare,rollbackPreview,list,apply,effect};
 }
