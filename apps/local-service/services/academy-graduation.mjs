@@ -1,24 +1,11 @@
+import { ensureV6SchemaGroup } from '../migration-v41.mjs';
 import { randomUUID } from 'node:crypto';
 import { assertShape, digest, fail } from '../../../packages/domain/commands.mjs';
 import { identifier, shortText } from '../../../packages/domain/missions.mjs';
 import { ensureProjectScope } from './scopes.mjs';
 
 export function ensureAcademyGraduationTable(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS academy_graduations (
-      project_id TEXT NOT NULL,
-      graduation_id TEXT NOT NULL,
-      entity_id TEXT NOT NULL,
-      from_version INTEGER NOT NULL,
-      to_version INTEGER NOT NULL,
-      state TEXT NOT NULL,
-      body TEXT NOT NULL,
-      body_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, graduation_id)
-    );
-  `);
+  ensureV6SchemaGroup(db, 'academyGraduation');
 }
 
 export function openAcademyGraduation(db, { history, evaluations, now = () => new Date().toISOString() } = {}) {

@@ -1,3 +1,4 @@
+import { ensureV6SchemaGroup } from '../migration-v41.mjs';
 import { randomUUID } from 'node:crypto';
 import { assertShape, assertRevision, digest, fail } from '../../../packages/domain/commands.mjs';
 import { identifier, shortText } from '../../../packages/domain/missions.mjs';
@@ -6,32 +7,7 @@ import { ensureProjectScope } from './scopes.mjs';
 export const COUNCIL_TIERS = Object.freeze(['consultation', 'assistance', 'technical', 'supreme']);
 
 export function ensureCouncilTables(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS council_requests (
-      project_id TEXT NOT NULL,
-      request_id TEXT NOT NULL,
-      tier TEXT NOT NULL,
-      state TEXT NOT NULL,
-      revision INTEGER NOT NULL DEFAULT 1,
-      body TEXT NOT NULL,
-      body_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, request_id)
-    );
-    CREATE TABLE IF NOT EXISTS arcane_correspondence (
-      project_id TEXT NOT NULL,
-      correspondence_id TEXT NOT NULL,
-      target_owner_id TEXT NOT NULL,
-      state TEXT NOT NULL,
-      revision INTEGER NOT NULL DEFAULT 1,
-      body TEXT NOT NULL,
-      body_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, correspondence_id)
-    );
-  `);
+  ensureV6SchemaGroup(db, 'council');
 }
 
 const insidePath = (a, b) => {

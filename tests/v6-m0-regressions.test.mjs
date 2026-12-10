@@ -1,3 +1,4 @@
+import { LATEST_SCHEMA_VERSION } from '../apps/local-service/migrations.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -142,7 +143,7 @@ test('R-V6-01 / PE-10: store schema 40 and learning curation list work cleanly o
 
   const store = openStore(join(data, 'magicarchive.db'));
   try {
-    assert.equal(store.schemaVersion(), 40);
+    assert.equal(store.schemaVersion(), LATEST_SCHEMA_VERSION);
     const pid = 'project-v6m0fixture02';
     const curation = openLearningCuration(store.db);
     const ctx = { kind: 'local_user', principalId: 'local-user', projectId: pid };

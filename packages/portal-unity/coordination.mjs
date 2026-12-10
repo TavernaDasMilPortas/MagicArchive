@@ -1,3 +1,4 @@
+import { ensureV6SchemaGroup } from '../../apps/local-service/migration-v41.mjs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fail } from '../domain/commands.mjs';
@@ -19,20 +20,7 @@ export const UNITY_SERIALIZED_EXTS = Object.freeze([
 ]);
 
 export function ensureUnityCoordinationTables(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS unity_asset_locks (
-      project_id TEXT NOT NULL,
-      normalized_path TEXT NOT NULL,
-      paired_meta_path TEXT,
-      owner_run_id TEXT NOT NULL,
-      owner_specialist TEXT NOT NULL,
-      mission_id TEXT NOT NULL,
-      lock_mode TEXT NOT NULL,
-      acquired_at TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      PRIMARY KEY (project_id, normalized_path)
-    );
-  `);
+  ensureV6SchemaGroup(db, 'unityCoordination');
 }
 
 function pathsConflict(a, b) {

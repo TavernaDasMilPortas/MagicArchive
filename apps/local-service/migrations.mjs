@@ -32,7 +32,8 @@ import {migrateV37} from './migration-v37.mjs';
 import {migrateV38} from './migration-v38.mjs';
 import {migrateV39} from './migration-v39.mjs';
 import {migrateV40} from './migration-v40.mjs';
-export const LATEST_SCHEMA_VERSION = 40;
+import {migrateV41} from './migration-v41.mjs';
+export const LATEST_SCHEMA_VERSION = 41;
 
 const MIGRATIONS = [
   {
@@ -189,7 +190,8 @@ const MIGRATIONS = [
   { version: 37, name: 'v37_foundation_risks_and_fingerprints', up: migrateV37 },
   { version: 38, name: 'v38_project_activations', up: migrateV38 },
   { version: 39, name: 'v39_consent_hmac_replay', up: migrateV39 },
-  { version: 40, name: 'v40_learning_experiences_and_incremental_evolution', up: migrateV40 }
+  { version: 40, name: 'v40_learning_experiences_and_incremental_evolution', up: migrateV40 },
+  { version: 41, name: 'v41_v6_coordination_and_authority_tables', up: migrateV41 }
 ];
 
 export function getSchemaVersion(db) {

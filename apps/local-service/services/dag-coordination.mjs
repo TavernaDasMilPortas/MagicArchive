@@ -1,26 +1,11 @@
+import { ensureV6SchemaGroup } from '../migration-v41.mjs';
 import { randomUUID } from 'node:crypto';
 import { digest, fail } from '../../../packages/domain/commands.mjs';
 import { id } from '../../../packages/domain/index.mjs';
 import { replanDagOnFailure } from '../../../packages/project-kit/delegation/dag-replan.mjs';
 
 export function ensureDagCoordinationTables(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS mission_compensations (
-      project_id TEXT NOT NULL,
-      compensation_id TEXT NOT NULL,
-      mission_id TEXT NOT NULL,
-      task_id TEXT NOT NULL,
-      plan_version INTEGER NOT NULL,
-      idempotency_key TEXT NOT NULL,
-      action_kind TEXT NOT NULL,
-      status TEXT NOT NULL,
-      receipt_json TEXT,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, compensation_id),
-      UNIQUE (project_id, mission_id, idempotency_key)
-    );
-  `);
+  ensureV6SchemaGroup(db, 'dag');
 }
 
 export function openDagCoordination(db, { now = () => new Date().toISOString() } = {}) {

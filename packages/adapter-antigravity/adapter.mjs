@@ -1,3 +1,4 @@
+import { ensureV6SchemaGroup } from '../../apps/local-service/migration-v41.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,32 +27,7 @@ const HOOK_TO_EVENT_TYPE = Object.freeze({
 });
 
 function ensureAdapterTables(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS adapter_explicit_bindings (
-      project_id TEXT NOT NULL,
-      session_id TEXT NOT NULL,
-      mission_id TEXT NOT NULL,
-      run_id TEXT,
-      task_id TEXT,
-      instance_id TEXT,
-      bound_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, session_id)
-    );
-    CREATE TABLE IF NOT EXISTS adapter_hook_events (
-      project_id TEXT NOT NULL,
-      event_id TEXT NOT NULL,
-      session_id TEXT NOT NULL,
-      mission_id TEXT,
-      run_id TEXT NOT NULL,
-      task_id TEXT,
-      instance_id TEXT,
-      hook_name TEXT NOT NULL,
-      sequence_num INTEGER,
-      occurred_at TEXT NOT NULL,
-      body TEXT NOT NULL,
-      PRIMARY KEY (project_id, event_id)
-    );
-  `);
+  ensureV6SchemaGroup(db, 'adapterBindings');
 }
 
 export function createAntigravityAdapter({

@@ -1,3 +1,4 @@
+import { ensureV6SchemaGroup } from '../migration-v41.mjs';
 import {randomUUID} from 'node:crypto';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,shortText,hashValue} from '../../../packages/domain/missions.mjs';
@@ -134,22 +135,7 @@ export function evaluateAuthorization({
 }
 
 export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
- db.exec(`
-  CREATE TABLE IF NOT EXISTS policy_approvals (
-   project_id TEXT NOT NULL,
-   approval_id TEXT NOT NULL,
-   operation_kind TEXT NOT NULL,
-   target_hash TEXT NOT NULL,
-   plan_version INTEGER,
-   revision INTEGER NOT NULL DEFAULT 1,
-   state TEXT NOT NULL,
-   body TEXT NOT NULL,
-   body_hash TEXT NOT NULL,
-   created_at TEXT NOT NULL,
-   updated_at TEXT NOT NULL,
-   PRIMARY KEY (project_id, approval_id)
-  );
- `);
+ ensureV6SchemaGroup(db, 'policyApprovals');
 
  function projectOf(ctx){
   if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)){

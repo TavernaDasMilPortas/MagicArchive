@@ -1,3 +1,4 @@
+import { ensureV6SchemaGroup } from '../migration-v41.mjs';
 import { posix } from 'node:path';
 import { statSync } from 'node:fs';
 import { normalizeSafeRelPath, resolveSafeProjectPath } from '../../../packages/project-kit/safe-path.mjs';
@@ -7,18 +8,7 @@ import { proposeIncrementalEvolution } from '../../../packages/project-kit/found
 import { ensureProjectScope } from './scopes.mjs';
 
 export function ensureContinuousImprovementTable(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS foundation_academy_links (
-      project_id TEXT NOT NULL,
-      link_id TEXT NOT NULL,
-      evolution_id TEXT NOT NULL,
-      signal_kind TEXT NOT NULL,
-      evidence_refs_json TEXT NOT NULL,
-      status TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, link_id)
-    );
-  `);
+  ensureV6SchemaGroup(db, 'continuousImprovement');
 }
 
 function project(ctx) {

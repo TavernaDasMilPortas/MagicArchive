@@ -1,3 +1,4 @@
+import { ensureV6SchemaGroup } from '../../apps/local-service/migration-v41.mjs';
 import { randomUUID } from 'node:crypto';
 import { digest, fail } from '../domain/commands.mjs';
 import { id } from '../domain/index.mjs';
@@ -13,28 +14,7 @@ export const DISPATCH_EXECUTION_MODES = Object.freeze([
 ]);
 
 export function ensureDispatchTable(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS adapter_dispatches (
-      project_id TEXT NOT NULL,
-      dispatch_id TEXT NOT NULL,
-      mission_id TEXT NOT NULL,
-      run_id TEXT NOT NULL,
-      task_id TEXT,
-      instance_id TEXT,
-      specialist_id TEXT NOT NULL,
-      target_kind TEXT NOT NULL,
-      execution_mode TEXT NOT NULL,
-      status TEXT NOT NULL,
-      programmatic_invocation INTEGER NOT NULL,
-      prompt_digest TEXT,
-      acceptance_receipt_json TEXT,
-      completion_receipt_json TEXT,
-      cancel_receipt_json TEXT,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, dispatch_id)
-    );
-  `);
+  ensureV6SchemaGroup(db, 'adapterDispatch');
 }
 
 function compareSemver(a, b) {

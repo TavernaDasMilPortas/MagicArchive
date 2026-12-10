@@ -1,3 +1,4 @@
+import { ensureV6SchemaGroup } from '../migration-v41.mjs';
 import { randomUUID } from 'node:crypto';
 import { assertShape, assertRevision, digest, fail } from '../../../packages/domain/commands.mjs';
 import { identifier, shortText } from '../../../packages/domain/missions.mjs';
@@ -7,31 +8,7 @@ import { ensureProjectScope } from './scopes.mjs';
 const CATCHALL_ROOTS = new Set(['.', 'assets', 'src', 'source', 'packages', 'lib']);
 
 function ensureTempTables(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS temporary_mages (
-      project_id TEXT NOT NULL,
-      temporary_id TEXT NOT NULL,
-      mission_id TEXT NOT NULL,
-      state TEXT NOT NULL,
-      revision INTEGER NOT NULL DEFAULT 1,
-      body TEXT NOT NULL,
-      body_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, temporary_id)
-    );
-    CREATE TABLE IF NOT EXISTS temporary_mage_experiences (
-      project_id TEXT NOT NULL,
-      experience_id TEXT NOT NULL,
-      temporary_id TEXT NOT NULL,
-      mission_id TEXT NOT NULL,
-      run_id TEXT,
-      body TEXT NOT NULL,
-      body_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      PRIMARY KEY (project_id, experience_id)
-    );
-  `);
+  ensureV6SchemaGroup(db, 'temporaryMages');
 }
 
 export function openTemporaryMages(db, { now = () => new Date().toISOString() } = {}) {
