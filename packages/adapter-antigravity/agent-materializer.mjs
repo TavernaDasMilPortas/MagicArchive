@@ -88,6 +88,7 @@ export function previewAgentMaterialization({
   portableRefs = [],
   hostContract = null,
   projectToHostAgentsDir = false,
+  documentedCandidate = false,
   lastKnownHashes = {}
 } = {}) {
   if (!root) fail('INVALID_INPUT', 'Project root required');
@@ -100,7 +101,8 @@ export function previewAgentMaterialization({
   if(projectToHostAgentsDir&&(!/^[-a-zA-Z0-9_]{1,100}$/.test(def.id)||cleanTools.some(x=>!['read_file','list_directory','grep_search','find_by_name','analyze_impact'].includes(x))))fail('INVALID_INPUT','Native projection requires a bounded agent name and reviewed read-only tools');
 
   const hostVerified = Boolean(hostContract?.customAgentsVerified === true && typeof hostContract?.syntaxVersion === 'string' && hostContract.syntaxVersion.trim());
-  if (projectToHostAgentsDir && !hostVerified) {
+  const candidate=projectToHostAgentsDir&&documentedCandidate===true&&hostContract?.syntaxVersion==='antigravity-documented-v1';
+  if (projectToHostAgentsDir && !hostVerified && !candidate) {
     const blockedPreview = {
       ready: false,
       blockedReason: 'HOST_CONTRACT_UNVERIFIED',
@@ -131,7 +133,7 @@ export function previewAgentMaterialization({
     ownershipPaths: def.ownershipPaths,
     portableRefs: cleanRefs,
     hostProjection: projectToHostAgentsDir
-      ? { surface: '.agents/agents', syntaxVersion: hostContract.syntaxVersion, verified: true }
+      ? { surface: '.agents/agents', syntaxVersion: hostContract.syntaxVersion, verified: hostVerified, documentedCandidate:candidate }
       : { surface: 'docs/magicarchive/agents', syntaxVersion: 'local_definition_v1', verified: false }
   };
   const manifestHash = digest(manifestPayload);
@@ -191,7 +193,8 @@ export function applyAgentMaterialization({
   expectedPreviewHash,
   expectedBaseHashes = null,
   confirm = false,
-  preserveCustomizations = true
+  preserveCustomizations = true,
+  operationId = null
 } = {}) {
   if (confirm !== true) fail('LOCAL_CONFIRMATION_REQUIRED', 'Custom Agent materialization requires explicit local confirmation');
   if (!root || !dataDir || !preview) fail('INVALID_INPUT', 'root, dataDir and preview required');
@@ -208,6 +211,8 @@ export function applyAgentMaterialization({
   if(new Set(files.map(f=>f.path)).size!==2||files.some(f=>!exact.includes(f.path)||typeof f.content!=='string'||sha256(f.content)!==f.nextHash||!['create','update','unchanged'].includes(f.action)))fail('INTEGRITY_FAILED','Materialization artifact bytes or paths altered',422);
   const allowedPrefixes = ['docs/magicarchive/agents/', '.agents/agents/'];
   const rollbackRecords = [];
+  const existing=operationId?readJournal(dataDir,projectId).find(x=>x.materializationId===id(operationId,'operationId')):null;
+  if(existing){if(existing.previewHash!==preview.previewHash)fail('REVISION_CONFLICT','Materialization operation changed',409);if(existing.state==='materialized')return existing;fail('RECOVERY_REQUIRED','Prior materialization requires explicit recovery',409);}
 
   for (const f of preview.files) {
     const { fullPath } = resolveSafeProjectPath(root, f.path, { allowedPrefixes });
@@ -225,7 +230,8 @@ export function applyAgentMaterialization({
   }
 
   const entry = {
-    materializationId: `mat-${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    materializationId: operationId??`mat-${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    previewHash:preview.previewHash,
     projectId,
     definitionId: preview.definitionId,
     version: preview.version,
@@ -257,6 +263,10 @@ export function applyAgentMaterialization({
     try{writeJsonAtomic(journal,items)}catch{}
     throw e;
   }
+}
+
+export function listAgentMaterializations({dataDir,projectId}){
+ return readJournal(dataDir,projectId).map(e=>({...e,files:e.files.map(({priorContent,...f})=>f)}));
 }
 
 export function rollbackAgentMaterialization({
