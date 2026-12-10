@@ -1018,7 +1018,7 @@ namespace MagicArchive.Setup
             var text=new StringBuilder();
             text.AppendLine("Projeto: "+pid);
             string operation=p.ContainsKey("operationKind")?Convert.ToString(p["operationKind"]):"";
-            string operationLabel=operation=="task.authorize"?"Autorizar reserva cooperativa de tarefa":operation=="mage.ascension.approve"?"Aprovar proposta de ascensão (não materializa o mago)":operation=="mage.ascension.activate"?"Ativar definição permanente no catálogo (não instala Custom Agent)":operation=="mage.ascension.rollback"?"Retirar definição permanente do catálogo (preserva genealogia)":operation=="mage.projection.install"?"Instalar projeção candidata de Custom Agent (descoberta pendente)":operation=="mage.projection.rollback"?"Reverter projeção preservando alterações humanas":operation=="council.resolve"?"Registrar decisão do Conselho (não aceita a tarefa)":null;
+            string operationLabel=operation=="task.authorize"?"Autorizar reserva cooperativa de tarefa":operation=="mage.ascension.approve"?"Aprovar proposta de ascensão (não materializa o mago)":operation=="mage.ascension.activate"?"Ativar definição permanente no catálogo (não instala Custom Agent)":operation=="mage.ascension.rollback"?"Retirar definição permanente do catálogo (preserva genealogia)":operation=="mage.projection.install"?"Instalar projeção candidata de Custom Agent (descoberta pendente)":operation=="mage.projection.rollback"?"Reverter projeção preservando alterações humanas":operation=="council.review.attest"?"Atestar parecer humano com evidências (não é identidade de agente nativo)":operation=="council.resolve"?"Registrar decisão do Conselho (não aceita a tarefa)":null;
             if(operationLabel==null){pending=false;throw new InvalidOperationException("Operação não reconhecida.");}
             approve.Text="Confirmar decisão";
             text.AppendLine("Operação: "+operationLabel);
@@ -1029,6 +1029,7 @@ namespace MagicArchive.Setup
             text.AppendLine("Hash da prévia: "+previewHash);
             text.AppendLine("Estado: "+Convert.ToString(value["state"]));
             if(value.ContainsKey("receipt")&&value["receipt"]!=null)text.AppendLine("Recibo: "+new JavaScriptSerializer().Serialize(value["receipt"]));
+            if(value.ContainsKey("effect")&&value["effect"]!=null)text.AppendLine("Efeito de projeção: "+new JavaScriptSerializer().Serialize(value["effect"]));
             details.Text=text.ToString();
             status.Text=pending?"A decisão se aplica exclusivamente à operação e versão exibidas.":"Intenção encerrada ou expirada. Consulte o recibo.";
             input.Clear(); UpdateButtons();
