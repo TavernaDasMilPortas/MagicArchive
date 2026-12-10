@@ -25,6 +25,7 @@ function projectionRow(p){
  decisionAction:['materialized','materialization_intent','recovery_required','rollback_intent'].includes(p.state)?{operationKind:'mage.projection.rollback',targetRevision:1}:null,
  facts:facts([['Definição',p.definitionId],['Versão',version(p.version)],['Superfície',p.hostProjectionSurface],['Descoberta',p.hostDiscoveryStatus],['Arquivos',strings((p.files??[]).map(f=>f.path))],['Execução','Não comprovada pela projeção']])};
 }
+function nativeCandidateRow(d){return {...row('entity',d.delegationId,'Reservado · '+d.specialistId,'native_request_available','O Core verifica arquivos exatos, lease e autorização na solicitação',d.missionId,d.taskId,3),decisionAction:{operationKind:'native.run',targetRevision:d.revision}};}
 function nativeRow(n){
  return {...row('entity',n.dispatchId,'Execução · '+n.specialistId,n.state,'CLI isolada; resultado não equivale a aceite',n.missionId,n.taskId,n.state==='recovery_required'?0:2),
  decisionAction:['dispatch_intent','running','cancel_intent'].includes(n.state)?{operationKind:'native.cancel',targetRevision:1}:n.state==='recovery_required'?{operationKind:'native.reconcile',targetRevision:1}:null,
@@ -54,8 +55,8 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  }
  const projections=sources.projections?safe(sources.projections,v=>page(v,projectionRow,30)):null;
  if(projections){guild.items.push(...projections.items);guild.truncated||=projections.truncated;if(!projections.available){guild.partial=true;guild.reason='projection_source_unavailable';}}
- const nativeRuns=sources.nativeRuns?safe(sources.nativeRuns,v=>page(v,nativeRow,30)):null;
- if(nativeRuns){guild.items.push(...nativeRuns.items);guild.truncated||=nativeRuns.truncated;if(!nativeRuns.available){guild.partial=true;guild.reason='native_execution_source_unavailable';}}
+ const nativeRuns=sources.nativeRuns?safe(sources.nativeRuns,v=>({...page(v,nativeRow,30),candidates:(v.candidates??[]).slice(0,12).map(nativeCandidateRow)})):null;
+ if(nativeRuns){guild.items.push(...nativeRuns.items,...(nativeRuns.candidates??[]));guild.truncated||=nativeRuns.truncated;if(!nativeRuns.available){guild.partial=true;guild.reason='native_execution_source_unavailable';}}
  const tools=safe(sources.tools,v=>page(v,m=>row('tool',m.toolId,m.title??m.toolId,m.state,'Versão '+(m.version??'—')),30));
  const foundation=safe(sources.foundation,v=>({stage:text(v.stage,60),proposalHash:text(v.session?.proposal?.proposalHash,64),proposalVersion:v.session?.proposal?.proposalVersion??null,eligible:v.session?.qualityReport?.foundationSummary?.eligibleForApproval===true,materialized:Boolean(v.session?.materialization),approval:Boolean(v.session?.approval)}));
  const unity=safe(sources.unity,v=>({status:text(v.status??v.state,60),detail:'Capacidades registradas; execução no Editor não inferida'}));
