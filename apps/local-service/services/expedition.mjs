@@ -10,9 +10,9 @@ const uncertain=new Set(['dispatch_intent','running','cancel_intent','recovery_r
 const fold=p=>String(p).toLowerCase();
 const within=(p,r)=>fold(p)===fold(r)||fold(p).startsWith(fold(r)+'/');
 const overlap=(a,b)=>within(a,b)||within(b,a);
-const conflicts=(a,b)=>a.some(p=>b.some(q=>overlap(p,q)));
+const conflicts=(a,b)=>a.flatMap(expandCompoundAssetPaths).some(p=>b.flatMap(expandCompoundAssetPaths).some(q=>overlap(p,q)));
 const same=(a,b)=>digest(a)===digest(b);
-const isProtected=p=>/(?:^|\/)(?:\.git|\.agents|\.agent|\.gemini|\.mcp|node_modules|Library|Temp|Logs|obj|\.github)(?:\/|$)|(?:^|\/)(?:AGENTS\.md|GEMINI\.md|mcp_config\.json|\.gitmodules|\.gitattributes)$/i.test(p);
+const isProtected=p=>/(?:^|\/)(?:\.env[^/]*|[^/]*(?:credential|secret|token|password)[^/]*)(?:\/|$)/i.test(p)||/(?:^|\/)(?:\.git|\.agents|\.agent|\.gemini|\.mcp|node_modules|Library|Temp|Logs|obj|\.github)(?:\/|$)|(?:^|\/)(?:AGENTS\.md|GEMINI\.md|mcp_config\.json|\.gitmodules|\.gitattributes)$/i.test(p);
 export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,catalogFor,temporaryMages,council,dagCoordination,now=()=>Date.now()}){
  function actor(ctx,admin=false){
   if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||admin&&ctx.kind!=='local_user')fail('POLICY_DENIED','Authenticated project authority required',403);
@@ -90,23 +90,24 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   if(!item||item.state!=='ready')fail('POLICY_DENIED','Task not ready: '+(item?.state??'unknown'),403);
   const m=missions.read(ctx,mid),t=m.plan.tasks.find(t=>t.id===taskId),w=item.work;
   const taskAuthority=policyApprovals.guardTaskAuthority(ctx,{missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,taskId});
-  const policyReceipt={...requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:mid,planVersion:m.planVersion,targetHash:m.plan.hash,targetPaths:w.writeScope}),taskAuthority};
-  const managedBinding={kind:'expedition_task_contract',planHash:m.plan.hash,contractHash:digest(w),requestHash:digest(input),mode:w.mode,definitionHash:w.definitionHash,sourceWriteAuthorized:false};
+  const policyReceipt={...requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:mid,planVersion:m.planVersion,targetHash:m.plan.hash,targetPaths:[]}),taskAuthority};
+  const managedBinding={kind:'expedition_task_contract',planHash:m.plan.hash,contractHash:digest(w),requestHash:digest(input),mode:w.mode,definitionHash:w.definitionHash,computedWriteRisk:computeRiskLevel({operationKind:'delegation.reserve',targetPaths:w.writeScope}),sourceWriteAuthorized:false};
   const reservation=delegations.reserveTask(rootFor(p),{projectId:p,missionId:mid,planVersion:m.planVersion,taskId,delegationId:did,specialistId:w.specialistId,goal:t.title,paths:[...new Set([...w.readScope,...w.writeScope])],readScope:w.readScope,writeScope:w.writeScope,acceptance:JSON.stringify(t.criteria),correctionCount:item.correctionCount,depth:1},{managedBinding,policyReceipt,beforePersist:w.specialistId.startsWith('temp-')?d=>temporaryMages.bindReservation(ctx,d):undefined,now:now()});
   return {reservation,replay:false,executionAuthorized:false,writeAuthorized:false,nextAction:w.mode==='contribution'?'propose_reviewed_contribution':w.mode==='direct'?'coordinate_directly':'request_native_or_cooperative_handoff'};
  }
- function guardContribution(ctx,mid,delegationId){
+ function guardManaged(ctx,mid,delegationId,{contributionOnly=false}={}){
   const p=actor(ctx),r=missions.resume(ctx,mid),m=r.mission,d=records(p,mid).find(x=>x.delegationId===delegationId);
   if(!d||!m.plan||m.state!=='executing'||r.baselineChanged||d.planVersion!==m.planVersion||d.managedBinding?.planHash!==m.plan.hash||!active.has(d.state)||!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt<=now())fail('REVISION_CONFLICT','Current managed reservation and baseline required',409);
   const t=m.plan.tasks.find(x=>x.id===d.taskId);
   if(!t||r.acceptedTaskIds.includes(t.id)||r.blockingTaskIds.includes(t.id)||t.dependsOn.some(x=>!r.acceptedTaskIds.includes(x)))fail('POLICY_DENIED','Task or predecessor blocked',403);
   const w=workContract(ctx,m,t);
-  if(!w||w.mode!=='contribution'||digest(w)!==d.managedBinding.contractHash||!same(w.writeScope,d.canonicalWriteScope))fail('REVISION_CONFLICT','Task ownership or contract changed',409);
+  if(!w||contributionOnly&&w.mode!=='contribution'||digest(w)!==d.managedBinding.contractHash||!same(w.writeScope,d.canonicalWriteScope)||!same(w.readScope,d.canonicalReadScope))fail('REVISION_CONFLICT','Task ownership or contract changed',409);
   if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.targetHash!==m.plan.hash)fail('POLICY_DENIED','Reservation policy changed',403);
   policyApprovals.guardTaskAuthority(ctx,{missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,taskId:t.id},d.policyReceipt.taskAuthority??{});
   if(d.temporaryMage)temporaryMages.guardLiveReservation(ctx,d);
   return {mission:m,task:t,work:w,reservation:d,binding:{projectId:p,missionId:mid,planHash:m.plan.hash,planVersion:m.planVersion,taskId:t.id,delegationId:d.delegationId,leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,revision:d.revision,leaseExpiresAt:d.leaseExpiresAt,definitionHash:w.definitionHash,contractHash:d.managedBinding.contractHash,baselineHash:digest(r.liveBaseline)}};
  }
+ function guardContribution(ctx,mid,delegationId){return guardManaged(ctx,mid,delegationId,{contributionOnly:true});}
  function checkpoint(ctx,mid,input,key){
   const p=actor(ctx);assertShape(input,['expectedSnapshotHash','action','reason'],['expectedSnapshotHash','action','reason']);assertKey(key);
   const reason=shortText(input.reason,500),snap=inspect(ctx,mid);
@@ -133,5 +134,5 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   if(old){const q=council.readRequest(ctx,id);if(q.missionId!==mid||q.taskId!==task.taskId||q.planHash!==snap.planHash)fail('IDEMPOTENCY_CONFLICT','Council ID reused',409);return q;}
   return council.openRequest(ctx,{requestId:id,tier:'technical',missionId:mid,taskId:task.taskId,requesterId:'guild.archmage',question:shortText(input.reason,1200),blocking:true});
  }
- return {inspect,reserve,guardContribution,checkpoint,release,escalation};
+ return {inspect,reserve,guardManaged,guardContribution,checkpoint,release,escalation};
 }

@@ -31,6 +31,8 @@ export function guardMissionLease(resume,contract,preview){
  if(resume.baselineChanged)fail('STALE_BASELINE','Current baseline differs from plan',409);
  const task=preview.tasks.find(t=>t.taskId===contract.taskId);
  if(!task)fail('INVALID_INPUT','Unknown mission task');
+ const planned=m.plan.tasks.find(t=>t.id===contract.taskId);
+ if(planned?.work)fail('POLICY_DENIED','Explicit N4 work contracts must use advance_expedition; legacy reservation cannot override task ownership',403);
  if(task.state!=='available_for_preparation')fail('POLICY_DENIED','Task cannot reserve: '+task.state,403);
  if((resume.leaseReconciliation??[]).filter(d=>liveReservationStates.has(d.state)).length>=COOPERATIVE_MISSION_MAX_RESERVATIONS)fail('POLICY_DENIED','Sequential cooperative capacity reached; release or reconcile current reservation',403);
  if(!Array.isArray(contract.writeScope)||contract.writeScope.length||!Array.isArray(contract.readScope))fail('POLICY_DENIED','Durable mission reservations require explicit readScope and empty writeScope',403);

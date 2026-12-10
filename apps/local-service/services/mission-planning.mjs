@@ -31,7 +31,7 @@ export function buildMissionPlanningProjection(resume,results=[],delegations=[],
  });
  const knownTasks=[],unknownTaskIds=[];
  for(const t of plan?.tasks??[]){
-   const paths=[...new Set((t.criteria??[]).flatMap(c=>c.check?.path?[c.check.path]:[]))];
+   const paths=[...new Set(t.work?[...t.work.readScope,...t.work.writeScope]:(t.criteria??[]).flatMap(c=>c.check?.path?[c.check.path]:[]))];
    if(paths.length)knownTasks.push({taskId:t.id,paths,requiredCompetencies:[]});
    else unknownTaskIds.push(t.id);
  }
@@ -43,7 +43,7 @@ export function buildMissionPlanningProjection(resume,results=[],delegations=[],
    concurrencyProvenance:'current_plan_durable_lease_count_not_host_concurrency',
    hostConcurrency:null,hostCapabilitiesVerified:false,
    executionAuthorized:false,limitations:[
-     'Task routing uses only exact technical criterion paths. Human-only tasks require additional scoped planning.',
+     'Task routing uses explicit immutable work contracts when present, otherwise exact technical criterion paths. Human-only tasks without scope require planning.',
      'Catalog definitions and skill references are not live agent instances.',
      'Provider quota management is outside V6 scope. Model tiers are recommendations independent of mage identity; no named model or automatic switching is claimed without verified host support.',
      'No automatic dispatch, reservation, native discovery, extra credits or write authorization.'

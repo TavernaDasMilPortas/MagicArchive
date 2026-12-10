@@ -94,7 +94,7 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,now
   const row=db.prepare("SELECT body,body_hash FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1").get(p,id);
   if(!row)return {state:'approved_not_applied',resourceId:id};
   const b=JSON.parse(row.body);if(digest(b)!==row.body_hash||b.projectId!==p||b.resourceId!==id)fail('INTEGRITY_FAILED','Contribution effect altered',422);
-  return {state:b.state==='created'&&!b.contribution?'worktree_prepared':b.state,resourceId:id,commit:b.contribution?b.commit:null,manifestHash:row.body_hash,revision:b.revision,taskId:v.taskId,sourceMerged:false,acceptanceAuthorized:false};
+  return {state:b.state==='created'&&!b.contribution?'worktree_prepared':b.state,resourceId:id,commit:b.contribution?.observed===true?b.commit:null,manifestHash:row.body_hash,revision:b.revision,taskId:v.taskId,sourceMerged:false,acceptanceAuthorized:false};
  }
  function apply(ctx,intent){
   const p=actor(ctx,true),v=intent.preview;

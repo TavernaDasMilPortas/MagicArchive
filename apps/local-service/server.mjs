@@ -336,7 +336,7 @@ function canonicalCatalog(root,pid){
  return {...base,agents,conflicts};
 }
 const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,dataDir:data});
-const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
+const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,guardManaged:(ctx,mid,did)=>expedition.guardManaged(ctx,mid,did),councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
 const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,temporaryMages,council,dagCoordination});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
@@ -967,10 +967,11 @@ const server = createServer(async (req, res) => {
       if(d.projectId!==project||d.missionId!==mid||d.delegationId!==did||d.taskId!==row.task_id||d.specialistId!==row.specialist_id||d.state!==row.state||d.planVersion!==row.plan_version)throw new CommandError('INTEGRITY_FAILED','Reservation binding changed',422);
       if(d.planVersion!==m.planVersion||d.leaseId!==a.leaseId||d.fencingEpoch!==a.fencingEpoch||d.revision!==a.expectedRevision||!['reserved','running_declared','waiting'].includes(d.state)||!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt<=Date.now())throw new CommandError('REVISION_CONFLICT','Current live reservation required',409);
       const task=m.plan.tasks.find(t=>t.id===d.taskId);
-      if(!task||resume.acceptedTaskIds.includes(d.taskId)||task.dependsOn.some(x=>!resume.acceptedTaskIds.includes(x))||resume.blockingTaskIds.includes(d.taskId)||!Array.isArray(d.writeScope)||d.writeScope.length!==0)throw new CommandError('POLICY_DENIED','Task blocked or write execution not authorized',403);
+      const managed=d.managedBinding?.kind==='expedition_task_contract'?expedition.guardManaged(ctx,mid,did):null;
+      if(!task||resume.acceptedTaskIds.includes(d.taskId)||task.dependsOn.some(x=>!resume.acceptedTaskIds.includes(x))||resume.blockingTaskIds.includes(d.taskId)||!Array.isArray(d.writeScope)||(d.writeScope.length!==0&&!managed))throw new CommandError('POLICY_DENIED','Task blocked or write execution not authorized',403);
       if(!store.db.prepare("SELECT 1 FROM session_bindings WHERE project_id=? AND mission_id=? AND session_id=? AND state='active' AND is_primary=1").get(project,mid,session)||!store.db.prepare('SELECT 1 FROM mission_run_links WHERE project_id=? AND mission_id=? AND session_id=? AND run_id=?').get(project,mid,session,run)||(d.parentRunId&&d.parentRunId!==run))throw new CommandError('SCOPE_DENIED','Explicit current mission/session/run binding required',403);
       if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.missionId!==mid||d.policyReceipt?.planVersion!==m.planVersion||d.policyReceipt?.targetHash!==m.plan.hash)throw new CommandError('POLICY_DENIED','Reservation has no current plan-bound policy receipt; release and reserve again',403);
-      requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.writeScope,missionId:mid,planVersion:m.planVersion,targetHash:m.plan.hash});
+      requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:managed?[]:d.writeScope,missionId:mid,planVersion:m.planVersion,targetHash:m.plan.hash});
       policyApprovals.guardTaskAuthority(ctx,{missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId},d.policyReceipt.taskAuthority??{});
       const isTemporary=Boolean(d.temporaryMage)||d.specialistId.startsWith('temp-');
       let artifactKind,definitionHash;
@@ -981,6 +982,7 @@ const server = createServer(async (req, res) => {
         artifactKind=classifyArtifactKind(entry);definitionHash=digest({id:entry.id,version:entry.version,hash:entry.hash??null,artifactKind});
       }
       if(artifactKind==='service_checker')throw new CommandError('POLICY_DENIED','Use the checker service rather than a mage handoff',403);
+      if(managed?.work.mode==='direct')return json(res,200,{accepted:true,executionMode:'primary_agent_role',hostDispatched:false,executionAuthorized:false,writeAuthorized:false,instructions:'The current primary Archmage coordinates this task. Do not launch a second Archmage.'});
       const targetKind=artifactKind==='skill_only'?'skill_reference':artifactKind==='universal_protocol'?'single_execution':'custom_agent';
       const binding={projectId:project,missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,delegationId:did,leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,sessionId:session,runId:run,taskId:d.taskId,specialistId:d.specialistId,definitionHash};
       const dispatchId='dsp-'+digest({project,delegationId:did,leaseId:d.leaseId}).slice(0,40);
@@ -1005,7 +1007,8 @@ const server = createServer(async (req, res) => {
         if(!task||resume.acceptedTaskIds.includes(d.taskId)||task.dependsOn.some(x=>!resume.acceptedTaskIds.includes(x))||resume.blockingTaskIds.includes(d.taskId))throw new CommandError('POLICY_DENIED','Task or predecessor acceptance blocks continuation',403);
         const receipt=d.policyReceipt;
         if(receipt?.policyDigest!==corePolicyDigest||receipt?.policyVersion!==corePolicyVersion||receipt?.missionId!==m.missionId||receipt?.planVersion!==m.planVersion||receipt?.targetHash!==m.plan.hash)throw new CommandError('POLICY_DENIED','Current plan-bound policy receipt required',403);
-        requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.writeScope,missionId:m.missionId,planVersion:m.planVersion,targetHash:m.plan.hash});
+        if(d.managedBinding?.kind==='expedition_task_contract')expedition.guardManaged(ctx,m.missionId,d.delegationId);
+        requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.managedBinding?.kind==='expedition_task_contract'?[]:d.writeScope,missionId:m.missionId,planVersion:m.planVersion,targetHash:m.plan.hash});
         policyApprovals.guardTaskAuthority(ctx,{missionId:m.missionId,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId},receipt.taskAuthority??{});
       }
       if(d.temporaryMage||d.specialistId.startsWith('temp-'))temporaryMages.guardLiveReservation(ctx,d);
