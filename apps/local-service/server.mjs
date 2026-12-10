@@ -522,6 +522,7 @@ const server = createServer(async (req, res) => {
         learning:()=>learningCuration.list(ctx,{limit:30}),
         catalog:()=>loadCatalog(conf.root,{projectId:project}),
         temporaryMages:()=>temporaryMages.listForDesk(ctx),
+        domainIntents:()=>humanIntents.pendingDomain(ctx),
         tools:()=>toolForge.list(ctx),
         foundation:()=>getFoundationStatus(store.db,project),
         unity:()=>portalCapabilities.read(ctx),
