@@ -25,6 +25,11 @@ function projectionRow(p){
  decisionAction:['materialized','materialization_intent','recovery_required','rollback_intent'].includes(p.state)?{operationKind:'mage.projection.rollback',targetRevision:1}:null,
  facts:facts([['Definição',p.definitionId],['Versão',version(p.version)],['Superfície',p.hostProjectionSurface],['Descoberta',p.hostDiscoveryStatus],['Arquivos',strings((p.files??[]).map(f=>f.path))],['Execução','Não comprovada pela projeção']])};
 }
+function nativeRow(n){
+ return {...row('entity',n.dispatchId,'Execução · '+n.specialistId,n.state,'CLI isolada; resultado não equivale a aceite',n.missionId,n.taskId,n.state==='recovery_required'?0:2),
+ decisionAction:['dispatch_intent','running','cancel_intent'].includes(n.state)?{operationKind:'native.cancel',targetRevision:1}:n.state==='recovery_required'?{operationKind:'native.reconcile',targetRevision:1}:null,
+ facts:facts([['Instância',n.instanceId],['Modo',n.executionMode],['Versão do plano',version(n.binding?.planVersion)],['Host',n.hostExecutionVerified?'Processo CLI observado':'Não comprovado'],['Sessão externa',n.receipt?.externalRunRef],['Resultado',n.receipt?.response],['Escrita','Não autorizada']])};
+}
 function councilRow(q){
  return {...row('council',q.requestId,q.title??q.question??q.problem,q.state,q.blocking?'Bloqueante':'Consulta registrada',q.missionId,q.taskId,q.blocking?0:2),
  decisionAction:['open','opinions_recorded','blocked_insufficient_evidence'].includes(q.state)&&Number.isSafeInteger(q.revision)?{operationKind:'council.resolve',targetRevision:q.revision}:null,
@@ -49,6 +54,8 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  }
  const projections=sources.projections?safe(sources.projections,v=>page(v,projectionRow,30)):null;
  if(projections){guild.items.push(...projections.items);guild.truncated||=projections.truncated;if(!projections.available){guild.partial=true;guild.reason='projection_source_unavailable';}}
+ const nativeRuns=sources.nativeRuns?safe(sources.nativeRuns,v=>page(v,nativeRow,30)):null;
+ if(nativeRuns){guild.items.push(...nativeRuns.items);guild.truncated||=nativeRuns.truncated;if(!nativeRuns.available){guild.partial=true;guild.reason='native_execution_source_unavailable';}}
  const tools=safe(sources.tools,v=>page(v,m=>row('tool',m.toolId,m.title??m.toolId,m.state,'Versão '+(m.version??'—')),30));
  const foundation=safe(sources.foundation,v=>({stage:text(v.stage,60),proposalHash:text(v.session?.proposal?.proposalHash,64),proposalVersion:v.session?.proposal?.proposalVersion??null,eligible:v.session?.qualityReport?.foundationSummary?.eligibleForApproval===true,materialized:Boolean(v.session?.materialization),approval:Boolean(v.session?.approval)}));
  const unity=safe(sources.unity,v=>({status:text(v.status??v.state,60),detail:'Capacidades registradas; execução no Editor não inferida'}));
@@ -67,6 +74,7 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  for(const m of missions.items)if(['blocked','awaiting_creator','review','implemented'].includes(m.state))add({...m,priority:m.state==='blocked'?0:2});
  for(const q of learning.items)if(!terminal.has(q.state))add(q);
  for(const q of temporary?.items??[])if(['ascension_proposed','ascension_approved'].includes(q.state))add(q);
+ for(const q of nativeRuns?.items??[])if(['dispatch_intent','running','cancel_intent','recovery_required'].includes(q.state))add(q);
  for(const q of projections?.items??[])if(['materialization_intent','rollback_intent','recovery_required'].includes(q.state))add(q);
  const domainIntents=sources.domainIntents?safe(sources.domainIntents,v=>page(v,i=>({...row('intent',i.intentId,'Decisão: '+i.preview.operationKind,i.state,'Confirmação gráfica local',i.preview.missionId,null,1),domainIntent:true}),20)):null;
  for(const i of domainIntents?.items??[])add(i);
@@ -76,5 +84,5 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  const all=[...missions.items,...guild.items,...council.items,...learning.items,...tools.items,...guardians.items,...inbox,...(knowledge?.items??[])];
  const norm=s=>s.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
  const matches=new Map();if(query)for(const x of all)if(x.kind==='knowledge'||norm([x.title,x.id,x.detail,x.kind].join(' ')).includes(norm(query)))matches.set(x.kind+':'+x.id,x);
- return {contractVersion:1,projectId:ctx.projectId,availability:'available',generatedAt:new Date().toISOString(),scope:'read_only',missions,focus,council,learning,guild,tools,foundation,unity,guardians,attention:{available:true,items:inbox.slice(0,80),truncated:inbox.length>80||missions.truncated||attentionTruncated||council.truncated||learning.truncated||Boolean(temporary?.truncated)||Boolean(domainIntents?.truncated)||Boolean(projections?.truncated),partial:!missions.available||!council.available||!learning.available||!foundation.available||Boolean(focus&&!focus.available)||attentionPartial||Boolean(temporary&&!temporary.available)||Boolean(domainIntents&&!domainIntents.available)||Boolean(projections&&!projections.available),scope:'current_mission_page'},search:query?{query,items:[...matches.values()].slice(0,60),truncated:matches.size>60||missions.truncated||guild.truncated||council.truncated||learning.truncated||Boolean(knowledge?.truncated),knowledgeAvailable:knowledge?.available===true}:null,limitations:['Atenção e busca abrangem todas as missões da página consultada, não todo o acervo.','Relatos e definições não comprovam instâncias de execução.']};
+ return {contractVersion:1,projectId:ctx.projectId,availability:'available',generatedAt:new Date().toISOString(),scope:'read_only',missions,focus,council,learning,guild,tools,foundation,unity,guardians,attention:{available:true,items:inbox.slice(0,80),truncated:inbox.length>80||missions.truncated||attentionTruncated||council.truncated||learning.truncated||Boolean(temporary?.truncated)||Boolean(domainIntents?.truncated)||Boolean(projections?.truncated)||Boolean(nativeRuns?.truncated),partial:!missions.available||!council.available||!learning.available||!foundation.available||Boolean(focus&&!focus.available)||attentionPartial||Boolean(temporary&&!temporary.available)||Boolean(domainIntents&&!domainIntents.available)||Boolean(projections&&!projections.available)||Boolean(nativeRuns&&!nativeRuns.available),scope:'current_mission_page'},search:query?{query,items:[...matches.values()].slice(0,60),truncated:matches.size>60||missions.truncated||guild.truncated||council.truncated||learning.truncated||Boolean(knowledge?.truncated),knowledgeAvailable:knowledge?.available===true}:null,limitations:['Atenção e busca abrangem todas as missões da página consultada, não todo o acervo.','Relatos e definições não comprovam instâncias de execução.']};
 }
