@@ -16,7 +16,8 @@ test('M2.3 / R-V6-06: 4-tier Council preserves divergences, rejects simulated co
   const agentCtx = { kind: 'project_agent', principalId: `agent:${pid}`, projectId: pid };
 
   try {
-    const council = openCouncil(store.db);
+    // Explicit synthetic evidence resolver: production resolves current Core receipts.
+    const council = openCouncil(store.db,{resolveEvidence:(_ctx,_request,refs)=>refs.filter(r=>r==='roslyn:check-1')});
 
     // 1. Technical tier conflict between two specialists (preserves divergence, blocks empty evidence, supports appeal to Supreme)
     const techReq = council.openRequest(agentCtx, {
@@ -55,7 +56,8 @@ test('M2.3 / R-V6-06: 4-tier Council preserves divergences, rejects simulated co
       divergence: 'Odin fallback cannot run in headless Roslyn check',
       evidenceRefs: ['roslyn:check-1']
     });
-    assert.equal(distOp.opinions[1].independentEvaluation, true);
+    assert.equal(distOp.opinions[1].independentEvaluation, false);
+    assert.equal(distOp.opinions[1].effectiveProvenance,'reported_unverified');
     assert.equal(distOp.divergences.length, 1);
 
     // Cannot resolve without evidenceRefs when opinions also lack evidence (test empty request)
@@ -66,7 +68,7 @@ test('M2.3 / R-V6-06: 4-tier Council preserves divergences, rejects simulated co
       question: 'Resolve without evidence?'
     });
     assert.throws(
-      () => council.resolveRequest(agentCtx, {
+      () => council.resolveRequest(userCtx, {
         requestId: emptyReq.requestId,
         expectedRevision: emptyReq.revision,
         actorId: 'guild.archmage',
@@ -76,8 +78,10 @@ test('M2.3 / R-V6-06: 4-tier Council preserves divergences, rejects simulated co
       err => err.code === 'INSUFFICIENT_EVIDENCE'
     );
 
-    // Coordinator resolves technical tier preserving divergences -> then appeal escalates to Supreme!
-    const resolvedTech = council.resolveRequest(agentCtx, {
+    // Claimed coordinator identity is not authenticated by a project token.
+    assert.throws(()=>council.resolveRequest(agentCtx,{requestId:techReq.requestId,expectedRevision:distOp.revision,actorId:'guild.archmage',decision:'approve',reason:'claimed authority',evidenceRefs:['roslyn:check-1']}),{code:'POLICY_DENIED'});
+    assert.throws(()=>council.resolveRequest(userCtx,{requestId:techReq.requestId,expectedRevision:distOp.revision,decision:'approve',reason:'unknown evidence',evidenceRefs:['invented']}),{code:'INSUFFICIENT_EVIDENCE'});
+    const resolvedTech = council.resolveRequest(userCtx, {
       requestId: techReq.requestId,
       expectedRevision: distOp.revision,
       actorId: 'guild.archmage',
@@ -89,6 +93,10 @@ test('M2.3 / R-V6-06: 4-tier Council preserves divergences, rejects simulated co
     assert.equal(resolvedTech.state, 'resolved');
     assert.equal(resolvedTech.resolution.preservedDivergencesCount, 1);
     assert.equal(resolvedTech.resolution.appealAvailable, true);
+    assert.equal(resolvedTech.resolution.independentOpinionsCount,0);
+    assert.equal(resolvedTech.resolution.acceptanceAuthorized,false);
+    assert.throws(()=>council.resolveRequest(userCtx,{requestId:techReq.requestId,expectedRevision:resolvedTech.revision,decision:'overwrite',reason:'terminal',evidenceRefs:['roslyn:check-1']}),{code:'INVALID_TRANSITION'});
+    assert.equal(council.listRequests(agentCtx,{missionId:'m-1'}).items.length,1);
 
     const appealed = council.appealDecision(userCtx, {
       requestId: techReq.requestId,
