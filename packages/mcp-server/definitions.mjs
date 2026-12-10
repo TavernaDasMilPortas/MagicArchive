@@ -158,7 +158,10 @@ const toolJsonSchemaNode = openObject({
 
 export const defs = {
   get_catalog: [object({}), 'Project catalog with general fallbacks'],
-  plan_orchestration: [object({ missionId: idStr }, ['missionId']), 'Prepare deterministic orchestration strategy from current mission DAG, without dispatch or write authorization'],
+  plan_orchestration: [object({ missionId: idStr }, ['missionId']), 'Prepare current Core DAG and adaptive Oracle/team recommendations, without dispatch or write authorization'],
+  open_council_request: [object({requestId:idStr,missionId:idStr,taskId:idStr,tier:{type:'string',enum:['consultation','assistance','technical','supreme']},requesterId:idStr,question:{...nonEmptyStr,maxLength:1500},evidenceRefs:{type:'array',maxItems:20,items:{...nonEmptyStr,maxLength:300}}},['requestId','missionId','tier','requesterId','question']), 'Register a Council consultation for the current mission plan. Requester ID is declared, not native identity proof. Stable requestId required.'],
+  list_council_requests: [object({missionId:idStr,limit:{type:'integer',minimum:1,maximum:100}},['missionId']), 'Read project-scoped Council requests; no authority grant or automatic dispatch'],
+  submit_council_opinion: [object({requestId:idStr,expectedRevision:intGe0,authorId:idStr,sessionId:idStr,runId:idStr,recommendation:{...nonEmptyStr,maxLength:1500},divergence:{...nonEmptyStr,maxLength:1000},evidenceRefs:{type:'array',maxItems:20,items:{...nonEmptyStr,maxLength:300}}},['requestId','expectedRevision','authorId','recommendation']), 'Record an advisory opinion; project-agent token cannot establish independent reviewer identity. Final decision remains local-user-only.'],
   propose_engineering_tool_use: [object({
     useId: idStr,
     missionId: idStr,
