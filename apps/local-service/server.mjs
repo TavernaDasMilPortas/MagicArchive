@@ -1487,13 +1487,13 @@ const server = createServer(async (req, res) => {
           return json(res, 200, { seeded: riskRegistry.seedFromProposal(project, st.session?.proposal) });
         }
         if (a.action === 'transition' && a.riskId) {
-          return json(res, 200, riskRegistry.transitionRisk(project, a.riskId, a));
+          return json(res, 200, riskRegistry.recordReportedRisk({projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},a,true));
         }
-        return json(res, 201, riskRegistry.upsertRisk(project, a));
+        return json(res, 201, riskRegistry.recordReportedRisk({projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},a));
       }
       if (req.method === 'PATCH') {
         const a = await body(req);
-        return json(res, 200, riskRegistry.transitionRisk(project, a.riskId, a));
+        return json(res, 200, riskRegistry.recordReportedRisk({projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},a,true));
       }
       return json(res, 405, { error: 'Method not allowed' });
     }

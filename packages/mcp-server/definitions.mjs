@@ -897,8 +897,9 @@ export const defs = {
     summary: str,
     rationale: str,
     evidenceRefs: strArr({ maxItems: 32 }),
-    seedFromProposal: bool
-  }, []), 'Upsert, transition or seed a persistent Foundation risk/opportunity record'],
+    seedFromProposal: bool,
+    expectedUpdatedAt: str
+  }, []), 'Record a new open reported Foundation risk or seed known findings. Creator decisions require local authority; deterministic risks are controlled only by the Core checker.'],
   get_project_activation: [object({}, []), 'Inspect project activation and local consent status with compact resume hint (never returns secrets)'],
   request_project_consent: [object({ ttlSeconds: { type: 'integer', minimum: 60, maximum: 3600 } }, []), 'Request human local consent for the current project without self-approving or exposing tokens'],
   propose_incremental_evolution: [object({

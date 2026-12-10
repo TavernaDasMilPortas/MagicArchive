@@ -133,6 +133,12 @@ test('Async Recovery Hotfix: >20s worker stays non-blocking, supports dryRun-bou
       const denied=await fetch(base+path+'?project='+pid,{method:'POST',headers,body:JSON.stringify(payload)});
       assert.equal(denied.status,403,await denied.clone().text());
     }
+    const riskApi=base+'/api/foundation/risks?project='+pid;
+    const riskPost=payload=>fetch(riskApi,{method:'POST',headers,body:JSON.stringify(payload)});
+    const fake=await riskPost({riskId:'risk-gate-forged',title:'Fake checker result',state:'mitigated',evidenceRefs:['declared']});assert.equal(fake.status,403);
+    const created=await riskPost({riskId:'risk-fixture-reported',title:'Open report',summary:'Unverified report',severity:'high'});assert.equal(created.status,201,await created.clone().text());
+    assert.equal((await created.json()).source,'agent_reported');
+    const hidden=await riskPost({riskId:'risk-fixture-reported',title:'Downgrade',severity:'low',state:'accepted_with_rationale',rationale:'Claim accepted'});assert.equal(hidden.status,403);
     // 1. Enqueue dryRun recovery via MCP caller -> must return in < 2s with jobId
     const tQueueStart = performance.now();
     const drySubmit = await caller.call('recover_foundation_session', {

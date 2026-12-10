@@ -1,4 +1,5 @@
 import { hash, id as assertId } from '../../domain/index.mjs';
+import {fail} from '../../domain/commands.mjs';
 
 export const RISK_STATES = new Set(['open', 'mitigated', 'accepted_with_rationale', 'superseded']);
 export const RISK_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
@@ -110,13 +111,32 @@ export function openRiskRegistry(db) {
     return { total, offset, limit, items: page };
   }
 
+  // Public reports are not deterministic gate observations. Neither a
+  // creator decision nor an agent's claim can overwrite a live checker risk.
+  function recordReportedRisk(ctx,input={},transition=false){
+    const p=assertId(ctx?.projectId,'projectId'),local=ctx?.kind==='local_user'&&ctx.principalId==='local-user';
+    if(!local&&!(ctx?.kind==='project_agent'&&ctx.principalId==='agent:'+p))fail('POLICY_DENIED','Authenticated project principal required',403);
+    const riskId=input.riskId?String(input.riskId):`risk-${hash(`${p}:${input.category??'general'}:${sanitizeText(input.title||input.summary||'Unnamed risk')}`).slice(0,14)}`;
+    const previous=getStmt.get(p,riskId);
+    if(riskId.startsWith('risk-gate-')||previous?.source==='deterministic_gate')fail('POLICY_DENIED','Deterministic risks can only be changed by the Core checker',403);
+    if(input.source!==undefined)fail('POLICY_DENIED','Risk provenance is assigned by Core',403);
+    const state=input.state??'open';
+    if(!local&&(state!=='open'||transition||previous))fail('POLICY_DENIED','Agent may register a new open risk; creator decisions cannot be overwritten',403);
+    if(local&&previous&&(transition||state!=='open')&&input.expectedUpdatedAt!==previous.updated_at)fail('REVISION_CONFLICT','Review the current risk before changing its state',409);
+    if(state==='mitigated'&&(!Array.isArray(input.evidenceRefs)||!input.evidenceRefs.length))fail('INSUFFICIENT_EVIDENCE','Mitigation requires evidence references; this remains a declared decision',422);
+    if(transition)return transitionRisk(p,riskId,input);
+    return upsertRisk(p,{...input,riskId,state,source:local?'local_user_reported':'agent_reported'});
+  }
+
   function seedFromProposal(projectId, proposal) {
     const created = [];
     for (const r of proposal?.knowledgeModel?.risks ?? proposal?.risks ?? []) {
       const msg = typeof r === 'string' ? r : (r.description || r.summary || r.title || '');
       if (!msg.trim()) continue;
+      const riskId=r.id?String(r.id):undefined;
+      if(riskId&&(riskId.startsWith('risk-gate-')||getStmt.get(projectId,riskId)))continue;
       created.push(upsertRisk(projectId, {
-        riskId: r.id ? String(r.id) : undefined,
+        riskId,
         severity: r.severity ?? 'medium',
         category: r.category ?? 'foundation_gap',
         state: 'open',
@@ -129,8 +149,10 @@ export function openRiskRegistry(db) {
     }
     for (const c of proposal?.knowledgeModel?.boundaryContracts ?? proposal?.proposedBoundaryContracts ?? []) {
       if (['security_risk', 'technical_debt', 'hypothesis'].includes(c.claimRole)) {
+        const riskId=`risk-boundary-${c.id}`;
+        if(getStmt.get(projectId,riskId))continue;
         created.push(upsertRisk(projectId, {
-          riskId: `risk-boundary-${c.id}`,
+          riskId,
           severity: c.claimRole === 'security_risk' ? 'high' : 'medium',
           category: c.claimRole,
           state: 'open',
@@ -245,7 +267,7 @@ export function openRiskRegistry(db) {
           riskId,
           severity,
           category: bucket.code.toLowerCase(),
-          state: existing?.state === 'accepted_with_rationale' ? 'accepted_with_rationale' : 'open',
+          state: severity!=='critical'&&existing?.state === 'accepted_with_rationale' ? 'accepted_with_rationale' : 'open',
           ownerId: bucket.entityKind === 'specialist' ? bucket.entityId : null,
           systemId: bucket.entityKind === 'system' ? bucket.entityId : null,
           title,
@@ -281,5 +303,5 @@ export function openRiskRegistry(db) {
     };
   }
 
-  return { upsertRisk, transitionRisk, listRisks, seedFromProposal, syncDeterministicFindings, sanitizedReport };
+  return { upsertRisk, transitionRisk, recordReportedRisk, listRisks, seedFromProposal, syncDeterministicFindings, sanitizedReport };
 }
