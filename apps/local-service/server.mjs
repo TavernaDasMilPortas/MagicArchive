@@ -24,7 +24,7 @@ import {openAssistedQuota,recommendTask} from './services/assisted-quota.mjs';
 import {openEvaluations} from './services/evaluations.mjs';
 import {openAlchemist} from './services/alchemist.mjs';
 import {openLearning} from './services/learning.mjs';
-import {collectContinuousImprovementSignals} from './services/continuous-improvement.mjs';
+import {collectContinuousImprovementSignals,openContinuousImprovement} from './services/continuous-improvement.mjs';
 import {openLearningCuration} from './services/learning-curation.mjs';
 import {buildPilotEvidence} from './services/pilot-evidence.mjs';
 import {openContractCandidates} from './services/contract-candidates.mjs';
@@ -1025,6 +1025,13 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation/link-tool')return json(res,200,learningCuration.linkTool(ctx,await body(req)));
       if(req.method==='POST'&&u.pathname==='/api/v1/learning/curation/link')return json(res,200,learningCuration.linkCandidate(ctx,await body(req)));
       return json(res,404,{error:'Curation route not found'});
+    }
+    if(req.method==='POST'&&u.pathname==='/api/v1/learning/continuous-signals/propose'){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:{code:'POLICY_DENIED',message:'Preparing a recurrence-based evolution requires the local creator and a registered real project',retryable:false},requestId:randomUUID()});
+      const input=await body(req);
+      const svc=openContinuousImprovement(store.db,{learning,rootFor});
+      const result=svc.proposeRecurrenceEvolution({projectId:project,kind:'local_user',principalId:'local-user'},input);
+      return json(res,result.replayed?200:201,result);
     }
     if(req.method==='GET'&&u.pathname==='/api/v1/learning/continuous-signals'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
