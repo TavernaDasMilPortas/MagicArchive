@@ -1,5 +1,5 @@
 import {lstatSync,readdirSync,existsSync} from 'node:fs';
-import {promotionPaths} from '../../../packages/project-kit/academy/promotion-paths.mjs';
+import {archivePaths,observedArchivePaths} from '../../../packages/project-kit/academy/promotion-paths.mjs';
 import {digest,assertShape,assertRevision,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,shortText,hashValue} from '../../../packages/domain/missions.mjs';
 import {hash} from '../../../packages/domain/index.mjs';
@@ -9,13 +9,6 @@ import {ensureProjectScope} from './scopes.mjs';
 import {buildGenealogy} from '../../../packages/project-kit/academy/genealogy.mjs';
 const compare=(a,b)=>a<b?-1:a>b?1:0;
 const version=v=>{if(!Number.isSafeInteger(v)||v<1)fail('INVALID_INPUT','Positive version required');return v};
-function allowedPaths(id,kind){
- if(kind==='skill')return ['.agents/skills/'+id+'/SKILL.md'];
- if(kind==='rule'||kind==='decree')return ['.agents/rules/'+id+'.md'];
- if(kind==='workflow')return ['.agents/workflows/'+id+'.md'];
- if(kind==='agent')return ['docs/magicarchive/agents/'+id+'.json','docs/magicarchive/agents/'+id+'.md'];
- fail('INVALID_INPUT','Unsupported staged artifact kind');
-}
 export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date().toISOString()}={}){
  function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind))fail('POLICY_DENIED','Project actor required',403);return identifier(ctx.projectId)}
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Local user review required',403);return project(ctx)}
@@ -32,13 +25,18 @@ export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date()
   return {...meta,snapshotHash:r.snapshot_hash,files:files.map(({content,...f})=>f),createdAt:r.created_at,state:disposition?'retired_review_only':'registered_review_only',disposition,promotion:'blocked',executionAuthorized:false,competenceInherited:false};
  }
  function register(ctx,input){
-  const p=user(ctx);assertShape(input,['entityId','version','expectedLatestVersion','expectedHash','parents','reason']);
+  const p=user(ctx);assertShape(input,['entityId','version','expectedLatestVersion','expectedHash','parents','reason','reviewContext'],['entityId','version','expectedLatestVersion','expectedHash','parents','reason']);
   const id=identifier(input.entityId),v=version(input.version),h=hashValue(input.expectedHash),reason=shortText(input.reason,1000);
   assertRevision(input.expectedLatestVersion);
   if(v<=input.expectedLatestVersion||!Array.isArray(input.parents)||input.parents.length>8)fail('INVALID_INPUT','Require increasing staged version and at most eight parents');
   const parents=input.parents.map(ref=>{assertShape(ref,['entityId','version','snapshotHash']);return {entityId:identifier(ref.entityId),version:version(ref.version),snapshotHash:hashValue(ref.snapshotHash)}}).sort((a,b)=>compare(a.entityId,b.entityId)||a.version-b.version);
   if(new Set(parents.map(x=>JSON.stringify([x.entityId,x.version]))).size!==parents.length||parents.some(x=>x.entityId===id&&x.version>=v))fail('INVALID_INPUT','Duplicate or non-ancestral parent');
-  const requestHash=digest({id,v,h,reason,parents,expectedLatestVersion:input.expectedLatestVersion});
+  let reviewContext=null;
+  if(input.reviewContext!==undefined){
+   assertShape(input.reviewContext,['proposalId','recordHash','previewHash','impact','risks']);
+   reviewContext={proposalId:identifier(input.reviewContext.proposalId),recordHash:hashValue(input.reviewContext.recordHash),previewHash:hashValue(input.reviewContext.previewHash),impact:shortText(input.reviewContext.impact,1000),risks:shortText(input.reviewContext.risks,1000)};
+  }
+  const requestHash=digest({id,v,h,reason,parents,expectedLatestVersion:input.expectedLatestVersion,...(reviewContext?{reviewContext}:{})});
   db.exec('BEGIN IMMEDIATE');
   try{
    ensureProjectScope(db,p);
@@ -51,10 +49,10 @@ export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date()
    const count=db.prepare('SELECT COUNT(*) AS n FROM academy_entity_versions WHERE project_id=?').get(p).n;
    if(count>=200)fail('CAPACITY_EXCEEDED','Review archive capacity before registering more versions',409);
    let staged;try{staged=readEvaluationPackage(data,p,id,v,h)}catch{fail('INTEGRITY_FAILED','Exact staged version unavailable or tampered',422)}
-   const paths=allowedPaths(id,staged.manifest.targetKind).sort(compare);
+   const paths=archivePaths(staged.manifest.targetKind,id).sort(compare);
    const files=staged.files.map(f=>({path:f.relativePath,sha256:f.actualSha256,content:f.content})).sort((a,b)=>compare(a.path,b.path));
    if(JSON.stringify(files.map(f=>f.path))!==JSON.stringify(paths)||files.reduce((n,f)=>n+Buffer.byteLength(f.content),0)>262144)fail('INVALID_INPUT','Unexpected artifact paths or archive budget exceeded');
-   const body={schemaVersion:1,projectId:p,entityId:id,version:v,packageHash:h,kind:staged.manifest.targetKind,role:staged.manifest.role,parents,reason,requestHash,files};
+   const body={schemaVersion:1,projectId:p,entityId:id,version:v,packageHash:h,kind:staged.manifest.targetKind,role:staged.manifest.role,parents,reason,requestHash,files,...(reviewContext?{reviewContext}:{})};
    const snapshotHash=digest(body);
    db.prepare('INSERT INTO academy_entity_versions VALUES(?,?,?,?,?,?,?)').run(p,id,v,h,snapshotHash,JSON.stringify(body),now());
    const result=view(row(p,id,v));db.exec('COMMIT');return result;
@@ -65,7 +63,7 @@ export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date()
   const entityId=identifier(input.entityId),kind=input.kind,role=identifier(input.role);
   if(db.prepare('SELECT 1 FROM academy_entity_versions WHERE project_id=? AND entity_id=? LIMIT 1').get(p,entityId))fail('REVISION_CONFLICT','Entity already has archived history; use its exact latest version',409);
   if(!inspection||!rootFor)fail('CAPABILITY_UNAVAILABLE','Workspace inspection unavailable',503);
-  const paths=promotionPaths(kind,entityId),binding=inspection.bind(ctx);
+  const paths=observedArchivePaths(kind,entityId),binding=inspection.bind(ctx);
   const result=inspection.run(inspection.validate({paths}),{...ctx,binding});
   if(result.totalBytes>262144)fail('CAPACITY_EXCEEDED','Baseline budget exceeded',422);
   const dir=resolveSafeProjectPath(data,'staging/'+p+'/'+entityId).fullPath;

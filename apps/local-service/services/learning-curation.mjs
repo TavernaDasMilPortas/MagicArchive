@@ -2,7 +2,7 @@ import { assertShape, assertRevision, assertKey, digest, fail } from '../../../p
 import { identifier, hashValue, shortText } from '../../../packages/domain/missions.mjs';
 import { randomUUID } from 'node:crypto';
 
-const VALID_TARGET_KINDS = new Set(['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree']);
+const VALID_TARGET_KINDS = new Set(['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree','dossier']);
 const VALID_EPISTEMIC = new Set(['fact', 'hypothesis']);
 
 function ensureExperienceTable(db) {
@@ -465,7 +465,7 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
         if (!['grimoire', 'guardian'].includes(b.proposal.destination)) fail('POLICY_DENIED', 'Destination requires its own artifact workflow', 403);
         const a = history.read(ctx, identifier(ref.entityId), ref.version);
         if (a.snapshotHash !== hashValue(ref.snapshotHash) || a.state !== 'registered_review_only') fail('REVISION_CONFLICT', 'Exact unretired archived candidate required', 409);
-        return put({ ...b, revision: b.revision + 1, state: 'candidate_linked', candidate: { entityId: a.entityId, version: a.version, snapshotHash: a.snapshotHash, packageHash: a.packageHash, linkedAt: now() } });
+        return put({ ...b, revision: b.revision + 1, state: 'candidate_linked', candidate: { entityId: a.entityId, version: a.version, snapshotHash: a.snapshotHash, packageHash: a.packageHash, linkedFromRecordHash:b.recordHash??row.body_hash, linkedAt: now() } });
       }
       const exp = getExp(p, input.proposalId);
       if (!exp) fail('NOT_FOUND', 'Curation item not found', 404);
@@ -475,7 +475,7 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       if (a.snapshotHash !== hashValue(ref.snapshotHash) || a.state !== 'registered_review_only') fail('REVISION_CONFLICT', 'Exact unretired archived candidate required', 409);
       const nextRevision = exp.revision + 1;
       const updatedAt = now();
-      const candidate = { entityId: a.entityId, version: a.version, snapshotHash: a.snapshotHash, packageHash: a.packageHash, linkedAt: updatedAt };
+      const candidate = { entityId: a.entityId, version: a.version, snapshotHash: a.snapshotHash, packageHash: a.packageHash, linkedFromRecordHash:exp.body_hash, linkedAt: updatedAt };
       formatExpRow(exp);
       const nextHash=digest(expCore({...exp,state:'candidate_linked',revision:nextRevision,candidate_json:JSON.stringify(candidate),updated_at:updatedAt}));
       db.prepare('UPDATE learning_experience_proposals SET state=?, revision=?, candidate_json=?, body_hash=?, updated_at=? WHERE project_id=? AND proposal_id=? AND revision=?')
@@ -618,5 +618,15 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
     return result;
   }
 
-  return { capture, review, linkCandidate, linkTool, list, trace, read: readAny };
+  function stagingSource(ctx,input){
+    const p=user(ctx);
+    const item=readAny(ctx,input.proposalId);
+    const expected=hashValue(input.expectedRecordHash);assertRevision(input.expectedRevision);
+    if(item.state==='candidate_linked'){
+      if(item.revision!==input.expectedRevision+1||item.candidate?.linkedFromRecordHash!==expected)fail('REVISION_CONFLICT','Linked candidate source changed',409);
+    }else if(item.state!=='accepted_for_staging'||item.recordHash!==expected||item.revision!==input.expectedRevision)fail('REVISION_CONFLICT','Exact accepted curation required',409);
+    if(item.source?.sourceId){const row=latest(p,item.proposalId);current(ctx,decode(row));}
+    return item;
+  }
+  return { capture, review, linkCandidate, linkTool, list, trace, read: readAny,stagingSource };
 }

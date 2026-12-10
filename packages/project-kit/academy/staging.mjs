@@ -3,7 +3,7 @@ import { join, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash, id } from '../../domain/index.mjs';
 import { resolveSafeProjectPath,ensureSafeDirectory } from '../safe-path.mjs';
-import {promotionPaths} from './promotion-paths.mjs';
+import {archivePaths,observedArchivePaths} from './promotion-paths.mjs';
 import { renderTemplate } from './templates.mjs';
 
 function resolveTarget(projectRoot, relPath) {
@@ -197,7 +197,7 @@ export function prepareCandidate(dataDir, projectId, projectRoot, spec, catalog 
 // Exact local snapshot staging, not generated template and not an install.
 // Caller binds the expected bytes to the reviewed preview.
 export function stageObservedBaseline(dataDir,projectId,projectRoot,{candidateId,targetKind,role,version,files}){
- const allowed=promotionPaths(targetKind,candidateId).sort();
+ const allowed=observedArchivePaths(targetKind,candidateId).sort();
  if(JSON.stringify(files.map(f=>f.relativePath).sort())!==JSON.stringify(allowed)||!Number.isSafeInteger(version)||version<1)throw Error('Invalid observed baseline bundle');
  const baseRel='staging/'+id(projectId,'projectId')+'/'+id(candidateId,'candidateId');
  const dir=ensureSafeDirectory(dataDir,baseRel),target=resolveSafeProjectPath(dataDir,baseRel+'/v'+version).fullPath;
@@ -222,6 +222,49 @@ export function stageObservedBaseline(dataDir,projectId,projectRoot,{candidateId
   renameSync(tmp,target);
  }catch(e){rmSync(tmp,{recursive:true,force:true});throw e}
  return manifest;
+}
+// Review-only successor derived from exact archived/live predecessor bytes.
+// No project files are written; publish the complete immutable staging bundle.
+export function planExactSuccessor(projectRoot,parent,files){
+ const candidateId=id(parent.entityId,'candidateId'),version=parent.version+1,role=parent.role,targetKind=parent.kind;
+ if(!Number.isSafeInteger(version)||version<2)throw Error('Invalid successor version');
+ const paths=archivePaths(targetKind,candidateId).sort();
+ if(!Array.isArray(files)||JSON.stringify(files.map(f=>f.relativePath).sort())!==JSON.stringify(paths)||JSON.stringify(parent.files.map(f=>f.path).sort())!==JSON.stringify(paths))throw Error('Exact complete successor bundle required');
+ const entries=files.map(f=>{
+  if(typeof f.content!=='string'||!f.content.trim()||Buffer.byteLength(f.content,'utf8')>262144)throw Error('Invalid successor artifact content');
+  return {relativePath:f.relativePath,content:f.content,sha256:hash(f.content),bytes:Buffer.byteLength(f.content,'utf8')};
+ });
+ if(entries.reduce((n,f)=>n+f.bytes,0)>262144)throw Error('Successor package exceeds archive budget');
+ const baseHashes={};
+ for(const f of parent.files){
+  const full=resolveSafeProjectPath(projectRoot,f.path,{allowMissingLeaf:false}).fullPath,stat=lstatSync(full);
+  if(!stat.isFile()||stat.nlink!==1||stat.size>262144||hash(readFileSync(full))!==f.sha256)throw Error('Archived predecessor no longer matches workspace: '+f.path);
+  baseHashes[f.path]=f.sha256;
+ }
+ if(entries.every(f=>f.sha256===baseHashes[f.relativePath]))throw Error('No changes in successor');
+ const packageHash=computePackageHash({candidateId,version,role,targetKind,baseHashes,files:entries});
+ return {candidateId,version,role,targetKind,packageHash,baseHashes,entries,diff:buildDiff(projectRoot,entries,baseHashes)};
+}
+export function stageExactSuccessor(dataDir,projectId,projectRoot,parent,files,expectedPackageHash){
+ const plan=planExactSuccessor(projectRoot,parent,files);
+ if(plan.packageHash!==expectedPackageHash)throw Error('Successor package changed');
+ const {candidateId,version,role,targetKind,packageHash,baseHashes,entries}=plan;
+ const baseRel='staging/'+id(projectId,'projectId')+'/'+candidateId;
+ const dir=ensureSafeDirectory(dataDir,baseRel),target=resolveSafeProjectPath(dataDir,baseRel+'/v'+version).fullPath;
+ if(existsSync(target)){
+  const old=readEvaluationPackage(dataDir,projectId,candidateId,version,packageHash);
+  return {manifest:old.manifest,diff:plan.diff,replayed:true};
+ }
+ const manifest={schemaVersion:1,projectId,candidateId,version,role,targetKind,title:candidateId,scope:'project',packageHash,baseHashes,files:entries.map(({content,...f})=>f),similarSpecialists:[],createdAt:new Date().toISOString()};
+ const tmp=join(dir,'.successor-'+randomUUID());mkdirSync(tmp);
+ try{
+  for(const f of entries)writeAtomic(join(tmp,'files',f.relativePath),f.content);
+  writeAtomic(join(tmp,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
+  if(planExactSuccessor(projectRoot,parent,files).packageHash!==packageHash)throw Error('Baseline changed before staging');
+  if(existsSync(target))throw Error('Successor version already staged');
+  renameSync(tmp,target);
+ }catch(e){rmSync(tmp,{recursive:true,force:true});throw e}
+ return {manifest,diff:plan.diff,replayed:false};
 }
 function loadStaged(dataDir, projectId, candidateId, version) {
   id(projectId, 'projectId');
@@ -320,6 +363,7 @@ function revertFromSnapshot(projectRoot, snapshotDir, snapshotManifest, writtenP
 export function installCandidate(dataDir, projectId, projectRoot, candidateId, opts = {}) {
   const { manifest, files, integrityOk } = loadStaged(dataDir, projectId, candidateId, opts.version);
   if (!integrityOk) throw new Error('Staged package integrity check failed; package tampered');
+  if(['custom_agent','dossier'].includes(manifest.targetKind))throw Error('Domain-specific promotion gate required; this archive is review-only');
   if (!opts.expectedHash || opts.expectedHash !== manifest.packageHash) {
     throw new Error('Approval hash mismatch; package changed after approval or expectedHash missing');
   }

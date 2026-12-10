@@ -79,6 +79,8 @@ const groups=[
       "/api/v1/missions",
       "/api/v1/operations",
       "/api/academy/prepare",
+      "/api/v1/academy/successor/preview",
+      "/api/v1/academy/successor/prepare",
       "/api/incidents/report",
       "/api/dossiers/review",
       "/api/v1/tool-forge",
@@ -192,7 +194,7 @@ const groups=[
 // Mirror that boundary here rather than exposing misleading project-scoped entries.
 const creatorFamilies=['/api/v1/core-improvements','/api/v1/promotion-gates','/api/v1/entity-evolution','/api/v1/controlled-experiments','/api/v1/chambers','/api/v1/experiments','/api/v1/evaluations','/api/v1/worktrees','/api/v1/contracts','/api/v1/global-guild'];
 const creatorFamily=path=>path!=='/api/v1/global-guild/summary'&&creatorFamilies.some(x=>path===x||path.startsWith(x+'/'));
-const creatorExact=new Set(['/api/v1/learning/continuous-signals/propose','/api/v1/learning/curation/review','/api/v1/learning/curation/link','/api/v1/learning/curation/link-tool','/api/v1/entity-history','/api/v1/entity-history/baseline-preview','/api/v1/entity-history/capture-baseline','/api/v1/entity-history/restore-preview']);
+const creatorExact=new Set(['/api/v1/academy/successor/preview','/api/v1/academy/successor/prepare','/api/v1/learning/continuous-signals/propose','/api/v1/learning/curation/review','/api/v1/learning/curation/link','/api/v1/learning/curation/link-tool','/api/v1/entity-history','/api/v1/entity-history/baseline-preview','/api/v1/entity-history/capture-baseline','/api/v1/entity-history/restore-preview']);
 const creatorReads=new Set(['/api/v1/learning/curation/trace','/api/v1/entity-history/source','/api/export','/api/v1/pilot/evidence','/api/v1/policy/task-authorizations','/api/v1/shared-authority','/api/v1/project-identity','/api/v1/observatory/quota']);
 const fixedReads=new Set([
   "/api/academy/diff",

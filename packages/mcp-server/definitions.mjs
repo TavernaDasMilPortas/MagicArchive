@@ -243,7 +243,7 @@ export const defs = {
     missionId: idStr,
     runId: idStr,
     sessionId: idStr,
-    targetKind: { type: 'string', enum: ['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree'] },
+    targetKind: { type: 'string', enum: ['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree', 'dossier'] },
     epistemicStatus: { type: 'string', enum: ['fact', 'hypothesis'], description: 'Use "fact" for a reported observation (with evidenceRefs) or "hypothesis"; references are not proof, and validated_learning cannot be declared by agents.' },
     title: { ...nonEmptyStr, maxLength: 300 },
     summary: { ...nonEmptyStr, maxLength: 2000 },
@@ -276,7 +276,7 @@ export const defs = {
     limit: { type: 'integer', minimum: 1, maximum: 100 },
     offset: intGe0,
     missionId: idStr,
-    targetKind: { type: 'string', enum: ['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree'] },
+    targetKind: { type: 'string', enum: ['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree', 'dossier'] },
     state: { type: 'string', enum: ['awaiting_review', 'accepted_for_staging', 'candidate_linked', 'tool_linked', 'rejected', 'deferred', 'archived'] }
   }, []), 'List persisted learning proposals and review states (optionally filtered by missionId/targetKind/state), not active instructions.'],
   get_entity_genealogy: [object({}, []), 'Read exact archived entity-version ancestry graph; no inferred competency or activation.'],

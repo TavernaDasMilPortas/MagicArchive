@@ -18,3 +18,21 @@ export function promotionBundle(kind,entityId,files,{content=false}={}){
  if(new Set(out.map(f=>f.path)).size!==paths.length)fail('INVALID_INPUT','Duplicate bundle path');
  return out;
 }
+
+/** Archive paths do NOT confer promotion or installation permission. */
+export function archivePaths(kind,entityId){
+ const id=identifier(entityId);
+ if(kind==='rule'||kind==='decree')return ['.agents/rules/'+id+'.md'];
+ if(kind==='dossier'){
+  if(!/^dossier-[a-zA-Z0-9][a-zA-Z0-9_-]{0,100}$/.test(id))fail('INVALID_INPUT','Canonical dossier ID required');
+  return ['docs/magicarchive/dossiers/'+id.slice(8)+'.md'];
+ }
+ if(kind==='custom_agent'){
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(id))fail('INVALID_INPUT','Canonical Custom Agent name required');
+  return ['.agents/agents/'+id+'.manifest.json','.agents/agents/'+id+'.md'];
+ }
+ return promotionPaths(kind,id);
+}
+export function observedArchivePaths(kind,entityId){
+ return kind==='dossier'||kind==='custom_agent'?archivePaths(kind,entityId):promotionPaths(kind,entityId);
+}

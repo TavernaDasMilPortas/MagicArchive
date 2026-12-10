@@ -39,6 +39,7 @@ import {openAlchemist} from './services/alchemist.mjs';
 import {openLearning} from './services/learning.mjs';
 import {openContinuousImprovement} from './services/continuous-improvement.mjs';
 import {openLearningCuration} from './services/learning-curation.mjs';
+import {openAcademySuccessors} from './services/academy-successors.mjs';
 import {buildPilotEvidence} from './services/pilot-evidence.mjs';
 import {openContractCandidates} from './services/contract-candidates.mjs';
 import {openEntityHistory} from './services/entity-history.mjs';
@@ -348,6 +349,7 @@ const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporary
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
+const academySuccessors=openAcademySuccessors({data,history:entityHistory,curation:learningCuration,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection});
 const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
 const controlledExperiments=openControlledExperiments(store.db,{missions,worktrees:managedWorktrees,entityHistory});
 if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
@@ -1252,6 +1254,11 @@ const server = createServer(async (req, res) => {
         const all=forgeMissionUse.list(ctx).items;usesTruncated=all.length>=200;uses=all.filter(u=>[a,b].includes(u.missionId));
       }
       return json(res,200,buildPilotEvidence({projectId:project,sourceCommit:conf.sourceCommit,coreVersion:currentVersion,schemaVersion:store.schemaVersion(),status,quality,preview,guidance:foundationGuidance.get(project),missionRecords,curation,curationTruncated,uses,usesTruncated}));
+    }
+    if(req.method==='POST'&&['/api/v1/academy/successor/preview','/api/v1/academy/successor/prepare'].includes(u.pathname)){
+      if(demo||!conf||!actor.admin)throw new CommandError('POLICY_DENIED','Registered creator authority required',403);
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'},input=await body(req);
+      return json(res,200,u.pathname.endsWith('/preview')?academySuccessors.preview(ctx,input):academySuccessors.prepare(ctx,input));
     }
     if(u.pathname==='/api/v1/learning/curation'||u.pathname.startsWith('/api/v1/learning/curation/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
