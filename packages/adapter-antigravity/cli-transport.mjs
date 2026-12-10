@@ -1,6 +1,6 @@
 // Documented Antigravity headless transport, with no live invocation at import.
 import {spawn} from 'node:child_process';
-import {lstatSync,realpathSync,existsSync} from 'node:fs';
+import {lstatSync,realpathSync} from 'node:fs';
 import {delimiter,isAbsolute,join} from 'node:path';
 import {digest,fail} from '../domain/commands.mjs';
 const safeName=v=>typeof v==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(v);
@@ -15,14 +15,16 @@ export function findAgyExecutable(env=process.env){
 export function runBoundedProcess(executable,args,{cwd,signal,timeoutMs=120000,maxBytes=1024*1024}={}){
  if(!isAbsolute(executable)||!isAbsolute(cwd))return Promise.reject(Error('Absolute executable and workspace required'));
  return new Promise((resolve,reject)=>{
-  let settled=false,out=[],err=[],size=0,forced=null;
+  let settled=false,out=[],err=[],size=0,forced=null,killTimer=null;
   if(signal?.aborted){reject(Error('Cancelled before launch'));return}
-  const child=spawn(executable,args,{cwd,shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
-  const stop=reason=>{if(!forced){forced=reason;child.kill()}};
+  const allowed=new Set(['path','home','userprofile','appdata','localappdata','temp','tmp','tmpdir','systemroot','windir','comspec','lang','lc_all','xdg_config_home','xdg_cache_home','xdg_data_home']);
+  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>allowed.has(k.toLowerCase())));
+  const child=spawn(executable,args,{cwd,env,shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
+  const stop=reason=>{if(!forced){forced=reason;child.kill();killTimer=setTimeout(()=>{if(!settled)child.kill('SIGKILL')},2000)}};
   const onAbort=()=>stop('cancelled');
   signal?.addEventListener('abort',onAbort,{once:true});
   const timer=setTimeout(()=>stop('timeout'),timeoutMs);
-  function finish(e,result){if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',onAbort);e?reject(e):resolve(result)}
+  function finish(e,result){if(settled)return;settled=true;clearTimeout(timer);if(killTimer)clearTimeout(killTimer);signal?.removeEventListener('abort',onAbort);e?reject(e):resolve(result)}
   const collect=target=>chunk=>{size+=chunk.length;if(size>maxBytes){stop('output_limit');return}target.push(chunk)};
   child.stdout.on('data',collect(out));child.stderr.on('data',collect(err));
   child.on('error',e=>finish(e));
@@ -52,5 +54,5 @@ export async function invokeDocumentedAgy({executable,workspace,agentName,prompt
  if(result.forced||result.code!==0) return {state:result.forced==='cancelled'?'cancelled':'recovery_required',reason:result.forced??'host_exit_nonzero',hostVersion,hostExecutionVerified:false};
  let envelope;try{envelope=JSON.parse(result.stdout)}catch{return {state:'recovery_required',reason:'host_output_unrecognized',hostVersion,hostExecutionVerified:false}}
  if(envelope.status!=='SUCCESS'||typeof envelope.conversation_id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(envelope.conversation_id)||typeof envelope.response!=='string'||!envelope.response.trim())return {state:'recovery_required',reason:'host_completion_unverified',hostVersion,hostExecutionVerified:false};
- return {state:'completed',hostVersion,agentName,externalRunRef:envelope.conversation_id,promptDigest:digest(prompt),discoveryDigest:digest(discovery.stdout),summaryDigest:digest(envelope.response),response:envelope.response.slice(0,12000),responseTruncated:envelope.response.length>12000,modelRequested:modelId,effortRequested:effort,observedModel:null,hostExecutionVerified:true,provenance:'core_owned_cli_process'};
+ return {state:'completed',hostVersion,agentName,externalRunRef:envelope.conversation_id,promptDigest:digest(prompt),discoveryDigest:digest(discovery.stdout),summaryDigest:digest(envelope.response),response:envelope.response.slice(0,12000),responseTruncated:envelope.response.length>12000,modelRequested:modelId,effortRequested:effort,observedModel:null,hostExecutionVerified:runner===runBoundedProcess,provenance:runner===runBoundedProcess?'core_owned_cli_process':'deterministic_fixture'};
 }
