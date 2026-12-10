@@ -60,10 +60,23 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
     let resultPayload;
     let status = 'compensated';
     try {
-      resultPayload = typeof compensateFn === 'function' ? compensateFn({ projectId: p, missionId: m, taskId: t }) : { ok: true };
+      if (typeof compensateFn !== 'function') {
+        status = 'not_executed';
+        resultPayload = {ok:false, reason:'missing_compensation_handler'};
+      } else {
+        resultPayload = compensateFn({projectId:p,missionId:m,taskId:t});
+        if (!resultPayload || typeof resultPayload !== 'object' || typeof resultPayload.then === 'function') {
+          // A missing or asynchronous receipt is not proof of a completed
+          // side effect. Production handlers must supply a synchronous receipt.
+          status = 'compensation_unverified';
+          resultPayload = {ok:false,reason:'missing_synchronous_receipt'};
+        } else if (resultPayload.ok === false) {
+          status = 'compensation_failed';
+        }
+      }
     } catch (err) {
       status = 'compensation_failed';
-      resultPayload = { ok: false, error: err.message };
+      resultPayload = {ok:false,error:err instanceof Error?err.message:String(err)};
     }
 
     const receipt = {
