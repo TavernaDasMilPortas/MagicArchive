@@ -123,3 +123,7 @@ nextAction: "Conferir CI do HEAD; investigar Chrome CDP no Windows; revisar lock
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.
 - `node scripts/diagnose.mjs` confirmou Node `24.14.0`, Git `2.46.0`, `agy` `1.5.27` (`operationsStatus: not_tested`), `unity: absent`, `gh: absent`.
 - Nenhum dado real, token, config local ou banco SQLite foi alterado ou versionado.
+
+## Integração CLOSE — 10/12/2026
+
+Checkpoint detalhado em [V6_CLOSE_PROGRESS.md](V6_CLOSE_PROGRESS.md). Base `a9bb353`; último código `032c2019`. Conselho, Oráculo, recomendações de equipe e política já integrados em subconjunto no Core/MCP/UI; CI intermediário `1286779` [48562553752](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48562553752): Windows 400 pass, Ubuntu 399 pass, zero falhas, package success. Sucessão Academy, Mesa e CLI offline adicionadas posteriormente, CI final pendente. Nenhum marco de fechamento deve ser considerado integralmente concluído sem satisfazer seus gates. Próxima fatia: validar HEAD e fechar autoridade/migrações e execução canônica. Sem mudança na instalação ativa ou release.
