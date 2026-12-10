@@ -1271,9 +1271,13 @@ const server = createServer(async (req, res) => {
       if(u.pathname.endsWith('/preview'))return json(res,200,academySuccessors.preview(ctx,input));
       // Prepare and archive before submitting the lifecycle event. All effects
       // are review-only; a different pending candidate must be resolved first.
-      const current=store.replay(project).candidates.find(c=>c.candidateId===input?.parent?.entityId);
-      const expectedVersion=Number(input?.parent?.version)+1;
-      if(current&&current.version!==expectedVersion&&!['activated','rejected','install_failed','rolled_back'].includes(current.state))throw new CommandError('REVISION_CONFLICT','Resolve the previous candidate before preparing a successor',409);
+      const {expectedPreviewHash,...request}=input??{};
+      const preview=academySuccessors.preview(ctx,request);
+      if(preview.previewHash!==expectedPreviewHash)throw new CommandError('REVISION_CONFLICT','Exact fresh successor preview required',409);
+      const current=store.replay(project).candidates.find(c=>c.candidateId===preview.parent.entityId);
+      const expectedVersion=preview.candidateVersion;
+      if(current?.version===expectedVersion&&(current.packageHash!==preview.packageHash||current.experienceProposalId!==preview.proposalId))throw new CommandError('REVISION_CONFLICT','Different lifecycle candidate already occupies this version',409);
+      if(current&&current.version!==expectedVersion&&(!['activated','rejected','install_failed','rolled_back'].includes(current.state)||(Number.isSafeInteger(current.version)&&current.version>expectedVersion)||(current.lastActivation&&(current.lastActivation.version>=expectedVersion||current.lastActivation.packageHash===preview.packageHash))))throw new CommandError('REVISION_CONFLICT','Resolve the previous candidate before preparing a successor',409);
       const result=academySuccessors.prepare(ctx,input);
       if(current?.version===result.archive.version){
         if(current.packageHash!==result.archive.packageHash)throw new CommandError('REVISION_CONFLICT','Different lifecycle candidate exists for this version',409);
