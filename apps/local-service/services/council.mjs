@@ -148,7 +148,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
     const p = projectOf(ctx);
     assertShape(
       input,
-      ['requestId', 'authorId', 'sessionId', 'runId', 'position', 'recommendation', 'divergence', 'evidenceRefs', 'provenanceKind'],
+      ['requestId', 'authorId', 'sessionId', 'runId', 'position', 'recommendation', 'divergence', 'evidenceRefs', 'provenanceKind', 'expectedRevision'],
       ['requestId', 'authorId', 'recommendation']
     );
     const authorId = identifier(input.authorId);
@@ -159,6 +159,8 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
 
     return tx(() => {
       const cur = viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(p, identifier(input.requestId)));
+      if(input.expectedRevision!==undefined){assertRevision(input.expectedRevision);if(cur.revision!==input.expectedRevision)fail('REVISION_CONFLICT','Council request revision changed',409,true);}
+      if(cur.opinions.length>=100)fail('INVALID_INPUT','Council opinion limit reached');
       if (['resolved', 'timed_out', 'blocked_non_bypassable_gate'].includes(cur.state)) {
         fail('INVALID_TRANSITION', `Cannot submit opinion when council request is "${cur.state}"`, 422);
       }
@@ -240,7 +242,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
       if ((cur.tier === 'supreme' || ['R3', 'R4'].includes(cur.riskLevel)) && outcome === 'resolved' && !isUser) {
         fail('POLICY_DENIED', `Tier "${cur.tier}" / risk "${cur.riskLevel}" resolution requires local_user authority (non-bypassable gate)`, 403);
       }
-      if (!isUser && !isCoordinator && outcome === 'resolved') {
+      if (!isUser && !isCoordinator) {
         fail('POLICY_DENIED', 'Only local_user or coordinator may resolve council requests', 403);
       }
       const verifiedRefs=outcome==='resolved'?resolveEvidence(ctx,cur,evidenceRefs):[];
@@ -304,6 +306,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
   function checkTimeouts(ctx, { asOf = now() } = {}) {
     const p = projectOf(ctx);
     const cutoff = Date.parse(asOf);
+    if(!Number.isFinite(cutoff))fail('INVALID_INPUT','Invalid timeout observation');
     const openRows = db.prepare("SELECT * FROM council_requests WHERE project_id=? AND state IN ('open','opinions_recorded')").all(p);
     const expired = [];
     for (const row of openRows) {
@@ -386,7 +389,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
     const rows = targetOwnerId
       ? db.prepare('SELECT body, body_hash FROM arcane_correspondence WHERE project_id=? AND target_owner_id=? ORDER BY created_at ASC').all(p, identifier(targetOwnerId))
       : db.prepare('SELECT body, body_hash FROM arcane_correspondence WHERE project_id=? ORDER BY created_at ASC').all(p);
-    return rows.map(r => ({ ...JSON.parse(r.body), correspondenceHash: r.body_hash }));
+    return rows.map(r=>{const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==p)fail('INTEGRITY_FAILED','Correspondence record integrity failed',422);return {...b,correspondenceHash:r.body_hash};});
   }
 
   return {
