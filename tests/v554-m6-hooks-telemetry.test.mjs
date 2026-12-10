@@ -249,6 +249,12 @@ test('M6: hooks resolve MAGICARCHIVE_PLUGIN_DATA & LOCALAPPDATA fallback, correl
     assert.equal(preview.planning.executionAuthorized,false);
     assert.equal(preview.planning.hostConcurrency,null);
     assert.equal(preview.planning.governor.quota.status,'unknown');
+    assert.equal(preview.planning.governor.quotaManagementEnabled,false);
+    assert.equal(preview.planning.adaptive.quotaManagementEnabled,false);
+    assert.equal(preview.planning.governor.concurrencyPolicySource,'unverified_host_sequential_policy');
+    assert.equal(preview.planning.modelRecommendations.length,m.plan.tasks.length);
+    assert.ok(preview.planning.modelRecommendations.every(rec=>rec.modelId===null&&rec.selectionAuthorized===false&&['economic','balanced','strategic'].includes(rec.tier)));
+
     assert.deepEqual(preview.planning.team.unknownTaskIds,['t1']);
     const recorded=await caller.call('record_mission_strategy',{missionId:m.missionId,expectedRevision:current.mission.revision,reason:'Persist Core planning fixture',idempotencyKey:'m6-oracle-record'});
     assert.equal(recorded.planning.planningHash,preview.planning.planningHash);
