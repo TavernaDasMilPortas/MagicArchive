@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -200,6 +200,42 @@ test('M6: hooks resolve MAGICARCHIVE_PLUGIN_DATA & LOCALAPPDATA fallback, correl
     assert.ok(Array.isArray(signals.compensationSignals));
     assert.equal((await signalApi('project-0000000000000001')).status,403);
 
+
+    // CLOSE-07/08: a live authenticated Core route binds Council to the
+    // canonical mission, not caller-invented identities or evidence strings.
+    const adminToken=readFileSync(join(data,'token'),'utf8').trim();
+    const callCouncil=async (suffix='',method='GET',payload=null,auth=token,projectId=pid)=>{
+      const response=await fetch(`http://127.0.0.1:${port}/api/v1/council${suffix}?project=${encodeURIComponent(projectId)}`,{
+        method,headers:{Authorization:`Bearer ${auth}`,'Content-Type':'application/json'},
+        ...(payload?{body:JSON.stringify(payload)}:{})
+      });
+      return {status:response.status,body:await response.json()};
+    };
+    const councilInput={requestId:'cnl-live',tier:'technical',missionId:m.missionId,taskId:'t1',requesterId:'guild.archmage',question:'Review fixture approach'};
+    const created=await callCouncil('','POST',councilInput);
+    assert.equal(created.status,201,JSON.stringify(created.body));
+    assert.equal(created.body.planVersion,m.planVersion);
+    assert.equal(created.body.planHash,m.plan.hash);
+    const opinion=await callCouncil('/cnl-live/opinion','POST',{expectedRevision:created.body.revision,authorId:'pretended-reviewer',sessionId:'s-other',runId:'r-other',recommendation:'Use fixture approach',provenanceKind:'verified_execution',evidenceRefs:['invented']});
+    assert.equal(opinion.status,200,JSON.stringify(opinion.body));
+    assert.equal(opinion.body.opinions[0].independentEvaluation,false);
+    assert.equal(opinion.body.opinions[0].effectiveProvenance,'reported_unverified');
+    const resolution={expectedRevision:opinion.body.revision,actorId:'guild.archmage',decision:'fixture',reason:'fixture only',evidenceRefs:['invented']};
+    assert.equal((await callCouncil('/cnl-live/resolve','POST',resolution)).status,403);
+    assert.equal((await callCouncil('/cnl-live/resolve','POST',resolution,adminToken)).status,422);
+    assert.equal((await callCouncil('/cnl-live','GET',null,token,'project-0000000000000001')).status,403);
+    assert.equal((await callCouncil('','POST',{...councilInput,requestId:'invalid-task',taskId:'outside-plan'})).status,400);
+    const evidence=await fetch(`http://127.0.0.1:${port}/api/v1/missions/${m.missionId}/manual-evidence?project=${pid}`,{method:'POST',headers:{Authorization:`Bearer ${adminToken}`,'Content-Type':'application/json','Idempotency-Key':'council-manual-fixture'},body:JSON.stringify({expectedRevision:m.revision,planVersion:m.planVersion,taskId:'t1',criterionId:'c1',outcome:'passed',notes:'Synthetic manual fixture, not a live host proof'})});
+    assert.equal(evidence.status,201);
+    const manual=await evidence.json();
+    // Foundation discovery can change the live baseline. If stale, the
+    // Council must fail closed, rather than manufacture a positive ruling.
+    const current=await caller.call('resume_mission',{missionId:m.missionId});
+    const ruled=await callCouncil('/cnl-live/resolve','POST',{...resolution,evidenceRefs:[manual.evidenceId]},adminToken);
+    if(current.baselineChanged){assert.equal(ruled.status,422);}
+    else {assert.equal(ruled.status,200,JSON.stringify(ruled.body));assert.equal(ruled.body.resolution.acceptanceAuthorized,false);assert.equal(ruled.body.resolution.independentOpinionsCount,0);}
+    const listed=await callCouncil();
+    assert.equal(listed.status,200);assert.equal(listed.body.items.length,1);
 
     const caps = await caller.call('get_companion_capabilities', {});
     assert.equal(caps.core.hookDiagnostics.eventsObserved, 1);
