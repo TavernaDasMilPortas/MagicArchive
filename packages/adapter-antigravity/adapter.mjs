@@ -37,6 +37,7 @@ export function createAntigravityAdapter({
   hostCapabilities = null,
   mockTransport = null,
   nativeTransport = null,
+  verifyNativeCompletion = null,
   now = () => new Date().toISOString()
 } = {}) {
   if (!db) throw new Error('SQLite db required for Antigravity adapter');
@@ -207,6 +208,7 @@ export function createAntigravityAdapter({
     hostCapabilities,
     mockTransport,
     nativeTransport,
+    verifyNativeCompletion,
     now
   });
   const swarmGate = createSwarmGate({

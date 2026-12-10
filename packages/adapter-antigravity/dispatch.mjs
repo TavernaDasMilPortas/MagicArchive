@@ -30,7 +30,7 @@ function makeReceiptId(prefix = 'rcpt') {
   return `${prefix}-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
 }
 
-export function createDispatchManager({ db, mode, hostCapabilities, mockTransport, nativeTransport, now }) {
+export function createDispatchManager({ db, mode, hostCapabilities, mockTransport, nativeTransport, verifyNativeCompletion, now }) {
   ensureDispatchTable(db);
 
   function evaluateHostCompat(reqMinVersion) {
@@ -145,6 +145,15 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
     const at = now();
     // Never store raw full prompts or secrets in adapter records/events (AGENTS.md).
     const promptDigest = request.promptDigest || (request.brief ? digest(String(request.brief)) : null);
+    if(promptDigest!==null&&(typeof promptDigest!=='string'||! /^[a-f0-9]{64}$/.test(promptDigest)))fail('INVALID_INPUT','Exact prompt digest required');
+    const requestHash=digest({projectId,missionId,runId,taskId,instanceId,specialistId,targetKind,promptDigest,projectionKind:request.projectionKind??null,permissionState:request.permissionState??null,minHostVersion:request.minHostVersion??null,allowCooperativeFallback:request.allowCooperativeFallback!==false});
+    const prior=getDispatch(projectId,dispatchId);
+    if(prior){
+      if(prior.acceptanceReceipt?.requestHash!==requestHash)fail('REVISION_CONFLICT','Dispatch ID already binds another request or a legacy record',409);
+      const uncertain=['dispatch_intent','recovery_required','cancel_intent'].includes(prior.status);
+      return {dispatchId,accepted:!uncertain&&['accepted','completed','failed','awaiting_cooperative_handoff','guidance_only'].includes(prior.status),dispatched:!uncertain&&prior.programmaticInvocation,programmaticInvocation:!uncertain&&prior.programmaticInvocation,executionMode:prior.executionMode,status:uncertain?'recovery_required':prior.status,receipt:prior.acceptanceReceipt,idempotentReplay:true};
+    }
+    const save=record=>persistDispatch({...record,acceptanceReceipt:{...record.acceptanceReceipt,requestHash}});
 
     // 1. Permission gate
     if (request.permissionState === 'revoked' || request.permissionState === 'denied') {
@@ -155,7 +164,7 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
         reason,
         at
       };
-      persistDispatch({
+      save({
         projectId, dispatchId, missionId, runId, taskId, instanceId,
         specialistId, targetKind, executionMode: 'blocked_permission',
         status: 'blocked', programmaticInvocation: false, promptDigest,
@@ -181,7 +190,7 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
         programmaticInvocation: false,
         at
       };
-      persistDispatch({
+      save({
         projectId, dispatchId, missionId, runId, taskId, instanceId,
         specialistId, targetKind: 'skill_reference', executionMode: 'skill_reference_only',
         status: 'guidance_only', programmaticInvocation: false, promptDigest,
@@ -213,7 +222,7 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
         ...compat,
         at
       };
-      persistDispatch({
+      save({
         projectId, dispatchId, missionId, runId, taskId, instanceId,
         specialistId, targetKind, executionMode: 'blocked_incompatible_host',
         status: 'blocked', programmaticInvocation: false, promptDigest,
@@ -242,18 +251,25 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
 
     if (isMock || verifiedNative) {
       const transport = isMock ? mockTransport : nativeTransport;
-      const transportRes = transport({
-        type: 'dispatch',
-        dispatchId,
-        projectId,
-        missionId,
-        runId,
-        taskId,
-        instanceId,
-        specialistId,
-        targetKind,
-        promptDigest
-      });
+      // Persist intent before an external effect; an ambiguous outcome never
+      // triggers a second invocation on retry (including after a restart).
+      const intendedMode=isMock?'mock_verified':'native_verified';
+      const intentReceipt={receiptId:makeReceiptId('intent'),provenance:'core_dispatch_intent',requestHash,at};
+      save({projectId,dispatchId,missionId,runId,taskId,instanceId,specialistId,targetKind,executionMode:intendedMode,status:'dispatch_intent',programmaticInvocation:false,promptDigest,acceptanceReceipt:intentReceipt,createdAt:at,updatedAt:at});
+      function settle(status,executionMode,programmaticInvocation,receipt){
+        const changed=db.prepare("UPDATE adapter_dispatches SET status=?,execution_mode=?,programmatic_invocation=?,acceptance_receipt_json=?,updated_at=? WHERE project_id=? AND dispatch_id=? AND status='dispatch_intent'").run(status,executionMode,programmaticInvocation?1:0,JSON.stringify({...receipt,requestHash}),now(),projectId,dispatchId);
+        if(changed.changes!==1)fail('REVISION_CONFLICT','Dispatch intent changed before reconciliation',409);
+      }
+      let transportRes;
+      try {
+        transportRes=transport({type:'dispatch',dispatchId,projectId,missionId,runId,taskId,instanceId,specialistId,targetKind,promptDigest});
+        if(!transportRes||typeof transportRes.then==='function'||typeof transportRes.accepted!=='boolean')throw Error('Missing synchronous transport response');
+        if(transportRes.accepted&&!isMock&&(!transportRes.receiptId||!transportRes.externalRunRef))throw Error('Missing host receipt or run reference');
+      } catch {
+        const receipt={...intentReceipt,reason:'ambiguous_dispatch_effect'};
+        settle('recovery_required',intendedMode,false,receipt);
+        return {accepted:false,dispatched:false,programmaticInvocation:false,dispatchId,executionMode:intendedMode,status:'recovery_required',reason:receipt.reason,receipt};
+      }
 
       if (!transportRes?.accepted) {
         const execMode = transportRes?.reason === 'permission_revoked' ? 'blocked_permission' : 'capability_unverified';
@@ -264,12 +280,7 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
           reason: transportRes?.reason || 'dispatch_rejected',
           at
         };
-        persistDispatch({
-          projectId, dispatchId, missionId, runId, taskId, instanceId,
-          specialistId, targetKind, executionMode: execMode,
-          status: 'rejected', programmaticInvocation: false, promptDigest,
-          acceptanceReceipt: receipt, createdAt: at, updatedAt: at
-        });
+        settle('rejected',execMode,false,receipt);
         return {
           accepted: false,
           dispatched: false,
@@ -291,12 +302,7 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
         externalRunRef: transportRes.externalRunRef || null,
         acceptedAt: at
       };
-      persistDispatch({
-        projectId, dispatchId, missionId, runId, taskId, instanceId,
-        specialistId, targetKind, executionMode,
-        status: 'accepted', programmaticInvocation: true, promptDigest,
-        acceptanceReceipt, createdAt: at, updatedAt: at
-      });
+      settle('accepted',executionMode,true,acceptanceReceipt);
       return {
         accepted: true,
         dispatched: true,
@@ -317,7 +323,7 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
         hostExecutionVerified: false,
         at
       };
-      persistDispatch({
+      save({
         projectId, dispatchId, missionId, runId, taskId, instanceId,
         specialistId, targetKind, executionMode: 'cooperative_handoff_only',
         status: 'awaiting_cooperative_handoff', programmaticInvocation: false, promptDigest,
@@ -347,7 +353,7 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
       mode,
       at
     };
-    persistDispatch({
+    save({
       projectId, dispatchId, missionId, runId, taskId, instanceId,
       specialistId, targetKind, executionMode: 'capability_unverified',
       status: 'refused', programmaticInvocation: false, promptDigest,
@@ -366,34 +372,24 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
   }
 
   function completeDispatch({ projectId, dispatchId, status = 'completed', summaryDigest = null, evidenceRefs = [], permissionState = 'granted' } = {}) {
-    const current = getDispatch(projectId, dispatchId);
-    if (!current) fail('NOT_FOUND', `Dispatch not found: ${dispatchId}`, 404);
-    if (permissionState === 'revoked' || permissionState === 'denied') {
-      fail('FORBIDDEN', `Cannot complete dispatch ${dispatchId}: permission ${permissionState}`, 403);
+    const current=getDispatch(projectId,dispatchId);
+    if(!current)fail('NOT_FOUND','Dispatch not found',404);
+    if(permissionState==='revoked'||permissionState==='denied')fail('FORBIDDEN',`Cannot complete dispatch ${dispatchId}: permission ${permissionState}`,403);
+    if(!['completed','failed'].includes(status)||typeof summaryDigest!=='string'||! /^[a-f0-9]{64}$/.test(summaryDigest)||!Array.isArray(evidenceRefs)||evidenceRefs.length===0||evidenceRefs.length>100||evidenceRefs.some(x=>typeof x!=='string'||!x.trim()||x.length>512))fail('INVALID_INPUT','Bounded completion evidence and status required');
+    const requestHash=digest({status,summaryDigest,evidenceRefs});
+    if(current.completionReceipt?.requestHash===requestHash&&current.status===status)return {completed:status==='completed',dispatchId,executionMode:current.executionMode,status,receipt:current.completionReceipt,idempotentReplay:true};
+    if(current.status!=='accepted'||!current.programmaticInvocation)fail('CONFLICT','Only an accepted programmatic dispatch can complete',409);
+    const isMock=mode==='deterministic_mock'&&current.executionMode==='mock_verified';
+    let hostReceipt=null;
+    if(!isMock){
+      if(mode!=='antigravity_host'||current.executionMode!=='native_verified'||typeof verifyNativeCompletion!=='function')fail('POLICY_DENIED','Native completion proof unavailable; declaration cannot complete dispatch',403);
+      hostReceipt=verifyNativeCompletion({dispatch:current,status,summaryDigest,evidenceRefs});
+      if(!hostReceipt||hostReceipt.verified!==true||hostReceipt.externalRunRef!==current.acceptanceReceipt?.externalRunRef||typeof hostReceipt.receiptId!=='string'||!hostReceipt.receiptId.trim())fail('POLICY_DENIED','Native completion receipt is unverified or mismatched',403);
     }
-    if (current.status === 'cancelled' || current.status === 'cancelled_handoff') {
-      fail('CONFLICT', `Cannot complete cancelled dispatch: ${dispatchId}`, 409);
-    }
-    const at = now();
-    const completionReceipt = {
-      receiptId: makeReceiptId('cmp'),
-      provenance: current.executionMode,
-      summaryDigest,
-      evidenceRefs: Array.isArray(evidenceRefs) ? evidenceRefs : [],
-      completedAt: at
-    };
-    db.prepare(`
-      UPDATE adapter_dispatches
-      SET status=?, completion_receipt_json=?, updated_at=?
-      WHERE project_id=? AND dispatch_id=?
-    `).run(status, JSON.stringify(completionReceipt), at, current.projectId, current.dispatchId);
-    return {
-      completed: true,
-      dispatchId: current.dispatchId,
-      executionMode: current.executionMode,
-      status,
-      receipt: completionReceipt
-    };
+    const at=now(),completionReceipt={receiptId:isMock?makeReceiptId('cmp'):hostReceipt.receiptId,provenance:isMock?'deterministic_mock_transport':'verified_host_completion',hostExecutionVerified:!isMock,summaryDigest,evidenceRefs,requestHash,completedAt:at};
+    const changed=db.prepare("UPDATE adapter_dispatches SET status=?,completion_receipt_json=?,updated_at=? WHERE project_id=? AND dispatch_id=? AND status='accepted'").run(status,JSON.stringify(completionReceipt),at,current.projectId,current.dispatchId);
+    if(changed.changes!==1)fail('REVISION_CONFLICT','Dispatch changed before completion',409);
+    return {completed:status==='completed',dispatchId,executionMode:current.executionMode,status,receipt:completionReceipt};
   }
 
   function cancel(target = {}) {
@@ -401,7 +397,9 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
     const dispatchId = target.dispatchId ? id(target.dispatchId, 'dispatchId') : null;
     const current = projectId && dispatchId ? getDispatch(projectId, dispatchId) : null;
 
-    if (current && current.executionMode === 'cooperative_handoff_only') {
+    if(current&&['cancelled','cancelled_handoff'].includes(current.status))return {cancelled:true,supported:true,dispatchId,status:current.status,receipt:current.cancelReceipt,idempotentReplay:true};
+    if(current&&['dispatch_intent','cancel_intent','recovery_required'].includes(current.status))return {cancelled:false,supported:false,dispatchId,status:'recovery_required',reason:'ambiguous_external_effect'};
+    if(current&&current.executionMode==='cooperative_handoff_only'&&current.status==='awaiting_cooperative_handoff') {
       const at = now();
       const cancelReceipt = {
         receiptId: makeReceiptId('cnl'),
@@ -423,11 +421,16 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
       hostCapabilities?.cancelSupported === true &&
       typeof nativeTransport === 'function';
 
-    if (isMock || verifiedCancel) {
+    if ((isMock || verifiedCancel)&&current?.status==='accepted'&&current.programmaticInvocation) {
       const transport = isMock ? mockTransport : nativeTransport;
-      const res = transport({ type: 'cancel', target, dispatch: current });
-      if (!res?.supported) {
-        return { cancelled: false, supported: false, reason: res?.reason || 'host_cancel_not_supported' };
+      const intent=db.prepare("UPDATE adapter_dispatches SET status='cancel_intent',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='accepted'").run(now(),projectId,dispatchId);
+      if(intent.changes!==1)fail('REVISION_CONFLICT','Dispatch changed before cancellation',409);
+      let res;
+      try{res=transport({type:'cancel',target,dispatch:current});if(!res||typeof res.then==='function'||typeof res.supported!=='boolean'||(res.supported&&typeof res.cancelled!=='boolean')||(res.cancelled&&!isMock&&!res.receiptId))throw Error('Missing cancellation receipt');}
+      catch{db.prepare("UPDATE adapter_dispatches SET status='recovery_required',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='cancel_intent'").run(now(),projectId,dispatchId);return {cancelled:false,supported:false,status:'recovery_required',reason:'ambiguous_cancel_effect'};}
+      if(!res.supported||res.cancelled!==true){
+        db.prepare("UPDATE adapter_dispatches SET status='accepted',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='cancel_intent'").run(now(),projectId,dispatchId);
+        return {cancelled:false,supported:res.supported,status:'accepted',reason:res.reason||'host_cancel_not_confirmed'};
       }
       const at = now();
       const cancelReceipt = {
@@ -439,7 +442,7 @@ export function createDispatchManager({ db, mode, hostCapabilities, mockTranspor
         db.prepare(`
           UPDATE adapter_dispatches
           SET status='cancelled', cancel_receipt_json=?, updated_at=?
-          WHERE project_id=? AND dispatch_id=?
+          WHERE project_id=? AND dispatch_id=? AND status='cancel_intent'
         `).run(JSON.stringify(cancelReceipt), at, current.projectId, current.dispatchId);
       }
       return { cancelled: Boolean(res.cancelled), supported: true, dispatchId: current?.dispatchId ?? null, status: 'cancelled', receipt: cancelReceipt };

@@ -40,6 +40,7 @@ test('M3.2 / M01-M02: dispatch separates native/mock programmatic invocation fro
     assert.equal(storedCoop.programmaticInvocation, false);
     assert.ok(!JSON.stringify(storedCoop).includes(secretPrompt));
 
+    assert.throws(()=>unverifiedAdapter.completeDispatch({projectId:'proj_m32',dispatchId:coop.dispatchId,summaryDigest:'a'.repeat(64),evidenceRefs:['fixture']}),{code:'CONFLICT'});
     const cancelCoop = unverifiedAdapter.cancel({ projectId: 'proj_m32', dispatchId: coop.dispatchId });
     assert.equal(cancelCoop.cancelled, true);
     assert.equal(cancelCoop.status, 'cancelled_handoff');
@@ -70,6 +71,7 @@ test('M3.2 / M01-M02: dispatch separates native/mock programmatic invocation fro
         cancelSupported: true,
         hostVersion: '1.5.27'
       },
+      verifyNativeCompletion({dispatch,status}) { return {verified:true,receiptId:'native-complete-1',externalRunRef:dispatch.acceptanceReceipt.externalRunRef,status}; },
       nativeTransport(action) {
         nativeCalls.push(action);
         if (action.type === 'dispatch') {
@@ -156,6 +158,7 @@ test('M3.2 / M01-M02: dispatch separates native/mock programmatic invocation fro
     });
     assert.equal(completed.completed, true);
     assert.equal(completed.status, 'completed');
+    assert.equal(verifiedAdapter.completeDispatch({projectId:'proj_m32',dispatchId:nativeOk.dispatchId,summaryDigest:'b'.repeat(64),evidenceRefs:['tests/v6-m3-2-dispatch.test.mjs']}).idempotentReplay,true);
 
     // 2e. Cancel supported on native dispatch
     const nativeCancelTarget = verifiedAdapter.dispatch({
@@ -168,6 +171,20 @@ test('M3.2 / M01-M02: dispatch separates native/mock programmatic invocation fro
     assert.equal(cancelled.cancelled, true);
     assert.equal(cancelled.supported, true);
     assert.equal(cancelled.status, 'cancelled');
+
+    // Ambiguous transport effect must not repeat even with the same explicit ID.
+    let attempts=0;
+    const uncertain=createAntigravityAdapter({db,hostCapabilities:{runtimeExecutionVerified:true,programmaticDispatchSupported:true},nativeTransport(){attempts++;throw Error('uncertain')}});
+    const request={projectId:'proj_m32',missionId:'mis_m32',runId:'run_recovery',specialistId:'mage_architect',dispatchId:'dsp-recovery'};
+    assert.equal(uncertain.dispatch(request).status,'recovery_required');
+    assert.equal(uncertain.dispatch(request).idempotentReplay,true);
+    assert.equal(attempts,1);
+    assert.throws(()=>uncertain.dispatch({...request,specialistId:'other'}),{code:'REVISION_CONFLICT'});
+    const decline=createAntigravityAdapter({db,hostCapabilities:{runtimeExecutionVerified:true,programmaticDispatchSupported:true,cancelSupported:true},nativeTransport:r=>r.type==='dispatch'?{accepted:true,receiptId:'acc',externalRunRef:'run-decline'}:{supported:true,cancelled:false}});
+    const target=decline.dispatch({...request,dispatchId:'dsp-decline'});
+    assert.throws(()=>decline.completeDispatch({projectId:'proj_m32',dispatchId:target.dispatchId,summaryDigest:'a'.repeat(64),evidenceRefs:['fixture']}),{code:'POLICY_DENIED'});
+    assert.equal(decline.cancel({projectId:'proj_m32',dispatchId:target.dispatchId}).cancelled,false);
+    assert.equal(decline.getDispatch('proj_m32',target.dispatchId).status,'accepted');
 
     // 3. Deterministic mock mode is always tagged mock_verified (isMock: true)
     const mockAdapter = createAntigravityAdapter({
