@@ -18,7 +18,7 @@ function fileText(root,path){
  return text;
 }
 const guid=t=>/^guid:\s*([a-f0-9]{32})\s*$/mi.exec(t??'')?.[1]?.toLowerCase()??null;
-export function openExpeditionContributions(db,{expedition,worktrees,rootFor,now=()=>Date.now()}){
+export function openExpeditionContributions(db,{expedition,worktrees,rootFor,missions,policyApprovals,now=()=>Date.now()}){
  function read(ctx,id){
   const p=actor(ctx),row=db.prepare("SELECT * FROM operations WHERE scope_id=? AND operation_id=? AND kind=?").get('project:'+p,identifier(id),kind);
   if(!row)fail('NOT_FOUND','Contribution proposal not found',404);
@@ -88,13 +88,43 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,now
   const resourceId='expwt-'+digest({p:b.projectId,proposalId:id}).slice(0,40);
   return {proposalId:id,proposalHash:digest(b),revision:b.revision,missionId:b.missionId,taskId:b.taskId,planHash:b.binding.planHash,planVersion:b.binding.planVersion,binding:b.binding,resourceId,files:b.files,reason:b.reason,sourceWriteAuthorized:false,mergeAuthorized:false};
  }
+ function integrationPreview(ctx,mid){
+  const p=actor(ctx),snap=expedition.inspect(ctx,mid),m=missions.read(ctx,mid);
+  if(!m.plan||!['executing','review'].includes(m.state)||snap.tasks.some(t=>t.state==='stale_baseline'))fail('STALE_BASELINE','Current mission baseline required',409);
+  const contributions=[];
+  for(const id of snap.waves.flat()){
+   const task=snap.tasks.find(t=>t.taskId===id);
+   if(['recovery_required','awaiting_decision','awaiting_creator_authority','replan_required','retry_ready'].includes(task.state))continue;
+   const current=task.worktrees.filter(w=>w.kind==='contribution'&&w.state==='created'&&w.planHash===m.plan.hash&&w.delegationId===task.latestDelegationId);
+   if(current.length>1)fail('REVISION_CONFLICT','Multiple contribution candidates require explicit reconciliation',409);
+   if(!current.length)continue;
+   const w=current[0],row=db.prepare("SELECT body,body_hash FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1").get(p,w.resourceId),b=JSON.parse(row.body);
+   if(digest(b)!==row.body_hash||b.contribution?.observed!==true||b.commit!==w.commit)fail('INTEGRITY_FAILED','Unverified contribution receipt',422);
+   policyApprovals.guardTaskAuthority(ctx,{missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,taskId:id});
+   if(task.dependsOn.some(d=>!snap.tasks.some(t=>t.taskId===d&&t.state==='accepted')&&!contributions.some(c=>c.taskId===d)))continue;
+   contributions.push({taskId:id,resourceId:w.resourceId,commit:w.commit,manifestHash:w.manifestHash,proposalHash:b.contribution.proposalHash,paths:b.contribution.files.map(f=>f.path)});
+  }
+  if(!contributions.length||contributions.length>8)fail('INVALID_TRANSITION','Choose a mission with 1–8 current compatible contribution receipts',422);
+  const resourceId='expint-'+digest({p,mid,planHash:m.plan.hash,contributions}).slice(0,40);
+  return {missionId:mid,planHash:m.plan.hash,planVersion:m.planVersion,missionRevision:m.revision,baselineHash:snap.baselineHash,resourceId,contributions,sourceMerged:false,acceptanceAuthorized:false};
+ }
+ function applyIntegration(ctx,intent){
+  actor(ctx,true);const v=intent.preview;
+  if(intent.state!=='approved'||intent.receipt?.kind!=='canonical_integration_authorization'||v.operationKind!=='expedition.integration'||intent.projectId!==ctx.projectId)fail('POLICY_DENIED','Approved integration intent required',403);
+  const old=effect(ctx,intent);if(old?.state!=='approved_not_applied')return old;
+  if(now()>=intent.expiresAt||v.policyDigest!==corePolicyDigest||v.policyVersion!==corePolicyVersion)fail('REVISION_CONFLICT','Integration approval expired or policy changed',409);
+  const fresh=integrationPreview(ctx,v.targetId);
+  if(digest(fresh)!==digest(v.integration))fail('REVISION_CONFLICT','Contribution set or mission changed',409);
+  worktrees.createExpeditionIntegration(ctx,{resourceId:fresh.resourceId,missionId:fresh.missionId,planVersion:fresh.planVersion,planHash:fresh.planHash,contributions:fresh.contributions.map(c=>({taskId:c.taskId,commit:c.commit})),confirmTrustedCommits:true},fresh.contributions);
+  return effect(ctx,intent);
+ }
  function effect(ctx,intent){
-  if(intent.state!=='approved'||intent.receipt?.kind!=='canonical_contribution_authorization')return null;
-  const p=actor(ctx),v=intent.preview.contribution,id=v.resourceId;
+  if(intent.state!=='approved'||!['canonical_contribution_authorization','canonical_integration_authorization'].includes(intent.receipt?.kind))return null;
+  const p=actor(ctx),isIntegration=intent.preview.operationKind==='expedition.integration',v=isIntegration?intent.preview.integration:intent.preview.contribution,id=v.resourceId;
   const row=db.prepare("SELECT body,body_hash FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1").get(p,id);
   if(!row)return {state:'approved_not_applied',resourceId:id};
   const b=JSON.parse(row.body);if(digest(b)!==row.body_hash||b.projectId!==p||b.resourceId!==id)fail('INTEGRITY_FAILED','Contribution effect altered',422);
-  return {state:b.state==='created'&&!b.contribution?'worktree_prepared':b.state,resourceId:id,commit:b.contribution?.observed===true?b.commit:null,manifestHash:row.body_hash,revision:b.revision,taskId:v.taskId,sourceMerged:false,acceptanceAuthorized:false};
+  return {state:!isIntegration&&b.state==='created'&&!b.contribution?'worktree_prepared':b.state,resourceId:id,commit:b.state==='created'&&(isIntegration&&b.expeditionReceipts||b.contribution?.observed===true)?b.commit:null,manifestHash:row.body_hash,revision:b.revision,taskId:v.taskId??null,sourceMerged:false,acceptanceAuthorized:false};
  }
  function apply(ctx,intent){
   const p=actor(ctx,true),v=intent.preview;
@@ -112,5 +142,5 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,now
   });
   return effect(ctx,intent);
  }
- return {stage,read,preview,apply,effect};
+ return {stage,read,preview,apply,effect,integrationPreview,applyIntegration};
 }

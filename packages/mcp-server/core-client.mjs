@@ -136,6 +136,7 @@ export function createCoreToolCaller(config, {
       case 'prepare_foundation_guild_plan': return api('/api/foundation/guidance/guild/prepare' + projectQuery, a);
       case 'submit_foundation_guild_plan': return api('/api/foundation/guidance/guild/submit' + projectQuery, a);
       case 'propose_expedition_contribution': return api('/api/v1/expedition/contribution'+projectQuery,a);
+      case 'preview_expedition_integration': return api('/api/v1/expedition/integration'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
       case 'get_expedition': return api('/api/v1/expedition'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
       case 'advance_expedition': return api('/api/v1/expedition/advance'+projectQuery,a);
       case 'checkpoint_expedition': {const {idempotencyKey,...input}=a;return api('/api/v1/expedition/checkpoint'+projectQuery,input,idempotencyKey);}

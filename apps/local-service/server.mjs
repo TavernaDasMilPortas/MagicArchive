@@ -340,7 +340,7 @@ const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,roo
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
 const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,temporaryMages,council,dagCoordination});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
-const expeditionContributions=openExpeditionContributions(store.db,{expedition,worktrees:managedWorktrees,rootFor});
+const expeditionContributions=openExpeditionContributions(store.db,{expedition,worktrees:managedWorktrees,rootFor,missions,policyApprovals});
 const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
@@ -561,7 +561,8 @@ const server = createServer(async (req, res) => {
     if(u.pathname==='/api/v1/human-intents/apply-contribution'&&req.method==='POST'){
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);
-      return json(res,200,expeditionContributions.apply(ctx,humanIntents.read(ctx,a.intentId)));
+      const intent=humanIntents.read(ctx,a.intentId);
+      return json(res,200,intent.preview.operationKind==='expedition.integration'?expeditionContributions.applyIntegration(ctx,intent):expeditionContributions.apply(ctx,intent));
     }
     if(u.pathname==='/api/v1/human-intents/apply-native'&&req.method==='POST'){
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
@@ -586,7 +587,7 @@ const server = createServer(async (req, res) => {
         if(u.searchParams.get('decisionPreview')==='1')return json(res,200,humanIntents.readForDecision(ctx,u.searchParams.get('intentId')));
         if(u.searchParams.has('missionId')&&u.searchParams.has('taskId'))return json(res,200,{intent:humanIntents.current(ctx,u.searchParams.get('missionId'),u.searchParams.get('taskId'))});
         const intent=humanIntents.read(ctx,u.searchParams.get('intentId'));
-        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:intent.preview.operationKind==='expedition.contribution'?{effect:expeditionContributions.effect(ctx,intent)}:{})});
+        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:['expedition.contribution','expedition.integration'].includes(intent.preview.operationKind)?{effect:expeditionContributions.effect(ctx,intent)}:{})});
       }
       if(req.method==='POST')return json(res,201,humanIntents.request(ctx,await body(req)));
       return json(res,405,{error:'Method not allowed'});
@@ -673,6 +674,7 @@ const server = createServer(async (req, res) => {
     if(u.pathname==='/api/v1/expedition'||u.pathname.startsWith('/api/v1/expedition/')){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Registered local project required',403);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(req.method==='GET'&&u.pathname==='/api/v1/expedition/integration')return json(res,200,expeditionContributions.integrationPreview(ctx,u.searchParams.get('missionId')));
       if(req.method==='GET'&&u.pathname==='/api/v1/expedition')return json(res,200,expedition.inspect(ctx,u.searchParams.get('missionId')));
       if(req.method==='POST'){
        if(closingForUpdate||maintenanceState(data).frozen)throw new CommandError('RECOVERY_REQUIRED','Maintenance active',503);

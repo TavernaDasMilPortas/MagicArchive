@@ -145,24 +145,24 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    return next(pending,'created',{commit,contribution:{...contribution,commit,tree,observed:true,accepted:false},integrationAcceptance:false,mergeIntoSourceAuthorized:false});
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'CONTRIBUTION_EFFECT_UNCERTAIN'});}
  }
- function createIntegration(ctx,input){
+ function createIntegration(ctx,input,expeditionReceipts=null){
   const p=user(ctx);assertShape(input,['resourceId','missionId','planVersion','planHash','contributions','confirmTrustedCommits']);
   const id=identifier(input.resourceId),mid=identifier(input.missionId),planHash=hashValue(input.planHash);
-  if(input.confirmTrustedCommits!==true||!Number.isSafeInteger(input.planVersion)||input.planVersion<1||!Array.isArray(input.contributions)||input.contributions.length<3||input.contributions.length>8)fail('INVALID_INPUT','Three to eight trusted dependent contributions required');
+  if(input.confirmTrustedCommits!==true||!Number.isSafeInteger(input.planVersion)||input.planVersion<1||!Array.isArray(input.contributions)||input.contributions.length<(expeditionReceipts?1:3)||input.contributions.length>8)fail('INVALID_INPUT','Three to eight trusted dependent contributions required');
   const contributions=input.contributions.map(c=>{assertShape(c,['taskId','commit']);if(!commitHash(c.commit))fail('INVALID_INPUT','Exact commit SHA required');return {taskId:identifier(c.taskId),commit:c.commit}});
   if(new Set(contributions.map(c=>c.taskId)).size!==contributions.length||new Set(contributions.map(c=>c.commit)).size!==contributions.length)fail('INVALID_INPUT','Distinct task and commit references required');
-  const requestHash=digest(input),prior=row(p,id);if(prior){const old=view(prior);if(old.requestHash===requestHash)return old;fail('IDEMPOTENCY_CONFLICT','Resource ID reused',409)}
+  const requestHash=digest(expeditionReceipts?{input,expeditionReceipts}:input),prior=row(p,id);if(prior){const old=view(prior);if(old.requestHash===requestHash)return old;fail('IDEMPOTENCY_CONFLICT','Resource ID reused',409)}
   const m=missions.read(ctx,mid),plan=m.plan;
   if(!plan||plan.version!==input.planVersion||plan.hash!==planHash||plan.baseline?.status!=='observed'||!commitHash(plan.baseline.commit)||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Current observed mission plan required',409);
   // Require the complete selected mission DAG in its topological order. No
   // task with a missing predecessor is silently treated as independent.
-  if(plan.tasks.length!==contributions.length)fail('INVALID_INPUT','All mission tasks must have a contribution for this bounded integration');
-  const taskMap=new Map(plan.tasks.map(t=>[t.id,t])),seen=new Set();
+  if(!expeditionReceipts&&plan.tasks.length!==contributions.length)fail('INVALID_INPUT','All mission tasks must have a contribution for this bounded integration');
+  const taskMap=new Map(plan.tasks.map(t=>[t.id,t])),seen=new Set(expeditionReceipts?missions.resume(ctx,mid).acceptedTaskIds.filter(t=>!contributions.some(c=>c.taskId===t)):[]);
   let edges=0;
   for(const c of contributions){const t=taskMap.get(c.taskId);if(!t||!Array.isArray(t.dependsOn)||t.dependsOn.some(d=>!seen.has(d)))fail('INVALID_DAG','Contributions must follow the mission dependency order',422);edges+=t.dependsOn.length;seen.add(c.taskId)}
   const reachable=new Set([contributions[0].taskId]);
   let changed=true;while(changed){changed=false;for(const t of plan.tasks){if(reachable.has(t.id)||t.dependsOn.some(d=>reachable.has(d))){for(const id of [t.id,...t.dependsOn])if(!reachable.has(id)){reachable.add(id);changed=true}}}}
-  if(edges<2||reachable.size!==contributions.length)fail('INVALID_DAG','Integration requires connected dependent systems',422);
+  if(!expeditionReceipts&&(edges<2||reachable.size!==contributions.length))fail('INVALID_DAG','Integration requires connected dependent systems',422);
   const base=plan.baseline.commit,s=source(p,id);
   const head=s.run(['rev-parse','HEAD']).trim(),status=s.run(['status','--porcelain=v1','-z','--untracked-files=all']);
   if(head!==base||status)fail('STALE_BASELINE','Clean registered source at mission baseline required',409);
@@ -177,6 +177,11 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    inspectTree(s.run,c.commit);
    const names=s.run(['diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',base,c.commit]).split('\0').filter(Boolean);
    if(!names.length||names.length>500||names.some(n=>n.split('/').at(-1)==='.gitattributes'||n.split('/').at(-1)==='.gitmodules'))fail('POLICY_DENIED','Empty/oversized contribution or attributes/modules change requires separate review',403);
+   if(expeditionReceipts){
+    const expected=expeditionReceipts.find(x=>x.taskId===c.taskId),record=expected&&view(row(p,expected.resourceId));
+    if(!record||record.state!=='created'||record.manifestHash!==expected.manifestHash||record.contribution?.observed!==true||record.commit!==c.commit||record.planHash!==planHash||record.taskId!==c.taskId||digest([...names].sort())!==digest(record.contribution.files.map(f=>f.path).sort()))fail('INTEGRITY_FAILED','Contribution lacks current scoped worktree receipt',422);
+    for(const f of record.contribution.files)if(f.nextHash!==null&&createHash('sha256').update(s.run(['cat-file','blob',c.commit+':'+f.path])).digest('hex')!==f.nextHash)fail('INTEGRITY_FAILED','Contribution blob changed',422);
+   }
    for(const path of names){if(!m.scope||!scopeAllows(m.scope,normalizeSafeRelPath(path)))fail('SCOPE_DENIED','Contribution path outside canonical mission scope',403);changedPaths.add(path)}
   }
   const policyReceipt=requireCoreAction(ctx,{operationKind:'worktree.integrate',missionId:mid,planVersion:plan.version,targetHash:planHash,targetPaths:[...changedPaths].sort()});
@@ -185,7 +190,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(existsSync(target)||worktreeEntries(s.run).some(x=>x.path&&same(resolve(x.path),target)))fail('RECOVERY_REQUIRED','Managed target already exists',409);
   let pending=tx(()=>{ensureProjectScope(db,p);if(row(p,id))fail('REVISION_CONFLICT','Resource exists',409);
    if(db.prepare('SELECT COUNT(DISTINCT resource_id) AS n FROM managed_worktree_revisions WHERE project_id=?').get(p).n>=100)fail('CAPACITY_EXCEEDED','Worktree archive capacity',409);
-   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,baseCommit:base,commit:base,contributions,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:false,baselineCoverage:'integrated_committed_tree_only',policyReceipt,requestHash,revision:1,state:'integrating',createdAt:now(),updatedAt:now(),previousHash:null});
+   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,baseCommit:base,commit:base,contributions,...(expeditionReceipts?{expeditionReceipts}:{}),rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:false,baselineCoverage:'integrated_committed_tree_only',policyReceipt,requestHash,revision:1,state:'integrating',createdAt:now(),updatedAt:now(),previousHash:null});
   });
   try{
    let tip=contributions[0].commit;
@@ -205,6 +210,10 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    if(!owned.clean||s.run(['rev-parse','HEAD']).trim()!==head||s.run(['status','--porcelain=v1','-z','--untracked-files=all'])!==status)fail('RECOVERY_REQUIRED','Source or integration worktree changed',409);
    return next(pending,'created',{worktreeRootHash:owned.rootHash,integrationAcceptance:false});
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'INTEGRATION_UNCERTAIN'});}
+ }
+ function createExpeditionIntegration(ctx,input,receipts){
+  if(!Array.isArray(receipts)||!receipts.length||receipts.length!==input.contributions.length)fail('INVALID_INPUT','Exact contribution receipts required');
+  return createIntegration(ctx,input,receipts);
  }
  function publishIntegrationReview(ctx,input){
   const p=user(ctx);assertShape(input,['resourceId','expectedRevision','expectedManifestHash','expectedObservationHash','confirmCreateLocalReviewBranch']);
@@ -444,10 +453,11 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(old.revision!==input.expectedRevision||old.manifestHash!==input.expectedManifestHash)fail('REVISION_CONFLICT','Worktree manifest changed',409);
   if(old.effectiveState!=='recovery_required'&&old.state!=='recovery_required')fail('INVALID_TRANSITION','Worktree is not in recovery_required state',422);
   if(input.decision==='preserve_for_inspection')return next(old,'recovery_preserved',{recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
+  if(old.contribution&&!old.contribution.observed)fail('RECOVERY_REQUIRED','Uncertain contribution must be preserved, not reclassified as complete',409);
   const s=source(p,old.resourceId),owned=inspectOwned(old,s);
   if(!owned.clean)fail('DIRTY_WORKTREE','Cannot reconcile_clean with uncommitted worktree files; preserve_for_inspection required',422);
   return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
  }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,applyExpeditionContribution,createIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
+ return {create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
 }

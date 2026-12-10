@@ -8,7 +8,7 @@ import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs
 
 export const HUMAN_INTENT_CONTRACT_VERSION=1;
 const operationKind='task.authorize';
-const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution']);
+const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration']);
 const TTL=10*60*1000;
 export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=null,council=null,agentProjections=null,nativeExecution=null,expeditionContributions=null,now=()=>Date.now()}={}){
  function principal(ctx,admin=false){
@@ -43,6 +43,12 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
   return {...binding,missionRevision:mission.revision,baselineHash:digest(m.liveBaseline),expectedCurrentApprovalId:authority.approvalId,currentApprovalHash:authority.approvalHash,targetHash:authority.targetHash,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,computedRisk:'R2',operationKind,reason:a.reason};
  }
  function domainSnapshot(ctx,a){
+  if(a.operationKind==='expedition.integration'){
+   if(!expeditionContributions)fail('CAPABILITY_UNAVAILABLE','Integration service unavailable',503);
+   const integration=expeditionContributions.integrationPreview(ctx,a.targetId);
+   if(integration.missionRevision!==a.targetRevision)fail('REVISION_CONFLICT','Mission revision changed',409);
+   return {operationKind:a.operationKind,targetId:a.targetId,targetRevision:a.targetRevision,targetHash:digest(integration),integration,missionId:integration.missionId,computedRisk:'R3',policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,reason:a.reason};
+  }
   if(a.operationKind==='expedition.contribution'){
    if(!expeditionContributions)fail('CAPABILITY_UNAVAILABLE','Contribution service unavailable',503);
    const contribution=expeditionContributions.preview(ctx,a.targetId);
@@ -83,7 +89,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
    ...(mage?{targetPermanentId:record.ascensionProposal?.targetPermanentId??null,evidenceRefs:record.ascensionProposal?.evidenceRefs??[],...(activate?{activationPreview:service.activationPreview(ctx,a.targetId)}:{}),...(rollback?{definitionHash:record.activationReceipt?.definitionHash??null}:{})}:{tier:record.tier,question:record.question,...(review?{decision:a.decision,evidenceRefs:a.evidenceRefs}:{outcome:a.outcome,decision:a.decision,criteriaUsed:a.criteriaUsed,evidenceRefs:a.evidenceRefs})})};
  }
  function normalizedDomain(input){
-  const mage=input.operationKind.startsWith('mage.')||input.operationKind.startsWith('native.')||input.operationKind==='expedition.contribution',review=input.operationKind==='council.review.attest';
+  const mage=input.operationKind.startsWith('mage.')||input.operationKind.startsWith('native.')||input.operationKind.startsWith('expedition.'),review=input.operationKind==='council.review.attest';
   const common=['operationKind','targetId','targetRevision','reason','idempotencyKey'];
   const nativeReview=input.operationKind==='native.run'&&['reviewRequestId','reviewRevision','evidenceRefs'].some(k=>Object.hasOwn(input,k));
   const fields=nativeReview?[...common,'reviewRequestId','reviewRevision','evidenceRefs']:mage?common:review?[...common,'decision','evidenceRefs']:[...common,'outcome','decision','criteriaUsed','evidenceRefs'];
@@ -161,7 +167,9 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
    if(a.decision==='approve'){
     const live=snapshot(ctx,b.preview);
     if(digest(live)!==b.previewHash)fail('REVISION_CONFLICT','Mission, baseline, policy or prior grant changed',409);
-    if(live.operationKind==='expedition.contribution'){
+    if(live.operationKind==='expedition.integration'){
+     receipt={kind:'canonical_integration_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
+    }else if(live.operationKind==='expedition.contribution'){
      receipt={kind:'canonical_contribution_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
     }else if(live.operationKind.startsWith('native.')){
      receipt={kind:live.operationKind==='native.run'?'canonical_native_run_authorization':live.operationKind==='native.cancel'?'canonical_native_cancel_authorization':'canonical_native_reconcile_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
@@ -196,7 +204,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
  }
  function pendingDomain(ctx){
   const p=principal(ctx);
-  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution') ORDER BY rowid DESC LIMIT 21").all(p);
+  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration') ORDER BY rowid DESC LIMIT 21").all(p);
   return {items:rows.slice(0,20).map(view).map(publicView),truncated:rows.length>20};
  }
  return {request,read,current,currentSummaries,pendingForMission,pendingDomain,readForDecision,decide};
