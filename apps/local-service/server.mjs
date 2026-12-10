@@ -341,9 +341,9 @@ const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCata
 const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,guardManaged:(ctx,mid,did)=>expedition.guardManaged(ctx,mid,did),onManagedCompleted:(ctx,binding,id)=>expedition.finishManagedAttempt(ctx,binding.missionId,binding.delegationId,'native:'+id),councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
 const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,temporaryMages,council,dagCoordination,dependencyBaseFor:(...args)=>managedWorktrees.expeditionDependencyBase(...args),dependencyRootFor:(...args)=>managedWorktrees.expeditionDependencyRoot(...args)});
-const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,unityPathFor:pid=>configs().find(c=>c.projectId===pid)?.unityPath??null,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
+const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,unityReadinessFor:ctx=>portalCapabilities.readiness(ctx),unityPathFor:pid=>configs().find(c=>c.projectId===pid)?.unityPath??null,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const expeditionContributions=openExpeditionContributions(store.db,{expedition,worktrees:managedWorktrees,rootFor,missions,policyApprovals});
-const expeditionControl=openExpeditionControl(store.db,{expedition,missions,delegations,worktrees:managedWorktrees,dagCoordination});
+const expeditionControl=openExpeditionControl(store.db,{expedition,missions,delegations,worktrees:managedWorktrees,dagCoordination,portalCapabilities});
 const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions,expeditionControl});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
@@ -677,7 +677,7 @@ const server = createServer(async (req, res) => {
     if(u.pathname==='/api/v1/expedition'||u.pathname.startsWith('/api/v1/expedition/')){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Registered local project required',403);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
-      if(req.method==='GET'&&u.pathname==='/api/v1/expedition/desk')return json(res,200,expeditionDesk(ctx,u.searchParams.get('missionId'),{missions,expedition,contributions:expeditionContributions,worktrees:managedWorktrees,db:store.db}));
+      if(req.method==='GET'&&u.pathname==='/api/v1/expedition/desk')return json(res,200,expeditionDesk(ctx,u.searchParams.get('missionId'),{missions,expedition,contributions:expeditionContributions,worktrees:managedWorktrees,portalCapabilities,db:store.db}));
       if(req.method==='GET'&&u.pathname==='/api/v1/expedition/integration')return json(res,200,expeditionContributions.integrationPreview(ctx,u.searchParams.get('missionId')));
       if(req.method==='GET'&&u.pathname==='/api/v1/expedition')return json(res,200,expedition.inspect(ctx,u.searchParams.get('missionId')));
       if(req.method==='POST'){

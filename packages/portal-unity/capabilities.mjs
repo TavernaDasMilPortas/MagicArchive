@@ -69,7 +69,7 @@ export function probeUnityPortal(root,{runner=spawnSync,now=()=>new Date().toISO
   if(identity.editorVersion&&h.status==='observed'&&helpNames.includes('command'))editor=readManifest(run(runner,identity.root,['command','--project-path',identity.root,'--format','json']),'command',editorNames);
   for(const op of ['recompile','test'].filter(n=>cli.names.includes(n))){
    const x=run(runner,identity.root,[op,'--help']);
-   const flags=['--project-path','--format','--json','--mode','--test-mode','--results','--output','--timeout'].filter(k=>x.status==='observed'&&new RegExp('(?:^|[\\s,])'+k+'(?:[\\s,=<]|$)','m').test(x.stdout));
+   const flags=['--project-path','--format','--json','--mode','--test-mode','--results','--output','--timeout','--editor-version'].filter(k=>x.status==='observed'&&new RegExp('(?:^|[\\s,])'+k+'(?:[\\s,=<]|$)','m').test(x.stdout));
    helpEvidence.push({command:op,status:x.status,flags,evidence:x.evidence});
   }
  }

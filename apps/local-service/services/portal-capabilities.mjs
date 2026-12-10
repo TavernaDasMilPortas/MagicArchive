@@ -1,3 +1,5 @@
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier} from '../../../packages/domain/missions.mjs';
 import {probeUnityPortal,portalProjectFingerprint,planUnityOperation} from '../../../packages/portal-unity/capabilities.mjs';
@@ -28,5 +30,12 @@ export function openPortalCapabilities(db,{rootFor,probe=probeUnityPortal,now=()
   const r=read(ctx);if(r.revision!==input.expectedRevision||!r.report)fail('REVISION_CONFLICT','Fresh capability snapshot required',409);
   return planUnityOperation(r.report,input.operation,portalProjectFingerprint(rootFor(p)),{now,explicitFallback:input.explicitFallback});
  }
- return {capture,read,plan};
+ function readiness(ctx){
+  const p=project(ctx),r=read(ctx),root=rootFor(p),fingerprint=portalProjectFingerprint(root),lockfilePresent=existsSync(join(root,'Temp','UnityLockfile'));
+  const fresh=r.status==='observed_diagnostics_only'&&r.report?.projectFingerprint===fingerprint;
+  const flags=r.report?.helpEvidence?.find(x=>x.command==='test'&&x.status==='observed')?.flags??[];
+  const cliTestAvailable=!!(fresh&&r.report?.project?.editorVersion&&r.report?.cliVersion&&r.report.cliManifest.names.includes('test')&&['--mode','--output','--editor-version','--timeout','--format'].every(x=>flags.includes(x)));
+  return {revision:r.revision,projectFingerprint:fingerprint,reportHash:fresh?r.report.reportHash:null,status:fresh?r.status:'refresh_required',lockfilePresent,editorState:lockfilePresent?'open_unverified':'closed_or_unobserved',cliTestAvailable,editorVersion:fresh?r.report.project.editorVersion:null,cliVersion:fresh?r.report.cliVersion:null,executionAuthorized:false};
+ }
+ return {capture,read,plan,readiness};
 }

@@ -15,7 +15,7 @@ import {findAgyExecutable,invokeDocumentedAgy} from '../../../packages/adapter-a
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const liveStates=['reserved','running_declared','waiting'];
 const inside=(root,path)=>{const r=relative(root,path);return r===''||(!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+(process.platform==='win32'?'\\':'/')))};
-export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalogFor,inspection,dataDir,temporaryMages=null,guardManaged=null,onManagedCompleted=null,councilFor=null,reviewEvidenceFor=null,onReviewCompleted=null,findExecutable=findAgyExecutable,invoke=invokeDocumentedAgy,now=()=>Date.now()}){
+export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalogFor,inspection,dataDir,temporaryMages=null,guardManaged=null,onManagedCompleted=null,councilFor=null,reviewEvidenceFor=null,onReviewCompleted=null,parallelWorkersFor=()=>1,findExecutable=findAgyExecutable,invoke=invokeDocumentedAgy,now=()=>Date.now()}){
  const running=new Map(),clock=()=>new Date(now()).toISOString();
  function actor(ctx,admin=false){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||admin&&ctx.kind!=='local_user')fail('POLICY_DENIED','Local project authority required',403);return identifier(ctx.projectId)}
  function row(p,id){return db.prepare('SELECT * FROM adapter_dispatches WHERE project_id=? AND dispatch_id=? AND execution_mode=?').get(p,identifier(id),'native_cli_observed')}
@@ -64,7 +64,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    if(!refs.length||reviewSpec.evidenceRefs.some(x=>!refs.includes(x)))fail('INSUFFICIENT_EVIDENCE','Exact verified Council review evidence required',422);
    review={requestId:q.requestId,revision:q.revision,requestHash:q.requestHash,question:q.question,evidenceRefs:refs,requesterPrincipalId:q.requesterPrincipalId,requesterSessionId:q.requesterSessionId,requesterRunId:q.requesterRunId,requesterId:q.requesterId};
   }
-  const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,review,managedContribution:managed?.work.mode==='contribution'?{contractHash:d.managedBinding.contractHash,writeScope:managed.work.writeScope}:null,executionMode:'isolated_readonly_cli',hostProofRequired:true,modelSelection:{modelId,effort,observedModel:null},writeAuthorized:false,acceptanceAuthorized:false};
+  const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,review,managedContribution:managed?.work.mode==='contribution'?{contractHash:d.managedBinding.contractHash,writeScope:managed.work.writeScope}:null,executionMode:'isolated_readonly_cli',parallelWorkerLimit:managed&&parallelWorkersFor(p)===2?2:1,hostProofRequired:true,modelSelection:{modelId,effort,observedModel:null},writeAuthorized:false,acceptanceAuthorized:false};
   return {binding,definition,contextRoot:managed?.dependencyRoot??null};
  }
  function read(ctx,id){return view(row(actor(ctx),id))}
@@ -92,7 +92,17 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   if(now()>=intent.expiresAt)fail('REVISION_CONFLICT','Native approval expired before execution',409);
   const fresh=prepare(ctx,v.targetId,v.nativeRun.review?{requestId:v.nativeRun.review.requestId,revision:v.nativeRun.review.revision,evidenceRefs:v.nativeRun.review.evidenceRefs}:null,v.nativeRun.modelSelection);
   if(digest(fresh.binding)!==digest(v.nativeRun))fail('REVISION_CONFLICT','Native task, scope, lease or baseline changed',409);
-  if(db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required') LIMIT 1").get(p))fail('RECOVERY_REQUIRED','Reconcile existing native execution before launching another',409);
+  const active=db.prepare("SELECT * FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required') LIMIT 3").all(p);
+  if(active.some(r=>r.status==='recovery_required'||!running.has(r.dispatch_id)))fail('RECOVERY_REQUIRED','Reconcile existing native execution before launching another',409);
+  if(active.length){
+   if(fresh.binding.parallelWorkerLimit!==2||active.length>=2||!guardManaged)fail('CAPABILITY_UNAVAILABLE','Configured isolated worker capacity reached',409);
+   for(const r of active){
+    const prior=view(r).binding;
+    if(prior.parallelWorkerLimit!==2||prior.delegationId===fresh.binding.delegationId||prior.taskId===fresh.binding.taskId&&prior.missionId===fresh.binding.missionId)fail('POLICY_DENIED','Distinct live managed reservations required for parallel workers',403);
+    // Revalidate both reservations and canonical scope/lease fences, not merely process count.
+    guardManaged(ctx,prior.missionId,prior.delegationId);
+   }
+  }
   if(db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' AND json_extract(acceptance_receipt_json,'$.binding.delegationId')=? AND json_extract(acceptance_receipt_json,'$.binding.leaseId')=? LIMIT 1").get(p,fresh.binding.delegationId,fresh.binding.leaseId))fail('REVISION_CONFLICT','A native attempt already exists for this lease; reserve a fresh lease',409);
   const root=realpathSync.native(rootFor(p)),executable=findExecutable();
   if(!executable||inside(root,executable)||inside(realpathSync.native(dataDir),executable))fail('CAPABILITY_UNAVAILABLE','Trusted Antigravity CLI not found on local PATH',503);
@@ -106,6 +116,9 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   let scratch=null,scratchIdentity=null,hostResult=null,hostAttempted=false;
   try{
    const {binding,definition}=fresh,reviewSpec=binding.review?{requestId:binding.review.requestId,revision:binding.review.revision,evidenceRefs:binding.review.evidenceRefs}:null,base=ensureSafeDirectory(dataDir,'native-runs');scratch=mkdtempSync(join(base,'run-'));scratchIdentity=lstatSync(scratch);
+   const recorded=row(p,id),record=JSON.parse(recorded.acceptance_receipt_json);
+   record.scratchRel=relative(realpathSync.native(dataDir),scratch).replaceAll('\\\\','/');record.scratchIdentityHash=digest({dev:scratchIdentity.dev,ino:scratchIdentity.ino});
+   db.prepare('UPDATE adapter_dispatches SET acceptance_receipt_json=? WHERE project_id=? AND dispatch_id=? AND status=?').run(JSON.stringify(record),p,id,'dispatch_intent');
    // Only exact previously inspected and approved bytes are staged.
    for(const file of binding.files){
     const {fullPath}=resolveSafeProjectPath(fresh.contextRoot??root,file.path,{allowMissingLeaf:false});
@@ -130,7 +143,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    if(!binding.managedContribution&&onManagedCompleted){try{onManagedCompleted(ctx,binding,id)}catch{/* Output retained; do not claim lease release. */}}
    if(binding.review&&onReviewCompleted){let attachment;try{const q=onReviewCompleted(ctx,{requestId:binding.review.requestId,expectedRevision:binding.review.revision,dispatchId:id});attachment={state:'attached',requestId:q.requestId,revision:q.revision}}catch(e){attachment={state:'unattached',reason:e.code??'review_attachment_unavailable'}}const current=row(p,id),receipt=JSON.parse(current.completion_receipt_json);db.prepare("UPDATE adapter_dispatches SET completion_receipt_json=?,updated_at=? WHERE project_id=? AND dispatch_id=? AND status='completed'").run(JSON.stringify({...receipt,reviewAttachment:attachment}),clock(),p,id);}
   }catch(e){settle(p,id,controller.signal.aborted&&!hostAttempted?'cancelled':'recovery_required',{reason:e.code??'native_effect_unverified',hostExecutionVerified:false,historicalHostExecutionObserved:hostResult?.hostExecutionVerified===true,externalRunRef:hostResult?.externalRunRef??null,summaryDigest:hostResult?.summaryDigest??null});}
-  finally{if(scratch&&scratchIdentity){try{const current=lstatSync(scratch);if(!current.isSymbolicLink()&&current.dev===scratchIdentity.dev&&current.ino===scratchIdentity.ino)rmSync(scratch,{recursive:true,force:true})}catch{}}}
+  finally{if(scratch&&scratchIdentity){try{const terminal=row(p,id)?.status;if(hostAttempted&&!['completed','mock_completed'].includes(terminal))return;const current=lstatSync(scratch);if(!current.isSymbolicLink()&&current.dev===scratchIdentity.dev&&current.ino===scratchIdentity.ino)rmSync(scratch,{recursive:true,force:true})}catch{}}}
  }
  function cancel(ctx,intent){
   const p=actor(ctx,true),v=intent.preview;

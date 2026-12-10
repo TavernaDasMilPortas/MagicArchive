@@ -57,7 +57,7 @@ function inspectTree(run,commit){
 function worktreeEntries(run){
  return run(['worktree','list','--porcelain','-z']).split('\0\0').filter(Boolean).map(block=>{const lines=block.split('\0').filter(Boolean);return {path:lines.find(x=>x.startsWith('worktree '))?.slice(9),head:lines.find(x=>x.startsWith('HEAD '))?.slice(5),detached:lines.includes('detached'),locked:lines.some(x=>x==='locked'||x.startsWith('locked ')),prunable:lines.some(x=>x==='prunable'||x.startsWith('prunable '))}})
 }
-export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,unityTests=runUnityTests,unityCompile=runUnityBatchBridge,unityPathFor=()=>null,allowUnityTests=()=>false,now=()=>new Date().toISOString()}={}){
+export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,unityTests=runUnityTests,unityCompile=runUnityBatchBridge,unityPathFor=()=>null,unityReadinessFor=null,allowUnityTests=()=>false,now=()=>new Date().toISOString()}={}){
  const runningUnityTests=new Set();
  function guardianCacheFor(p,baselineHash,commit){
   const kind='expedition-guardian-v1',cacheKey=k=>digest({baselineHash,commit,key:k});
@@ -343,6 +343,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const s=source(p,b.resourceId),owned=inspectOwned(b,s);
   if(owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all'])||existsSync(join(s.root,'Temp','UnityLockfile'))||existsSync(join(owned.target,'Temp','UnityLockfile')))fail('RECOVERY_REQUIRED','Source/target Editor open or worktree changed; no additional Editor launched',409);
   if(!existsSync(join(owned.target,'ProjectSettings','ProjectVersion.txt')))fail('CAPABILITY_UNAVAILABLE','Unity project absent',422);
+  if(mode!=='Compile'&&unityReadinessFor&&!unityReadinessFor(ctx).cliTestAvailable)fail('CAPABILITY_UNAVAILABLE','Refresh local Unity CLI capability discovery first',422);
   if(mode==='Compile'){const e=inspectUnityEnvironment(owned.target,unityPathFor(p));if(!e.validBinaryName||!e.installedPackage)fail('CAPABILITY_UNAVAILABLE','Configured Unity Editor and installed UPM bridge required for compilation',422);}
   return {resourceId:b.resourceId,missionId:b.missionId,revision:b.revision,manifestHash:b.manifestHash,planHash:b.planHash,commit:b.commit,mode,backend:mode==='Compile'?'explicit_upm_batch_compile':'unity_cli_test',timeoutSeconds:300,rootHash:owned.rootHash,executionAuthorized:false};
  }

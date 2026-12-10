@@ -1,6 +1,6 @@
 import {expeditionGuardianContracts} from '../../../packages/project-kit/checkers/expedition-static.mjs';
 import {digest,fail} from '../../../packages/domain/commands.mjs';
-export function expeditionDesk(ctx,mid,{missions,expedition,contributions,worktrees,db}){
+export function expeditionDesk(ctx,mid,{missions,expedition,contributions,worktrees,portalCapabilities=null,db}){
  const m=missions.read(ctx,mid),snap=expedition.inspect(ctx,mid),results=missions.results(ctx,mid),p=ctx.projectId;
  const tasks=(snap.tasks??[]).map(t=>{
   const spec=m.plan.tasks.find(x=>x.id===t.taskId);
@@ -26,5 +26,6 @@ export function expeditionDesk(ctx,mid,{missions,expedition,contributions,worktr
  const proposals=proposed.slice(0,50).map(r=>{const b=JSON.parse(r.body);if(digest(b)!==r.input_hash)fail('INTEGRITY_FAILED','Contribution proposal altered',422);let available=false;try{contributions.preview(ctx,b.proposalId);available=true}catch{}return {proposalId:b.proposalId,taskId:b.taskId,revision:b.revision,available,files:b.files.map(f=>({path:f.path,action:f.action,baseHash:f.baseHash,nextHash:f.nextHash}))};});
  let integration=null;try{integration=contributions.integrationPreview(ctx,mid)}catch{}
  let canValidate=false;try{missions.previewExpeditionDecision(ctx,mid,'expedition.validate');canValidate=true}catch{}
- return {guardianContracts:expeditionGuardianContracts,projectId:p,missionId:mid,objective:m.objective,state:m.state,revision:m.revision,planVersion:m.planVersion,planHash:m.plan?.hash??null,scope:m.scope,snapshotHash:snap.snapshotHash??null,acceptedWeight:snap.acceptedWeight??0,nextAction:snap.nextAction,capacity:snap.capacity??null,tasks,resources,proposals,integration,canValidate,canArchive:m.state==='validated',recoveryResources:snap.recoveryResources??[],truncated:raw.length>100||proposed.length>50,sourceMerged:false};
+ let unityReadiness=null;try{unityReadiness=portalCapabilities?.readiness(ctx)??null}catch{}
+ return {unityReadiness,guardianContracts:expeditionGuardianContracts,projectId:p,missionId:mid,objective:m.objective,state:m.state,revision:m.revision,planVersion:m.planVersion,planHash:m.plan?.hash??null,scope:m.scope,snapshotHash:snap.snapshotHash??null,acceptedWeight:snap.acceptedWeight??0,nextAction:snap.nextAction,capacity:snap.capacity??null,tasks,resources,proposals,integration,canValidate,canArchive:m.state==='validated',recoveryResources:snap.recoveryResources??[],truncated:raw.length>100||proposed.length>50,sourceMerged:false};
 }
