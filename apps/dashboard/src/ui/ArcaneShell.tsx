@@ -1,0 +1,98 @@
+import React,{useCallback,useEffect,useRef,useState} from 'react';
+import {mountNativeArcanePortal,type PortalPayload,type PortalUiState,type PortalSurface} from '../portal/portalApp';
+import {LocalHttpTransport,McpAppTransport,type PortalTransport} from '../transport/index';
+import {decodeDesk,groups,pages,pageForSurface,pageForItem,label,type Desk,type Item,type PageId,type Section} from './model';
+import {Button,Panel,Notice,Metric,Status,ItemList,Dialog} from './components';
+type Theme='arcane'|'light'|'host'|'contrast';
+type Location={page:PageId;missionId?:string;detail?:boolean};
+type Props={baseUrl?:string;token?:string;projectId?:string;transport?:PortalTransport;onLegacy?:(page:string)=>void};
+const ready=(s:PortalUiState)=>!['no_project','unregistered','awaiting_local_consent'].includes(s);
+const defaultLocation:Location={page:'home'};
+const themes:Theme[]=['arcane','light','host','contrast'];
+function cleanTheme(v:Record<string,string>){const map:Record<string,string>={bg:'--aa-bg',panel:'--aa-panel',ink:'--aa-text',muted:'--aa-muted',gold:'--aa-accent','--color-background-primary':'--aa-bg','--color-background-secondary':'--aa-panel','--color-text-primary':'--aa-text','--color-text-secondary':'--aa-muted','--color-border-primary':'--aa-border'};const out:Record<string,string>={};for(const [k,target] of Object.entries(map)){const value=v[k];if(typeof value==='string'&&/^(#[a-fA-F0-9]{3,8}|rgba?\([0-9., %]+\)|hsla?\([0-9., %]+\))$/.test(value)&&CSS.supports('color',value))out[target]=value}return out}
+export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy}:Props){
+ const room=useRef<HTMLDivElement>(null),engine=useRef<ReturnType<typeof mountNativeArcanePortal>|null>(null),transport=useRef<PortalTransport|null>(null),generation=useRef(0),searchEpoch=useRef(0),locationRef=useRef<Location>(defaultLocation),contextRef=useRef<PortalPayload|null>(null),heading=useRef<HTMLHeadingElement>(null),navHistory=useRef<Location[]>([]);
+ const [ctx,setCtx]=useState<PortalPayload|null>(null),[uiState,setUiState]=useState<PortalUiState>('no_project'),[loc,setLoc]=useState<Location>(defaultLocation),[desk,setDesk]=useState<Desk|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[stamp,setStamp]=useState(0),[cursor,setCursor]=useState<string|null>(null),[cursors,setCursors]=useState<(string|null)[]>([]),[theme,setTheme]=useState<Theme>('arcane'),[hostTheme,setHostTheme]=useState<Record<string,string>>({}),[navOpen,setNavOpen]=useState(false),[searchOpen,setSearchOpen]=useState(false),[query,setQuery]=useState(''),[search,setSearch]=useState<Desk['search']>(null),[searchError,setSearchError]=useState(''),[searchBusy,setSearchBusy]=useState(false),[selected,setSelected]=useState<Item|null>(null),[filter,setFilter]=useState('all');
+ const [connection,setConnection]=useState('connecting');
+ const pin=ctx?.projectId??null,active=Boolean(pin&&ready(uiState)&&ctx?.activation?.coreOnline!==false);
+ const go=useCallback((next:Location,back=false)=>{
+  if(!back)navHistory.current.push(locationRef.current);
+  locationRef.current=next;setLoc(next);setNavOpen(false);setSelected(null);setSearchOpen(false);
+  const surface=pages.find(x=>x.id===next.page)?.surface;
+  if(surface&&(next.detail||next.page==='library'||next.page==='foundation'))void engine.current?.openSurface(surface,next.missionId??null);
+  requestAnimationFrame(()=>heading.current?.focus());
+ },[]);
+ useEffect(()=>{
+  if(!room.current)return;
+  const t=provided??(baseUrl&&token&&projectId?new LocalHttpTransport({baseUrl,token,projectId}):new McpAppTransport());
+  transport.current=t;
+  const unsub=t.onStateChange(s=>setConnection(s));
+  const h=mountNativeArcanePortal(room.current,{transport:t,projectId,initialSurface:'open_arcane_desk',onTheme:v=>setHostTheme(cleanTheme(v)),onContext:(data,state,external)=>{
+    const old=contextRef.current;
+    if(old?.projectId!==data?.projectId||!ready(state)){generation.current++;searchEpoch.current++;setDesk(null);setSelected(null);setSearch(null);setSearchOpen(false);setCursor(null);setCursors([]);navHistory.current=[];locationRef.current=defaultLocation;setLoc(defaultLocation);}
+    contextRef.current=data;setCtx(data);setUiState(state);
+    if(external&&data?.surface&&ready(state)){const page=pageForSurface(data.surface);const next={page,missionId:data.selectedMission?.id,detail:page!=='home'};locationRef.current=next;setLoc(next);}
+    setStamp(n=>n+1);
+  }});
+  engine.current=h;
+  return()=>{generation.current++;searchEpoch.current++;unsub();h.destroy();engine.current=null;transport.current=null;contextRef.current=null;};
+ },[baseUrl,token,projectId,provided]);
+ useEffect(()=>{
+  if(!active||!pin||!transport.current){setLoading(false);setDesk(null);return;}
+  const epoch=++generation.current,t=transport.current;setLoading(true);setError('');
+  void t.callTool('portal_get_desk',{expectedProjectId:pin,...(cursor?{cursor}:{})}).then(raw=>{if(epoch===generation.current){setDesk(decodeDesk(raw,pin));setLoading(false)}}).catch(e=>{if(epoch===generation.current){setDesk(null);setError(String(e));setLoading(false)}});
+  return()=>{generation.current++};
+ },[active,pin,cursor,stamp]);
+ useEffect(()=>{
+  const handle=(e:KeyboardEvent)=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&active){e.preventDefault();setSearchOpen(v=>!v)}};
+  document.addEventListener('keydown',handle);return()=>document.removeEventListener('keydown',handle);
+ },[active]);
+ useEffect(()=>{
+  const epoch=++searchEpoch.current;setSearch(null);setSearchError('');
+  if(!searchOpen||!active||!pin||!query.trim()||!transport.current){setSearchBusy(false);return}
+  setSearchBusy(true);
+  const t=transport.current,timer=setTimeout(()=>{void t.callTool('portal_get_desk',{expectedProjectId:pin,query:query.trim(),...(cursor?{cursor}:{})}).then(raw=>{if(epoch===searchEpoch.current){setSearch(decodeDesk(raw,pin).search??null);setSearchBusy(false)}}).catch(e=>{if(epoch===searchEpoch.current){setSearchError(String(e));setSearchBusy(false)}})},300);
+  return()=>{clearTimeout(timer);searchEpoch.current++};
+ },[query,searchOpen,active,pin,cursor]);
+ function inspect(item:Item){setSelected(item);setSearchOpen(false)}
+ function openItem(item:Item){const page=pageForItem(item);go({page,missionId:item.missionId??undefined,detail:['mission','question','intent','foundation','tool'].includes(item.kind)})}
+ const refresh=()=>{if(active){setStamp(n=>n+1);if(loc.detail||loc.page==='library'||loc.page==='foundation'){const surface=pages.find(p=>p.id===loc.page)?.surface;if(surface)void engine.current?.openSurface(surface,loc.missionId??null)}}else if(engine.current){void engine.current.openSurface('open_arcane_desk')}};
+ const current=pages.find(x=>x.id===loc.page)!;
+ const detail=loc.page==='library'||loc.page==='foundation'||Boolean(loc.detail&&current.surface);
+ const pageItems:Partial<Record<PageId,Section>>={missions:desk?.missions,guild:desk?.guild,council:desk?.council,academy:desk?.learning,evolution:desk?.learning,tools:desk?.tools,guardians:desk?.guardians};
+ const mission=desk?.missions.items.find(m=>m.id===desk.focus?.missionId);
+ const filtered=desk?.attention?{...desk.attention,items:desk.attention.items.filter(x=>filter==='all'||x.kind===filter)}:undefined;
+ return <div className="arcane-shell" data-aa-theme={theme} data-page={loc.page} data-room={detail||!active?'visible':'summary'} style={theme==='host'?hostTheme:undefined}>
+  <aside className={'aa-sidebar '+(navOpen?'open':'')} aria-label="Navegação principal">
+   <div className="aa-brand"><span className="aa-logo" aria-hidden="true">✧</span><div><strong>MagicArchive</strong><small>Conselho Supremo · V6</small></div></div>
+   <div className="aa-project"><span aria-hidden="true">✦</span><div><strong>{pin??'Sem projeto vinculado'}</strong><small>{active?'Workspace autorizado':'Aguardando autorização'}</small></div></div>
+   {groups.map(g=><nav aria-label={g.title} key={g.title}><p className="aa-nav-label">{g.title}</p>{g.pages.map(p=><button key={p.id} type="button" aria-current={p.id===loc.page?'page':undefined} disabled={!active&&p.id!=='home'&&p.id!=='settings'&&p.id!=='diagnostics'} onClick={()=>go({page:p.id})}><span aria-hidden="true">{p.symbol}</span><span>{p.label}</span>{p.id==='inbox'&&desk&&<small>{desk.attention.items.length}{desk.attention.truncated?'+':''}</small>}</button>)}</nav>)}
+   <p className="aa-foot">{provided||!token?'Antigravity · MCP Apps':'Contingência HTTP local'}<br/>Autoridade humana separada</p>
+  </aside>
+  <main className="aa-main">
+   <header className="aa-top"><div className="aa-actions"><button type="button" className="aa-menu" aria-label="Abrir navegação" aria-expanded={navOpen} onClick={()=>setNavOpen(v=>!v)}>☰</button><button type="button" disabled={!navHistory.current.length} aria-label="Voltar" onClick={()=>{const prev=navHistory.current.pop();if(prev)go(prev,true)}}>←</button><span className="aa-crumb">MagicArchive / <strong>{current.label}</strong></span></div><div className="aa-actions"><Button onClick={()=>setSearchOpen(true)} disabled={!active}>Buscar <kbd>Ctrl K</kbd></Button><Button onClick={refresh}>Atualizar mesa</Button><span className="aa-connection" role="status">{connection==='ready'&&active?'Core consultável':connection==='busy'?'Consultando…':active?'Conexão degradada':'Sem confirmação de conexão'}</span></div></header>
+   <div className="aa-content">
+    <div className="aa-page-head"><p className="aa-eyebrow">{groups.find(g=>g.pages.some(p=>p.id===loc.page))?.title}</p><h1 ref={heading} tabIndex={-1}>{current.label}</h1><p className="aa-muted">Estado persistido no Core · {pin??'nenhum projeto selecionado'}</p></div>
+    {!active&&<Notice kind="warn">Vincule um projeto autorizado ou recupere a conexão abaixo. Nenhuma operação de agente ou decisão humana é inferida desta tela.</Notice>}
+    {active&&loading&&<Notice>Consultando dados reais do Core…</Notice>}
+    {error&&<Notice kind="error">{error} <Button onClick={refresh}>Tentar novamente</Button></Notice>}
+    {active&&desk&&!detail&&loc.page==='home'&&<>
+     <div className="aa-grid aa-two"><Panel className="aa-hero"><p className="aa-eyebrow">Próximo passo</p><h2>{mission?.title??(desk.foundation.stage==='not_started'?'Iniciar a Fundação':'Sua biblioteca, pronta para consulta')}</h2><p className="aa-muted">{desk.focus?.nextAction??(desk.foundation.stage==='not_started'?'Execute /magicarchive-foundation no chat para preparar a proposta.':'Consulte as pendências e os registros atuais.')}</p>{desk.focus?.baselineChanged&&<Notice kind="warn">Baseline mudou ou não foi observado. Revise antes de executar.</Notice>}<div className="aa-actions"><Button primary onClick={()=>go(mission?{page:'missions',missionId:mission.id,detail:true}:{page:'foundation'})}>{mission?'Abrir missão':'Abrir Fundação'}</Button><Button onClick={()=>go({page:'inbox'})}>Minha atenção</Button></div></Panel><Panel title="Minha atenção">{desk.attention.partial&&<Notice kind="warn">Uma ou mais fontes não responderam.</Notice>}<ItemList section={{...desk.attention,available:true,items:desk.attention.items.slice(0,3)}} onInspect={inspect}/><Button onClick={()=>go({page:'inbox'})}>Ver central de atenção</Button></Panel></div>
+     <div className="aa-grid aa-four"><Metric name="Missões na página" value={desk.missions.available?desk.missions.items.length:null} detail={desk.missions.truncated?'Há outras páginas':undefined}/><Metric name="Critérios de tarefa aceitos" value={desk.focus?.available?desk.focus.acceptedTaskIds.length:null} detail={desk.focus?.taskCount!=null?'Tarefas no plano: '+desk.focus.taskCount:'Missão focal'}/><Metric name="Bloqueios da missão" value={desk.focus?.available?new Set([...desk.focus.blockedTaskIds,...desk.focus.authorityBlockedTaskIds]).size:null}/><Metric name="Definições da Guilda" value={desk.guild.available?desk.guild.items.length:null} detail="Não representa agentes executando"/></div>
+     <div className="aa-grid aa-two"><Panel title="Fundação e Unity"><p>Fundação: {desk.foundation.available?label(desk.foundation.stage):'Indisponível'}</p><p>Unity: {desk.unity.available?label(desk.unity.status):'Indisponível'}</p><p className="aa-muted">{desk.unity.detail}</p><Button onClick={()=>go({page:'foundation'})}>Inspecionar Fundação</Button></Panel><Panel title="Atalhos de operação"><div className="aa-actions">{['missions','guild','academy','tools','library'].map(id=><Button key={id} onClick={()=>go({page:id as PageId})}>{pages.find(p=>p.id===id)?.label}</Button>)}</div></Panel></div>
+     <p className="aa-muted">Dados consultados em {new Date(desk.generatedAt).toLocaleString('pt-BR')} · {desk.limitations.join(' ')}</p>
+    </>}
+    {active&&desk&&loc.page==='inbox'&&<Panel title="Decisões e pendências"><div className="aa-spread"><p className="aa-muted">Ordenação por bloqueio e prioridade. A página atual não representa todo o acervo.</p><label>Filtrar <select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Todas</option>{['intent','question','council','mission','learning','foundation'].map(k=><option key={k} value={k}>{k}</option>)}</select></label></div>{desk.attention.partial&&<Notice kind="warn">Visão parcial: fontes indisponíveis.</Notice>}<ItemList section={{...filtered!,available:true}} onInspect={inspect}/></Panel>}
+    {active&&desk&&!detail&&pageItems[loc.page]&&<Panel title="Registros do Core"><ItemList section={pageItems[loc.page]} onInspect={inspect}/>{current.surface&&<Button onClick={()=>go({...loc,detail:true})}>Abrir inspeção detalhada</Button>}{loc.page==='tools'&&<p className="aa-muted">Unity: {desk.unity.available?label(desk.unity.status):'Indisponível'}. Execução não autorizada por esta consulta.</p>}</Panel>}
+    {active&&desk&&(loc.page==='home'||loc.page==='inbox'||loc.page==='missions')&&<div className="aa-actions"><Button disabled={!cursors.length} onClick={()=>{const prev=cursors.at(-1)??null;setCursors(x=>x.slice(0,-1));setCursor(prev)}}>Página anterior</Button><Button disabled={!desk.missions.nextCursor||loading} onClick={()=>{setCursors(x=>[...x,cursor]);setCursor(desk.missions.nextCursor??null)}}>Próxima página de missões</Button></div>}
+    {loc.page==='settings'&&<Panel title="Aparência"><label>Tema <select value={theme} onChange={e=>setTheme(e.target.value as Theme)}>{themes.map(t=><option key={t} value={t}>{{arcane:'Arcano escuro',light:'Claro',host:'Host (quando fornecido)',contrast:'Alto contraste'}[t]}</option>)}</select></label><p className="aa-muted">O tema do host é usado somente quando fornece cores válidas; alto contraste e redução de movimento do sistema são respeitados. Configurações operacionais completas: N6.</p></Panel>}
+    {loc.page==='diagnostics'&&<Panel title="Diagnóstico"><p>Transporte: {provided?.mode??(token?'HTTP local':'MCP Apps')}</p><p>Estado: {uiState} · {connection}</p><p>Core: {ctx?.activation?.coreOnline===false?'Offline':active?'Consulta autorizada':'Não verificado'}</p><p className="aa-muted">Nenhuma credencial é exibida. Diagnóstico e recuperação completos serão integrados em N6.</p><Button onClick={refresh}>Consultar conexão</Button></Panel>}
+    {active&&current.owner&&loc.page!=='settings'&&loc.page!=='diagnostics'&&<Notice>Fluxos administrativos completos deste ambiente pertencem ao {current.owner}. As consultas disponíveis usam registros reais; operações ainda não migradas não são simuladas.</Notice>}
+    {onLegacy&&current.owner&&<Button onClick={()=>onLegacy(loc.page)}>Abrir painel de contingência</Button>}
+    <div className="aa-room-host" ref={room}/>
+   </div>
+  </main>
+  {searchOpen&&<Dialog title="Buscar no projeto" onClose={()=>setSearchOpen(false)}><label htmlFor="aa-search">Missões, entidades, decisões e conhecimento</label><input autoFocus id="aa-search" maxLength={160} value={query} onChange={e=>setQuery(e.target.value)}/>{searchBusy&&<p role="status">Buscando no Core…</p>}{searchError&&<Notice kind="error">{searchError}</Notice>}{search&&<><ItemList section={{available:true,items:search.items,truncated:search.truncated}} onInspect={inspect}/>{!search.knowledgeAvailable&&<Notice kind="warn">Índice de conhecimento indisponível.</Notice>}</>}</Dialog>}
+  {selected&&<Dialog title={selected.title} onClose={()=>setSelected(null)}><p><Status value={selected.state}/></p><p>{selected.detail}</p><dl><dt>Registro</dt><dd>{selected.id}</dd>{selected.missionId&&<><dt>Missão</dt><dd>{selected.missionId}</dd></>}{selected.taskId&&<><dt>Tarefa</dt><dd>{selected.taskId}</dd></>}</dl><Button primary onClick={()=>openItem(selected)}>Abrir ambiente</Button>{selected.kind==='intent'&&<p className="aa-muted">A confirmação só pode ser solicitada na tarefa e decidida pela janela local confiável.</p>}</Dialog>}
+ </div>
+}

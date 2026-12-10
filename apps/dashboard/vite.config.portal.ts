@@ -15,7 +15,6 @@ export default defineConfig({
       fileName: () => 'portal-bundle.js'
     },
     rollupOptions: {
-      external: ['react', 'react-dom'],
       output: {
         inlineDynamicImports: true
       }

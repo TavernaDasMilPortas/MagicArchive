@@ -18,7 +18,7 @@ import {
 } from './world/model';
 import { SimulationEngine } from './world/simulation';
 import { AcademyPanel } from './components/AcademyPanel';
-import { ArchmageDesk } from './components/ArchmageDesk';
+import { NativeArcanePortal } from './portal/NativeArcanePortal';
 import {ControlledExperimentsPanel,WorktreesPanel,ForgeUsesPanel,GlobalSummaryPanel} from './components/ConsecrationPanels';
 import {CatacombsPanel,ForgeToolsPanel,EvaluationReviewPanel,LearningReviewPanel,ScriptoriumPanel,GlobalGuildPanel,PromotionGatePanel,ForgeTrialsPanel} from './components/ReviewWorkbench';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
@@ -497,7 +497,7 @@ export const App: React.FC = () => {
               </div>
             </div>
           ) : !demo&&replayCursor===null&&previewSeed===null&&viewMode==='desk'&&project ? (
-            <ErrorBoundary title="Mesa do Arquimago"><ArchmageDesk key={project} project={project} token={token} snapshot={snapshot} onOpen={setActiveDrawer}/></ErrorBoundary>
+            <ErrorBoundary title="Mesa do Arquimago"><NativeArcanePortal key={project} projectId={project} token={token} baseUrl={window.location.origin} onLegacy={page=>{const drawers:Record<string,DrawerKind>={missions:'missions',foundation:'foundation',academy:'academy',inbox:'inbox',guild:'entities',guardians:'guardians',tools:'guardians',library:'grimoires',diagnostics:'diagnostics',settings:'diagnostics',observatory:'diagnostics',evolution:'academy',council:'inbox'};if(drawers[page])setActiveDrawer(drawers[page]);}}/></ErrorBoundary>
           ) : (
             <WorldViewport
               layout={worldLayout}

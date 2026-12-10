@@ -1498,6 +1498,7 @@ export function mountNativeArcanePortal(
     if (!options.onTheme&&variables?.ink) root.style.setProperty('--ink', variables.ink);
     statusConnection.textContent = 'Host MCP Apps conectado · aguardando dados do projeto.';
     if (pinnedProject && transport.mode === 'local_http') {
+      applyLayoutStateVisibility('project_active_not_started');
       void openSurface(activeSurface);
       return;
     }
