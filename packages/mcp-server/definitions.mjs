@@ -161,6 +161,7 @@ const toolJsonSchemaNode = openObject({
 
 export const defs = {
   get_catalog: [object({}), 'Project catalog with general fallbacks'],
+  inspect_expedition_roslyn: [object({missionId:idStr,resourceId:idStr,expectedManifestHash:sha256Str,manifest:{type:'object',additionalProperties:true}},['missionId','resourceId','expectedManifestHash','manifest']), 'Run deterministic Roslyn diagnostic on exact owned worktree and declared assembly context. No Unity compile or acceptance claim.'],
   compare_expedition_candidates: [object({missionId:idStr,firstResourceId:idStr,firstManifestHash:sha256Str,secondResourceId:idStr,secondManifestHash:sha256Str},['missionId','firstResourceId','firstManifestHash','secondResourceId','secondManifestHash']), 'Compare actual contribution artifacts on the same task baseline in durable Chamber. No selection or acceptance.'],
   get_expedition_desk: [object({missionId:idStr},['missionId']), 'Read native Expedition criteria, recovery and integration controls; no authorization.'],
   get_expedition: [object({missionId:idStr},['missionId']), 'Read current durable DAG waves, ready tasks, ownership, blockers and receipts; never infers host execution.'],

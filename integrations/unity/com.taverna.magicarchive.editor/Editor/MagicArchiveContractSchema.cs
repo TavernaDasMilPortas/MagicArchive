@@ -103,6 +103,8 @@ namespace MagicArchive.Editor
         public string status;
         public int exitCode;
         public string unityVersion;
+        public bool compileStateObserved;
+        public bool editorIdle;
         public string testFilter;
         public string testResultsXmlPath;
         public int totalFindings;

@@ -8,6 +8,7 @@ import {requireCoreAction} from './policy.mjs';
 import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath,writeAtomicSafe} from '../../../packages/project-kit/safe-path.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {workspaceInspection} from './workspace-inspection.mjs';
+import {inspectRoslyn} from '../../../scripts/roslyn-inspect.mjs';
 import {runUnityBatchBridge,inspectUnityEnvironment,validateBridgeReport} from '../../../packages/project-kit/checkers/unity-bridge.mjs';
 import {runUnityTests,readNUnitSummary} from '../../../packages/portal-unity/test-runner.mjs';
 import {observeExpeditionGuardian} from '../../../packages/project-kit/checkers/expedition-static.mjs';
@@ -328,7 +329,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const bytes=readFileSync(path),sha=createHash('sha256').update(bytes).digest('hex');
   if(mode==='Compile'){
    const parsed=JSON.parse(bytes.toString('utf8')),e=r.evidence;
-   if(sha!==r.report.sha256||!validateBridgeReport(parsed,{nonce:e.nonce,checkerId:'unity-editor-compile',revision:b.commit,fingerprint:b.planHash,exitCode:e.exitCode})||parsed.status!=='passed'||parsed.exitCode!==0||!parsed.unityVersion)fail('CHECK_FAILED','Compile report invalid or stale',422);
+   if(sha!==r.report.sha256||!validateBridgeReport(parsed,{nonce:e.nonce,checkerId:'unity-editor-compile',revision:b.commit,fingerprint:b.planHash,exitCode:e.exitCode})||parsed.status!=='passed'||parsed.exitCode!==0||parsed.compileStateObserved!==true||parsed.editorIdle!==true||!parsed.unityVersion)fail('CHECK_FAILED','Compile report invalid or stale',422);
    return {resourceId,commit:b.commit,planHash:b.planHash,mode,reportHash:sha,unityVersion:parsed.unityVersion,coverage:'observed_upm_batch_compile_only',authority:'local_user_authorized_cli_observation'};
   }
   const summary=readNUnitSummary(bytes);
@@ -362,7 +363,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    const reportPath=resolveSafeProjectPath(s.dataRoot,outputRel).fullPath;
    let result;
    if(input.mode==='Compile'){
-    const r=await unityCompile(target.target,{unityPath:unityPathFor(p),authorizedByUserConfig:true,allowEditorSideEffects:true,batchMethod:'MagicArchive.Editor.MagicArchiveBatchRunner.RunSelectedTests',def:{checkerId:'unity-editor-compile'},revision:old.commit,fingerprint:old.planHash,timeoutMs:120000,reportSink:bytes=>{writeAtomicSafe(s.dataRoot,outputRel,bytes.toString('utf8'));}});
+    const r=await unityCompile(target.target,{unityPath:unityPathFor(p),authorizedByUserConfig:true,allowEditorSideEffects:true,batchMethod:'MagicArchive.Editor.MagicArchiveBatchRunner.RunSelectedTests',requireIdleCompile:true,def:{checkerId:'unity-editor-compile'},revision:old.commit,fingerprint:old.planHash,timeoutMs:120000,reportSink:bytes=>{writeAtomicSafe(s.dataRoot,outputRel,bytes.toString('utf8'));}});
     result={status:r.status,reason:r.status==='passed'?'compile_runner_observed':(r.limitations??[])[0]??r.status,uncertain:r.status==='infrastructure_error',evidence:{mode:'Compile',...r.meta},report:r.meta?.reportHash?{sha256:r.meta.reportHash}:null};
    }else result=await unityTests({root:target.target,reportPath,mode:input.mode,timeoutSeconds:input.timeoutSeconds});
    const final=inspectOwned(pending,s);
@@ -460,6 +461,30 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Candidate changed during comparison',409);
   const result={resourceId,manifestHash:b.manifestHash,missionId:b.missionId,planHash:plan.hash,taskId:b.taskId,commit:b.commit,parentCommit:b.contribution.parentCommit??b.baseCommit,environmentHash:digest({checker:'expedition-chamber-v1',platform:process.platform,node:process.versions.node}),criteria,sourceMerged:false};
   return {...result,observationHash:digest(result)};
+ }
+ // Roslyn is a deterministic context diagnostic, not a substitute for Unity.
+ // Context manifests remain declarations and cannot authorize acceptance.
+ function inspectExpeditionRoslyn(ctx,input){
+  if(!['local_user','project_agent'].includes(ctx?.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project required',403);
+  const p=identifier(ctx.projectId);assertShape(input,['missionId','resourceId','expectedManifestHash','manifest']);
+  const m=missions.read(ctx,identifier(input.missionId)),b=view(row(p,input.resourceId));
+  if(!m.plan||b.missionId!==m.missionId||b.planHash!==m.plan.hash||b.state!=='created'||b.manifestHash!==hashValue(input.expectedManifestHash))fail('REVISION_CONFLICT','Current owned worktree required',409);
+  const owned=inspectOwned(b,source(p,b.resourceId)),manifest=input.manifest;
+  if(owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Roslyn worktree changed',409);
+  if(!manifest||!Array.isArray(manifest.sources)||!Array.isArray(manifest.references)||Buffer.byteLength(JSON.stringify(manifest))>256*1024)fail('INVALID_INPUT','Bounded assembly context required');
+  const paths=[...manifest.sources,...(manifest.asmdef?[manifest.asmdef]:[]),...manifest.references.filter(r=>r?.root==='project').map(r=>r.path)];
+  if(paths.some(path=>typeof path!=='string'||!scopeAllows(m.scope,normalizeSafeRelPath(path))))fail('SCOPE_DENIED','Roslyn input outside mission scope',403);
+  const executable=unityPathFor(p),editorRoot=executable?join(dirname(executable),'Data'):null;
+  const result=inspectRoslyn({root:owned.target,editorRoot:editorRoot&&existsSync(editorRoot)?editorRoot:null,manifest});
+  if(owned.run(['status','--porcelain=v1','-z','--untracked-files=all'])||missions.read(ctx,m.missionId).plan?.hash!==m.plan.hash)fail('STALE_BASELINE','Roslyn input changed',409);
+  const summary={projectId:p,missionId:m.missionId,resourceId:b.resourceId,commit:b.commit,planHash:m.plan.hash,manifestHash:digest(manifest),status:result.status,reason:result.reason??null,reportHash:result.reportHash??null,assemblyName:result.evidence?.assemblyName??null,sourceCount:result.result?.sourceCount??null,referenceCount:result.result?.referenceCount??null,errorCount:result.result?.errorCount??null,unresolvedNameCount:result.result?.unresolvedNameCount??null,gapCount:result.evidence?.gaps?.length??null,unityCompilationVerified:false,acceptanceAuthorized:false,limitations:['Declared assembly context; no Unity import, compile, reload, PlayMode or full runtime proof.']};
+  const key=digest(summary),scope='project:'+p;
+  if(!db.prepare("SELECT 1 FROM operations WHERE scope_id=? AND operation_id=?").get(scope,'roslyn-'+key)){
+   ensureProjectScope(db,p);
+   if(db.prepare("SELECT COUNT(*) AS n FROM operations WHERE scope_id=? AND kind='expedition.roslyn.observation'").get(scope).n>=200)fail('CAPACITY_EXCEEDED','Roslyn observation archive limit reached',409);
+   db.prepare("INSERT INTO operations(operation_id,scope_id,principal_id,kind,idempotency_key,input_hash,state,revision,epoch,body) VALUES(?,?,?,?,?,?,'completed',0,0,?)").run('roslyn-'+key,scope,ctx.principalId,'expedition.roslyn.observation','roslyn-'+key,key,JSON.stringify(summary));
+  }
+  return summary;
  }
  function expeditionGuardian(projectId,mission,taskId,criterion){
   const a=expeditionArtifact(projectId,mission,taskId),result=observeExpeditionGuardian(a.root,criterion.check,{cache:guardianCache});
@@ -639,5 +664,5 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
  }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {expeditionGuardian,isUnityTesting,expeditionReadFile,observeExpeditionCandidate,unityPreview,unityEvidence,expeditionUnity,expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
+ return {inspectExpeditionRoslyn,expeditionGuardian,isUnityTesting,expeditionReadFile,observeExpeditionCandidate,unityPreview,unityEvidence,expeditionUnity,expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
 }

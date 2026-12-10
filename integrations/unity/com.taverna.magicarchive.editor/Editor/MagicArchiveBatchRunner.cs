@@ -34,6 +34,8 @@ namespace MagicArchive.Editor
                 checkerId = GetArg("-maCheckerId", "unity-editor-compile"),
                 status = EditorApplication.isCompiling || EditorApplication.isUpdating || EditorApplication.isPlayingOrWillChangePlaymode ? "not_executed" : EditorUtility.scriptCompilationFailed ? "failed" : "passed",
                 unityVersion = Application.unityVersion,
+                compileStateObserved = true,
+                editorIdle = !EditorApplication.isCompiling && !EditorApplication.isUpdating && !EditorApplication.isPlayingOrWillChangePlaymode,
                 testFilter = testFilter,
                 testResultsXmlPath = testXmlPath
             };

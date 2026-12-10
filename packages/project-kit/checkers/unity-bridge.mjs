@@ -2,6 +2,7 @@ import {acquireManagedUnityExecution} from '../../portal-unity/execution-lock.mj
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveSafeProjectPath } from '../safe-path.mjs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { registerChecker } from './registry.mjs';
@@ -66,21 +67,23 @@ function spawnAsync(command, args, { timeoutMs, signal }) {
     let timedOut = false;
     let cancelled = false;
     let settled = false;
+    let grace = null;
 
     const cleanup = () => {
-      clearTimeout(timer);
+      clearTimeout(timer);clearTimeout(grace);
       if (signal) signal.removeEventListener('abort', onAbort);
     };
 
+    const terminate=()=>{try{child.kill()}catch{};if(!grace)grace=setTimeout(()=>{if(settled)return;settled=true;cleanup();child.stdout?.destroy();child.stderr?.destroy();child.unref();reject(Object.assign(Error('Unity termination unconfirmed'),{code:'CHECKER_TERMINATION_UNCERTAIN'}));},5000);};
     const onAbort = () => {
       cancelled = true;
-      child.kill();
+      terminate();
     };
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      terminate();
     }, timeoutMs);
 
     child.stdout?.on('data', d => {
@@ -184,7 +187,8 @@ export async function runUnityBatchBridge(root, opts = {}) {
   const checkerId = opts.def?.checkerId ?? 'unity-editor-references';
   const execTag = String(opts.executionId ?? 'run').replace(/[^a-zA-Z0-9_-]/g, '');
   const reportRel = `Temp/magicarchive-report-${execTag}-${nonce}.json`;
-  const reportFull = join(root, reportRel);
+  const reportFull = resolveSafeProjectPath(root,reportRel).fullPath;
+  if(existsSync(reportFull))throw Error('Unity report path already occupied');
   const timeoutMs = Math.min(120_000, Math.max(50, Number(opts.timeoutMs ?? 60_000)));
 
   const args = [
@@ -209,7 +213,7 @@ export async function runUnityBatchBridge(root, opts = {}) {
   try {
     proc = await spawnAsync(env.unityPath, args, { timeoutMs, signal: opts.signal });
   } catch (err) {
-    if (existsSync(reportFull)) rmSync(reportFull, { force: true });
+    // Preserve any report after uncertain termination; do not unlink unknown files.
     throw err;
   }
 
@@ -232,10 +236,11 @@ export async function runUnityBatchBridge(root, opts = {}) {
 
   let parsed,bytes;
   try {
+    if(resolveSafeProjectPath(root,reportRel,{allowMissingLeaf:false}).fullPath!==reportFull)throw Error('Report path changed');
     const st=lstatSync(reportFull);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>8*1024*1024)throw Error('Unsafe Unity report');
     bytes=readFileSync(reportFull);parsed = JSON.parse(bytes.toString('utf8'));
-  } finally {
-    rmSync(reportFull, { force: true });
+  } catch {
+    return {status:'infrastructure_error',findings:[],limitations:['Unity report unreadable or unsafe; preserved for inspection.']};
   }
 
   if (!validateBridgeReport(parsed,{nonce,checkerId,revision:String(opts.revision ?? 'unknown'),fingerprint:String(opts.fingerprint ?? 'unknown'),exitCode:proc.status})) {
@@ -269,7 +274,9 @@ export async function runUnityBatchBridge(root, opts = {}) {
     };
   }
 
+  if(opts.requireIdleCompile===true&&parsed.status==='passed'&&(parsed.compileStateObserved!==true||parsed.editorIdle!==true||parsed.unityVersion!==env.projectVersion))return {status:'not_executed',findings:[],limitations:['Current UPM compile-state observation and exact Unity version required. Update the trusted Editor package.']};
   if(opts.reportSink)opts.reportSink(bytes);
+  rmSync(reportFull,{force:true});
   return {
     status: parsed.status,
     findings: Array.isArray(parsed.findings) ? parsed.findings : [],
