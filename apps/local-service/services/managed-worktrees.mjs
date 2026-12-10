@@ -364,6 +364,36 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   }
   return observePromotionBundle(ctx,request);
  }
+ function preMergeCheck(ctx,input){
+  const p=user(ctx);assertShape(input,['resourceId','expectedRevision','expectedManifestHash','targetBranchCommit'],['resourceId','expectedRevision','expectedManifestHash']);
+  assertRevision(input.expectedRevision);hashValue(input.expectedManifestHash);
+  const b=view(row(p,input.resourceId));
+  if(b.revision!==input.expectedRevision||b.manifestHash!==input.expectedManifestHash||b.state!=='created')fail('REVISION_CONFLICT','Created worktree at exact revision required',409);
+  const s=source(p,b.resourceId),owned=inspectOwned(b,s);
+  const sourceHead=s.run(['rev-parse','HEAD']).trim(),sourceStatus=s.run(['status','--porcelain=v1','-z','--untracked-files=all']);
+  if(input.targetBranchCommit&&!commitHash(input.targetBranchCommit))fail('INVALID_INPUT','Valid Git commit SHA required for targetBranchCommit');
+  const baseTarget=input.targetBranchCommit||sourceHead;
+  if(!owned.clean||owned.rootHash!==b.worktreeRootHash)return {mergeReady:false,reason:'dirty_worktree',worktreeClean:false,sourceClean:!sourceStatus,conflictFree:null,requiresHumanMergeApproval:true};
+  if(sourceStatus)return {mergeReady:false,reason:'dirty_source',worktreeClean:true,sourceClean:false,conflictFree:null,requiresHumanMergeApproval:true};
+  let treeOut;
+  try{treeOut=s.run(['merge-tree','--write-tree',baseTarget,b.commit]).split(/\r?\n/)[0].trim();}catch{return {mergeReady:false,reason:'merge_conflict_or_unavailable',worktreeClean:true,sourceClean:true,conflictFree:false,requiresHumanMergeApproval:true};}
+  const conflictFree=commitHash(treeOut)&&s.run(['cat-file','-t',treeOut]).trim()==='tree';
+  const gate={resourceId:b.resourceId,manifestHash:b.manifestHash,worktreeCommit:b.commit,baseTarget,mergedTree:treeOut,worktreeClean:true,sourceClean:true,conflictFree,mergeReady:conflictFree,requiresHumanMergeApproval:true,checkedAt:now()};
+  return {...gate,preMergeGateHash:digest(gate)};
+ }
+ function recoverInterruptedWorktree(ctx,input){
+  const p=user(ctx);assertShape(input,['resourceId','expectedRevision','expectedManifestHash','decision','reason']);
+  assertRevision(input.expectedRevision);hashValue(input.expectedManifestHash);
+  if(!['preserve_for_inspection','reconcile_clean'].includes(input.decision))fail('INVALID_INPUT','Decision must be preserve_for_inspection or reconcile_clean');
+  if(typeof input.reason!=='string'||!input.reason.trim())fail('INVALID_INPUT','Recovery reason required');
+  const old=view(row(p,input.resourceId));
+  if(old.revision!==input.expectedRevision||old.manifestHash!==input.expectedManifestHash)fail('REVISION_CONFLICT','Worktree manifest changed',409);
+  if(old.effectiveState!=='recovery_required'&&old.state!=='recovery_required')fail('INVALID_TRANSITION','Worktree is not in recovery_required state',422);
+  if(input.decision==='preserve_for_inspection')return next(old,'recovery_preserved',{recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
+  const s=source(p,old.resourceId),owned=inspectOwned(old,s);
+  if(!owned.clean)fail('DIRTY_WORKTREE','Cannot reconcile_clean with uncommitted worktree files; preserve_for_inspection required',422);
+  return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
+ }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {create,createIntegration,publishIntegrationReview,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','recovery_required') LIMIT 1").get()};
+ return {create,createIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','recovery_required') LIMIT 1").get()};
 }
