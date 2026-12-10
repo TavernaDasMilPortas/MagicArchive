@@ -266,7 +266,8 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
   portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
-  portal_request_task_authority:new Set(['expectedProjectId','missionId','taskId','reason','idempotencyKey']),
+  portal_request_domain_decision:new Set(['expectedProjectId','operationKind','targetId','targetRevision','reason','idempotencyKey','outcome','decision','criteriaUsed','evidenceRefs']),
+   portal_request_task_authority:new Set(['expectedProjectId','missionId','taskId','reason','idempotencyKey']),
   portal_get_human_intent:new Set(['expectedProjectId','intentId']),
   portal_get_current_task_intent:new Set(['expectedProjectId','missionId','taskId']),
   portal_open_human_intent:new Set(['expectedProjectId','intentId'])
@@ -617,11 +618,13 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       if(payload.intent&&(payload.intent.projectId!==pinned||payload.intent.preview.missionId!==args.missionId||payload.intent.preview.taskId!==args.taskId))throw Error('PORTAL_PROJECT_MISMATCH');
       return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
     }
+    case 'portal_request_domain_decision':
     case 'portal_request_task_authority':
     case 'portal_get_human_intent':
     case 'portal_open_human_intent': {
       if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
-      const result=name==='portal_request_task_authority'
+      const {expectedProjectId,...domainArgs}=args;
+      const result=name==='portal_request_domain_decision'?await callTool('request_domain_decision_intent',domainArgs):name==='portal_request_task_authority'
         ? await callTool('request_task_authority_intent',{missionId:args.missionId,taskId:args.taskId,reason:args.reason,idempotencyKey:args.idempotencyKey})
         : await callTool('get_human_intent',{intentId:args.intentId});
       const intent=JSON.parse(result.content[0].text);
