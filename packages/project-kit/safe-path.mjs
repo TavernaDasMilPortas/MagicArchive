@@ -9,13 +9,24 @@ export function normalizeSafeRelPath(relPath) {
     throw err;
   }
   const norm = relPath.trim().replaceAll('\\', '/').replace(/^\.\//, '');
-  if (!norm || norm.startsWith('/') || /^[a-zA-Z]:/.test(norm)) {
+  if (!norm || norm.startsWith('/') || norm.startsWith('//') || /^[a-zA-Z]:/.test(norm)) {
     const err = new Error(`Absolute path not allowed: ${relPath}`);
     err.code = 'UNSAFE_PATH';
     throw err;
   }
   const segs = norm.split('/').filter(Boolean);
-  if (!segs.length || segs.some(s => s === '.' || s === '..' || /[<>:"|?*%\x00-\x1f\x7f]/.test(s) || /[ .]$/.test(s) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(s))) {
+  if (
+    !segs.length ||
+    segs.some(
+      s =>
+        s === '.' ||
+        s === '..' ||
+        /[<>:"|?*%\x00-\x1f\x7f]/.test(s) ||
+        /[ .]$/.test(s) ||
+        /~[1-9]\d*(?:\.|$)/.test(s) ||
+        /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(s)
+    )
+  ) {
     const err = new Error(`Path traversal segment not allowed: ${relPath}`);
     err.code = 'UNSAFE_PATH';
     throw err;
@@ -47,8 +58,14 @@ function assertNotSymlinkOrOutside(candidatePath, rootReal, originalRel) {
 
 export function resolveSafeProjectPath(projectRoot, relPath, opts = {}) {
   const norm = normalizeSafeRelPath(relPath);
+  const caseFold = opts.caseInsensitive ?? process.platform === 'win32';
+  const fold = s => (caseFold ? s.toLowerCase() : s);
   if (Array.isArray(opts.allowedPrefixes) && opts.allowedPrefixes.length > 0) {
-    if (!opts.allowedPrefixes.some(p => norm === p.replace(/\/+$/, '') || norm.startsWith(p.replace(/\/+$/, '') + '/'))) {
+    const fn = fold(norm);
+    if (!opts.allowedPrefixes.some(p => {
+      const fp = fold(p.replace(/\/+$/, ''));
+      return fn === fp || fn.startsWith(fp + '/');
+    })) {
       const err = new Error(`Path outside allowed prefixes (${opts.allowedPrefixes.join(', ')}): ${norm}`);
       err.code = 'PREFIX_DENIED';
       throw err;
@@ -119,4 +136,26 @@ export function writeAtomicSafe(projectRoot, relPath, content, opts = {}) {
   writeFileSync(tmp, content, typeof content === 'string' ? 'utf8' : undefined);
   renameSync(tmp, fullPath);
   return fullPath;
+}
+
+export function validateSafeBatchPaths(projectRoot, relPaths = [], opts = {}) {
+  if (!Array.isArray(relPaths) || relPaths.length === 0) {
+    const err = new Error('relPaths must be a non-empty array');
+    err.code = 'UNSAFE_PATH';
+    throw err;
+  }
+  const seen = new Set();
+  const resolved = [];
+  for (const raw of relPaths) {
+    const res = resolveSafeProjectPath(projectRoot, raw, opts);
+    const key = res.normalizedRel.toLowerCase();
+    if (seen.has(key)) {
+      const err = new Error(`Duplicate canonical path collision: ${res.normalizedRel}`);
+      err.code = 'PATH_COLLISION';
+      throw err;
+    }
+    seen.add(key);
+    resolved.push(res);
+  }
+  return resolved;
 }
