@@ -256,7 +256,10 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_get_entity_detail: new Set(['expectedProjectId', 'entityId', 'entityKind']),
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
-  portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash'])
+  portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
+  portal_request_task_authority:new Set(['expectedProjectId','missionId','taskId','reason','idempotencyKey']),
+  portal_get_human_intent:new Set(['expectedProjectId','intentId']),
+  portal_open_human_intent:new Set(['expectedProjectId','intentId'])
 };
 const VALID_CONSENT_ACTIONS = new Set(['activate_project', 'approve_foundation', 'materialize_foundation', 'open_repair', 'revoke_project']);
 const VALID_ROOMS = new Set(['library', 'foundation', 'missions', 'academy', 'forge']);
@@ -275,6 +278,24 @@ function findInstalledSetupExe(installRoot, dataDir) {
   return null;
 }
 
+// Only a pending Core intent may open this GUI. The bridge has project
+// credentials, not the admin secret, and has no decision tool.
+const openIntentDialogs=new Map();
+function launchHumanIntentGui({installRoot,dataDir,projectId,intentId}){
+  if(process.platform!=='win32')return {launched:false,reason:'non_windows'};
+  if(process.env.MAGICARCHIVE_NO_GUI_SPAWN==='1'||process.env.NODE_TEST_CONTEXT)return {launched:false,reason:'test_suppressed'};
+  const exe=findInstalledSetupExe(installRoot,dataDir);
+  if(!exe||!dataDir||!/^project-[a-f0-9]{16}$/.test(projectId)||!/^intent-[a-f0-9-]{36}$/.test(intentId))return {launched:false,reason:'setup_or_intent_unavailable'};
+  const key=projectId+':'+intentId;
+  if(openIntentDialogs.has(key))return {launched:true,reason:'dialog_already_requested'};
+  if(openIntentDialogs.size>=3)return {launched:false,reason:'too_many_dialogs'};
+  try{
+    const child=spawn(exe,['--human-intent','--project-id',projectId,'--intent-id',intentId,'--data',resolve(dataDir),'--target',installRoot],{detached:true,stdio:'ignore',windowsHide:false,shell:false});
+    openIntentDialogs.set(key,child);
+    child.once('error',()=>openIntentDialogs.delete(key));child.once('exit',()=>openIntentDialogs.delete(key));child.unref();
+    return {launched:true,reason:'dialog_requested_not_confirmed'};
+  }catch{return {launched:false,reason:'gui_spawn_failed'}}
+}
 function tryLaunchInteractiveConsentGui({ installRoot, dataDir, projectId, rootPath, action, proposalHash }) {
   if (process.platform !== 'win32') return { launched: false, reason: 'non_windows' };
   if (process.env.MAGICARCHIVE_NO_GUI_SPAWN === '1' || process.env.NODE_TEST_CONTEXT) {
@@ -560,6 +581,21 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
     : resolvePersistentAppBinding(opts.persistentReceipt, pinned, opts);
   const callTool = (tool, params) => bridgeCallAsync(tool, { ...params, expectedProjectId: pinned }, opts);
   switch (name) {
+    case 'portal_request_task_authority':
+    case 'portal_get_human_intent':
+    case 'portal_open_human_intent': {
+      if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
+      const result=name==='portal_request_task_authority'
+        ? await callTool('request_task_authority_intent',{missionId:args.missionId,taskId:args.taskId,reason:args.reason,idempotencyKey:args.idempotencyKey})
+        : await callTool('get_human_intent',{intentId:args.intentId});
+      const intent=JSON.parse(result.content[0].text);
+      if(intent.projectId!==pinned||typeof intent.intentId!=='string')throw Error('PORTAL_PROJECT_MISMATCH');
+      const gui=name!=='portal_get_human_intent'&&intent.state==='pending'
+        ? launchHumanIntentGui({installRoot:opts.installRoot,dataDir:verified.data??opts.bootstrapDataDir,projectId:pinned,intentId:intent.intentId})
+        : {launched:false,reason:'status_only'};
+      const payload={...intent,dialog:gui,confirmationSurface:'trusted_local_gui',humanAuthorityVerified:false};
+      return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
+    }
     case 'portal_check_activation': {
       const snap = await portalSnapshotAsync(
         { expectedProjectId: pinned },

@@ -170,6 +170,8 @@ export function createCoreToolCaller(config, {
       case 'list_missions': return api('/api/v1/missions' + projectQuery + (a.cursor ? '&cursor=' + encodeURIComponent(a.cursor) : '') + (a.limit !== undefined ? '&limit=' + encodeURIComponent(a.limit) : ''));
       case 'create_mission': return api('/api/v1/missions' + projectQuery, { objective: a.objective, scope: a.scope }, a.idempotencyKey);
       case 'read_mission': return api(missionPath(a.missionId) + projectQuery);
+      case 'request_task_authority_intent': return api('/api/v1/human-intents'+projectQuery,{operationKind:'task.authorize',...a});
+      case 'get_human_intent': return api('/api/v1/human-intents'+projectQuery+'&intentId='+encodeURIComponent(a.intentId));
       case 'resume_mission': return api(missionPath(a.missionId) + '/resume' + projectQuery);
       case 'list_mission_results': return api(missionPath(a.missionId) + '/results' + projectQuery);
       case 'get_companion_capabilities': {

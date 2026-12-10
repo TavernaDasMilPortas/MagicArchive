@@ -302,6 +302,8 @@ export const defs = {
     examples: [{ objective: 'Implement Pixel Art Studio', scope: { included: ['Assets/Tools'], excluded: [] }, idempotencyKey: 'create-m1' }]
   }), 'Create durable mission; server observes Git baseline; not permission to edit'],
   read_mission: [object({ missionId: idStr }, ['missionId']), 'Read persistent mission and immutable current plan'],
+  request_task_authority_intent: [object({missionId:idStr,taskId:idStr,reason:{...nonEmptyStr,maxLength:500},idempotencyKey:{...nonEmptyStr,maxLength:128}},['missionId','taskId','reason','idempotencyKey']), 'Request a human decision on a current task. Never grants authority, executes a task or confirms a decision.'],
+  get_human_intent: [object({intentId:idStr},['intentId']), 'Read the project-scoped intent and its canonical receipt if decided. No human approval capability.'],
   resume_mission: [object({ missionId: idStr }, ['missionId']), 'Read mission, explicit bindings, diagnostics, current baseline and change warning; no implicit rebind'],
   revise_mission_plan: [object({
     missionId: idStr,

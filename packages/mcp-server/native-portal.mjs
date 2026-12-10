@@ -15,7 +15,10 @@ export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_get_entity_detail',
   'portal_get_preview_artifact',
   'portal_get_job_status',
-  'portal_request_local_consent'
+  'portal_request_local_consent',
+  'portal_request_task_authority',
+  'portal_get_human_intent',
+  'portal_open_human_intent'
 ];
 const titles = ['Biblioteca Arcana', 'Fundação Arcana', 'Missões e Conselho', 'Academia e Genealogia', 'Forja Arcana'];
 const MIME = 'text/html;profile=mcp-app';
@@ -49,6 +52,24 @@ export function appOnlyPortalTools(projectId) {
   const pin = { type: 'string', enum: [projectId], description: 'Pinned authorized project ID.' };
   const appMeta = { ui: { visibility: ['app'] } };
   return [
+    {
+      name:'portal_request_task_authority',
+      description:'Prepare one task authorization intent only, then request the separate local confirmation GUI. Never approves.',
+      inputSchema:{type:'object',properties:{expectedProjectId:pin,missionId:{type:'string'},taskId:{type:'string'},reason:{type:'string',minLength:1,maxLength:500},idempotencyKey:{type:'string',minLength:1,maxLength:128}},required:['expectedProjectId','missionId','taskId','reason','idempotencyKey'],additionalProperties:false},
+      _meta:appMeta
+    },
+    {
+      name:'portal_get_human_intent',
+      description:'Poll a project-scoped intent status and canonical receipt, without changing it.',
+      inputSchema:{type:'object',properties:{expectedProjectId:pin,intentId:{type:'string'}},required:['expectedProjectId','intentId'],additionalProperties:false},
+      _meta:appMeta
+    },
+    {
+      name:'portal_open_human_intent',
+      description:'Open the local confirmation GUI for a pending intent; never confirms.',
+      inputSchema:{type:'object',properties:{expectedProjectId:pin,intentId:{type:'string'}},required:['expectedProjectId','intentId'],additionalProperties:false},
+      _meta:appMeta
+    },
     {
       name: 'portal_check_activation',
       description: 'App-only read-only activation status check for onboarding and consent polling (returns live snapshot once active).',
