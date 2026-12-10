@@ -54,7 +54,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   assertShape(input,['objective','scope']);const normalized={objective:shortText(input.objective),scope:normalizeScope(input.scope)};
   const p=projectOf(ctx),kind=parent?'branch':'create',request={...normalized,parent};
   const previous=retry(ctx,kind,key,request);if(previous)return previous;
-  const baseline=baselineFor(p);
+  const baseline=baselineFor(p,{scope:normalized.scope});
   return command(ctx,kind,key,request,(pid,events)=>{
    if(parent)mission(pid,parent);
    const mid=randomUUID(),sid='mission:'+mid,body={...normalized,initialBaseline:baseline,createdAt:now(),updatedAt:now()};
@@ -79,7 +79,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   });
  }
  function diagnoseRow(p,r){
-  const body=JSON.parse(r.body),cp=plan(r),live=baselineFor(p);
+  const body=JSON.parse(r.body),cp=plan(r),live=baselineFor(p,{scope:body.scope});
   const inconsistencies=[];
   if(!cp){
    inconsistencies.push({
@@ -174,7 +174,8 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   if(input.retrospective!==undefined&&typeof input.retrospective!=='boolean')fail('INVALID_INPUT','Invalid retrospective flag');
   const retrospective=input.retrospective===true;
   const request={mid,...input,reason},previous=retry(ctx,'plan',key,request);if(previous)return previous;
-  const baseline=baselineFor(p);
+  const preRow=mission(p,mid),preBody=JSON.parse(preRow.body);
+  const baseline=baselineFor(p,{scope:preBody.scope});
   return command(ctx,'plan',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);
    if(input.expectedVersion!==(r.current_plan_version??0))fail('REVISION_CONFLICT','Plan version changed',409,true);
@@ -234,7 +235,8 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  function transition(ctx,mid,input,key){
   assertShape(input,['expectedRevision','targetState','reason']);const reason=shortText(input.reason,500);
   const p=projectOf(ctx),request={mid,...input,reason},previous=retry(ctx,'transition',key,request);if(previous)return previous;
-  const live=baselineFor(p);
+  const preRow=mission(p,mid),preBody=JSON.parse(preRow.body);
+  const live=baselineFor(p,{scope:preBody.scope});
   return command(ctx,'transition',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);const body=JSON.parse(r.body),target=input.targetState;
    if(target==='validated')fail('POLICY_DENIED','Validation cannot be declared; reviewed acceptance activation pending',403);
@@ -243,7 +245,10 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(!resume&&!TRANSITIONS[r.state].includes(target))fail('INVALID_TRANSITION',`Transition from "${r.state}" to "${target}" not permitted (allowed: ${['blocked','suspended'].includes(r.state)?fallbackResume:TRANSITIONS[r.state].filter(s=>s!=='validated').join(', ')||'none'})`,422);
    if(target==='archived'&&ctx.kind!=='local_user')fail('POLICY_DENIED','Archive requires local user',403);
    if(target==='implemented'&&blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
-   if(target==='executing'&&(!plan(r)||live.status!=='observed'||digest(live)!==digest(plan(r).baseline)))fail('STALE_BASELINE','Observe matching plan baseline before execution (call revise_mission_plan with reason "refresh baseline" if workspace changed)',409);
+   if(target==='executing'&&(!plan(r)||live.status!=='observed'||digest(live)!==digest(plan(r).baseline))){
+    const extra=live.status==='unknown'?` [liveBaseline.status=unknown, reason=${live.reason??'unknown'}${live.diagnostics?.hint?`: ${live.diagnostics.hint}`:''}]`:'';
+    fail('STALE_BASELINE',`Observe matching plan baseline before execution (call revise_mission_plan with reason "refresh baseline" if workspace changed)${extra}`,409);
+   }
    if(['blocked','suspended'].includes(target))body.resumeState=r.state;else if(resume)delete body.resumeState;
    const next=update(r,target,body);journal(ctx,next,'state_changed',{from:r.state,to:target,reason,revision:next.revision},events);return view(next);
   });
@@ -359,7 +364,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   return [...blocked].sort();
  }
  function resume(ctx,mid){
-  const p=projectOf(ctx),r=mission(p,mid),m=view(r),live=baselineFor(p);
+  const p=projectOf(ctx),r=mission(p,mid),m=view(r),live=baselineFor(p,{scope:m.scope});
   const bindings=db.prepare('SELECT session_id AS sessionId,binding_version AS version,state FROM session_bindings WHERE project_id=? AND mission_id=? ORDER BY session_id,binding_version LIMIT 200').all(p,mid);
   const runs=db.prepare('SELECT session_id AS sessionId,run_id AS runId,attribution FROM mission_run_links WHERE project_id=? AND mission_id=? ORDER BY session_id,run_id LIMIT 200').all(p,mid);
   return {mission:m,questions:questions(ctx,mid),blockingTaskIds:blockers(p,r),liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),diagnostics:diagnoseRow(p,r),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
@@ -372,11 +377,14 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const criterion=initialPlan.tasks.find(t=>t.id===input.taskId)?.criteria.find(c=>c.id===input.criterionId);
   if(!criterion||criterion.type!=='technical'||criterion.check.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Only exact-file SHA-256 criterion supported; other checkers remain pending',503);
   // Capture the live bytes outside the SQLite transaction, then CAS the plan.
-  const before=baselineFor(p);
-  if(before.status!=='observed'||digest(before)!==digest(initialPlan.baseline))fail('STALE_BASELINE','Plan baseline differs from live workspace. Revise the plan baseline via revise_mission_plan(expectedRevision, expectedVersion, plan, reason: "refresh baseline") in review/planned state before re-checking.',409);
+  const before=baselineFor(p,{scope:JSON.parse(initial.body).scope});
+  if(before.status!=='observed'||digest(before)!==digest(initialPlan.baseline)){
+   const extra=before.status==='unknown'?` [liveBaseline.status=unknown, reason=${before.reason??'unknown'}${before.diagnostics?.hint?`: ${before.diagnostics.hint}`:''}]`:'';
+   fail('STALE_BASELINE',`Plan baseline differs from live workspace. Revise the plan baseline via revise_mission_plan(expectedRevision, expectedVersion, plan, reason: "refresh baseline") in review/planned state before re-checking.${extra}`,409);
+  }
   const observed=inspectFile(p,criterion.check.path);
   if(observed?.path!==criterion.check.path||!/^[a-f0-9]{64}$/.test(observed.sha256??''))fail('INSUFFICIENT_EVIDENCE','Invalid file observation',422);
-  const after=baselineFor(p);
+  const after=baselineFor(p,{scope:JSON.parse(initial.body).scope});
   return command(ctx,'check',key,request,(pid,events)=>{
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);const cp=plan(r);
    if(!cp||cp.version!==input.planVersion||cp.hash!==initialPlan.hash||!['review','implemented'].includes(r.state))fail('REVISION_CONFLICT','Check requires current review/implemented plan',409);

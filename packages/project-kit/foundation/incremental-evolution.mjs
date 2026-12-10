@@ -194,32 +194,173 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
     : { systems: [], dependencyGraph: { edges: [] }, completeness: { truncated: false }, evidenceIndex: { investigationState: 'complete' } };
   const impact = analyzeImpact(baselineReport, targetPaths);
 
-  // Evaluate closest existing specialist
-  const scoredSpecialists = existingAgents
-    .filter(a => a.id.startsWith('artifice-') || a.role === 'builder' || a.role === 'specialist')
+  // Evaluate closest existing specialist using semantic, architectural, dependency, assembly, contract and non-generic path affinity
+  const GENERIC_SEGMENTS = new Set([
+    'assets', 'src', 'source', 'packages', 'package', 'apps', 'app', 'lib', 'libs',
+    'scripts', 'script', 'code', 'modules', 'module', 'components', 'component',
+    'client', 'server', 'shared', 'common', 'core', 'internal', 'external',
+    'thirdparty', 'plugins', 'project', 'game', 'runtime', 'tests', 'test', 'docs'
+  ]);
+  const GENERIC_TOKENS = new Set([
+    ...GENERIC_SEGMENTS,
+    'artifice', 'specialist', 'builder', 'guardian', 'guardiao', 'system', 'systems',
+    'manager', 'managers', 'service', 'services', 'data', 'model', 'models',
+    'controller', 'controllers', 'handler', 'handlers', 'util', 'utils', 'helper',
+    'helpers', 'base', 'abstract', 'interface', 'impl', 'default', 'main', 'index',
+    'cs', 'js', 'mjs', 'ts', 'tsx', 'json', 'md', 'asmdef', 'meta'
+  ]);
+  const norm = p => String(p ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  const tokenize = (text) =>
+    String(text ?? '')
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(t => t.length >= 3 && !GENERIC_TOKENS.has(t));
+
+  const candidateSpecialists = existingAgents.filter(a => a.id.startsWith('artifice-') || a.role === 'builder' || a.role === 'specialist');
+
+  // Auto-detect project-level container prefixes shared by >50% of specialists (e.g. "Assets", "Assets/MyProject")
+  const segmentSpecialistFreq = new Map();
+  for (const a of candidateSpecialists) {
+    const seen = new Set();
+    for (const ap of a.paths ?? []) {
+      const parts = norm(ap).split('/').filter(Boolean);
+      for (let i = 0; i < Math.min(2, parts.length); i++) {
+        const seg = parts[i].toLowerCase();
+        if (!seen.has(seg)) {
+          seen.add(seg);
+          segmentSpecialistFreq.set(seg, (segmentSpecialistFreq.get(seg) ?? 0) + 1);
+        }
+      }
+    }
+  }
+  const projectGenericSegments = new Set(GENERIC_SEGMENTS);
+  if (candidateSpecialists.length >= 2) {
+    for (const [seg, count] of segmentSpecialistFreq.entries()) {
+      if (count / candidateSpecialists.length > 0.5) projectGenericSegments.add(seg);
+    }
+  }
+
+  // Build target domain profile (architecture, assemblies, dependencies, contracts, symbols)
+  const targetAsmdefNames = asmdefs.map(f => f.split('/').pop().replace(/\.asmdef$/i, ''));
+  const targetContracts = new Set((impact?.contracts ?? impact?.impactedContracts ?? []).map(c => String(c.id ?? c).toLowerCase()));
+  const targetDeps = new Set([
+    ...dependencies.map(d => String(d).toLowerCase()),
+    ...targetAsmdefNames.map(n => n.toLowerCase())
+  ]);
+  const targetTokens = new Set([
+    ...targetPaths.flatMap(tp => norm(tp).split('/').filter(s => !projectGenericSegments.has(s.toLowerCase())).flatMap(tokenize)),
+    ...targetAsmdefNames.flatMap(tokenize),
+    ...discoveredFiles.slice(0, 60).flatMap(f => tokenize(f.split('/').pop().replace(/\.[^.]+$/, ''))),
+    ...matchingSystems.flatMap(s => [...tokenize(s.name), ...tokenize(s.id), ...tokenize(s.summary ?? '')])
+  ]);
+  const targetIsEditorTooling =
+    editorFiles > 0 ||
+    targetPaths.some(tp => /(?:^|\/)(?:Editor|Tools|Tooling|Inspectors?|Studio)(?:\/|$)/i.test(tp)) ||
+    targetAsmdefNames.some(n => /editor|tooling|studio/i.test(n));
+
+  const scoredSpecialists = candidateSpecialists
     .map(a => {
       const aPaths = a.paths ?? [];
-      let score = 0;
+      const aMetaText = [
+        a.id,
+        a.title,
+        a.description,
+        ...(Array.isArray(a.responsibilities) ? a.responsibilities : []),
+        ...(Array.isArray(a.skills) ? a.skills : []),
+        ...(Array.isArray(a.tags) ? a.tags : []),
+        ...(Array.isArray(a.keywords) ? a.keywords : [])
+      ].filter(Boolean).join(' ');
+      const aTokens = new Set([
+        ...tokenize(aMetaText),
+        ...aPaths.flatMap(ap => norm(ap).split('/').filter(s => !projectGenericSegments.has(s.toLowerCase())).flatMap(tokenize))
+      ]);
+      const aDeps = new Set([
+        ...(Array.isArray(a.dependencies) ? a.dependencies : []),
+        ...(Array.isArray(a.assemblies) ? a.assemblies : []),
+        ...(Array.isArray(a.asmdefs) ? a.asmdefs : [])
+      ].map(d => String(d).toLowerCase()));
+      const aContracts = new Set((Array.isArray(a.contracts) ? a.contracts : []).map(c => String(c.id ?? c).toLowerCase()));
+      const specialistIsEditorTooling =
+        /(?:editor|tooling|visual|inspector|window|imgui|odin|studio|ui[-_ ]?tool)/i.test(aMetaText) ||
+        aPaths.some(ap => /(?:^|\/)(?:Editor|Tools|Tooling)(?:\/|$)/i.test(ap));
+
       const reasons = [];
+      let dependencyScore = 0;
+      let contractScore = 0;
+      let layerScore = 0;
+      let semanticScore = 0;
+      let pathScore = 0;
+      let penalties = 0;
+
+      // 1. Dependencies & assemblies (highest priority)
+      const sharedDeps = [...targetDeps].filter(d => aDeps.has(d) || [...aDeps].some(ad => ad.includes(d) || d.includes(ad)));
+      if (sharedDeps.length) {
+        dependencyScore = Math.min(36, sharedDeps.length * 18);
+        reasons.push(`shared_dependencies(${sharedDeps.slice(0, 3).join(',')})`);
+      }
+
+      // 2. Shared contracts
+      const sharedContracts = [...targetContracts].filter(c => aContracts.has(c));
+      if (sharedContracts.length) {
+        contractScore = Math.min(30, sharedContracts.length * 15);
+        reasons.push(`shared_contracts(${sharedContracts.length})`);
+      }
+
+      // 3. Architectural layer / purpose alignment
+      if (targetIsEditorTooling) {
+        if (specialistIsEditorTooling) {
+          layerScore = 18;
+          reasons.push('editor_tooling_layer_match');
+        } else {
+          penalties -= 8;
+          reasons.push('layer_mismatch:editor_tooling_vs_runtime_domain');
+        }
+      } else if (!specialistIsEditorTooling) {
+        layerScore = 4;
+        reasons.push('runtime_layer_compatible');
+      }
+
+      // 4. Semantic competency / symbol overlap
+      const sharedTokens = [...targetTokens].filter(t => aTokens.has(t)).sort();
+      if (sharedTokens.length) {
+        semanticScore = Math.min(24, sharedTokens.length * 6);
+        reasons.push(`semantic_tokens(${sharedTokens.slice(0, 5).join(',')})`);
+      }
+
+      // 5. Non-generic path proximity (MAX across paths, never summed; ignores generic containers like Assets/ or project root)
+      let bestMeaningfulCommon = 0;
+      let bestPath = null;
       for (const ap of aPaths) {
+        const apParts = norm(ap).split('/').filter(Boolean);
         for (const tp of targetPaths) {
-          const apParts = ap.split('/');
-          const tpParts = tp.split('/');
-          let common = 0;
-          while (common < apParts.length && common < tpParts.length && apParts[common].toLowerCase() === tpParts[common].toLowerCase()) {
-            common++;
+          const tpParts = norm(tp).split('/').filter(Boolean);
+          let idx = 0;
+          let meaningfulCommon = 0;
+          while (idx < apParts.length && idx < tpParts.length && apParts[idx].toLowerCase() === tpParts[idx].toLowerCase()) {
+            if (!projectGenericSegments.has(apParts[idx].toLowerCase())) meaningfulCommon++;
+            idx++;
           }
-          if (common > 0) {
-            score += common * 5;
-            reasons.push(`shared_prefix(${common}):${ap}`);
+          if (meaningfulCommon > bestMeaningfulCommon) {
+            bestMeaningfulCommon = meaningfulCommon;
+            bestPath = ap;
           }
         }
       }
-      if (editorFiles > 0 && /editor|tooling|ui/i.test(a.id + ' ' + (a.description ?? ''))) {
-        score += 6;
-        reasons.push('editor_tooling_affinity');
+      if (bestMeaningfulCommon > 0) {
+        pathScore = Math.min(12, bestMeaningfulCommon * 4);
+        reasons.push(`meaningful_path_prefix(${bestMeaningfulCommon}):${bestPath}`);
       }
-      return { id: a.id, title: a.title ?? a.id, paths: aPaths, score, reasons };
+
+      const score = Math.max(0, dependencyScore + contractScore + layerScore + semanticScore + pathScore + penalties);
+      return {
+        id: a.id,
+        title: a.title ?? a.id,
+        paths: aPaths,
+        score,
+        reasons,
+        affinityBreakdown: { dependencyScore, contractScore, layerScore, semanticScore, pathScore, penalties }
+      };
     })
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 
@@ -329,7 +470,8 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
       matchingSystems: matchingSystems.map(s => ({ id: s.id, rootPath: s.rootPath, fileCount: (s.files ?? []).length })),
       unmappedFromCatalog,
       impactGaps: impact.gaps.map(g => g.id),
-      closestExistingSpecialist: closest
+      closestExistingSpecialist: closest,
+      scoredSpecialists
     },
     recommendedStrategy: effectiveRecommendation,
     alternatives,
