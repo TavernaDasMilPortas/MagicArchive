@@ -979,7 +979,7 @@ namespace MagicArchive.Setup
             root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.Controls.Add(new Label{Text="Revise os dados do Core. Esta autorização não executa nem homologa a tarefa.", AutoSize=true, MaximumSize=new Size(640,0)},0,0);
+            root.Controls.Add(new Label{Text="Revise os dados do Core. Esta decisão não executa nem homologa tarefas.", AutoSize=true, MaximumSize=new Size(640,0)},0,0);
             details.Font=new Font("Consolas",10); root.Controls.Add(details,0,1);
             var actions=new FlowLayoutPanel{Dock=DockStyle.Fill, AutoSize=true, WrapContents=true};
             actions.Controls.Add(new Label{Text="Digite "+challenge+" para autorizar:",AutoSize=true});
@@ -1017,14 +1017,20 @@ namespace MagicArchive.Setup
             if(p==null)throw new InvalidOperationException("Prévia indisponível.");
             var text=new StringBuilder();
             text.AppendLine("Projeto: "+pid);
-            text.AppendLine("Operação: autorizar reserva cooperativa de tarefa");
+            string operation=p.ContainsKey("operationKind")?Convert.ToString(p["operationKind"]):"";
+            string operationLabel=operation=="task.authorize"?"Autorizar reserva cooperativa de tarefa":operation=="mage.ascension.approve"?"Aprovar proposta de ascensão (não materializa o mago)":operation=="council.resolve"?"Registrar decisão do Conselho (não aceita a tarefa)":null;
+            if(operationLabel==null){pending=false;throw new InvalidOperationException("Operação não reconhecida.");}
+            approve.Text="Confirmar decisão";
+            text.AppendLine("Operação: "+operationLabel);
+            foreach(string key in new string[]{"targetId","targetRevision","targetHash","targetPermanentId","tier","question","outcome","decision","criteriaUsed","evidenceRefs"})
+                if(p.ContainsKey(key))text.AppendLine(key+": "+new JavaScriptSerializer().Serialize(p[key]));
             foreach(string key in new string[]{"missionId","taskId","planVersion","planHash","missionRevision","baselineHash","computedRisk","expectedCurrentApprovalId","currentApprovalHash","policyVersion","policyDigest","reason"})
                 if(p.ContainsKey(key))text.AppendLine(key+": "+Convert.ToString(p[key]));
             text.AppendLine("Hash da prévia: "+previewHash);
             text.AppendLine("Estado: "+Convert.ToString(value["state"]));
             if(value.ContainsKey("receipt")&&value["receipt"]!=null)text.AppendLine("Recibo: "+new JavaScriptSerializer().Serialize(value["receipt"]));
             details.Text=text.ToString();
-            status.Text=pending?"A decisão se aplica exclusivamente a esta versão e tarefa.":"Intenção encerrada ou expirada. Consulte o recibo.";
+            status.Text=pending?"A decisão se aplica exclusivamente à operação e versão exibidas.":"Intenção encerrada ou expirada. Consulte o recibo.";
             input.Clear(); UpdateButtons();
         }
         private async Task LoadPreview()
