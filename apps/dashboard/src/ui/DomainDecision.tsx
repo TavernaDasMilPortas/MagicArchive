@@ -2,13 +2,14 @@ import React,{useEffect,useRef,useState} from 'react';
 import type {PortalTransport} from '../transport/index';
 import {unwrap,type Item} from './model';
 import {Button,Notice} from './components';
-type View={projectId:string;intentId:string;state:string;preview:{operationKind:string;targetId:string};receipt?:{kind:string;state:string}|null;dialog?:{launched:boolean;reason?:string}};
+type View={projectId:string;intentId:string;state:string;preview:{operationKind:string;targetId:string};receipt?:{kind:string;state:string}|null;effect?:{state:string;hostExecutionVerified?:boolean;receipt?:{response?:string};code?:string}|null;dialog?:{launched:boolean;reason?:string}};
 const makeKey=()=> 'ui-domain-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 export function DomainDecision({item,projectId,transport,onChanged}:{item:Item;projectId:string;transport:PortalTransport;onChanged:()=>void}){
  const [reason,setReason]=useState(''),[decision,setDecision]=useState(''),[outcome,setOutcome]=useState('blocked_insufficient_evidence'),[refs,setRefs]=useState(''),[criteria,setCriteria]=useState(''),[status,setStatus]=useState(''),[view,setView]=useState<View|null>(null),[busy,setBusy]=useState(false);
+ const [reviewRequestId,setReviewRequestId]=useState(''),[reviewRevision,setReviewRevision]=useState(''),[modelId,setModelId]=useState(''),[effort,setEffort]=useState('');
  const key=useRef(makeKey()),request=useRef<Record<string,unknown>|null>(null),mounted=useRef(true),inFlight=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
- const action=item.decisionAction,council=action?.operationKind==='council.resolve',review=action?.operationKind==='council.review.attest',intentId=view?.intentId??(item.domainIntent?item.id:null);
+ const action=item.decisionAction,council=action?.operationKind==='council.resolve',review=action?.operationKind==='council.review.attest',native=action?.operationKind==='native.run',intentId=view?.intentId??(item.domainIntent?item.id:null);
  async function invoke(name:string,args:Record<string,unknown>){
   if(inFlight.current)return;
   inFlight.current=true;setBusy(true);
@@ -17,23 +18,24 @@ export function DomainDecision({item,projectId,transport,onChanged}:{item:Item;p
    if(v.projectId!==projectId||!v.intentId||(action&&(v.preview.targetId!==item.id||v.preview.operationKind!==action.operationKind))||(item.domainIntent&&v.intentId!==item.id))throw Error('Intenção divergente');
    if(!mounted.current)return;
    setView(v);setStatus(v.state==='pending'?'Aguardando confirmação local'+(v.dialog?.reason&&!v.dialog.launched?' · '+v.dialog.reason:''):v.state==='approved'?'Decisão registrada · '+(v.receipt?.state??'consulte o recibo'):v.state==='declined'?'Recusada':v.state==='expired'?'Expirada':v.state);
-   if(v.state!=='pending')onChanged();
+   if(v.state!=='pending'&&!['dispatch_intent','running','cancel_intent'].includes(v.effect?.state??''))onChanged();
   }catch(e){if(mounted.current)setStatus(String(e)+' · Consulte o registro ou repita a mesma solicitação.');}
   finally{inFlight.current=false;if(mounted.current)setBusy(false)}
  }
  useEffect(()=>{if(item.domainIntent)void invoke('portal_get_human_intent',{intentId:item.id});},[item.id]);
- useEffect(()=>{if(!intentId||view?.state!=='pending')return;const t=setInterval(()=>void invoke('portal_get_human_intent',{intentId}),5000);return()=>clearInterval(t)},[intentId,view?.state]);
+ useEffect(()=>{if(!intentId||(view?.state!=='pending'&&!['dispatch_intent','running','cancel_intent'].includes(view?.effect?.state??'')))return;const t=setInterval(()=>void invoke('portal_get_human_intent',{intentId}),5000);return()=>clearInterval(t)},[intentId,view?.state,view?.effect?.state]);
  function submit(){
   if(!action)return;
-  if(!request.current)request.current={operationKind:action.operationKind,targetId:item.id,targetRevision:action.targetRevision,reason:reason.trim(),idempotencyKey:key.current,...(council||review?{decision:decision.trim(),evidenceRefs:refs.split('\n').map(x=>x.trim()).filter(Boolean),...(council?{outcome,criteriaUsed:criteria.split('\n').map(x=>x.trim()).filter(Boolean)}:{})}:{})};
+  if(!request.current)request.current={operationKind:action.operationKind,targetId:item.id,targetRevision:action.targetRevision,reason:reason.trim(),idempotencyKey:key.current,...(native?{...(modelId.trim()?{modelId:modelId.trim()}:{}),...(effort?{effort}:{}),...(reviewRequestId.trim()?{reviewRequestId:reviewRequestId.trim(),reviewRevision:Number(reviewRevision),evidenceRefs:refs.split('\n').map(x=>x.trim()).filter(Boolean)}:{})}:{}),...(council||review?{decision:decision.trim(),evidenceRefs:refs.split('\n').map(x=>x.trim()).filter(Boolean),...(council?{outcome,criteriaUsed:criteria.split('\n').map(x=>x.trim()).filter(Boolean)}:{})}:{})};
   void invoke('portal_request_domain_decision',request.current);
  }
  const locked=busy||request.current!==null||view!==null;
  return <section aria-label="Decisão humana"><h3>{review?"Atestar parecer humano":action?.operationKind==="mage.projection.install"?"Instalar Custom Agent":action?.operationKind==="mage.projection.rollback"?"Reverter projeção":"Confirmação local"}</h3><p className="aa-muted">O pedido não executa, materializa ou homologa. A decisão é registrada exclusivamente na janela local confiável.</p>
  {action&&!view&&<><label>Motivo <textarea value={reason} maxLength={500} disabled={locked} onChange={e=>setReason(e.target.value)}/></label>
+ {native&&<><p className="aa-muted">Execução CLI isolada, somente leitura. Os arquivos exatos e a transferência de contexto serão apresentados na confirmação local.</p><label>Modelo explícito (opcional)<input value={modelId} maxLength={100} disabled={locked} onChange={e=>setModelId(e.target.value)} placeholder="Padrão do host"/></label><label>Esforço<select value={effort} disabled={locked} onChange={e=>setEffort(e.target.value)}>{['','low','medium','high','xhigh','max'].map(x=><option key={x} value={x}>{x||'Padrão do host'}</option>)}</select></label><label>ID do Conselho (opcional)<input value={reviewRequestId} disabled={locked} onChange={e=>setReviewRequestId(e.target.value)}/></label>{reviewRequestId.trim()&&<><label>Revisão do Conselho<input type="number" min={1} value={reviewRevision} disabled={locked} onChange={e=>setReviewRevision(e.target.value)}/></label><label>IDs de evidências<textarea value={refs} maxLength={6000} disabled={locked} onChange={e=>setRefs(e.target.value)}/></label></>}</>}
  {(council||review)&&<>{council&&<label>Resultado <select value={outcome} disabled={locked} onChange={e=>setOutcome(e.target.value)}><option value="blocked_insufficient_evidence">Bloquear por falta de evidência</option><option value="blocked_non_bypassable_gate">Bloquear por gate obrigatório</option><option value="escalated_to_supreme">Escalar ao Supremo</option><option value="resolved">Resolver</option></select></label>}<label>Decisão ou parecer <textarea value={decision} maxLength={1000} disabled={locked} onChange={e=>setDecision(e.target.value)}/></label>{council&&<label>Critérios (um por linha)<textarea value={criteria} maxLength={4000} disabled={locked} onChange={e=>setCriteria(e.target.value)}/></label>}<label>IDs de evidências (um por linha)<textarea value={refs} maxLength={6000} disabled={locked} onChange={e=>setRefs(e.target.value)}/></label></>}
- <Button disabled={busy||!reason.trim()||Boolean((council||review)&&(!decision.trim()||((review||outcome==='resolved')&&!refs.trim())))} onClick={submit}>Solicitar confirmação local</Button></>}
+ <Button disabled={busy||!reason.trim()||Boolean(native&&reviewRequestId.trim()&&(!Number.isSafeInteger(Number(reviewRevision))||Number(reviewRevision)<1||!refs.trim()))||Boolean((council||review)&&(!decision.trim()||((review||outcome==='resolved')&&!refs.trim())))} onClick={submit}>Solicitar confirmação local</Button></>}
  {intentId&&<><Button disabled={busy} onClick={()=>void invoke('portal_get_human_intent',{intentId})}>Consultar recibo</Button>{view?.state==='pending'&&transport.mode==='mcp_app'&&<Button disabled={busy} onClick={()=>void invoke('portal_open_human_intent',{intentId})}>Reabrir janela local</Button>}</>}
- {status&&<Notice>{status}</Notice>}
+ {status&&<Notice>{status}</Notice>}{view?.effect&&<p role="status">Efeito: {view.effect.state}{view.effect.hostExecutionVerified?' · processo CLI observado':''}</p>}
  </section>
 }
