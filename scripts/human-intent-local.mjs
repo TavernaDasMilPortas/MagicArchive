@@ -31,5 +31,10 @@ export async function localHumanIntent({dataDir,projectId,intentId,decision=null
  const result=await fetch(base+'/api/v1/human-intents'+(decision?'/decide'+q:q+'&decisionPreview=1&intentId='+encodeURIComponent(intentId)),{headers,method:decision?'POST':'GET',...(decision?{body:JSON.stringify({intentId,expectedRevision,previewHash,decision,decisionNonce})}:{}),redirect:'error',signal:AbortSignal.timeout(10000)});
  const body=await result.json();
  if(!result.ok||body.projectId!==projectId||body.intentId!==intentId)throw Error('LOCAL_INTENT_FAILED');
+ if(body.state==='approved'&&body.receipt?.kind==='canonical_projection_authorization'&&decision==='approve'){
+  const applied=await fetch(base+'/api/v1/human-intents/apply-projection'+q,{headers,method:'POST',body:JSON.stringify({intentId}),redirect:'error',signal:AbortSignal.timeout(15000)});
+  const effect=await applied.json();
+  return {...body,effect:applied.ok?{state:effect.state,materializationId:effect.materializationId,hostDiscoveryStatus:effect.hostDiscoveryStatus}:{state:'recovery_required',code:effect.error?.code??'APPLY_FAILED'}};
+ }
  return body;
 }
