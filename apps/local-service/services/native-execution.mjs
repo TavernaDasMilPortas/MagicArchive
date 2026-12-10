@@ -1,0 +1,116 @@
+// Explicitly approved, isolated read-only Antigravity CLI execution.
+// Native App subagent execution, workspace writes and parallel scheduling are
+// separate capabilities; no project token or hook can manufacture this receipt.
+import {createHash} from 'node:crypto';
+import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync} from 'node:fs';
+import {join,relative,isAbsolute} from 'node:path';
+import {digest,fail} from '../../../packages/domain/commands.mjs';
+import {identifier,scopeAllows} from '../../../packages/domain/missions.mjs';
+import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs';
+import {resolveSafeProjectPath,writeAtomicSafe} from '../../../packages/project-kit/safe-path.mjs';
+import {previewAgentMaterialization} from '../../../packages/adapter-antigravity/agent-materializer.mjs';
+import {findAgyExecutable,invokeDocumentedAgy} from '../../../packages/adapter-antigravity/cli-transport.mjs';
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const liveStates=['reserved','running_declared','waiting'];
+const inside=(root,path)=>{const r=relative(root,path);return r===''||(!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+(process.platform==='win32'?'\\':'/')))};
+export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalogFor,inspection,dataDir,findExecutable=findAgyExecutable,invoke=invokeDocumentedAgy,now=()=>Date.now()}){
+ const running=new Map(),clock=()=>new Date(now()).toISOString();
+ function actor(ctx,admin=false){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||admin&&ctx.kind!=='local_user')fail('POLICY_DENIED','Local project authority required',403);return identifier(ctx.projectId)}
+ function row(p,id){return db.prepare('SELECT * FROM adapter_dispatches WHERE project_id=? AND dispatch_id=? AND execution_mode=?').get(p,identifier(id),'native_cli_observed')}
+ function view(r){
+  if(!r)fail('NOT_FOUND','Native execution not found',404);
+  const request=JSON.parse(r.acceptance_receipt_json),completion=r.completion_receipt_json?JSON.parse(r.completion_receipt_json):null;
+  if(request.projectId!==r.project_id||request.dispatchId!==r.dispatch_id||digest(request.binding)!==request.bindingHash||completion&&completion.bindingHash!==request.bindingHash)fail('INTEGRITY_FAILED','Native execution ledger changed',422);
+  return {projectId:r.project_id,dispatchId:r.dispatch_id,missionId:r.mission_id,taskId:r.task_id,instanceId:r.instance_id,specialistId:r.specialist_id,executionMode:r.execution_mode,state:r.status,programmaticInvocation:Boolean(r.programmatic_invocation),binding:request.binding,receipt:completion,hostExecutionVerified:completion?.hostExecutionVerified===true&&r.status==='completed',executionAuthorized:false,acceptanceAuthorized:false,writeAuthorized:false,updatedAt:r.updated_at};
+ }
+ function prepare(ctx,targetId){
+  const p=actor(ctx),id=identifier(targetId);
+  const raw=db.prepare('SELECT * FROM delegations WHERE project_id=? AND delegation_id=?').get(p,id);
+  if(!raw)fail('NOT_FOUND','Reservation not found',404);
+  const d=JSON.parse(raw.body);
+  if(d.projectId!==p||d.delegationId!==id||d.missionId!==raw.mission_id||d.taskId!==raw.task_id||d.specialistId!==raw.specialist_id||d.planVersion!==raw.plan_version||d.state!==raw.state)fail('INTEGRITY_FAILED','Reservation identity changed',422);
+  const resumed=missions.resume(ctx,d.missionId),m=resumed.mission;
+  if(!m.plan||m.state!=='executing'||resumed.baselineChanged||d.planVersion!==m.planVersion||!liveStates.includes(d.state)||d.leaseExpiresAt<=now()||!Number.isFinite(d.leaseExpiresAt))fail('REVISION_CONFLICT','Live current mission and lease required',409);
+  const task=m.plan.tasks.find(t=>t.id===d.taskId);
+  if(!task||resumed.acceptedTaskIds.includes(d.taskId)||resumed.blockingTaskIds.includes(d.taskId)||task.dependsOn.some(x=>!resumed.acceptedTaskIds.includes(x))||!Array.isArray(d.writeScope)||d.writeScope.length!==0)fail('POLICY_DENIED','Only authorized unblocked read-only task can use CLI transport',403);
+  if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.missionId!==d.missionId||d.policyReceipt?.planVersion!==m.planVersion||d.policyReceipt?.targetHash!==m.plan.hash)fail('POLICY_DENIED','Current policy receipt required',403);
+  requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:d.missionId,planVersion:m.planVersion,targetHash:m.plan.hash});
+  policyApprovals.guardTaskAuthority(ctx,{missionId:d.missionId,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId},d.policyReceipt.taskAuthority??{});
+  const entry=catalogFor(p).find(x=>x.id===d.specialistId&&(x.state??'active')==='active'&&x.routingEligible!==false),definition=entry?.definition;
+  if(!definition||definition.artifactKind!=='agent_definition'||!definition.executableMage||definition.scope!=='local'||definition.projectId!==p)fail('CAPABILITY_UNAVAILABLE','Native CLI requires active local permanent Custom Agent definition',503);
+  const scoped=inspection.validate({paths:d.readScope});
+  if(scoped.paths.some(x=>!scopeAllows(m.scope,x)||!definition.ownershipPaths.some(y=>x.toLowerCase()===y.toLowerCase()||x.toLowerCase().startsWith(y.toLowerCase()+'/'))))fail('SCOPE_DENIED','Exact files outside specialist or mission scope',403);
+  const rootBinding=inspection.bind(ctx),observed=inspection.run(scoped,{...ctx,binding:rootBinding});
+  const brief={goal:String(d.goal??task.title).slice(0,2000),acceptance:String(d.acceptance??'').slice(0,2000),taskTitle:String(task.title??'').slice(0,300)};
+  const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,executionMode:'isolated_readonly_cli',hostProofRequired:true,modelSelection:'host_default',writeAuthorized:false,acceptanceAuthorized:false};
+  return {binding,definition};
+ }
+ function read(ctx,id){return view(row(actor(ctx),id))}
+ function list(ctx){const p=actor(ctx);return {items:db.prepare("SELECT * FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' ORDER BY updated_at DESC LIMIT 31").all(p).slice(0,30).map(view)}}
+ function cancelPreview(ctx,id){
+  const v=read(ctx,id);if(!['dispatch_intent','running','cancel_intent'].includes(v.state))fail('INVALID_TRANSITION','Native execution is not active',422);
+  return {dispatchId:v.dispatchId,missionId:v.missionId,taskId:v.taskId,bindingHash:digest(v.binding),state:v.state};
+ }
+ function settle(p,id,status,completion,invoked=false){
+  const current=row(p,id);if(!current||!['dispatch_intent','running','cancel_intent'].includes(current.status))return;
+  const bindingHash=JSON.parse(current.acceptance_receipt_json).bindingHash;
+  db.prepare("UPDATE adapter_dispatches SET status=?,programmatic_invocation=?,completion_receipt_json=?,updated_at=? WHERE project_id=? AND dispatch_id=? AND status=?").run(status,invoked?1:0,JSON.stringify({...completion,bindingHash}),clock(),p,id,current.status);
+ }
+ function recoverInterrupted(){
+  const rows=db.prepare("SELECT project_id,dispatch_id FROM adapter_dispatches WHERE execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent')").all();
+  for(const r of rows)settle(r.project_id,r.dispatch_id,'recovery_required',{reason:'core_restarted_unknown_external_effect',hostExecutionVerified:false});
+ }
+ function start(ctx,intent){
+  const p=actor(ctx,true),v=intent.preview,id='native-'+digest(intent.intentId).slice(0,40);
+  if(intent.projectId!==p||intent.state!=='approved'||intent.receipt?.kind!=='canonical_native_run_authorization')fail('POLICY_DENIED','Approved native execution intent required',403);
+  const existing=row(p,id);if(existing)return view(existing);
+  if(now()>=intent.expiresAt)fail('REVISION_CONFLICT','Native approval expired before execution',409);
+  const fresh=prepare(ctx,v.targetId);
+  if(digest(fresh.binding)!==digest(v.nativeRun))fail('REVISION_CONFLICT','Native task, scope, lease or baseline changed',409);
+  if(db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required') LIMIT 1").get(p))fail('RECOVERY_REQUIRED','Reconcile existing native execution before launching another',409);
+  const root=realpathSync.native(rootFor(p)),executable=findExecutable();
+  if(!executable||inside(root,executable)||inside(realpathSync.native(dataDir),executable))fail('CAPABILITY_UNAVAILABLE','Trusted Antigravity CLI not found on local PATH',503);
+  const at=clock(),instanceId='inst-'+digest(id).slice(0,24),request={projectId:p,dispatchId:id,binding:fresh.binding,bindingHash:digest(fresh.binding),provenance:'core_native_dispatch_intent',hostExecutionVerified:false};
+  db.prepare('INSERT INTO adapter_dispatches VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(p,id,fresh.binding.missionId,fresh.binding.parentRunId??'run-'+digest(id).slice(0,24),fresh.binding.taskId,instanceId,fresh.binding.specialistId,'custom_agent','native_cli_observed','dispatch_intent',0,digest(fresh.binding.brief),JSON.stringify(request),null,null,at,at);
+  const controller=new AbortController();running.set(id,controller);
+  void execute(p,id,ctx,fresh,executable,root,controller).finally(()=>running.delete(id));
+  return view(row(p,id));
+ }
+ async function execute(p,id,ctx,fresh,executable,root,controller){
+  let scratch=null,hostResult=null;
+  try{
+   const {binding,definition}=fresh,base=join(dataDir,'native-runs');mkdirSync(base,{recursive:true});scratch=mkdtempSync(join(base,'run-'));
+   // Only exact previously inspected and approved bytes are staged.
+   for(const file of binding.files){
+    const {fullPath}=resolveSafeProjectPath(root,file.path,{allowMissingLeaf:false});
+    const bytes=readFileSync(fullPath);if(bytes.length!==file.bytes||sha(bytes)!==file.sha256)fail('STALE_BASELINE','Approved context changed',409);
+    writeAtomicSafe(scratch,file.path,bytes);
+   }
+   const agentName='ma-'+digest({id,definition:binding.definitionHash}).slice(0,30);
+   const preview=previewAgentMaterialization({root:scratch,definition:{...definition,id:agentName},toolScope:['read_file'],hostContract:{syntaxVersion:'antigravity-documented-v1'},projectToHostAgentsDir:true,documentedCandidate:true});
+   for(const file of preview.files)writeAtomicSafe(scratch,file.path,file.content);
+   if(digest(prepare(ctx,binding.delegationId).binding)!==digest(binding))fail('REVISION_CONFLICT','Live authority changed before invocation',409);
+   if(controller.signal.aborted){settle(p,id,'cancelled',{reason:'cancelled_before_invocation',hostExecutionVerified:false});return}
+   db.prepare("UPDATE adapter_dispatches SET status='running',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='dispatch_intent'").run(clock(),p,id);
+   const prompt=['Read-only MagicArchive task. Use only the copied files; do not edit or execute commands. Return findings and exact file references, not an acceptance decision.',JSON.stringify(binding.brief),'Files: '+binding.files.map(f=>f.path).join(', ')].join('\n');
+   hostResult=await invoke({executable,workspace:scratch,agentName,prompt,signal:controller.signal});
+   if(hostResult.state!=='completed'){settle(p,id,hostResult.state,{reason:hostResult.reason,hostExecutionVerified:false});return}
+   const duplicate=db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND dispatch_id<>? AND execution_mode='native_cli_observed' AND json_extract(completion_receipt_json,'$.externalRunRef')=? LIMIT 1").get(p,id,hostResult.externalRunRef);
+   if(duplicate)fail('INTEGRITY_FAILED','Host conversation reused',422);
+   if(digest(prepare(ctx,binding.delegationId).binding)!==digest(binding))fail('REVISION_CONFLICT','Live authority changed during invocation',409);
+   settle(p,id,'completed',{...hostResult,authority:'core_observed_cli_process_not_task_acceptance',instanceId:'inst-'+digest(id).slice(0,24)},true);
+  }catch(e){settle(p,id,controller.signal.aborted?'cancelled':'recovery_required',{reason:e.code??'native_effect_unverified',hostExecutionVerified:false,externalRunRef:hostResult?.externalRunRef??null});}
+  finally{if(scratch){try{rmSync(scratch,{recursive:true,force:true})}catch{}}}
+ }
+ function cancel(ctx,intent){
+  const p=actor(ctx,true),v=intent.preview;
+  if(intent.projectId!==p||intent.state!=='approved'||intent.receipt?.kind!=='canonical_native_cancel_authorization')fail('POLICY_DENIED','Approved cancellation intent required',403);
+  const current=read(ctx,v.targetId);
+  if(['cancelled','completed','recovery_required'].includes(current.state))return current;
+  if(digest(cancelPreview(ctx,v.targetId))!==digest(v.nativeRun))fail('REVISION_CONFLICT','Native execution changed',409);
+  const controller=running.get(v.targetId);
+  if(!controller){settle(p,v.targetId,'recovery_required',{reason:'owned_process_unavailable',hostExecutionVerified:false});return read(ctx,v.targetId)}
+  db.prepare("UPDATE adapter_dispatches SET status='cancel_intent',updated_at=? WHERE project_id=? AND dispatch_id=?").run(clock(),p,v.targetId);controller.abort();return read(ctx,v.targetId);
+ }
+ return {prepare,start,cancel,cancelPreview,read,list,recoverInterrupted,hasActive:()=>running.size>0};
+}
