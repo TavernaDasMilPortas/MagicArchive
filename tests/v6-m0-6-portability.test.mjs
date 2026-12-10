@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../apps/local-service/store.mjs';
 import { openMissions } from '../apps/local-service/services/missions.mjs';
@@ -280,4 +281,28 @@ test('M0.6 / R-V6-11: rejects tampered bundle, traversal, occupied target, UUID 
   } finally {
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 50 }); } catch (e) { if (e?.code !== 'EPERM' && e?.code !== 'EBUSY') throw e; }
   }
+});
+
+test('CLOSE-17: offline transfer CLI requires every root and exact preview, preserves existing library',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-v6-transfer-cli-'));
+ try{
+  const src=makeSourceLibrary(dir),bundle=join(dir,'cli-bundle'),dest=join(dir,'cli-target'),root=join(dir,'clone'),map=join(dir,'roots.json');
+  mkdirSync(root);
+  const run=(action,data,extra=[])=>spawnSync(process.execPath,['scripts/library-transfer.mjs',action,'--data',data,'--bundle',bundle,...extra],{encoding:'utf8',timeout:30000});
+  const exported=run('export',src.pc1Data);
+  assert.equal(exported.status,0,exported.stderr);
+  rmSync(src.pc1Data,{recursive:true,force:true});
+  rmSync(src.pc1Root,{recursive:true,force:true});
+  const missing=run('preview',dest);assert.equal(missing.status,0,missing.stderr);assert.equal(JSON.parse(missing.stdout).ready,false);
+  writeFileSync(map,JSON.stringify({[src.pid]:root}));
+  const preview=run('preview',dest,['--roots',map]);assert.equal(preview.status,0,preview.stderr);
+  const p=JSON.parse(preview.stdout);assert.equal(p.ready,true);assert.equal(p.fullyBound,true);assert.match(p.previewHash,/^[a-f0-9]{64}$/);
+  const denied=run('import',dest,['--roots',map,'--expected-preview-hash','0'.repeat(64)]);assert.notEqual(denied.status,0);assert.equal(existsSync(dest),false);
+  const imported=run('import',dest,['--roots',map,'--expected-preview-hash',p.previewHash]);assert.equal(imported.status,0,imported.stderr);
+  const result=JSON.parse(imported.stdout);assert.equal(result.imported,true);assert.equal(result.projectFilesRestored,false);
+  const cfg=JSON.parse(readFileSync(join(dest,'projects',src.pid+'.json'),'utf8'));
+  assert.notEqual(cfg.token,src.oldToken);assert.ok(!imported.stdout.includes(cfg.token));
+  const repeated=run('import',dest,['--roots',map,'--expected-preview-hash',p.previewHash]);assert.notEqual(repeated.status,0);
+  assert.equal(JSON.parse(readFileSync(join(dest,'projects',src.pid+'.json'),'utf8')).token,cfg.token);
+ }finally{rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}
 });
