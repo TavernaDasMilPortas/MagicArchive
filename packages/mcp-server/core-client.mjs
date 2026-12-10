@@ -123,6 +123,7 @@ export function createCoreToolCaller(config, {
       case 'get_foundation_revision_job': return api('/api/foundation/revision-jobs' + projectQuery + '&jobId=' + encodeURIComponent(a.jobId) + '&includeResult=' + (a.includeResult === true));
       case 'cancel_foundation_revision_job': return api('/api/foundation/revision-jobs/cancel' + projectQuery, a);
       case 'preview_incremental_evolution': return api('/api/foundation/evolution/preview'+projectQuery,a);
+      case 'preview_foundation_selection': return api('/api/foundation/preview'+projectQuery,a);
       case 'get_foundation_workbench': return api('/api/foundation/workbench'+projectQuery+'&offset='+encodeURIComponent(a.offset??0)+'&limit='+encodeURIComponent(a.limit??20));
       case 'queue_foundation_job': return api('/api/foundation/jobs' + projectQuery, a);
       case 'get_foundation_job': return api('/api/foundation/jobs' + projectQuery + '&jobId=' + encodeURIComponent(a.jobId) + '&includeResult=' + (a.includeResult === true));

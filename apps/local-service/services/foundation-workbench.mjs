@@ -1,6 +1,6 @@
 import {assertShape,digest,fail} from '../../../packages/domain/commands.mjs';
 import {hashValue,identifier,shortText} from '../../../packages/domain/missions.mjs';
-import {getFoundationStatus,buildFoundationPreview,approveFoundationProposal,confirmFoundationActivation,readPreviousFoundationReview} from '../../../packages/project-kit/foundation/ritual.mjs';
+import {getFoundationStatus,buildFoundationPreview,approveFoundationProposal,confirmFoundationActivation,decideFoundationProposal,readPreviousFoundationReview} from '../../../packages/project-kit/foundation/ritual.mjs';
 import {evaluateFoundationQuality} from '../../../packages/project-kit/foundation/quality-gates.mjs';
 import {readIncrementalEvolution,previewIncrementalEvolution,applyIncrementalEvolution,rollbackIncrementalEvolution,rejectIncrementalEvolution} from '../../../packages/project-kit/foundation/incremental-evolution.mjs';
 import {authorizeFoundationJob} from './foundation-job-authority.mjs';
@@ -14,7 +14,7 @@ export function openFoundationWorkbench(db,{rootFor,guidance,jobs,inspection}){
  function read(ctx,{offset=0,limit=20}={}){
   const p=principal(ctx);if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>30)fail('INVALID_INPUT','Invalid workbench page');
   const s=session(p),g=guidance.get(p,{compact:true,cursor:offset,limit,maxBytes:20000}),full=guidance.get(p),systems=full.guildPlanning?.systems??[],required=s?.materialization?.materializedDefinitions??[];
-  return {projectId:p,stage:s?.stage??'not_started',sessionId:s?.sessionId??null,proposalHash:s?.proposal?.proposalHash??null,proposalVersion:s?.proposal?.proposalVersion??null,guidance:g,guildPlanning:{systems:systems.slice(offset,offset+limit),existingCandidates:(full.guildPlanning?.existingCandidates??[]).slice(0,30),nextOffset:offset+limit<systems.length?offset+limit:null},jobs:jobs.listJobs(p,{limit:10}),approval:s?.approval?{proposalHash:s.approval.proposalHash,previewHash:s.approval.previewHash}:null,activation:{required:required.slice(offset,offset+limit).map(x=>({id:x.id,version:x.version,packageHash:x.packageHash??null,targetKind:x.targetKind})),count:required.length,confirmedCount:s?.activation?.confirmedCount??0,authority:'human_report_not_native_host_proof'},previousReview:s?.previousProposalArchiveId?readPreviousFoundationReview(db,p,offset,limit):null};
+  return {projectId:p,stage:s?.stage??'not_started',sessionId:s?.sessionId??null,proposalHash:s?.proposal?.proposalHash??null,proposalVersion:s?.proposal?.proposalVersion??null,guidance:g,guildPlanning:{systems:systems.slice(offset,offset+limit),existingCandidates:(full.guildPlanning?.existingCandidates??[]).slice(0,30),nextOffset:offset+limit<systems.length?offset+limit:null},jobs:jobs.listJobs(p,{limit:10}),approval:s?.approval?{proposalHash:s.approval.proposalHash,previewHash:s.approval.previewHash}:null,activation:{required:required.slice(offset,offset+limit).map(x=>({id:x.id,version:x.version,packageHash:x.packageHash??null,targetKind:x.targetKind})),count:required.length,confirmedCount:s?.activation?.confirmedCount??0,authority:'human_report_not_native_host_proof'},humanDecision:s?.humanDecision??null,decisionRevision:s?.decisionHistory?.at(-1)?.revision??s?.humanDecision?.revision??0,previousReview:s?.previousProposalArchiveId?readPreviousFoundationReview(db,p,offset,limit):null};
  }
  function preview(ctx,a){
   if(a.operationKind.startsWith('foundation.evolution.')){
@@ -28,7 +28,7 @@ export function openFoundationWorkbench(db,{rootFor,guidance,jobs,inspection}){
    else fail('POLICY_DENIED','Unsupported evolution decision',403);
    return {operationKind:op,targetId:a.targetId,targetRevision:a.targetRevision,targetHash:digest(proof),foundationInput:v,foundation:proof,reason:a.reason,missionId:null,computedRisk:'R3',policyVersion:corePolicyVersion,policyDigest:corePolicyDigest};
   }
-  const p=principal(ctx),s=session(p),r=root(p),v=assertShape(a.foundationInput,['proposalHash','previewHash','selection','previousReviewHash','confirmations'],['proposalHash']);
+  const p=principal(ctx),s=session(p),r=root(p),v=assertShape(a.foundationInput,['proposalHash','previewHash','selection','previousReviewHash','confirmations','decision','decisionRevision'],['proposalHash']);
   hashValue(v.proposalHash);if(v.previewHash!==undefined)hashValue(v.previewHash);
   if(jobs.hasActive(p))fail('FOUNDATION_JOB_ACTIVE','Inspect active job before decision',409);
   if(!s||s.sessionId!==a.targetId||s.proposal?.proposalVersion!==a.targetRevision||s.proposal.proposalHash!==v.proposalHash)fail('REVISION_CONFLICT','Foundation version changed',409);
@@ -41,6 +41,12 @@ export function openFoundationWorkbench(db,{rootFor,guidance,jobs,inspection}){
    if(pr.previewHash!==v.previewHash||pr.conflicts.length)fail('REVISION_CONFLICT','Exact conflict-free preview required',409);
    if(!evaluateFoundationQuality(r,s).foundationSummary.eligibleForApproval)fail('QUALITY_GATE_BLOCKED','Complete semantic and deterministic review',422);
    proof={previewHash:pr.previewHash,files:pr.files.map(f=>({path:f.relativePath,action:f.action,baseHash:f.baseHash??null,nextHash:f.nextHash??null})),selection:sel,approvalHash:kind==='foundation.materialize'?digest(s.approval):null};
+  }else if(kind==='foundation.decision'){
+   if(!['composition','approval','rolled_back'].includes(s.stage)||!['request_changes','defer','reject','reopen'].includes(v.decision))fail('INVALID_TRANSITION','Foundation decision unavailable',422);
+   const revision=s.decisionHistory?.at(-1)?.revision??s.humanDecision?.revision??0,pr=buildFoundationPreview(r,s);
+   if(revision!==v.decisionRevision||pr.previewHash!==v.previewHash)fail('REVISION_CONFLICT','Review exact current proposal decision',409);
+   if(v.decision==='reopen'&&!['request_changes','defer','reject'].includes(s.humanDecision?.decision))fail('INVALID_TRANSITION','Prior blocking decision required',422);
+   proof={proposalHash:v.proposalHash,previewHash:pr.previewHash,decision:v.decision,decisionRevision:revision};
   }else if(kind==='foundation.activate'){
    if(!['activation','awaiting_host_discovery','partially_confirmed'].includes(s.stage)||s.materialization?.proposalHash!==v.proposalHash||!Array.isArray(v.confirmations)||!v.confirmations.length||v.confirmations.length>100)fail('INVALID_TRANSITION','Materialization and observed host definitions required',422);
    const defs=s.materialization.materializedDefinitions??[];
@@ -63,6 +69,7 @@ export function openFoundationWorkbench(db,{rootFor,guidance,jobs,inspection}){
   const op=intent.preview.operationKind;
   if(op==='foundation.materialize'){const job=jobs.listJobs(p,{limit:100,jobKind:'materialization'}).items.find(j=>j.requestKey==='intent-'+intent.intentId);return job?{state:job.state,jobId:job.jobId,receipt:job.receipt??null}:{state:'approved_not_applied'};}
   if(op==='foundation.approve'&&s.approval?.proposalHash===v.proposalHash&&s.approval.previewHash===v.previewHash)return {state:'approval_recorded',proposalHash:v.proposalHash,previewHash:v.previewHash};
+  if(op==='foundation.decision'&&s.humanDecision?.revision===v.decisionRevision+1&&s.humanDecision?.decision===v.decision&&s.humanDecision?.proposalHash===v.proposalHash&&s.humanDecision?.reason===intent.preview.reason)return {state:'decision_recorded',decision:s.humanDecision};
   if(op==='foundation.activate'&&v.confirmations?.every(c=>s.activation?.confirmations?.some(x=>x.id===c.id&&x.evidence===c.evidence)))return {state:s.stage,hostDiscoveryVerified:false,authority:'local_human_report'};
   return {state:'approved_not_applied'};
  }
@@ -80,6 +87,7 @@ export function openFoundationWorkbench(db,{rootFor,guidance,jobs,inspection}){
   }
   if(a.operationKind==='foundation.materialize'){const input={jobKind:'materialization',requestKey:'intent-'+intent.intentId,payload:{expectedProposalHash:v.proposalHash,expectedPreviewHash:v.previewHash},expectedProposalHash:v.proposalHash};return jobs.submitJob(p,input,authorizeFoundationJob(ctx,input,session(p)));}
   if(a.operationKind==='foundation.approve'){const sel=v.selection??{},next=approveFoundationProposal(db,p,{approvedSpecialistIds:sel.approvedSpecialists,approvedDossierIds:sel.approvedDossiers,approvedDecreeIds:sel.approvedDecrees,reconciliationDecisions:sel.reconciliationDecisions,expectedProposalHash:v.proposalHash,expectedVersion:a.targetRevision,expectedPreviewHash:v.previewHash,expectedPreviousReviewHash:v.previousReviewHash,note:a.reason,actor:'local-user'});return {state:next.stage,proposalHash:next.approval.proposalHash,previewHash:next.approval.previewHash};}
+  if(a.operationKind==='foundation.decision'){const next=decideFoundationProposal(db,p,root(p),{decision:v.decision,reason:a.reason,expectedProposalHash:v.proposalHash,expectedPreviewHash:v.previewHash,expectedDecisionRevision:v.decisionRevision});return {state:'decision_recorded',decision:next.humanDecision};}
   const result=confirmFoundationActivation(db,p,{confirmations:v.confirmations,note:a.reason});return {state:result.stage,confirmedCount:result.activation.confirmedCount,requiredCount:result.activation.requiredCount,hostDiscoveryVerified:false};
  }
  return {read,preview,apply,effect};
