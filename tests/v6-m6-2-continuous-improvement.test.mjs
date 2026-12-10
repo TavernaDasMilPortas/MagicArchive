@@ -85,6 +85,30 @@ test('M6.2 / E01-E12 / B01-B12 / R-V6-03: collects operational compensation/lear
       actor: 'agent'
     }), { code: 'POLICY_DENIED' });
 
+    // Exact CAS is mandatory, including for the local user.
+    for(const expectedHash of [undefined,null,'a'.repeat(63),'x'.repeat(64)]){
+      assert.throws(()=>applyIncrementalEvolution(store.db,dir,projectId,root,{
+        evolutionId:prop.evolutionId,expectedHash,actor:'local-user'
+      }),{code:'INVALID_INPUT'});
+    }
+    assert.throws(()=>applyIncrementalEvolution(store.db,dir,projectId,root,{
+      evolutionId:prop.evolutionId,expectedHash:'f'.repeat(64),actor:'local-user'
+    }),{code:'REVISION_CONFLICT'});
+
+    // A stored body cannot authorize writes just because the column hash
+    // still matches the creator's reviewed hash.
+    const getRow=()=>store.db.prepare('SELECT * FROM foundation_incremental_proposals WHERE project_id=? AND evolution_id=?').get(projectId,prop.evolutionId);
+    const original=getRow();
+    const body=JSON.parse(original.body);
+    store.db.prepare('UPDATE foundation_incremental_proposals SET body=? WHERE project_id=? AND evolution_id=?')
+      .run(JSON.stringify({...body,reason:'Tampered proposal'}),projectId,prop.evolutionId);
+    assert.throws(()=>applyIncrementalEvolution(store.db,dir,projectId,root,{
+      evolutionId:prop.evolutionId,expectedHash:prop.proposalHash,actor:'local-user'
+    }),{code:'INTEGRITY_FAILED'});
+    assert.equal(getRow().state,'proposed');
+    store.db.prepare('UPDATE foundation_incremental_proposals SET body=? WHERE project_id=? AND evolution_id=?')
+      .run(original.body,projectId,prop.evolutionId);
+
     // 5. Local user CAN apply with expectedHash CAS
     const applied = applyIncrementalEvolution(store.db, dir, projectId, root, {
       evolutionId: prop.evolutionId,
