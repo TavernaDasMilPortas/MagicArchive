@@ -305,7 +305,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(b.state!=='created'||b.missionId!==mission.missionId||b.planHash!==mission.plan.hash||owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Unity test artifact no longer current',409);
   const latest=(b.testHistory??[]).filter(x=>x.mode===mode).at(-1)??(b.testMode===mode&&b.testResult?{mode,reportRel:b.testReportRel,result:b.testResult}:null);
   const r=latest?.result;
-  if(!r||r.status!=='passed'||r.stale||r.uncertain||r.baselineCommit!==b.commit||r.planHash!==b.planHash||r.evidence?.mode!==mode||!r.report)fail('INSUFFICIENT_EVIDENCE','No current successful Unity '+mode+' observation',422);
+  if(!r||r.observedByCore!==true||r.status!=='passed'||r.stale||r.uncertain||r.baselineCommit!==b.commit||r.planHash!==b.planHash||r.evidence?.mode!==mode||!r.report)fail('INSUFFICIENT_EVIDENCE','No current successful Unity '+mode+' observation',422);
   const path=resolveSafeProjectPath(s.dataRoot,latest.reportRel,{allowMissingLeaf:false,allowedPrefixes:['artifacts/unity-tests']}).fullPath,st=lstatSync(path);
   if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)fail('INTEGRITY_FAILED','Invalid NUnit artifact',422);
   const bytes=readFileSync(path),sha=createHash('sha256').update(bytes).digest('hex'),summary=readNUnitSummary(bytes);
@@ -342,7 +342,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    const stale=!plan||plan.hash!==old.planHash||plan.version!==old.planVersion||final.rootHash!==old.worktreeRootHash||final.run(['status','--porcelain=v1','-z','--untracked-files=all']).length!==0;
    // An import or concurrent edit of tracked/nonignored content invalidates the committed-only evidence.
    const evidence=stale?{...result,reportedStatus:result.status,status:'infrastructure_error',reason:'committed_baseline_changed'}:result;
-   const testResult={...evidence,baselineCommit:old.commit,planHash:old.planHash,stale,missionAcceptance:false,authority:'local_user_authorized_cli_observation',limitations:['Trusted committed project code only, not OS sandbox. Original project not opened. Generated files preserved.','No automatic merge, rerun or criterion acceptance. Child process tree isolation not established.']};
+   const testResult={...evidence,observedByCore:unityTests===runUnityTests,baselineCommit:old.commit,planHash:old.planHash,stale,missionAcceptance:false,authority:'local_user_authorized_cli_observation',limitations:['Trusted committed project code only, not OS sandbox. Original project not opened. Generated files preserved.','No automatic merge, rerun or criterion acceptance. Child process tree isolation not established.']};
    return next(pending,result.uncertain||stale?'recovery_required':'created',{testResult,testHistory:[...(old.testHistory??[]),{requestHash,mode:input.mode,reportRel:outputRel,result:testResult}].slice(-20),testFinishedAt:now()});
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'UNITY_TEST_EXECUTION_UNCERTAIN'})}
  }
@@ -406,6 +406,10 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const observed=inspection.run(inspection.validate({paths:[path]}),{...ctx,binding}).files[0];
   return {...observed,artifact:artifact.binding};
  }
+ function expeditionUnity(projectId,mission,taskId,criterion){
+  const a=expeditionArtifact(projectId,mission,taskId),proof=unityEvidence(projectId,mission,a.binding.resourceId,criterion.check.mode,criterion.check.minimumTests);
+  return {artifact:a.binding,sha256:proof.reportHash,unity:proof};
+ }
  function expeditionFinal(projectId,mission){
   const p=identifier(projectId),plan=mission.plan,required=plan.tasks.filter(t=>t.work?.mode==='contribution').map(t=>expeditionArtifact(p,mission,t.id));
   if(!required.length)return null;
@@ -417,6 +421,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    for(const a of required)owned.run(['merge-base','--is-ancestor',a.binding.commit,b.commit]);
    const checks=[];
    for(const t of plan.tasks)for(const c of t.criteria)if(c.type==='technical'){
+    if(c.check?.kind==='unity_test'){checks.push({taskId:t.id,criterionId:c.id,unity:unityEvidence(p,mission,b.resourceId,c.check.mode,c.check.minimumTests)});continue;}
     if(c.check?.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Required integration checker not implemented: '+c.id,422);
     const path=resolveSafeProjectPath(owned.target,c.check.path,{allowMissingLeaf:false}).fullPath,st=lstatSync(path);
     if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)fail('INSUFFICIENT_EVIDENCE','Invalid integration criterion file',422);
@@ -572,5 +577,5 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
  }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {unityPreview,unityEvidence,expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
+ return {unityPreview,unityEvidence,expeditionUnity,expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
 }

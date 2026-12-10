@@ -56,6 +56,7 @@ const missionCriterionCheckSchema = {
       path: { ...str, minLength: 1, maxLength: 500, description: 'Project-relative file path within mission scope.included.' },
       sha256: { ...sha256Str, description: 'Expected 64-hex lowercase SHA-256 of the file.' }
     }, ['kind', 'path', 'sha256'], { description: 'Deterministic exact-file SHA-256 check.' }),
+    object({kind:{type:'string',const:'unity_test'},mode:{type:'string',enum:['EditMode','PlayMode']},minimumTests:{type:'integer',minimum:1,maximum:100000}},['kind','mode','minimumTests'],{description:'Current owned contribution worktree, real observed Unity CLI NUnit results; no skipped or failed reported cases.'}),
     object({
       kind: { type: 'string', const: 'pending_checker' },
       checkerId: { ...idStr, description: 'Canonical allowlisted checker ID (e.g. "unity-duplicate-guid").' },

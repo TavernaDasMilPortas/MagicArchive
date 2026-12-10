@@ -17,11 +17,16 @@ function criterion(c,scope){
  const common={id:identifier(c.id),description:shortText(c.description,500),type:c.type};
  if(c.type==='human'){if(c.check!==undefined)fail('INVALID_INPUT','Human criterion cannot declare technical check');return common}
  if(c.type!=='technical')fail('INVALID_INPUT','Unknown criterion type');
- assertShape(c.check,['kind','path','sha256','checkerId','suiteHash'],['kind']);
+ assertShape(c.check,['kind','path','sha256','checkerId','suiteHash','mode','minimumTests'],['kind']);
  if(c.check.kind==='file_sha256'){
   assertShape(c.check,['kind','path','sha256']);
   const p=path(c.check.path);if(!scopeAllows(scope,p))fail('SCOPE_DENIED','Criterion file outside mission scope',403);
   return {...common,check:{kind:'file_sha256',path:p,sha256:hashValue(c.check.sha256)}};
+ }
+ if(c.check.kind==='unity_test'){
+  assertShape(c.check,['kind','mode','minimumTests']);
+  if(!['EditMode','PlayMode'].includes(c.check.mode)||!Number.isSafeInteger(c.check.minimumTests)||c.check.minimumTests<1||c.check.minimumTests>100000)fail('INVALID_INPUT','Unity test mode and minimum reported tests required');
+  return {...common,check:{kind:'unity_test',mode:c.check.mode,minimumTests:c.check.minimumTests}};
  }
  if(c.check.kind==='pending_checker'){
   assertShape(c.check,['kind','checkerId','suiteHash']);return {...common,check:{kind:'pending_checker',checkerId:identifier(c.check.checkerId),suiteHash:hashValue(c.check.suiteHash)}};
@@ -44,6 +49,7 @@ export function normalizeMissionPlan(input,scope,prior=null){
    if([...readScope,...writeScope].some(p=>!scopeAllows(scope,p)||scope.excluded.some(e=>within(e,p))))fail('SCOPE_DENIED','Task work scope outside mission scope',403);
    work={specialistId:identifier(t.work.specialistId),mode:t.work.mode,readScope,writeScope};
   }
+  if(criteria.some(c=>c.check?.kind==='unity_test')&&work?.mode!=='contribution')fail('INVALID_INPUT','Unity test criterion requires contribution worktree');
   return {id:identifier(t.id),title:shortText(t.title,300),weight:t.weight,dependsOn:unique(array(t.dependsOn,100).map(identifier)).sort(),criteria,...(work?{work}:{})};
  });
  unique(tasks.map(t=>t.id));
