@@ -1,0 +1,263 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { openStore } from '../apps/local-service/store.mjs';
+import { openMissions } from '../apps/local-service/services/missions.mjs';
+import { openPortableProjectIdentities, rebindProjectRoot } from '../packages/project-kit/project-identity.mjs';
+import { exportLibraryBundle, importLibraryBundle } from '../packages/project-kit/portability/library-bundle.mjs';
+
+function makeSourceLibrary(baseDir) {
+  const pc1Data = join(baseDir, 'pc1-data');
+  const pc1Root = join(baseDir, 'pc1-old-path', 'Fragmentos');
+  const pid = 'project-1122334455667788';
+  const oldToken = '9'.repeat(64);
+  const adminToken = '8'.repeat(64);
+
+  mkdirSync(join(pc1Data, 'projects'), { recursive: true });
+  mkdirSync(join(pc1Data, 'staging', 'artifice-pas'), { recursive: true });
+  mkdirSync(join(pc1Data, 'queue'), { recursive: true });
+  mkdirSync(join(pc1Root, 'Assets'), { recursive: true });
+  writeFileSync(join(pc1Root, 'Assets', 'Core.cs'), 'public class Core {}\n');
+  writeFileSync(join(pc1Data, 'token'), adminToken + '\n');
+  writeFileSync(join(pc1Data, 'staging', 'artifice-pas', 'SKILL.md'), '# Pixel Art Studio v2\n');
+  writeFileSync(join(pc1Data, 'queue', 'pending-hook.json'), JSON.stringify({ eventId: 'h1', sessionId: 's1' }));
+
+  const store = openStore(join(pc1Data, 'events.sqlite'));
+  try {
+    const ids = openPortableProjectIdentities(store.db);
+    const ident = ids.initialize(pid, pc1Root, { confirm: true });
+    const now = new Date().toISOString();
+    store.db.prepare('INSERT INTO project_activations(project_id, root_path, status, consent_granted_at, updated_at) VALUES(?,?,?,?,?)')
+      .run(pid, pc1Root, 'active', now, now);
+
+    const missions = openMissions(store.db, {
+      baselineFor: () => ({ gitHead: 'a'.repeat(40), status: 'observed', commit: 'a'.repeat(40), dirtyDigest: 'b'.repeat(64) }),
+      inspectFile: () => ({ exists: false })
+    });
+    const userCtx = { kind: 'local_user', principalId: 'local-user', projectId: pid };
+    const created = missions.create(userCtx, {
+      objective: 'Portable mission preserved across PCs',
+      scope: { included: ['Assets'], excluded: [] }
+    }, 'port-m1');
+
+    writeFileSync(join(pc1Data, 'projects', `${pid}.json`), JSON.stringify({
+      projectId: pid,
+      root: pc1Root,
+      data: pc1Data,
+      port: 47831,
+      token: oldToken,
+      projectUuid: ident.identity.projectUuid
+    }));
+
+    return { pc1Data, pc1Root, pid, oldToken, adminToken, projectUuid: ident.identity.projectUuid, missionId: created.missionId };
+  } finally {
+    store.close();
+  }
+}
+
+test('M0.6 / R-V6-11: full export excludes secrets, imports to new PC path with source offline, preserves IDs & rotates credentials', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ma-m06-port-'));
+  try {
+    const src = makeSourceLibrary(dir);
+    const bundleDir = join(dir, 'portable-bundle');
+
+    const exported = exportLibraryBundle({ dataDir: src.pc1Data, targetDir: bundleDir });
+    assert.equal(exported.bundleManifest.credentialsExcluded, true);
+    assert.equal(exported.bundleManifest.pendingQueueCount, 1);
+    assert.equal(exported.bundleManifest.projectBindings[0].projectId, src.pid);
+    assert.equal(exported.bundleManifest.projectBindings[0].projectUuid, src.projectUuid);
+
+    // Ensure source tokens/secrets NEVER appear in bundle-manifest or files
+    const manifestTxt = readFileSync(join(bundleDir, 'bundle-manifest.json'), 'utf8');
+    assert.equal(manifestTxt.includes(src.oldToken), false);
+    assert.equal(manifestTxt.includes(src.adminToken), false);
+    assert.equal(existsSync(join(bundleDir, 'local', 'token')), false);
+    assert.equal(existsSync(join(bundleDir, 'local', 'projects')), false);
+
+    // Simulate source PC offline by deleting source root and dataDir before import
+    rmSync(src.pc1Root, { recursive: true, force: true });
+    rmSync(src.pc1Data, { recursive: true, force: true });
+
+    // Target PC has project cloned at a completely different path
+    const pc2Data = join(dir, 'pc2-data');
+    const pc2Root = join(dir, 'E_Drive_Clone', 'FragmentosTCC');
+    mkdirSync(join(pc2Root, 'Assets'), { recursive: true });
+    writeFileSync(join(pc2Root, 'Assets', 'Core.cs'), 'public class Core {}\n');
+
+    // Dry-run first
+    const dry = importLibraryBundle({
+      bundleDir,
+      dataDir: pc2Data,
+      rootOverrides: { [src.pid]: pc2Root },
+      confirm: false
+    });
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.ready, true);
+    assert.equal(dry.rebinds.length, 1);
+
+    // Confirm import
+    const imported = importLibraryBundle({
+      bundleDir,
+      dataDir: pc2Data,
+      rootOverrides: { [src.pid]: pc2Root },
+      confirm: true
+    });
+    assert.equal(imported.imported, true);
+    assert.equal(imported.rebinds[0].projectId, src.pid);
+    assert.equal(imported.rebinds[0].projectUuid, src.projectUuid);
+    assert.ok(imported.rebinds[0].legacyRootAliases.length >= 1);
+    assert.equal(existsSync(join(pc2Data, 'staging', 'artifice-pas', 'SKILL.md')), true);
+    assert.equal(existsSync(join(pc2Data, 'queue', 'pending-hook.json')), true);
+
+    // Fresh local credentials generated (never oldToken/adminToken)
+    const newProjCfg = JSON.parse(readFileSync(join(pc2Data, 'projects', `${src.pid}.json`), 'utf8'));
+    assert.notEqual(newProjCfg.token, src.oldToken);
+    assert.match(newProjCfg.token, /^[a-f0-9]{64}$/);
+    const newAdminToken = readFileSync(join(pc2Data, 'token'), 'utf8').trim();
+    assert.notEqual(newAdminToken, src.adminToken);
+
+    // Mission ID and project_activations.root_path preserved & officially rebound
+    const store2 = openStore(join(pc2Data, 'events.sqlite'));
+    try {
+      const missions2 = openMissions(store2.db, { baselineFor: () => ({}), inspectFile: () => ({}) });
+      const readM = missions2.read({ kind: 'local_user', principalId: 'local-user', projectId: src.pid }, src.missionId);
+      assert.equal(readM.missionId, src.missionId);
+      const act = store2.db.prepare('SELECT root_path FROM project_activations WHERE project_id=?').get(src.pid);
+      assert.equal(act.root_path.toLowerCase(), pc2Root.toLowerCase());
+    } finally {
+      store2.close();
+    }
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 50 }); } catch (e) { if (e?.code !== 'EPERM' && e?.code !== 'EBUSY') throw e; }
+  }
+});
+
+test('M0.6 / R-V6-11: rejects tampered bundle, traversal, occupied target, UUID collision, downgrade and rolls back mid-import failure', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ma-m06-neg-'));
+  try {
+    const src = makeSourceLibrary(dir);
+    const bundleDir = join(dir, 'bundle');
+    exportLibraryBundle({ dataDir: src.pc1Data, targetDir: bundleDir });
+
+    const pc2Root = join(dir, 'pc2-root');
+    mkdirSync(pc2Root, { recursive: true });
+
+    // 1. Occupied target without allowOverwrite -> dryRun ready=false, confirm throws TARGET_LIBRARY_OCCUPIED
+    const occupiedDry = importLibraryBundle({
+      bundleDir,
+      dataDir: src.pc1Data,
+      rootOverrides: { [src.pid]: pc2Root },
+      confirm: false
+    });
+    assert.equal(occupiedDry.ready, false);
+    assert.ok(occupiedDry.conflicts.some(c => c.code === 'TARGET_LIBRARY_OCCUPIED'));
+    assert.throws(
+      () => importLibraryBundle({ bundleDir, dataDir: src.pc1Data, rootOverrides: { [src.pid]: pc2Root }, confirm: true }),
+      err => err.code === 'TARGET_LIBRARY_OCCUPIED'
+    );
+
+    // 2. UUID collision on target root
+    const collidingRoot = join(dir, 'colliding-root');
+    mkdirSync(join(collidingRoot, 'docs', 'magicarchive'), { recursive: true });
+    writeFileSync(join(collidingRoot, 'docs', 'magicarchive', 'project-identity.json'), JSON.stringify({
+      schemaVersion: 1,
+      projectUuid: '00000000-0000-4000-8000-000000000099'
+    }));
+    const collisionDry = importLibraryBundle({
+      bundleDir,
+      dataDir: join(dir, 'fresh-collision'),
+      rootOverrides: { [src.pid]: collidingRoot },
+      confirm: false
+    });
+    assert.equal(collisionDry.ready, false);
+    assert.ok(collisionDry.conflicts.some(c => c.code === 'PROJECT_IDENTITY_CONFLICT'));
+
+    // 3. Downgrade rejection (target DB schema > bundle schema)
+    const newerTarget = join(dir, 'newer-target');
+    mkdirSync(newerTarget, { recursive: true });
+    const ndb = new DatabaseSync(join(newerTarget, 'events.sqlite'));
+    ndb.exec('PRAGMA user_version = 999');
+    ndb.close();
+    const downDry = importLibraryBundle({
+      bundleDir,
+      dataDir: newerTarget,
+      rootOverrides: { [src.pid]: pc2Root },
+      allowOverwrite: true,
+      confirm: false
+    });
+    assert.equal(downDry.ready, false);
+    assert.ok(downDry.conflicts.some(c => c.code === 'DOWNGRADE_REJECTED'));
+
+    // 4. Mid-import failure rollback preserves pre-existing target data intact
+    const existingTarget = join(dir, 'existing-target');
+    mkdirSync(existingTarget, { recursive: true });
+    writeFileSync(join(existingTarget, 'token'), 'preexisting-token\n');
+    const preDb = openStore(join(existingTarget, 'events.sqlite'));
+    preDb.close();
+    assert.throws(
+      () => importLibraryBundle({
+        bundleDir,
+        dataDir: existingTarget,
+        rootOverrides: { [src.pid]: pc2Root },
+        allowOverwrite: true,
+        confirm: true,
+        _failAfterDbCopy: true
+      }),
+      err => err.code === 'SIMULATED_MID_IMPORT_FAILURE'
+    );
+    assert.equal(readFileSync(join(existingTarget, 'token'), 'utf8'), 'preexisting-token\n');
+
+    // 5. Tampered staged file digest rejected before any write
+    writeFileSync(join(bundleDir, 'local', 'staging', 'artifice-pas', 'SKILL.md'), '# TAMPERED\n');
+    assert.throws(
+      () => importLibraryBundle({
+        bundleDir,
+        dataDir: join(dir, 'tamper-target'),
+        rootOverrides: { [src.pid]: pc2Root },
+        confirm: false
+      }),
+      err => err.code === 'BUNDLE_TAMPERED'
+    );
+
+    // 6. Path traversal in manifest rejected
+    const badBundle = join(dir, 'bad-bundle');
+    mkdirSync(badBundle, { recursive: true });
+    cpSync(join(bundleDir, 'sqlite'), join(badBundle, 'sqlite'), { recursive: true });
+    const origLib = JSON.parse(readFileSync(join(bundleDir, 'library-manifest.json'), 'utf8'));
+    origLib.files[0].destination = '../escape.txt';
+    writeFileSync(join(badBundle, 'library-manifest.json'), JSON.stringify(origLib));
+    const origBundle = JSON.parse(readFileSync(join(bundleDir, 'bundle-manifest.json'), 'utf8'));
+    origBundle.libraryManifestSha256 = createHash('sha256').update(readFileSync(join(badBundle, 'library-manifest.json'))).digest('hex');
+    writeFileSync(join(badBundle, 'bundle-manifest.json'), JSON.stringify(origBundle));
+    assert.throws(
+      () => importLibraryBundle({ bundleDir: badBundle, dataDir: join(dir, 'trav-target'), confirm: false }),
+      err => err.code === 'BUNDLE_PATH_UNSAFE'
+    );
+
+    // 7. Rebind requires explicit confirm=true
+    const dbOnly = openStore(join(dir, 'rebind-db.sqlite'));
+    try {
+      assert.throws(
+        () => rebindProjectRoot(dbOnly.db, { dataDir: dir, projectId: src.pid, newRoot: pc2Root, confirm: false }),
+        err => err.code === 'LOCAL_CONFIRMATION_REQUIRED'
+      );
+    } finally {
+      dbOnly.close();
+    }
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 15, retryDelay: 50 }); } catch (e) { if (e?.code !== 'EPERM' && e?.code !== 'EBUSY') throw e; }
+  }
+});
