@@ -188,6 +188,18 @@ test('M6: hooks resolve MAGICARCHIVE_PLUGIN_DATA & LOCALAPPDATA fallback, correl
     assert.equal(report.hostVerified,false);
     assert.equal((await apiMetrics('project-0000000000000001')).status,403);
 
+    // M6.2: operational signals are exposed read-only with project isolation.
+    const signalApi=projectId=>fetch(`http://127.0.0.1:${port}/api/v1/learning/continuous-signals?project=${encodeURIComponent(projectId)}`,{headers:{Authorization:`Bearer ${token}`}});
+    const signalsResponse=await signalApi(pid);
+    assert.equal(signalsResponse.status,200);
+    const signals=await signalsResponse.json();
+    assert.equal(signals.projectId,pid);
+    assert.equal(signals.autoApplied,false);
+    assert.equal(signals.requiresHumanApproval,true);
+    assert.ok(Array.isArray(signals.recurrenceSignals));
+    assert.ok(Array.isArray(signals.compensationSignals));
+    assert.equal((await signalApi('project-0000000000000001')).status,403);
+
 
     const caps = await caller.call('get_companion_capabilities', {});
     assert.equal(caps.core.hookDiagnostics.eventsObserved, 1);
