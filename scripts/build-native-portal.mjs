@@ -59,6 +59,7 @@ export function buildNativePortal({ runVite = true, outputPath = outHtmlPath } =
     throw new Error(`Missing built portal bundle at ${jsPath}`);
   }
   let jsCode = readFileSync(jsPath, 'utf8');
+  if(/\bprocess\.env\.NODE_ENV\b/.test(jsCode))throw Error('PORTAL_NODE_ENV_LEAK: browser bundle must be standalone');
   // React's pinned renderer contains internal DOM sinks. Application source is
   // checked above; no untrusted HTML is passed to the renderer.
   // Escape </script> defensively if present in literals

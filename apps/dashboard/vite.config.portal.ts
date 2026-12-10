@@ -3,11 +3,13 @@ import { resolve } from 'node:path';
 
 export default defineConfig({
   base: './',
+  // Library mode otherwise preserves process.env.NODE_ENV in React's runtime.
+  define: {'process.env.NODE_ENV':JSON.stringify('production')},
   build: {
     outDir: resolve(__dirname, 'dist-portal'),
     emptyOutDir: true,
     cssCodeSplit: false,
-    minify: false,
+    minify: 'esbuild',
     lib: {
       entry: resolve(__dirname, 'src/portal/portalEntry.ts'),
       name: 'MagicArchivePortal',

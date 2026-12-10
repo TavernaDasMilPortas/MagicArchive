@@ -59,7 +59,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
  function inspect(item:Item){setSelected(item);setSearchOpen(false)}
  function openItem(item:Item){const page=pageForItem(item);go({page,missionId:item.missionId??undefined,detail:['mission','question','intent','foundation','tool'].includes(item.kind)})}
  const refresh=()=>{if(active){setStamp(n=>n+1);if(loc.detail||loc.page==='library'||loc.page==='foundation'){const surface=pages.find(p=>p.id===loc.page)?.surface;if(surface)void engine.current?.openSurface(surface,loc.missionId??null)}}else if(engine.current){void engine.current.openSurface('open_arcane_desk')}};
- const current=pages.find(x=>x.id===loc.page)!;
+ const current=pages.find(x=>x.id===loc.page)??pages[0];
  const detail=loc.page==='library'||loc.page==='foundation'||Boolean(loc.detail&&current.surface);
  const pageItems:Partial<Record<PageId,Section>>={missions:desk?.missions,guild:desk?.guild,council:desk?.council,academy:desk?.learning,evolution:desk?.learning,tools:desk?.tools,guardians:desk?.guardians};
  const mission=desk?.missions.items.find(m=>m.id===desk.focus?.missionId);

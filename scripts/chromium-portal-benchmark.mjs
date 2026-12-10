@@ -268,7 +268,7 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
 
       // Navigation & delayed job responsiveness
       window.__delayMs = 120;
-      doc.querySelector('[data-surface="open_arcane_foundation"]').click();
+      doc.querySelector('[data-page-target="foundation"]').click();
       await waitFor(() => doc.getElementById('room-title').textContent.includes('Fundação'));
       clickEl('load-preview');
       await waitFor(() => doc.querySelector('#artifact-select option'));
