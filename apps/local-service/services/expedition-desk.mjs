@@ -12,7 +12,7 @@ export function expeditionDesk(ctx,mid,{missions,expedition,contributions,worktr
   let canAccept=false;try{if(reviewable&&t.state!=='accepted'){missions.previewExpeditionDecision(ctx,mid,'expedition.accept',t.taskId);canAccept=true}}catch{}
   return {...t,criteria,reviewable,canAccept};
  });
- const raw=db.prepare("SELECT body,body_hash FROM managed_worktree_revisions a WHERE project_id=? AND revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(body,'$.missionId')=? ORDER BY resource_id LIMIT 101").all(p,mid);
+ const raw=db.prepare("SELECT a.body,a.body_hash FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(body,'$.missionId')=? ORDER BY resource_id LIMIT 101").all(p,mid);
  const resources=raw.slice(0,100).map(r=>{
   const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==p||b.missionId!==mid)fail('INTEGRITY_FAILED','Worktree projection altered',422);
   const modes=[];

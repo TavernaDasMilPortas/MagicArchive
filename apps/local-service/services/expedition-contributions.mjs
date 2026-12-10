@@ -102,6 +102,7 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,mis
    if(!current.length)continue;
    const w=current[0],row=db.prepare("SELECT body,body_hash FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1").get(p,w.resourceId),b=JSON.parse(row.body);
    if(digest(b)!==row.body_hash||b.contribution?.observed!==true||b.commit!==w.commit)fail('INTEGRITY_FAILED','Unverified contribution receipt',422);
+   if(worktrees.expeditionArtifact){const a=worktrees.expeditionArtifact(p,m,id);if(a.binding.resourceId!==w.resourceId||a.binding.commit!==w.commit)fail('INTEGRITY_FAILED','Integration artifact changed',422);}
    policyApprovals.guardTaskAuthority(ctx,{missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,taskId:id});
    if(task.dependsOn.some(d=>!snap.tasks.some(t=>t.taskId===d&&t.state==='accepted')&&!contributions.some(c=>c.taskId===d)))continue;
    contributions.push({taskId:id,resourceId:w.resourceId,commit:w.commit,manifestHash:w.manifestHash,proposalHash:b.contribution.proposalHash,paths:b.contribution.files.map(f=>f.path)});

@@ -1,6 +1,6 @@
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync,lstatSync,realpathSync,readFileSync,unlinkSync} from 'node:fs';
+import {existsSync,lstatSync,realpathSync,readFileSync,unlinkSync,statfsSync} from 'node:fs';
 import {dirname,join,resolve,relative,isAbsolute,sep} from 'node:path';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,scopeAllows} from '../../../packages/domain/missions.mjs';
@@ -16,6 +16,15 @@ const same=(a,b)=>relative(a,b)==='';
 const inside=(a,b)=>{const r=relative(a,b);return r===''||!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+sep)};
 const fingerprint=p=>{const s=lstatSync(p,{bigint:true});return digest({path:p,dev:String(s.dev),ino:String(s.ino)})};
 const commitHash=v=>typeof v==='string'&&/^[a-f0-9]{40}$|^[a-f0-9]{64}$/.test(v);
+// Conservative committed-tree disk estimate; no automatic deletion.
+function requireDiskCapacity(root,run,commit){
+ const lines=run(['ls-tree','-r','-l','-z',commit]).split('\0').filter(Boolean);
+ let bytes=0;
+ for(const line of lines){const m=line.match(/^\d+ blob [a-f0-9]+\s+(\d+)\t/);if(!m)fail('CAPABILITY_UNAVAILABLE','Cannot bound worktree disk cost',422);bytes+=Number(m[1]);if(!Number.isSafeInteger(bytes))fail('CAPACITY_EXCEEDED','Tree too large',422);}
+ const stat=statfsSync(root,{bigint:true}),free=stat.bavail*stat.bsize,required=BigInt(bytes)*2n+256n*1024n*1024n;
+ if(free<required)fail('CAPACITY_EXCEEDED','Insufficient free space for isolated worktree; preserve existing data',409);
+ return {trackedBytes:bytes,minimumFreeBytes:String(required),freeBytes:String(free)};
+}
 function git(root,args,hookPath,runner){
  const allowed=new Set(['path','pathext','systemroot','windir','comspec','home','userprofile','localappdata','appdata','temp','tmp','tmpdir','lang','lc_all','programfiles','programfiles(x86)','programdata','systemdrive']);
  const env={...Object.fromEntries(Object.entries(process.env).filter(([k])=>allowed.has(k.toLowerCase()))),GIT_CONFIG_NOSYSTEM:'1',GIT_ATTR_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',GIT_TERMINAL_PROMPT:'0',GIT_OPTIONAL_LOCKS:'0',GIT_ALLOW_PROTOCOL:'',GIT_LFS_SKIP_SMUDGE:'1'};
@@ -94,6 +103,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const status=s.run(['status','--porcelain=v1','-z','--untracked-files=all']);
   if(status&&!input.allowDirtySource)fail('DIRTY_SOURCE','Explicit committed-only baseline required when source is dirty',422);
   inspectTree(s.run,commit);
+  const diskBudget=requireDiskCapacity(s.dataRoot,s.run,commit);
   const policyReceipt=requireCoreAction(ctx,{operationKind:'worktree.create',missionId:mid,planVersion:plan.version,targetHash:planHash});
   ensureSafeDirectory(s.dataRoot,s.loc.parent);
   const target=resolveSafeProjectPath(s.dataRoot,s.loc.targetRel).fullPath;
@@ -101,7 +111,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const pending=tx(()=>{ensureProjectScope(db,p);if(row(p,id))fail('REVISION_CONFLICT','Resource already exists',409);
    const count=db.prepare('SELECT COUNT(DISTINCT resource_id) AS n FROM managed_worktree_revisions WHERE project_id=?').get(p).n;
    if(count>=100)fail('CAPACITY_EXCEEDED','Worktree history limit reached',409);
-   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,...(expeditionBinding?{taskId:identifier(expeditionBinding.taskId),delegationId:identifier(expeditionBinding.delegationId),proposalId:identifier(expeditionBinding.proposalId),dependencyBase:expeditionBinding.dependencyBase??null}:{}),commit,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:!!status,baselineCoverage:'committed_tree_only',policyReceipt,requestHash,revision:1,state:'creating',createdAt:now(),updatedAt:now(),previousHash:null});
+   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,...(expeditionBinding?{taskId:identifier(expeditionBinding.taskId),delegationId:identifier(expeditionBinding.delegationId),proposalId:identifier(expeditionBinding.proposalId),dependencyBase:expeditionBinding.dependencyBase??null}:{}),commit,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:!!status,baselineCoverage:'committed_tree_only',diskBudget,policyReceipt,requestHash,revision:1,state:'creating',createdAt:now(),updatedAt:now(),previousHash:null});
   });
   try{
    s.run(['worktree','add','--detach','--',target,commit]);
@@ -214,7 +224,8 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
     inspectTree(s.run,merged);tip=merged;
    }
    for(const c of contributions)s.run(['merge-base','--is-ancestor',c.commit,tip]);
-   pending=next(pending,'creating',{commit:tip,integratedTree:s.run(['rev-parse',tip+'^{tree}']).trim()});
+   const diskBudget=requireDiskCapacity(s.dataRoot,s.run,tip);
+   pending=next(pending,'creating',{commit:tip,diskBudget,integratedTree:s.run(['rev-parse',tip+'^{tree}']).trim()});
    s.run(['worktree','add','--detach','--',target,tip]);
    const owned=inspectOwned(pending,s);
    if(!owned.clean||s.run(['rev-parse','HEAD']).trim()!==head||s.run(['status','--porcelain=v1','-z','--untracked-files=all'])!==status)fail('RECOVERY_REQUIRED','Source or integration worktree changed',409);
