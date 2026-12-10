@@ -51,6 +51,7 @@ import {openEntityEvolution} from './services/entity-evolution.mjs';
 import {openGlobalGuild} from './services/global-guild.mjs';
 import {openForgeMissionUse} from './services/forge-mission-use.mjs';
 import {openForgeTrials} from './services/forge-trials.mjs';
+import {openLearningWorkbench} from './services/learning-workbench.mjs';
 import {openArsenal} from './services/arsenal.mjs';
 import {openToolForge} from './services/tool-forge.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
@@ -350,7 +351,7 @@ const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,unit
 const expeditionContributions=openExpeditionContributions(store.db,{expedition,worktrees:managedWorktrees,rootFor,missions,policyApprovals});
 const expeditionControl=openExpeditionControl(store.db,{expedition,missions,delegations,worktrees:managedWorktrees,dagCoordination,portalCapabilities});
 const foundationWorkbench=openFoundationWorkbench(store.db,{rootFor,guidance:foundationGuidance,jobs:foundationJobs,inspection:missionInspection});
-const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions,expeditionControl,foundationWorkbench});
+
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const arsenal=openArsenal(store.db,{forge:toolForge,uses:forgeMissionUse,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
@@ -358,6 +359,97 @@ const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
 const academyActivation=openAcademyActivation({data,rootFor,history:entityHistory,inspection:missionInspection,candidatesFor:p=>store.replay(p).candidates});
 const academySuccessors=openAcademySuccessors({data,history:entityHistory,curation:learningCuration,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection});
+
+function prepareSuccessor(project,input){const ctx={projectId:project,kind:'local_user',principalId:'local-user'};      // Prepare and archive before submitting the lifecycle event. All effects
+      // are review-only; a different pending candidate must be resolved first.
+      const {expectedPreviewHash,...request}=input??{};
+      const preview=academySuccessors.preview(ctx,request);
+      if(preview.previewHash!==expectedPreviewHash)throw new CommandError('REVISION_CONFLICT','Exact fresh successor preview required',409);
+      const current=store.replay(project).candidates.find(c=>c.candidateId===preview.parent.entityId);
+      const expectedVersion=preview.candidateVersion;
+      if(current?.version===expectedVersion&&(current.packageHash!==preview.packageHash||current.experienceProposalId!==preview.proposalId))throw new CommandError('REVISION_CONFLICT','Different lifecycle candidate already occupies this version',409);
+      if(current&&current.version!==expectedVersion&&(!['activated','rejected','install_failed','rolled_back'].includes(current.state)||(Number.isSafeInteger(current.version)&&current.version>expectedVersion)||(current.lastActivation&&(current.lastActivation.version>=expectedVersion||current.lastActivation.packageHash===preview.packageHash))))throw new CommandError('REVISION_CONFLICT','Resolve the previous candidate before preparing a successor',409);
+      const result=academySuccessors.prepare(ctx,input);
+      if(current?.version===result.archive.version){
+        if(current.packageHash!==result.archive.packageHash)throw new CommandError('REVISION_CONFLICT','Different lifecycle candidate exists for this version',409);
+        return {...result,lifecycle:{state:current.state,version:current.version,revision:current.revision,replayed:true}};
+      }
+      const event=publish({eventId:'academy-successor-'+digest({project,entityId:result.archive.entityId,version:result.archive.version,packageHash:result.archive.packageHash}).slice(0,48),projectId:project,eventType:'candidate.proposed',source:'user',agentDefinitionId:'local-user',payload:result.proposalPayload,evidenceRefs:['academy-archive:'+result.archive.snapshotHash,'learning-curation:'+result.archive.reviewContext.recordHash]});
+      return {...result,lifecycle:{state:'proposed',cursor:event.cursor,replayed:event.duplicate===true}};
+}
+function installAcademy(project,a){const conf={root:rootFor(project)};if(!conf.root||foundationJobs.hasActive(project))throw new CommandError('REVISION_CONFLICT','Workspace or Foundation busy',409);      const cid = id(a.candidateId, 'candidateId');
+      const s = store.replay(project);
+      const cand = s.candidates.find(c => c.candidateId === cid);
+      if (!cand) throw Error('Unknown candidate: must be proposed, reviewed and approved before install');
+      if (cand.state !== 'approved') throw Error('Candidate must be approved before install');
+      if (!cand.approvedHash) throw Error('Approved candidate has no recorded packageHash');
+      if (a.expectedHash && a.expectedHash !== cand.approvedHash) {
+        throw Error('Client expectedHash does not match approved candidate packageHash');
+      }
+      if((cand.successorOf||cand.curatedSuccessor)&&(a.expectedCandidateRevision!==cand.revision||a.version!==cand.version||a.expectedHash!==cand.approvedHash))throw new CommandError('REVISION_CONFLICT','Successor install requires exact revision, version and approved hash',409);
+      const staged=getCandidateDiff(data,project,conf.root,cid,a.version??cand.version??undefined);
+      if(!staged.integrityOk||staged.computedHash!==cand.approvedHash)throw new CommandError('REVISION_CONFLICT','Staged package differs from approved hash',409);
+      requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.install',targetPaths:staged.diff.map(f=>f.relativePath),targetHash:cand.approvedHash});
+      const replacesExisting=Boolean(cand.successorOf||cand.curatedSuccessor)||staged.diff.some(f=>f.action==='modify');
+      const gateProof=promotionGate.requireInstall({projectId:project,kind:'local_user',principalId:'local-user'},{candidateId:cid,packageHash:cand.approvedHash,gateId:a.gateId,gateHash:a.gateHash,replacesExisting});
+      if((cand.successorOf||cand.curatedSuccessor)&&(!gateProof||gateProof.version!==cand.version))throw new CommandError('POLICY_DENIED','Successor requires exact behavioral promotion gate',403);
+      if(gateProof&&a.overwriteConflicts===true)throw new CommandError('POLICY_DENIED','Behavioral gate never permits forced overwrite',403);
+      const op = installCandidate(data, project, conf.root, cid, {
+        version: gateProof?.version??staged.manifest.version,
+        promotionGate:gateProof,
+        expectedHash: cand.approvedHash,
+        overwriteConflicts: a.overwriteConflicts === true,
+        actor: 'local-user'
+      });
+      publish({
+        eventId: randomUUID(),
+        projectId: project,
+        eventType: 'candidate.installed',
+        source: 'user',
+        sessionId: a.sessionId ?? 'academy',
+        runId: a.runId ?? op.operationId,
+        agentDefinitionId: 'local-user',
+        payload: { candidateId: cid, packageHash: op.packageHash, operationId: op.operationId, version: op.version, ...((cand.successorOf||cand.curatedSuccessor)?{expectedCandidateRevision:cand.revision}:{}), ...(gateProof?{promotionGate:gateProof}:{}) },
+        evidenceRefs: ['academy-journal:' + op.operationId]
+      });
+      return op;
+}
+function rollbackAcademy(project,a){const conf={root:rootFor(project)};if(!conf.root||foundationJobs.hasActive(project))throw new CommandError('REVISION_CONFLICT','Workspace or Foundation busy',409);        const target=listAcademyJournal(data,project).find(op=>op.type==='install'&&op.operationId===a.operationId);
+        if(!target)throw new CommandError('NOT_FOUND','Install operation not found in project',404);
+        requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.rollback',targetPaths:(target.files??[]).map(f=>f.relativePath),targetHash:target.packageHash});
+        if(a.force===true)throw new CommandError('POLICY_DENIED','Forced rollback cannot overwrite post-install customizations; resolve conflicts explicitly',403);
+        const current=store.replay(project).candidates.find(c=>c.candidateId===target.candidateId);
+        if(target.promotionGate?.snapshotHash&&(!current||current.installedRecord?.operationId!==target.operationId||current.version!==target.version||current.packageHash!==target.packageHash||a.expectedCandidateRevision!==current.revision||a.expectedHash!==target.packageHash))throw new CommandError('REVISION_CONFLICT','Exact currently installed successor revision and hash required for rollback',409);
+        const rb = rollbackCandidate(data, project, conf.root, id(a.operationId, 'operationId'), {
+          reason: a.reason,
+          force: a.force === true,
+          actor: 'local-user'
+        });
+        const s = store.replay(project);
+        const cand = s.candidates.find(c => c.candidateId === rb.candidateId);
+        if (cand && ['installed', 'activated'].includes(cand.state)) {
+          publish({
+            eventId: randomUUID(),
+            projectId: project,
+            eventType: 'candidate.rolled_back',
+            source: 'user',
+            sessionId: a.sessionId ?? 'academy',
+            runId: a.runId ?? rb.operationId,
+            agentDefinitionId: 'local-user',
+            payload: { candidateId: rb.candidateId, operationId: rb.operationId, targetOperationId: rb.targetOperationId, reason: rb.reason, ...((cand.successorOf||cand.curatedSuccessor)?{expectedCandidateRevision:cand.revision,version:cand.version,packageHash:cand.packageHash}:{}) },
+            evidenceRefs: ['academy-journal:' + rb.operationId]
+          });
+        }
+        return rb;
+}
+function approveCandidate(project,a){const c=store.replay(project).candidates.find(c=>c.candidateId===a.candidateId);if(!c||c.state!=='reviewed'||c.decision!=='recommend_approve'||c.revision!==a.expectedCandidateRevision||c.version!==a.version||c.packageHash!==a.packageHash)throw new CommandError('REVISION_CONFLICT','Current reviewed candidate required',409);
+ const d=getCandidateDiff(data,project,rootFor(project),c.candidateId,c.version);if(!d.integrityOk||d.computedHash!==c.packageHash)throw new CommandError('INTEGRITY_FAILED','Staged package changed',422);
+ const ctx={projectId:project,kind:'local_user',principalId:'local-user'};const proof=promotionGate.requireInstall(ctx,{candidateId:c.candidateId,packageHash:c.packageHash,gateId:a.gateId,gateHash:a.gateHash,replacesExisting:Boolean(c.successorOf||c.curatedSuccessor)||d.diff.some(f=>f.action==='modify')});requireCoreAction(ctx,{operationKind:'candidate.promote',targetHash:c.packageHash,targetPaths:d.diff.map(f=>f.relativePath)});
+ publish({eventId:randomUUID(),projectId:project,eventType:'candidate.approved',source:'user',agentDefinitionId:'local-user',payload:{candidateId:c.candidateId,version:c.version,packageHash:c.packageHash,expectedCandidateRevision:c.revision,reason:a.reason},evidenceRefs:[proof?'promotion-gate:'+proof.receiptHash:'staged-package:'+c.packageHash]});return {state:'approved',candidateId:c.candidateId};}
+function activateCandidate(project,a){const ctx={projectId:project,kind:'local_user',principalId:'local-user'};academyActivation.requireInstalled(ctx,a);publish({eventId:randomUUID(),projectId:project,eventType:'candidate.activated',source:'user',agentDefinitionId:'local-user',payload:{candidateId:a.candidateId,version:a.version,packageHash:a.packageHash,expectedCandidateRevision:a.expectedCandidateRevision,hostDefinitionId:a.hostDefinitionId,reason:a.reason},evidenceRefs:['human-observation:'+digest(a.evidence)]});return {state:'human_discovery_report_recorded',hostInvocationVerified:false};}
+const learningWorkbench=openLearningWorkbench(store.db,{curation:learningCuration,history:entityHistory,gate:promotionGate,activation:academyActivation,successors:academySuccessors,forge:toolForge,trials:forgeTrials,uses:forgeMissionUse,arsenal,candidatesFor:p=>store.replay(p).candidates,prepareSuccessor,installAcademy,rollbackAcademy,approveCandidate,activateCandidate,rootFor,diffFor:(p,id,v)=>getCandidateDiff(data,p,rootFor(p),id,v),blocked:(p,op)=>closingForUpdate||maintenanceState(data).frozen||foundationJobs.hasActive(p)||(op.startsWith('forge.')&&(forgeTrials.hasUnsettled()||forgeMissionUse.hasUnsettled()))});
+const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions,expeditionControl,foundationWorkbench,learningWorkbench});
+
 const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
 const controlledExperiments=openControlledExperiments(store.db,{missions,worktrees:managedWorktrees,entityHistory});
 if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
@@ -584,6 +676,19 @@ const server = createServer(async (req, res) => {
         knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
       },{cursor,query:query.trim()}));
     }
+    if(u.pathname==='/api/v1/learning-workbench'&&req.method==='GET'){
+      if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local project required',403);
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      return json(res,200,learningWorkbench.read(ctx,{section:u.searchParams.get('section')??'academy',offset:Number(u.searchParams.get('offset')??0),limit:Number(u.searchParams.get('limit')??15)}));
+    }
+    if(u.pathname==='/api/v1/learning-workbench/detail'&&req.method==='POST'){
+      if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local project required',403);
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};return json(res,200,learningWorkbench.detail(ctx,await body(req)));
+    }
+    if(u.pathname==='/api/v1/human-intents/apply-learning'&&req.method==='POST'){
+      if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active creator authority required',403);
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);return json(res,200,await learningWorkbench.apply(ctx,humanIntents.read(ctx,a.intentId)));
+    }
     if(u.pathname==='/api/v1/human-intents/apply-foundation'&&req.method==='POST'){
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active creator authority required',403);
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);return json(res,200,foundationWorkbench.apply(ctx,humanIntents.read(ctx,a.intentId)));
@@ -618,10 +723,10 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'&&u.pathname.endsWith('/decide'))return json(res,200,humanIntents.decide(ctx,await body(req)));
       if(u.pathname.endsWith('/decide'))return json(res,404,{error:'Not found'});
       if(req.method==='GET'){
-        if(u.searchParams.get('decisionPreview')==='1')return json(res,200,humanIntents.readForDecision(ctx,u.searchParams.get('intentId')));
+        if(u.searchParams.get('decisionPreview')==='1'){const intent=humanIntents.readForDecision(ctx,u.searchParams.get('intentId'));return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('forge.')?{privateReview:learningWorkbench.privateReview(ctx,intent)}:{})});}
         if(u.searchParams.has('missionId')&&u.searchParams.has('taskId'))return json(res,200,{intent:humanIntents.current(ctx,u.searchParams.get('missionId'),u.searchParams.get('taskId'))});
         const intent=humanIntents.read(ctx,u.searchParams.get('intentId'));
-        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('foundation.')?{effect:foundationWorkbench.effect(ctx,intent)}:intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:['expedition.contribution','expedition.integration'].includes(intent.preview.operationKind)?{effect:expeditionContributions.effect(ctx,intent)}:intent.preview.operationKind.startsWith('expedition.')?{effect:expeditionControl.effect(ctx,intent)}:{})});
+        return json(res,200,{...intent,...((intent.preview.operationKind.startsWith('academy.')||intent.preview.operationKind.startsWith('forge.'))?{effect:learningWorkbench.effect(ctx,intent)}:intent.preview.operationKind.startsWith('foundation.')?{effect:foundationWorkbench.effect(ctx,intent)}:intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:['expedition.contribution','expedition.integration'].includes(intent.preview.operationKind)?{effect:expeditionContributions.effect(ctx,intent)}:intent.preview.operationKind.startsWith('expedition.')?{effect:expeditionControl.effect(ctx,intent)}:{})});
       }
       if(req.method==='POST')return json(res,201,humanIntents.request(ctx,await body(req)));
       return json(res,405,{error:'Method not allowed'});
@@ -880,82 +985,14 @@ const server = createServer(async (req, res) => {
       if (demo || !actor.admin) return json(res, 403, { error: 'Transactional install requires local user token' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
-      const cid = id(a.candidateId, 'candidateId');
-      const s = store.replay(project);
-      const cand = s.candidates.find(c => c.candidateId === cid);
-      if (!cand) throw Error('Unknown candidate: must be proposed, reviewed and approved before install');
-      if (cand.state !== 'approved') throw Error('Candidate must be approved before install');
-      if (!cand.approvedHash) throw Error('Approved candidate has no recorded packageHash');
-      if (a.expectedHash && a.expectedHash !== cand.approvedHash) {
-        throw Error('Client expectedHash does not match approved candidate packageHash');
-      }
-      if((cand.successorOf||cand.curatedSuccessor)&&(a.expectedCandidateRevision!==cand.revision||a.version!==cand.version||a.expectedHash!==cand.approvedHash))throw new CommandError('REVISION_CONFLICT','Successor install requires exact revision, version and approved hash',409);
-      const staged=getCandidateDiff(data,project,conf.root,cid,a.version??cand.version??undefined);
-      if(!staged.integrityOk||staged.computedHash!==cand.approvedHash)throw new CommandError('REVISION_CONFLICT','Staged package differs from approved hash',409);
-      requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.install',targetPaths:staged.diff.map(f=>f.relativePath),targetHash:cand.approvedHash});
-      const replacesExisting=Boolean(cand.successorOf||cand.curatedSuccessor)||staged.diff.some(f=>f.action==='modify');
-      const gateProof=promotionGate.requireInstall({projectId:project,kind:'local_user',principalId:'local-user'},{candidateId:cid,packageHash:cand.approvedHash,gateId:a.gateId,gateHash:a.gateHash,replacesExisting});
-      if((cand.successorOf||cand.curatedSuccessor)&&(!gateProof||gateProof.version!==cand.version))throw new CommandError('POLICY_DENIED','Successor requires exact behavioral promotion gate',403);
-      if(gateProof&&a.overwriteConflicts===true)throw new CommandError('POLICY_DENIED','Behavioral gate never permits forced overwrite',403);
-      const op = installCandidate(data, project, conf.root, cid, {
-        version: gateProof?.version??staged.manifest.version,
-        promotionGate:gateProof,
-        expectedHash: cand.approvedHash,
-        overwriteConflicts: a.overwriteConflicts === true,
-        actor: 'local-user'
-      });
-      publish({
-        eventId: randomUUID(),
-        projectId: project,
-        eventType: 'candidate.installed',
-        source: 'user',
-        sessionId: a.sessionId ?? 'academy',
-        runId: a.runId ?? op.operationId,
-        agentDefinitionId: 'local-user',
-        payload: { candidateId: cid, packageHash: op.packageHash, operationId: op.operationId, version: op.version, ...((cand.successorOf||cand.curatedSuccessor)?{expectedCandidateRevision:cand.revision}:{}), ...(gateProof?{promotionGate:gateProof}:{}) },
-        evidenceRefs: ['academy-journal:' + op.operationId]
-      });
-      return json(res, 200, op);
+      return json(res,200,installAcademy(project,a));
     }
 
     if (req.method === 'POST' && u.pathname === '/api/academy/rollback') {
       if (demo || !actor.admin) return json(res, 403, { error: 'Rollback requires local user token' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
-      try {
-        const target=listAcademyJournal(data,project).find(op=>op.type==='install'&&op.operationId===a.operationId);
-        if(!target)throw new CommandError('NOT_FOUND','Install operation not found in project',404);
-        requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.rollback',targetPaths:(target.files??[]).map(f=>f.relativePath),targetHash:target.packageHash});
-        if(a.force===true)throw new CommandError('POLICY_DENIED','Forced rollback cannot overwrite post-install customizations; resolve conflicts explicitly',403);
-        const current=store.replay(project).candidates.find(c=>c.candidateId===target.candidateId);
-        if(target.promotionGate?.snapshotHash&&(!current||current.installedRecord?.operationId!==target.operationId||current.version!==target.version||current.packageHash!==target.packageHash||a.expectedCandidateRevision!==current.revision||a.expectedHash!==target.packageHash))throw new CommandError('REVISION_CONFLICT','Exact currently installed successor revision and hash required for rollback',409);
-        const rb = rollbackCandidate(data, project, conf.root, id(a.operationId, 'operationId'), {
-          reason: a.reason,
-          force: a.force === true,
-          actor: 'local-user'
-        });
-        const s = store.replay(project);
-        const cand = s.candidates.find(c => c.candidateId === rb.candidateId);
-        if (cand && ['installed', 'activated'].includes(cand.state)) {
-          publish({
-            eventId: randomUUID(),
-            projectId: project,
-            eventType: 'candidate.rolled_back',
-            source: 'user',
-            sessionId: a.sessionId ?? 'academy',
-            runId: a.runId ?? rb.operationId,
-            agentDefinitionId: 'local-user',
-            payload: { candidateId: rb.candidateId, operationId: rb.operationId, targetOperationId: rb.targetOperationId, reason: rb.reason, ...((cand.successorOf||cand.curatedSuccessor)?{expectedCandidateRevision:cand.revision,version:cand.version,packageHash:cand.packageHash}:{}) },
-            evidenceRefs: ['academy-journal:' + rb.operationId]
-          });
-        }
-        return json(res, 200, rb);
-      } catch (err) {
-        if (err?.code === 'ROLLBACK_CONFLICT') {
-          return json(res, 409, { error: err.message, code: 'ROLLBACK_CONFLICT', conflicts: err.conflicts });
-        }
-        throw err;
-      }
+      try{return json(res,200,rollbackAcademy(project,a));}catch(err){if(err?.code==='ROLLBACK_CONFLICT')return json(res,409,{error:err.message,code:err.code,conflicts:err.conflicts});throw err;}
     }
 
     if(req.method==='GET'&&u.pathname==='/api/v1/orchestration'){
@@ -1297,22 +1334,7 @@ const server = createServer(async (req, res) => {
       if(demo||!conf||!actor.admin)throw new CommandError('POLICY_DENIED','Registered creator authority required',403);
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'},input=await body(req);
       if(u.pathname.endsWith('/preview'))return json(res,200,academySuccessors.preview(ctx,input));
-      // Prepare and archive before submitting the lifecycle event. All effects
-      // are review-only; a different pending candidate must be resolved first.
-      const {expectedPreviewHash,...request}=input??{};
-      const preview=academySuccessors.preview(ctx,request);
-      if(preview.previewHash!==expectedPreviewHash)throw new CommandError('REVISION_CONFLICT','Exact fresh successor preview required',409);
-      const current=store.replay(project).candidates.find(c=>c.candidateId===preview.parent.entityId);
-      const expectedVersion=preview.candidateVersion;
-      if(current?.version===expectedVersion&&(current.packageHash!==preview.packageHash||current.experienceProposalId!==preview.proposalId))throw new CommandError('REVISION_CONFLICT','Different lifecycle candidate already occupies this version',409);
-      if(current&&current.version!==expectedVersion&&(!['activated','rejected','install_failed','rolled_back'].includes(current.state)||(Number.isSafeInteger(current.version)&&current.version>expectedVersion)||(current.lastActivation&&(current.lastActivation.version>=expectedVersion||current.lastActivation.packageHash===preview.packageHash))))throw new CommandError('REVISION_CONFLICT','Resolve the previous candidate before preparing a successor',409);
-      const result=academySuccessors.prepare(ctx,input);
-      if(current?.version===result.archive.version){
-        if(current.packageHash!==result.archive.packageHash)throw new CommandError('REVISION_CONFLICT','Different lifecycle candidate exists for this version',409);
-        return json(res,200,{...result,lifecycle:{state:current.state,version:current.version,revision:current.revision,replayed:true}});
-      }
-      const event=publish({eventId:'academy-successor-'+digest({project,entityId:result.archive.entityId,version:result.archive.version,packageHash:result.archive.packageHash}).slice(0,48),projectId:project,eventType:'candidate.proposed',source:'user',agentDefinitionId:'local-user',payload:result.proposalPayload,evidenceRefs:['academy-archive:'+result.archive.snapshotHash,'learning-curation:'+result.archive.reviewContext.recordHash]});
-      return json(res,200,{...result,lifecycle:{state:'proposed',cursor:event.cursor,replayed:event.duplicate===true}});
+      return json(res,200,prepareSuccessor(project,input));
     }
     if(u.pathname==='/api/v1/learning/curation'||u.pathname.startsWith('/api/v1/learning/curation/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});

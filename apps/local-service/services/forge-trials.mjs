@@ -70,5 +70,8 @@ export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>ope
  }
  function read(ctx,id){return view(trialRow(user(ctx),identifier(id)))}
  function list(ctx){return {items:db.prepare('SELECT * FROM forge_sandbox_trials WHERE project_id=? ORDER BY rowid DESC LIMIT 100').all(user(ctx)).map(view)}}
- return {prepare,run,read,list,verifyReceipt,hasUnsettled:()=>!!db.prepare("SELECT 1 FROM forge_sandbox_trials WHERE json_extract(body,'$.status') IN ('running','recovery_required') LIMIT 1").get()};
+ function suiteInfo(ctx,id,v){const s=suite(user(ctx),id,v);return {suiteId:s.suiteId,version:s.version,suiteHash:digest(s),toolId:s.toolId,toolVersion:s.toolVersion,packageHash:s.packageHash,caseCount:s.cases.length};}
+ function listSuites(ctx){const p=user(ctx);return {items:db.prepare('SELECT suite_id,version FROM forge_reserved_suites WHERE project_id=? ORDER BY suite_id,version DESC LIMIT 100').all(p).map(r=>suiteInfo(ctx,r.suite_id,r.version))};}
+ function privateSuite(ctx,id,v){return suite(user(ctx),id,v);}
+ return {prepare,run,read,list,verifyReceipt,suiteInfo,listSuites,privateSuite,hasUnsettled:()=>!!db.prepare("SELECT 1 FROM forge_sandbox_trials WHERE json_extract(body,'$.status') IN ('running','recovery_required') LIMIT 1").get()};
 }

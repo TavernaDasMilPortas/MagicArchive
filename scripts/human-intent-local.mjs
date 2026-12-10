@@ -41,6 +41,9 @@ export async function localHumanIntent({dataDir,projectId,intentId,decision=null
   const effect=await applied.json();
   return {...body,effect:applied.ok?effect:{state:'approved_not_started',code:effect.error?.code??'APPLY_FAILED'}};
  }
+ if(body.state==='approved'&&body.receipt?.kind==='canonical_learning_authorization'&&decision==='approve'){
+  const applied=await fetch(base+'/api/v1/human-intents/apply-learning'+q,{headers,method:'POST',body:JSON.stringify({intentId}),redirect:'error',signal:AbortSignal.timeout(360000)});const effect=await applied.json();return {...body,effect:applied.ok?effect:{state:'recovery_required',code:effect.error?.code??'APPLY_FAILED'}};
+ }
  if(body.state==='approved'&&body.receipt?.kind==='canonical_foundation_authorization'&&decision==='approve'){
   const applied=await fetch(base+'/api/v1/human-intents/apply-foundation'+q,{headers,method:'POST',body:JSON.stringify({intentId}),redirect:'error',signal:AbortSignal.timeout(30000)});const effect=await applied.json();return {...body,effect:applied.ok?effect:{state:'approved_not_applied',code:effect.error?.code??'APPLY_FAILED'}};
  }

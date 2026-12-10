@@ -20,7 +20,8 @@ const groups=[
       "/api/v1/human-intents/apply-native",
       "/api/v1/expedition/release",
       "/api/v1/human-intents/apply-contribution",
-      "/api/v1/human-intents/apply-foundation"
+      "/api/v1/human-intents/apply-foundation",
+      "/api/v1/human-intents/apply-learning"
     ]
   },
   {
@@ -90,6 +91,7 @@ const groups=[
       "/api/v1/tool-forge/use",
       "/api/v1/tool-forge/arsenal-review",
       "/api/v1/tool-forge/arsenal-preview",
+      "/api/v1/learning-workbench/detail",
       "/api/v1/core-improvements",
       "/api/v1/core-improvements/review",
       "/api/v1/research",
@@ -274,6 +276,7 @@ const fixedReads=new Set([
   "/api/v1/global-guild/version",
   "/api/v1/human-intents",
   "/api/v1/learning",
+  "/api/v1/learning-workbench",
   "/api/v1/learning/classify",
   "/api/v1/learning/continuous-signals",
   "/api/v1/learning/curation",
