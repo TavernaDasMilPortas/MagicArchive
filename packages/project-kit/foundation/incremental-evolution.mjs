@@ -36,6 +36,8 @@ function writeAtomic(targetPath, content) {
 }
 
 const inside = (path, root) => path === root || path.startsWith(root + '/');
+const CATCHALL_ROOTS = new Set(['.', 'assets', 'src', 'source', 'packages', 'scripts', 'lib']);
+const THIRD_PARTY_RE = /(?:^|\/)(?:Plugins|ThirdParty|Vendor|External|node_modules|Packages\/com\.)(?:\/|$)/i;
 
 function slugifyDomain(targetPaths) {
   const leaf = String(targetPaths[0] ?? 'domain').split('/').filter(Boolean).pop() ?? 'domain';
@@ -46,6 +48,52 @@ function slugifyDomain(targetPaths) {
     .replace(/^-+|-+$/g, '')
     .slice(0, 36) || 'module';
   return slug;
+}
+
+function disambiguateDomainSlug(targetPaths, existingAgents = []) {
+  const baseSlug = slugifyDomain(targetPaths);
+  const candidateId = `artifice-${baseSlug}`;
+  const conflict = existingAgents.find(a => a.id === candidateId);
+  if (!conflict) return baseSlug;
+  const overlaps = (conflict.paths ?? []).some(ap => targetPaths.some(tp => inside(tp, ap) || inside(ap, tp)));
+  if (overlaps) return baseSlug;
+  const parts = String(targetPaths[0] ?? '').replace(/\\/g, '/').split('/').filter(Boolean);
+  for (let i = parts.length - 2; i >= 0; i--) {
+    const seg = parts[i].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    if (!seg || CATCHALL_ROOTS.has(seg)) continue;
+    const alt = `${seg}-${baseSlug}`.slice(0, 44);
+    if (!existingAgents.some(a => a.id === `artifice-${alt}`)) return alt;
+  }
+  return `${baseSlug}-sub`;
+}
+
+export function validateEntityCompositionQuality({
+  targetPaths = [],
+  authoredFiles = [],
+  thirdPartyFiles = [],
+  specialistMarkdown = '',
+  dossierMarkdown = '',
+  dossierPath = ''
+} = {}) {
+  const checks = [];
+  const hasCatchall = targetPaths.some(tp => CATCHALL_ROOTS.has(String(tp).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()));
+  checks.push({ id: 'no_generic_root', passed: !hasCatchall });
+  checks.push({ id: 'has_authored_evidence', passed: authoredFiles.length > 0 });
+  checks.push({ id: 'dossier_non_empty', passed: Boolean(dossierPath && typeof dossierMarkdown === 'string' && dossierMarkdown.trim().length > 40) });
+  const requiredSections = ['## Objetivo', '## Quando utilizar', '## Quando não utilizar', '## Escopo permitido', '## Conhecimentos que devem ser consultados', '## Verificações necessárias'];
+  const missingSections = specialistMarkdown
+    ? requiredSections.filter(sec => !specialistMarkdown.includes(sec))
+    : [];
+  checks.push({ id: 'specialist_sections_complete', passed: missingSections.length === 0, missingSections });
+  const thirdPartyBoundaryClean = !targetPaths.some(tp => THIRD_PARTY_RE.test(tp));
+  checks.push({ id: 'third_party_excluded_from_authored_scope', passed: thirdPartyBoundaryClean });
+  const passed = checks.every(c => c.passed);
+  return {
+    passed,
+    authoredFilesCount: authoredFiles.length,
+    thirdPartyFilesCount: thirdPartyFiles.length,
+    checks
+  };
 }
 
 function buildDossierMarkdown({ domainSlug, title, targetPaths, systems, fileCount, runtimeFiles, editorFiles, dependencies, reason }) {
@@ -152,7 +200,10 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
   ensureTable(db);
   id(projectId, 'projectId');
   const absRoot = realpathSync(root);
-  const targetPaths = impactPaths(Array.isArray(opts.targetPaths) && opts.targetPaths.length ? opts.targetPaths : ['.']);
+  const targetPaths = impactPaths(Array.isArray(opts.targetPaths) && opts.targetPaths.length ? opts.targetPaths : []);
+  if (targetPaths.some(tp => CATCHALL_ROOTS.has(tp.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()))) {
+    fail('INVALID_INPUT', 'Generic root ("." / "Assets" / "src") cannot be used as an authored specialist domain; target specific subsystem paths');
+  }
   const reason = String(opts.reason ?? 'Detected unmapped domain or incremental subsystem growth').trim().slice(0, 1000);
   const missionId = opts.missionId ? id(opts.missionId, 'missionId') : null;
 
@@ -176,12 +227,20 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
     ...subtreeFiles,
     ...matchingSystems.flatMap(s => s.files ?? []).filter(f => targetPaths.some(tp => inside(f, tp)))
   ])].sort();
-  const fileCount = discoveredFiles.length;
-  const runtimeFiles = discoveredFiles.filter(f => /(?:^|\/)Runtime(?:\/|$)/i.test(f) || (!/(?:^|\/)Editor(?:\/|$)/i.test(f) && !/Test/i.test(f))).length;
-  const editorFiles = discoveredFiles.filter(f => /(?:^|\/)Editor(?:\/|$)/i.test(f)).length;
-  const asmdefs = discoveredFiles.filter(f => f.endsWith('.asmdef'));
+  const thirdPartyFiles = discoveredFiles.filter(f => THIRD_PARTY_RE.test(f));
+  const authoredFiles = discoveredFiles.filter(f => !THIRD_PARTY_RE.test(f));
+  const excludedThirdPartyDirs = [...new Set(thirdPartyFiles.map(f => {
+    const m = f.match(/^(.*?(?:Plugins|ThirdParty|Vendor|External|node_modules|Packages\/com\.[^/]+))/i);
+    return m ? m[1] : f;
+  }))].sort();
+  const fileCount = authoredFiles.length;
+  const runtimeFiles = authoredFiles.filter(f => /(?:^|\/)Runtime(?:\/|$)/i.test(f) || (!/(?:^|\/)Editor(?:\/|$)/i.test(f) && !/Test/i.test(f))).length;
+  const editorFiles = authoredFiles.filter(f => /(?:^|\/)Editor(?:\/|$)/i.test(f)).length;
+  const asmdefs = authoredFiles.filter(f => f.endsWith('.asmdef'));
   const hasRuntimeEditorSplit = runtimeFiles > 0 && editorFiles > 0;
-  const dependencies = [...new Set(matchingSystems.flatMap(s => s.dependencies ?? []))].slice(0, 20);
+  // Never propagate spurious dependencies from catch-all root containers (e.g. Assets or .)
+  const specificSystems = matchingSystems.filter(s => !CATCHALL_ROOTS.has(String(s.rootPath ?? '').toLowerCase()) && s.looseParentContainer !== true);
+  const dependencies = [...new Set(specificSystems.flatMap(s => s.dependencies ?? []))].slice(0, 20);
 
   // Check current coverage gaps against catalog & foundation session
   const unmappedFromCatalog = targetPaths.filter(tp => !existingAgents.some(a => (a.paths ?? []).some(ap => inside(tp, ap) || inside(ap, tp))));
@@ -365,24 +424,38 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
     .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
 
   const closest = scoredSpecialists[0] ?? null;
-  const domainSlug = slugifyDomain(targetPaths);
+  const domainSlug = disambiguateDomainSlug(targetPaths, existingAgents);
   const proposedSpecialistId = `artifice-${domainSlug}`;
   const title = domainSlug.split('-').map(w => w[0]?.toUpperCase() + w.slice(1)).join(' ');
+  const dossierPath = `docs/magicarchive/dossiers/${domainSlug}.md`;
+  const authoredTargetPaths = targetPaths.filter(tp => !THIRD_PARTY_RE.test(tp));
 
-  // Heuristic: do NOT auto-create a specialist for trivial <=2 file additions without multi-assembly/runtime-editor boundaries
-  const complexityPoints =
-    (fileCount >= 4 ? 2 : fileCount >= 2 ? 1 : 0) +
-    (hasRuntimeEditorSplit ? 2 : 0) +
-    (asmdefs.length >= 2 ? 2 : asmdefs.length === 1 ? 1 : 0) +
-    (matchingSystems.length >= 2 ? 1 : 0);
+  // Heuristic: do NOT auto-create a specialist for trivial <=2 file additions without multi-assembly/runtime-editor boundaries or when only third-party code exists
+  const complexityPoints = authoredTargetPaths.length === 0 || authoredFiles.length === 0
+    ? 0
+    : (fileCount >= 4 ? 2 : fileCount >= 2 ? 1 : 0) +
+      (hasRuntimeEditorSplit ? 2 : 0) +
+      (asmdefs.length >= 2 ? 2 : asmdefs.length === 1 ? 1 : 0) +
+      (specificSystems.length >= 2 ? 1 : 0);
 
   const recommendedStrategy = complexityPoints >= 3 ? 'create_dedicated_specialist' : 'expand_existing_specialist';
+
+  const dossierMarkdown = buildDossierMarkdown({ domainSlug, title, targetPaths: authoredTargetPaths.length ? authoredTargetPaths : targetPaths, systems: specificSystems, fileCount, runtimeFiles, editorFiles, dependencies, reason });
+  const specialistMarkdown = buildSpecialistSkillMarkdown({ specialistId: proposedSpecialistId, title, domainSlug, targetPaths: authoredTargetPaths.length ? authoredTargetPaths : targetPaths, runtimeFiles, editorFiles, dependencies, reason });
+  const qualityGate = validateEntityCompositionQuality({
+    targetPaths,
+    authoredFiles,
+    thirdPartyFiles,
+    specialistMarkdown,
+    dossierMarkdown,
+    dossierPath
+  });
 
   const expandDelta = closest ? {
     strategy: 'expand_existing_specialist',
     recommended: recommendedStrategy === 'expand_existing_specialist',
     targetSpecialistId: closest.id,
-    addedPaths: unmappedFromCatalog.length ? unmappedFromCatalog : targetPaths,
+    addedPaths: unmappedFromCatalog.length ? unmappedFromCatalog.filter(tp => !THIRD_PARTY_RE.test(tp)) : authoredTargetPaths,
     score: closest.score,
     pros: [
       `Reuses existing ${closest.id} without adding specialist count or routing overlap`,
@@ -394,9 +467,9 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
     ].filter(Boolean),
     deltaFiles: [
       {
-        path: `docs/magicarchive/dossiers/${domainSlug}.md`,
-        action: existsSync(join(absRoot, `docs/magicarchive/dossiers/${domainSlug}.md`)) ? 'update' : 'create',
-        content: buildDossierMarkdown({ domainSlug, title, targetPaths, systems: matchingSystems, fileCount, runtimeFiles, editorFiles, dependencies, reason })
+        path: dossierPath,
+        action: existsSync(join(absRoot, dossierPath)) ? 'update' : 'create',
+        content: dossierMarkdown
       }
     ]
   } : null;
@@ -405,18 +478,19 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
     strategy: 'create_dedicated_specialist',
     recommended: recommendedStrategy === 'create_dedicated_specialist',
     proposedSpecialistId,
+    dossierPath,
     ownershipScope: {
       primaryOwner: proposedSpecialistId,
-      include: targetPaths,
-      exclude: []
+      include: authoredTargetPaths.length ? authoredTargetPaths : targetPaths,
+      exclude: excludedThirdPartyDirs
     },
     routingTriggers: [
-      ...targetPaths,
+      ...(authoredTargetPaths.length ? authoredTargetPaths : targetPaths),
       title,
       ...(hasRuntimeEditorSplit ? ['Runtime + Editor tooling separation'] : [])
     ],
     pros: [
-      `Dedicated OwnershipScope for ${targetPaths.join(', ')} (${fileCount} files, ${asmdefs.length} asmdef(s))`,
+      `Dedicated OwnershipScope for ${(authoredTargetPaths.length ? authoredTargetPaths : targetPaths).join(', ')} (${fileCount} authored files, ${asmdefs.length} asmdef(s))`,
       hasRuntimeEditorSplit ? 'Preserves strict Runtime vs Editor separation without polluting other specialists' : 'Clear routing isolation for future missions'
     ],
     cons: [
@@ -427,12 +501,12 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
       {
         path: `.agents/skills/${proposedSpecialistId}/SKILL.md`,
         action: existsSync(join(absRoot, `.agents/skills/${proposedSpecialistId}/SKILL.md`)) ? 'update' : 'create',
-        content: buildSpecialistSkillMarkdown({ specialistId: proposedSpecialistId, title, domainSlug, targetPaths, runtimeFiles, editorFiles, dependencies, reason })
+        content: specialistMarkdown
       },
       {
-        path: `docs/magicarchive/dossiers/${domainSlug}.md`,
-        action: existsSync(join(absRoot, `docs/magicarchive/dossiers/${domainSlug}.md`)) ? 'update' : 'create',
-        content: buildDossierMarkdown({ domainSlug, title, targetPaths, systems: matchingSystems, fileCount, runtimeFiles, editorFiles, dependencies, reason })
+        path: dossierPath,
+        action: existsSync(join(absRoot, dossierPath)) ? 'update' : 'create',
+        content: dossierMarkdown
       }
     ]
   };
@@ -462,12 +536,16 @@ export function proposeIncrementalEvolution(db, projectId, root, opts = {}) {
     investigation: {
       boundedScan: true,
       discoveredFilesCount: fileCount,
+      authoredFilesCount: authoredFiles.length,
+      thirdPartyFilesCount: thirdPartyFiles.length,
+      excludedThirdPartyDirs,
       runtimeFilesCount: runtimeFiles,
       editorFilesCount: editorFiles,
       hasRuntimeEditorSplit,
       asmdefs,
       dependencies,
-      matchingSystems: matchingSystems.map(s => ({ id: s.id, rootPath: s.rootPath, fileCount: (s.files ?? []).length })),
+      qualityGate,
+      matchingSystems: specificSystems.map(s => ({ id: s.id, rootPath: s.rootPath, fileCount: (s.files ?? []).length })),
       unmappedFromCatalog,
       impactGaps: impact.gaps.map(g => g.id),
       closestExistingSpecialist: closest,
@@ -552,6 +630,10 @@ export function applyIncrementalEvolution(db, _dataDir, projectId, root, { evolu
   const untouchedAgentsCount = catalog.agents.length;
 
   if (strategy === 'create_dedicated_specialist') {
+    const resolvedDossier = chosen.dossierPath ?? `docs/magicarchive/dossiers/${slugifyDomain(proposal.targetPaths)}.md`;
+    if (!existsSync(resolveSafeProjectPath(absRoot, resolvedDossier, { allowedPrefixes: ['docs/magicarchive/'] }).fullPath)) {
+      fail('MISSING_DOSSIER_REFERENCE', `Cannot materialize specialist referencing missing dossier: ${resolvedDossier}`, 422);
+    }
     const slug = slugifyDomain(proposal.targetPaths);
     const existsIdx = catalog.agents.findIndex(a => a.id === chosen.proposedSpecialistId);
     const entry = {
@@ -559,9 +641,10 @@ export function applyIncrementalEvolution(db, _dataDir, projectId, root, { evolu
       title: slug.split('-').map(w => w[0]?.toUpperCase() + w.slice(1)).join(' '),
       role: 'builder',
       family: 'artifice',
-      paths: proposal.targetPaths,
+      paths: chosen.ownershipScope?.include ?? proposal.targetPaths,
+      exclusions: chosen.ownershipScope?.exclude ?? [],
       systems: [slug],
-      dossier: `docs/magicarchive/dossiers/${slug}.md`,
+      dossier: resolvedDossier,
       skillPath: `.agents/skills/${chosen.proposedSpecialistId}/SKILL.md`,
       triggers: chosen.routingTriggers ?? proposal.targetPaths,
       lifecycleState: 'active'
@@ -572,6 +655,22 @@ export function applyIncrementalEvolution(db, _dataDir, projectId, root, { evolu
     const existing = catalog.agents.find(a => a.id === chosen.targetSpecialistId);
     if (existing) {
       existing.paths = [...new Set([...(existing.paths ?? []), ...(chosen.addedPaths ?? proposal.targetPaths)])];
+      if (existing.dossier && !existsSync(join(absRoot, existing.dossier))) {
+        const stubPath = resolveSafeProjectPath(absRoot, existing.dossier, { allowedPrefixes: ['docs/magicarchive/'] }).fullPath;
+        const stub = buildDossierMarkdown({
+          domainSlug: existing.id.replace(/^artifice-/, ''),
+          title: existing.title ?? existing.id,
+          targetPaths: existing.paths,
+          systems: [],
+          fileCount: proposal.investigation?.authoredFilesCount ?? 0,
+          runtimeFiles: proposal.investigation?.runtimeFilesCount ?? 0,
+          editorFiles: proposal.investigation?.editorFilesCount ?? 0,
+          dependencies: proposal.investigation?.dependencies ?? [],
+          reason: `Dossiê mínimo fundamentado criado ao expandir ${existing.id}`
+        });
+        writeAtomic(stubPath, stub);
+        appliedFiles.push({ path: existing.dossier, action: 'create', sha256: hash(stub) });
+      }
     }
   }
   writeAtomic(catalogPath, JSON.stringify(catalog, null, 2) + '\n');

@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M1.1
-currentSlice: M1.2
+lastCompletedSlice: M1.2
+currentSlice: M1.3
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -13,25 +13,23 @@ commits:
   - 274618f466c88716367ab412bd00934b0ee1557a
   - 0500cd3176108f84633484e6c794f96e0d802f61
   - 561dde5db790549553f55cf6d8ab9137f1a70d66
+  - 3c5be8176d054ca662345843a2c0b14f94e8ae3f
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - packages/domain/mages.mjs
-  - packages/project-kit/importer.mjs
-  - tests/v6-m1-1-mage-catalog.test.mjs
+  - packages/project-kit/foundation/incremental-evolution.mjs
+  - tests/v6-m1-2-entity-composition.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
-  - command: "node --test tests/v6-m1-1-mage-catalog.test.mjs tests/importer.test.mjs tests/v554-m7-incremental-evolution.test.mjs tests/v554-post-recovery-fixes.test.mjs"
-    result: "pass 8/8 (exit 0, 7.57s) em 2026-12-10"
-  - command: "node --test tests/v6-m0-6-portability.test.mjs"
-    result: "pass 2/2 (exit 0, 2.54s) em 2026-12-10"
-  - command: "node --test tests/migrations-backup-release.test.mjs"
-    result: "pass 5/5 (exit 0, 13.39s) em 2026-12-10"
+  - command: "node --test tests/v6-m1-2-entity-composition.test.mjs tests/v554-m7-incremental-evolution.test.mjs tests/v554-post-recovery-fixes.test.mjs tests/v554-m8-upgrade-and-mission-recovery.test.mjs"
+    result: "pass 7/7 (exit 0, 8.01s) em 2026-12-10"
+  - command: "node --test tests/v6-m1-1-mage-catalog.test.mjs tests/importer.test.mjs"
+    result: "pass 4/4 (exit 0) em 2026-12-10"
 blockers:
-  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; Gate M0 completo em fixtures locais, provas host real pendentes em M7.2/M7.3"
-nextSlice: "M1.2 — Composição incremental de entidades robustas (integridade de dossiês, exclusão de propagação espúria por Assets, separação autoral/terceiros e quality gates)"
-nextAction: "Inspecionar packages/project-kit/foundation/incremental-evolution.mjs e quality-gates para endurecer validação de dossiês, paths Assets/terceiros e fixtures Unity/C#/JS/genérico"
+  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
+nextSlice: "M1.3 — Materializador de Custom Agents (manifest/hash/CAS/diff/rollback, gate por contrato host verificado e separação gravação vs discovery)"
+nextAction: "Inspecionar packages/project-kit/academy/staging.mjs e packages/adapter-antigravity/ para construir materializador de Custom Agents seguro com testes em tests/v6-m1-3-agent-materializer.test.mjs"
 ```
 
 ## Ledger de Fatias V6
@@ -44,7 +42,8 @@ nextAction: "Inspecionar packages/project-kit/foundation/incremental-evolution.m
 | **M0.4** | `implemented_tested` | `274618f` | Adicionado `computeClosureGates` em `diagnoseRow` (separando `runFinished`, `implemented`, `validated`, `archived`, critérios pendentes/falhos, `staleHomologation` e `nextAction`), endurecido `validateMission` (CAS por `expectedPlanVersion`/`expectedPlanHash`, aceite agrupado somente de critérios humanos, bloqueio de falhos/arquivados), liberado arquivamento oficial pelo `local_user` sem fabricar validação (`validated_archive` vs `unvalidated_archive`), e atualizado `PersistentMissionsPanel.tsx`. `10/10 pass` + dashboard `typecheck`/`build` ok. Push confirmado. | Seguir para `M0.5`. |
 | **M0.5** | `implemented_tested` | `0500cd3` | Executados probes não invasivos `agy 1.5.27` (`--version`, `--help`, `plugin`, `mcp`, `agent`, `models`, `usage`), atualizado `packages/diagnostics/capabilities.mjs` (`KNOWN.agy`, `evaluateHostCompatibility`), documentada matriz de capacidades + auditoria UX/erros em `V6_CAPABILITIES.md`, e adicionados testes em `tests/v6-m0-5-capabilities.test.mjs` (`5/5 pass`). Push confirmado. | Seguir para `M0.6`. |
 | **M0.6** | `implemented_tested` | `561dde5` | Adicionado `rebindProjectRoot` em `packages/project-kit/project-identity.mjs` (UUID persistente, `legacyRootAliases`, validação de colisão/UUID/symlink, atualização oficial de `project_activations.root_path`, rotação de credenciais locais) e `packages/project-kit/portability/library-bundle.mjs` (`exportLibraryBundle` sem segredos/locks + `importLibraryBundle` com dry-run, validação traversal/symlink/hash/downgrade/destino ocupado e rollback transacional). `v6-m0-6-portability` `2/2 pass`, `migrations-backup-release` `5/5 pass`. Push confirmado. | Gate M0 completo em fixtures! |
-| **M1.1** | `implemented_tested` | *(commit desta fatia)* | Criado `packages/domain/mages.mjs` (`AgentDefinition`, `AgentProjection`, `AgentInstance`, `detectCatalogCollisions`, `selectContextualMages`) e integrado em `packages/project-kit/importer.mjs` (`loadCatalog` com `projectId` e verificação de `SKILL.md` vs mago executável, colisões de ownership/ID, precedência local vs global e versões semver/inteiro). `8/8 pass`. | Seguir para `M1.2` (composição incremental e integridade de dossiês). |
+| **M1.1** | `implemented_tested` | `3c5be81` | Criado `packages/domain/mages.mjs` (`AgentDefinition`, `AgentProjection`, `AgentInstance`, `detectCatalogCollisions`, `selectContextualMages`) e integrado em `packages/project-kit/importer.mjs` (`loadCatalog` com `projectId` e verificação de `SKILL.md` vs mago executável, colisões de ownership/ID, precedência local vs global e versões semver/inteiro). `8/8 pass`. Push confirmado. | Seguir para `M1.2`. |
+| **M1.2** | `implemented_tested` | *(commit desta fatia)* | Endurecido `packages/project-kit/foundation/incremental-evolution.mjs` com `validateEntityCompositionQuality`, rejeição de raízes genéricas (`Assets`/`.`/`src`), exclusão de propagação de dependências por sistemas catch-all, separação autoral vs terceiros (`Plugins`/`ThirdParty`/`Vendor`/`node_modules`), desambiguação de homônimos (`disambiguateDomainSlug`), e cura de referência de dossiê ausente. `7/7 pass`. | Seguir para `M1.3` (materializador de Custom Agents). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.
