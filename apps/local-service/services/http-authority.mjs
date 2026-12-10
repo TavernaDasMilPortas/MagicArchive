@@ -178,10 +178,17 @@ const groups=[
     ]
   }
 ];
+// These service families already require creator authority in their handlers.
+// Mirror that boundary here rather than exposing misleading project-scoped entries.
+const creatorFamilies=['/api/v1/core-improvements','/api/v1/promotion-gates','/api/v1/entity-evolution','/api/v1/controlled-experiments','/api/v1/chambers','/api/v1/experiments','/api/v1/evaluations','/api/v1/worktrees','/api/v1/contracts','/api/v1/global-guild'];
+const creatorFamily=path=>path!=='/api/v1/global-guild/summary'&&creatorFamilies.some(x=>path===x||path.startsWith(x+'/'));
+const creatorExact=new Set(['/api/v1/learning/continuous-signals/propose']);
+const creatorReads=new Set(['/api/export','/api/v1/pilot/evidence','/api/v1/policy/task-authorizations','/api/v1/shared-authority','/api/v1/project-identity','/api/v1/observatory']);
+export function readRule(path){return {role:creatorFamily(path)||creatorReads.has(path)||path.startsWith('/api/update/')?'local_user':'project_scoped',effect:'contextual_read'};}
 const exact=new Map();
 for(const g of groups)for(const path of g.paths){
  if(exact.has('POST '+path))throw Error('Duplicate mutation route '+path);
- exact.set('POST '+path,Object.freeze({role:g.role,effect:g.effect}));
+ exact.set('POST '+path,Object.freeze({role:creatorFamily(path)||creatorExact.has(path)?'local_user':g.role,effect:g.effect}));
 }
 for(const path of ['/api/v1/observatory','/api/v1/observatory/quota','/api/metrics/telemetry'])exact.set('DELETE '+path,Object.freeze({role:'local_user',effect:'consent_or_presentation'}));
 exact.set('PATCH /api/foundation/risks',Object.freeze({role:'project_scoped',effect:'declaration_or_proposal'}));
@@ -204,7 +211,11 @@ export function mutationRule(method,path){
 }
 export function mutationInventory(){return {fixed:[...exact].map(([route,r])=>({route,...r})),dynamic:dynamic.map(([pattern,role,effect])=>({method:'POST',pattern:pattern.source,role,effect}))};}
 export function authorizeMutation(actor,method,path){
- if(method==='GET'||method==='HEAD')return null;
+ if(method==='GET'||method==='HEAD'){
+  const r=readRule(path);
+  if(r.role==='local_user'&&actor?.admin!==true)fail('POLICY_DENIED','Local creator authority required for this read',403);
+  return null;
+ }
  const rule=mutationRule(method,path);
  if(!rule)fail('NOT_FOUND','No registered mutation route',404);
  if(!actor||(rule.role==='local_user'&&actor.admin!==true)||(!actor.admin&&typeof actor.project!=='string'))fail('POLICY_DENIED','Local creator authority required for this route',403);

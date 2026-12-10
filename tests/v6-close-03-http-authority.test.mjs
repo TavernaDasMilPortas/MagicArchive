@@ -26,3 +26,13 @@ test('CLOSE-02/05: explicit HTTP mutation inventory denies unknown routes and pr
  const literals=[...source.matchAll(/req\\.method\\s*===\\s*['"]POST['"]\\s*&&\\s*u\\.pathname\\s*===\\s*['"]([^'"]+)['"]|u\\.pathname\\s*===\\s*['"]([^'"]+)['"]\\s*&&\\s*req\\.method\\s*===\\s*['"]POST['"]/g)].map(m=>m[1]??m[2]);
  for(const path of literals)assert(mutationRule('POST',path),'Unregistered literal mutation: '+path);
 });
+
+ test('N1: creator-only read and nested service families share the same admission boundary',()=>{
+ const agent={admin:false,project:'p'},user={admin:true};
+ for(const path of ['/api/v1/core-improvements','/api/v1/promotion-gates/read','/api/v1/evaluations/trial','/api/v1/worktrees/read','/api/v1/global-guild/adoptions','/api/v1/pilot/evidence','/api/export']){
+  assert.throws(()=>authorizeMutation(agent,'GET',path),{code:'POLICY_DENIED'});
+  assert.equal(authorizeMutation(user,'GET',path),null);
+ }
+ assert.equal(authorizeMutation(agent,'GET','/api/v1/global-guild/summary'),null);
+ for(const path of ['/api/v1/controlled-experiments/action','/api/v1/core-improvements/review','/api/v1/learning/continuous-signals/propose','/api/v1/evaluations/trials','/api/v1/global-guild/adopt-summary'])assert.throws(()=>authorizeMutation(agent,'POST',path),{code:'POLICY_DENIED'});
+});
