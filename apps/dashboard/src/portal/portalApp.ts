@@ -2,6 +2,7 @@ import { createInitialCamera, clampCameraToLayout, screenToWorld, zoomAtScreenPo
 import { hitTestWorld } from '../world/hitTest.ts';
 import type { CameraState, WorldLayout, AgentAvatar } from '../world/model.ts';
 import { McpAppTransport, type PortalSessionState, type PortalTransport } from '../transport/index.ts';
+import {mountTaskAuthorityCard} from './human-intent.ts';
 
 export type PortalSurface =
   | 'open_arcane_library'
@@ -73,7 +74,7 @@ interface PortalPayload {
     avatars?: Array<{ x: number; y: number; kind?: string; sprite?: string; label?: string; agentId?: string; state?: string; progress?: number | null; coverage?: number | null; homeRoomId?: string }>;
   };
   missions?: { available?: boolean; truncated?: boolean; items?: Array<{ id?: string; title?: string; state?: string; planVersion?: number; tasks?: Array<{ title?: string; criteria?: number }> }> };
-  selectedMission?: { available?: boolean; title?: string; state?: string; planVersion?: number; planHash?: string; baselineChanged?: boolean; tasks?: Array<{ id: string; title?: string; criteria?: Array<{ id: string; description?: string }> }>; results?: { available?: boolean; truncated?: boolean; items?: Array<{ taskId: string; criterionId: string; planVersion: number; accepted?: boolean }> }; questions?: { available?: boolean; items?: Array<{ id: string; title?: string; state?: string; stale?: boolean; expired?: boolean; options?: Array<{ label: string }> }> } };
+  selectedMission?: { available?: boolean; id?: string; title?: string; state?: string; planVersion?: number; planHash?: string; baselineChanged?: boolean; tasks?: Array<{ id: string; title?: string; criteria?: Array<{ id: string; description?: string }> }>; results?: { available?: boolean; truncated?: boolean; items?: Array<{ taskId: string; criterionId: string; planVersion: number; accepted?: boolean }> }; questions?: { available?: boolean; items?: Array<{ id: string; title?: string; state?: string; stale?: boolean; expired?: boolean; options?: Array<{ label: string }> }> } };
   curation?: { available?: boolean; truncated?: boolean; items?: Array<{ id?: string; title?: string; state?: string; sourceMissionId?: string; destination?: string }> };
   tools?: { available?: boolean; truncated?: boolean; items?: Array<{ id?: string; title?: string; state?: string; version?: number; packageHash?: string }> };
   council?: { available?: boolean; items?: Array<{ id?: string; title?: string; state?: string }> };
@@ -955,7 +956,7 @@ export function mountNativeArcanePortal(
     const coreOffline = d.activation?.coreOnline === false;
     statusConnection.textContent = coreOffline
       ? 'Projeto autorizado · Core local offline'
-      : 'Conectado · somente leitura';
+      : 'Conectado · leitura e solicitações de decisão';
     statusProject.textContent = pinnedProject ? `Projeto vinculado: ${pinnedProject}` : 'Aguardando projeto vinculado';
     if (coreOffline) {
       statusError.textContent = d.activation?.coreError
@@ -1089,6 +1090,14 @@ export function mountNativeArcanePortal(
         const sm = d.selectedMission;
         const criteriaLines = (sm.tasks ?? []).flatMap(t => (t.criteria ?? []).map(c => c.description ?? c.id)).filter(Boolean);
         roomItems.append(makeCard('Missão selecionada', `${sm.title ?? ''} · ${sm.state ?? 'ativa'} · plano v${sm.planVersion ?? 1}${criteriaLines.length ? ' · ' + criteriaLines.join(' | ') : ''}`));
+        // N1 vertical slice: request/observe the real canonical task grant.
+        // No iframe approval, and no controls when the baseline is unknown/stale.
+        if(transport.mode==='mcp_app'&&pinnedProject&&typeof sm.id==='string'&&sm.baselineChanged===false&&!['archived','validated','cancelled'].includes(sm.state??'')){
+          for(const task of sm.tasks??[]){
+            const node=mountTaskAuthorityCard({transport,projectId:pinnedProject,missionId:sm.id,taskId:task.id,title:task.title??task.id,stillCurrent:()=>!destroyed&&activeSurface==='open_arcane_missions'&&pinnedProject===d.projectId&&selectedMissionId===sm.id});
+            roomItems.append(node);
+          }
+        }
         for (const cr of criteriaLines) {
           roomItems.append(makeCard(String(cr), 'Critério fixo do plano'));
         }

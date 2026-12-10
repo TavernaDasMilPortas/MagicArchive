@@ -1037,7 +1037,7 @@ namespace MagicArchive.Setup
             try{
                 var result=await Task.Run(()=>Call(choice,expected,rev));
                 Render(result);
-                if(Convert.ToString(result["state"])=="approved"||Convert.ToString(result["state"])=="declined"){DialogResult=DialogResult.OK;}
+                if(Convert.ToString(result["state"])=="approved"||Convert.ToString(result["state"])=="declined"){busy=false;DialogResult=DialogResult.OK;}
             }catch(Exception ex){status.Text=ex.Message+" Use Atualizar estado para recuperar o recibo.";}
             finally{busy=false;UpdateButtons();}
         }

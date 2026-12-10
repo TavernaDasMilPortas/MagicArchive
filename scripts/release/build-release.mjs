@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {releaseProvenance} from './provenance.mjs';
 import {buildWindowsInstaller} from './build-installer.mjs';
+import {buildNativePortal} from '../build-native-portal.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
@@ -141,6 +142,11 @@ export function buildRelease({
     });
   }
 
+  // Always build the shipped MCP UI from source when packaging this checkout.
+  // Do not rewrite the tracked bundle: provenance remains the checked-out SHA.
+  if(resolve(rootDir)===repoRoot&&existsSync(join(rootDir,'apps/dashboard/src/portal/portalApp.ts'))){
+    buildNativePortal({outputPath:join(stageDir,'packages/mcp-server/native-portal.html')});
+  }
   for (const reqRel of REQUIRED_RELEASE_FILES) {
     if (!existsSync(join(stageDir, reqRel))) {
       throw new Error(`Staged release missing required file: ${reqRel}`);

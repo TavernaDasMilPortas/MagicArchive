@@ -53,7 +53,7 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    // One live pending intent per exact preview; bounded pending set prevents flood.
    const pending=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.expiresAt')>? ORDER BY rowid DESC LIMIT 21").all(p,at).map(view);
    const duplicate=pending.find(b=>b.previewHash===previewHash);
-   if(duplicate)fail('REVISION_CONFLICT','A current intent already exists for this exact operation',409);
+   if(duplicate)return publicView(duplicate); // recover the same pending intent after navigation/retry
    if(pending.length>=20)fail('POLICY_DENIED','Too many pending human intents',429);
    const b={schemaVersion:HUMAN_INTENT_CONTRACT_VERSION,projectId:p,intentId:'intent-'+randomUUID(),requestKey,requestHash,requestedBy:ctx.principalId,preview,previewHash,state:'pending',revision:1,createdAt:at,expiresAt:at+TTL,decision:null,receipt:null};
    db.prepare('INSERT INTO human_intents VALUES(?,?,?,?,?,?,?)').run(p,b.intentId,requestKey,b.state,b.revision,JSON.stringify(b),digest(b));

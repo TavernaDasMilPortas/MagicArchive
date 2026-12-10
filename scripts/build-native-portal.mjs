@@ -27,7 +27,7 @@ function buildEmbeddedAtlasPayload() {
   return { pages, sprites: manifest.sprites ?? {} };
 }
 
-export function buildNativePortal({ runVite = true } = {}) {
+export function buildNativePortal({ runVite = true, outputPath = outHtmlPath } = {}) {
   if (runVite) {
     const viteBin = [
       join(dashboardDir, 'node_modules/vite/bin/vite.js'),
@@ -159,9 +159,9 @@ export function buildNativePortal({ runVite = true } = {}) {
     }
   }
 
-  mkdirSync(resolve(outHtmlPath, '..'), { recursive: true });
-  writeFileSync(outHtmlPath, html, 'utf8');
-  return { ok: true, outHtmlPath, bytes, kb: Math.round(bytes / 1024) };
+  mkdirSync(resolve(outputPath, '..'), { recursive: true });
+  writeFileSync(outputPath, html, 'utf8');
+  return { ok: true, outHtmlPath:outputPath, bytes, kb: Math.round(bytes / 1024) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
