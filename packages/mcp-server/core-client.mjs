@@ -134,6 +134,12 @@ export function createCoreToolCaller(config, {
       case 'prepare_foundation_guild_plan': return api('/api/foundation/guidance/guild/prepare' + projectQuery, a);
       case 'submit_foundation_guild_plan': return api('/api/foundation/guidance/guild/submit' + projectQuery, a);
       case 'plan_orchestration': return api('/api/v1/orchestration' + projectQuery + '&missionId=' + encodeURIComponent(a.missionId));
+      case 'open_council_request': return api('/api/v1/council'+projectQuery,a);
+      case 'list_council_requests': return api('/api/v1/council'+projectQuery+'&missionId='+encodeURIComponent(a.missionId)+'&limit='+encodeURIComponent(a.limit??100));
+      case 'submit_council_opinion': {
+        const {requestId,...input}=a;
+        return api('/api/v1/council/'+encodeURIComponent(requestId)+'/opinion'+projectQuery,input);
+      }
       case 'propose_engineering_tool_use': return api('/api/v1/tool-forge/use' + projectQuery, a);
       case 'read_engineering_tool_use': return api('/api/v1/tool-forge/use' + projectQuery + '&useId=' + encodeURIComponent(a.useId));
       case 'list_engineering_tool_reuse': return api('/api/v1/tool-forge/reuse' + projectQuery + '&toolId=' + encodeURIComponent(a.toolId) + '&version=' + encodeURIComponent(a.version) + '&packageHash=' + encodeURIComponent(a.packageHash));
