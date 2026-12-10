@@ -704,7 +704,7 @@ const server = createServer(async (req, res) => {
       if(cand.successorOf&&(a.expectedCandidateRevision!==cand.revision||a.version!==cand.version||a.expectedHash!==cand.approvedHash))throw new CommandError('REVISION_CONFLICT','Successor install requires exact revision, version and approved hash',409);
       const staged=getCandidateDiff(data,project,conf.root,cid,a.version??cand.version??undefined);
       if(!staged.integrityOk||staged.computedHash!==cand.approvedHash)throw new CommandError('REVISION_CONFLICT','Staged package differs from approved hash',409);
-      requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.install',targetPaths:staged.diff.map(f=>f.path),targetHash:cand.approvedHash});
+      requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.install',targetPaths:staged.diff.map(f=>f.relativePath),targetHash:cand.approvedHash});
       const replacesExisting=Boolean(cand.successorOf)||staged.diff.some(f=>f.action==='modify');
       const gateProof=promotionGate.requireInstall({projectId:project,kind:'local_user',principalId:'local-user'},{candidateId:cid,packageHash:cand.approvedHash,gateId:a.gateId,gateHash:a.gateHash,replacesExisting});
       if(cand.successorOf&&(!gateProof||gateProof.version!==cand.version))throw new CommandError('POLICY_DENIED','Successor requires exact behavioral promotion gate',403);
