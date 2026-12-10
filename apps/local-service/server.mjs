@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
+import {openCouncil} from './services/council.mjs';
 import {openManagedWorktrees} from './services/managed-worktrees.mjs';
 import {openControlledExperiments} from './services/controlled-experiments.mjs';
 import {openChamber} from './services/chamber.mjs';
@@ -39,7 +40,7 @@ import {openScriptorium} from '../../packages/scriptorium/index.mjs';
 import {openCoreImprovements} from './services/core-improvements.mjs';
 import {captureMissionBaseline} from './services/mission-baseline.mjs';
 import {workspaceInspection} from './services/workspace-inspection.mjs';
-import {CommandError,assertShape} from '../../packages/domain/commands.mjs';
+import {CommandError,assertShape,digest} from '../../packages/domain/commands.mjs';
 import {incident} from '../../packages/project-kit/knowledge.mjs';
 import {recordDossierReview} from '../../packages/project-kit/dossier-review.mjs';
 import { drain, queueStats } from '../../packages/adapter-antigravity/queue.mjs';
@@ -270,6 +271,41 @@ const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluation
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+// Council decisions are advisory; they never replace acceptance gates.
+const council=openCouncil(store.db,{
+ validateMission:(ctx,input)=>{
+  if(!input.missionId)throw new CommandError('INVALID_INPUT','Council request requires a current mission',400);
+  const m=missions.read(ctx,input.missionId);
+  if(!m.plan||['archived','validated'].includes(m.state))throw new CommandError('INVALID_TRANSITION','Council requires a live mission plan',422);
+  if(input.taskId&&!m.plan.tasks.some(t=>t.id===input.taskId))throw new CommandError('INVALID_INPUT','Council task is outside current mission plan',400);
+  return m;
+ },
+ resolveEvidence:(ctx,request,refs)=>{
+  if(!request.missionId||!request.planHash||!refs.length)return [];
+  const current=missions.resume(ctx,request.missionId),m=current.mission;
+  if(!m.plan||m.planVersion!==request.planVersion||m.plan.hash!==request.planHash||current.baselineChanged||['archived','validated'].includes(m.state))return [];
+  const rows=store.db.prepare("SELECT evidence_id,task_id,criterion_id FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? ORDER BY rowid DESC LIMIT 500").all(ctx.projectId,m.missionId,m.planVersion);
+  const available=new Set(),seen=new Set();
+  for(const row of rows){
+   const key=row.task_id+':'+row.criterion_id;
+   if(seen.has(key))continue;seen.add(key);
+   if(request.taskId&&row.task_id!==request.taskId)continue;
+   const receipt=store.db.prepare("SELECT kind,provenance,body FROM evidence WHERE scope_id=? AND evidence_id=?").get(m.scopeId,row.evidence_id);
+   if(!receipt||receipt.kind!=='criterion_check'||receipt.provenance!=='core_file_sha256_v1')continue;
+   try{
+    const b=JSON.parse(receipt.body);
+    if(b.planHash===m.plan.hash&&b.planVersion===m.planVersion&&b.missionId===m.missionId&&b.taskId===row.task_id&&b.criterionId===row.criterion_id&&b.baselineDigest===digest(m.plan.baseline))available.add(row.evidence_id);
+   }catch{}
+  }
+  const latestManual=new Map();
+  for(const item of m.manualEvidence??[])if(item.planVersion===m.planVersion)latestManual.set(item.taskId+':'+item.criterionId,item);
+  for(const item of latestManual.values())if((!request.taskId||item.taskId===request.taskId)&&item.actor==='local-user'){
+   const ev=store.db.prepare("SELECT kind,provenance,artifact_hash FROM evidence WHERE scope_id=? AND evidence_id=?").get(m.scopeId,item.evidenceId);
+   if(ev?.kind==='human_homologation'&&ev.provenance==='local_user_manual_homologation'&&ev.artifact_hash===digest(item))available.add(item.evidenceId);
+  }
+  return refs.filter(ref=>available.has(ref));
+ }
+});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
@@ -457,8 +493,36 @@ const server = createServer(async (req, res) => {
     const project = id(u.searchParams.get('project') ?? (demo ? 'demo' : 'default'));
     if (!actor.admin && project !== actor.project) return json(res,403,u.pathname.startsWith('/api/v1/')?{error:{code:'SCOPE_DENIED',message:'Project mismatch',retryable:false},requestId:randomUUID()}:{error:'Project mismatch'});
     const conf = configs().find(c => c.projectId === project);
-    if(!demo&&conf&&sharedPeerExists(data,project)&&((req.method!=='GET'&&!['/api/v1/shared-authority','/api/v1/project-identity','/api/knowledge/search','/api/knowledge/context'].includes(u.pathname))||/^\/api\/v1\/(?:missions|questions|learning|orchestration)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
+    if(!demo&&conf&&sharedPeerExists(data,project)&&((req.method!=='GET'&&!['/api/v1/shared-authority','/api/v1/project-identity','/api/knowledge/search','/api/knowledge/context'].includes(u.pathname))||/^\/api\/v1\/(?:missions|questions|learning|orchestration|council)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
 
+    if(u.pathname==='/api/v1/council'||u.pathname.startsWith('/api/v1/council/')){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(req.method==='GET'&&u.pathname==='/api/v1/council'){
+        const missionId=u.searchParams.get('missionId');
+        if(missionId)missions.read(ctx,missionId);
+        return json(res,200,council.listRequests(ctx,{missionId,limit:Number(u.searchParams.get('limit')??100)}));
+      }
+      if(req.method==='POST'&&u.pathname==='/api/v1/council'){
+        const a=await body(req);
+        if(!a.requestId)throw new CommandError('INVALID_INPUT','Stable requestId required for recoverable submission',400);
+        return json(res,201,council.openRequest(ctx,a));
+      }
+      const match=u.pathname.match(/^\/api\/v1\/council\/([a-zA-Z0-9._:-]{1,128})(?:\/(opinion|resolve|appeal))?$/);
+      if(match){
+        const [,requestId,action]=match;
+        if(req.method==='GET'&&!action)return json(res,200,council.readRequest(ctx,requestId));
+        if(req.method==='POST'&&action){
+          const a=await body(req);
+          if(Object.hasOwn(a,'requestId'))throw new CommandError('INVALID_INPUT','Use request ID from route',400);
+          if(!Number.isSafeInteger(a.expectedRevision))throw new CommandError('INVALID_INPUT','Expected revision required',400);
+          if(action==='opinion')return json(res,200,council.submitOpinion(ctx,{...a,requestId}));
+          if(action==='resolve')return json(res,200,council.resolveRequest(ctx,{...a,requestId}));
+          if(action==='appeal')return json(res,200,council.appealDecision(ctx,{...a,requestId}));
+        }
+      }
+      return json(res,404,{error:'Council route not found'});
+    }
     if(u.pathname==='/api/v1/questions'||u.pathname.startsWith('/api/v1/questions/')){
       if(demo||!conf)return json(res,403,{error:{code:'SCOPE_DENIED',message:'Registered real project required',retryable:false},requestId:randomUUID()});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];
