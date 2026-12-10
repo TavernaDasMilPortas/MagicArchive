@@ -77,5 +77,14 @@ export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
  }
  function list(ctx){const p=project(ctx),rows=db.prepare('SELECT * FROM engineering_tool_versions WHERE project_id=? ORDER BY tool_id,version DESC LIMIT 200').all(p);return {items:rows.map(r=>({toolId:r.tool_id,version:r.version,packageHash:r.package_hash,createdAt:r.created_at,state:disposition(r).state,disposition:disposition(r),executionAuthorized:false})),limitations:['Metadata only; read an explicit version to revalidate source integrity.','At most 200 immutable versions per project.']}}
  function packageForTrial(ctx,id,v){const r=row(user(ctx),identifier(id),version(v));const pkg=validated(r);if(disposition(r).state!=='staged_review_only')fail('POLICY_DENIED','Inactive tool version',403);return pkg}
- return {stage,read,source,list,setDisposition,history,packageForTrial};
+ function verifyPackageGate(ctx,input){
+  const p=project(ctx);assertShape(input,['toolId','version','expectedPackageHash']);
+  const tid=identifier(input.toolId),v=version(input.version),r=row(p,tid,v);
+  const pkg=validated(r);
+  if(pkg.packageHash!==input.expectedPackageHash)fail('REVISION_CONFLICT','Tool package hash mismatch',409,true);
+  const disp=disposition(r);
+  if(disp.state!=='staged_review_only')fail('POLICY_DENIED',`Tool version is ${disp.state}; execution/use blocked`,403);
+  return {toolId:tid,version:v,packageHash:pkg.packageHash,state:disp.state,dispositionRevision:disp.revision,integrityVerified:true,executionAuthorized:false,requiresSandboxAndHumanReview:true};
+ }
+ return {stage,read,source,list,setDisposition,history,packageForTrial,verifyPackageGate};
 }

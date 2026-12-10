@@ -75,6 +75,21 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
   const uses=db.prepare('SELECT a.* FROM forge_mission_uses a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM forge_mission_uses b WHERE b.project_id=a.project_id AND b.use_id=a.use_id) ORDER BY a.use_id LIMIT 200').all(p).map(view).filter(x=>x.packageHash===packageHash&&x.toolId===toolId&&x.toolVersion===toolVersion&&x.state==='completed'&&x.result?.status==='observed');
   return {toolId,toolVersion,packageHash,successfulUses:uses.length,distinctMissions:new Set(uses.map(x=>x.missionId)).size,receipts:uses.map(x=>({useId:x.useId,missionId:x.missionId,useHash:x.useHash,environmentHash:x.result.evidence?.environmentHash??null})),currentDisposition:t.state,hostInvocationVerified:false,promotionAuthorized:false};
  }
+ function recommendArsenalPromotion(ctx,input){
+  const p=user(ctx);assertShape(input,['toolId','toolVersion','expectedPackageHash','minDistinctMissions'],['toolId','toolVersion','expectedPackageHash']);
+  const minMissions=Number.isSafeInteger(input.minDistinctMissions)&&input.minDistinctMissions>=1?input.minDistinctMissions:2;
+  const gate=forge.verifyPackageGate(ctx,{toolId:input.toolId,version:input.toolVersion,expectedPackageHash:input.expectedPackageHash});
+  const stats=reuse(ctx,input.toolId,input.toolVersion,input.expectedPackageHash);
+  const eligibleForHumanPromotion=gate.integrityVerified&&gate.state==='staged_review_only'&&stats.distinctMissions>=minMissions;
+  return {
+   ...stats,
+   minDistinctMissions:minMissions,
+   eligibleForHumanPromotion,
+   promotionAuthorized:false,
+   automaticPromotionBlocked:true,
+   requiresLocalUserApproval:true
+  };
+ }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM forge_mission_uses a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM forge_mission_uses b WHERE b.project_id=a.project_id AND b.use_id=a.use_id) ORDER BY a.use_id LIMIT 200').all(p).map(view)}}
- return {propose,review,execute,read,reuse,list,hasUnsettled:()=>!!db.prepare("SELECT 1 FROM forge_mission_uses a WHERE a.revision=(SELECT MAX(b.revision) FROM forge_mission_uses b WHERE b.project_id=a.project_id AND b.use_id=a.use_id) AND json_extract(a.body,'$.state') IN ('running','recovery_required') LIMIT 1").get()};
+ return {propose,review,execute,read,reuse,recommendArsenalPromotion,list,hasUnsettled:()=>!!db.prepare("SELECT 1 FROM forge_mission_uses a WHERE a.revision=(SELECT MAX(b.revision) FROM forge_mission_uses b WHERE b.project_id=a.project_id AND b.use_id=a.use_id) AND json_extract(a.body,'$.state') IN ('running','recovery_required') LIMIT 1").get()};
 }
