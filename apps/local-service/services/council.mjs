@@ -191,6 +191,30 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
     });
   }
 
+  // Typed human review is not a native agent identity. The reviewer must
+  // differ from the authenticated requester and evaluate exact Core evidence.
+  function attestHumanReview(ctx,input){
+    const p=projectOf(ctx);
+    if(ctx.kind!=='local_user')fail('POLICY_DENIED','Independent human review requires local creator authority',403);
+    assertShape(input,['requestId','expectedRevision','recommendation','evidenceRefs','reason']);
+    assertRevision(input.expectedRevision);
+    const recommendation=shortText(input.recommendation,1000),reason=shortText(input.reason,500);
+    if(!Array.isArray(input.evidenceRefs)||!input.evidenceRefs.length||input.evidenceRefs.length>20)fail('INSUFFICIENT_EVIDENCE','Exact Core evidence required',422);
+    const refs=[...new Set(input.evidenceRefs.map(x=>shortText(x,300)))],at=now();
+    return tx(()=>{
+      const cur=viewReq(db.prepare('SELECT * FROM council_requests WHERE project_id=? AND request_id=?').get(p,identifier(input.requestId)));
+      if(cur.revision!==input.expectedRevision)fail('REVISION_CONFLICT','Council revision changed',409);
+      if(cur.requesterPrincipalId!=='agent:'+p)fail('POLICY_DENIED','Requester must be a distinct authenticated project principal',403);
+      if(!['open','opinions_recorded','blocked_insufficient_evidence'].includes(cur.state)||cur.deadlineAt&&Date.parse(cur.deadlineAt)<=Date.parse(at))fail('INVALID_TRANSITION','Current open Council request required',422);
+      if(typeof validateMission==='function'&&cur.missionId){const m=validateMission(ctx,cur);if(m.planVersion!==cur.planVersion||m.plan?.hash!==cur.planHash)fail('REVISION_CONFLICT','Council plan changed',409);}
+      const verified=resolveEvidence(ctx,cur,refs);
+      if(!Array.isArray(verified)||refs.some(x=>!verified.includes(x)))fail('INSUFFICIENT_EVIDENCE','Unverified or stale review evidence',422);
+      if(cur.opinions.length>=100)fail('CAPACITY_EXCEEDED','Council opinion limit reached',409);
+      const opinion={opinionId:'opn-'+randomUUID().replace(/-/g,'').slice(0,12),authorId:'local-user',sessionId:null,runId:null,position:'human_review',recommendation,divergence:null,evidenceRefs:refs,verifiedEvidenceRefs:verified,sameActorAsRequester:false,effectiveProvenance:'local_user_typed_review',declaredProvenance:'local_user_typed_review',authorPrincipalId:'local-user',independentEvaluation:false,humanReviewAttested:true,distinctAuthenticatedPrincipal:true,reason,at};
+      return saveReq({...cur,opinions:[...cur.opinions,opinion],state:'opinions_recorded',revision:cur.revision+1,updatedAt:at});
+    });
+  }
+
   function resolveRequest(ctx, input) {
     const p = projectOf(ctx);
     assertShape(
@@ -248,6 +272,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
         preservedOpinionsCount: cur.opinions.length,
         preservedDivergencesCount: cur.divergences.length,
         independentOpinionsCount: 0,
+        humanAttestedOpinionsCount:cur.opinions.filter(o=>o.humanReviewAttested===true&&o.authorPrincipalId==='local-user').length,
         simulatedOpinionsCount: cur.opinions.filter(o => o.effectiveProvenance==='simulated_by_primary_agent').length,
         unverifiedOpinionsCount:cur.opinions.filter(o=>o.effectiveProvenance!=='simulated_by_primary_agent').length,
         appealAvailable: nextTier !== 'supreme' && outcome === 'resolved',
@@ -379,6 +404,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
     openRequest,
     submitOpinion,
     resolveRequest,
+    attestHumanReview,
     appealDecision,
     checkTimeouts,
     listRequests:(ctx,{missionId=null,limit=100}={})=>{
