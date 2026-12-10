@@ -41,7 +41,7 @@ const insidePath = (a, b) => {
   return na === nb || na.startsWith(nb + '/');
 };
 
-export function openCouncil(db, { now = () => new Date().toISOString(), resolveEvidence = () => [] } = {}) {
+export function openCouncil(db, { now = () => new Date().toISOString(), resolveEvidence = () => [], validateMission = null } = {}) {
   ensureCouncilTables(db);
 
   function projectOf(ctx) {
@@ -99,6 +99,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
     const requestId = input.requestId ? identifier(input.requestId) : `cnl-${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const requesterId = identifier(input.requesterId);
     const question = shortText(input.question, 1500);
+    const mission = typeof validateMission==='function'?validateMission(ctx,input):null;
     const riskLevel = ['R1', 'R2', 'R3', 'R4'].includes(input.riskLevel) ? input.riskLevel : (input.tier === 'supreme' ? 'R3' : 'R1');
     const participants = Array.isArray(input.participants) ? [...new Set(input.participants.map(identifier))].slice(0, 16) : [];
     const evidenceRefs = Array.isArray(input.evidenceRefs) ? input.evidenceRefs.map(x => shortText(x, 300)).slice(0, 20) : [];
@@ -118,6 +119,8 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
         requesterIdentityStatus:'authenticated_project_principal_not_native_instance',
         tier: input.tier,
         missionId: input.missionId ? identifier(input.missionId) : null,
+        planVersion:mission?.planVersion??null,
+        planHash:mission?.plan?.hash??null,
         taskId: input.taskId ? identifier(input.taskId) : null,
         requesterId,
         requesterSessionId: input.sessionId ? identifier(input.sessionId) : null,
