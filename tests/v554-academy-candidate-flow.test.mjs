@@ -228,26 +228,31 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
         `--user-data-dir=${chromeProfile}`,
         '--no-first-run',
         '--disable-gpu', '--no-default-browser-check', '--disable-background-timer-throttling',
-        `${baseUrl}/#${adminToken}`
+        'about:blank'
       ], { stdio: ['ignore','pipe','pipe'], windowsHide:true });
       chrome.stderr.on('data',d=>{browserOutput=(browserOutput+d.toString()).slice(-16000)});
       chrome.stdout.on('data',d=>{browserOutput=(browserOutput+d.toString()).slice(-16000)});
 
-      let targets = [];
-      for (let i = 0; i < 200; i++) {
+      // DevToolsActivePort is written by this isolated Chrome instance.
+      // Do not assume its launch URL was opened or parse credentials from logs.
+      let endpoint = null;
+      for (let i = 0; i < 250; i++) {
         if(chrome.exitCode!==null)break;
-        const match=browserOutput.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if(match)try {
-          const endpoint=match[1].replace(/^ws:/,'http:').replace(/\/devtools\/browser\/.*$/,'');
-          const r=await fetch(endpoint+'/json/list',{signal:AbortSignal.timeout(1500)});
-          targets=await r.json();
-          if(targets.some(t=>t.type==='page'&&t.webSocketDebuggerUrl&&t.url.startsWith(baseUrl+'/')))break;
+        try{
+          const port=Number(readFileSync(join(chromeProfile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0]);
+          if(Number.isInteger(port)&&port>0&&port<=65535){
+            const candidate='http://127.0.0.1:'+port;
+            const r=await fetch(candidate+'/json/version',{signal:AbortSignal.timeout(1500)});
+            if(r.ok&&(await r.json()).webSocketDebuggerUrl){endpoint=candidate;break;}
+          }
         }catch{}
         await delay(100);
       }
-      const pageTarget=targets.find(t=>t.type==='page'&&t.webSocketDebuggerUrl&&t.url.startsWith(baseUrl+'/'));
-      assert.ok(pageTarget,'Chrome CDP did not expose the intended dashboard page; exit='+chrome.exitCode);
-
+      assert.ok(endpoint,'Chrome CDP endpoint not ready; exit='+chrome.exitCode);
+      const targetResponse=await fetch(endpoint+'/json/new?about:blank',{method:'PUT',signal:AbortSignal.timeout(5000)});
+      assert.equal(targetResponse.ok,true,'Chrome failed to create isolated page target');
+      const pageTarget=await targetResponse.json();
+      assert.ok(pageTarget.type==='page'&&pageTarget.webSocketDebuggerUrl,'Chrome CDP did not create the intended target');
       const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
       await once(ws, 'open');
       let msgId = 0;
@@ -276,9 +281,12 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
       };
 
       await cdp('Runtime.enable');
+      await cdp('Page.enable');
+      const navigation=await cdp('Page.navigate',{url:`${baseUrl}/#${adminToken}`});
+      assert.equal(navigation.errorText,undefined,'Dashboard navigation failed');
       let academyReady=false;
       for(let i=0;i<150;i++){
-        academyReady=await evalJs(`Array.from(document.querySelectorAll('nav button')).some(b=>b.textContent.includes('Academia')&&!b.disabled)`);
+        academyReady=await evalJs(`location.origin === ${JSON.stringify(baseUrl)} && Array.from(document.querySelectorAll('nav button')).some(b=>b.textContent.includes('Academia')&&!b.disabled)`);
         if(academyReady)break;
         await delay(100);
       }
