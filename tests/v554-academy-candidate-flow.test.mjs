@@ -354,6 +354,37 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
     const candAfter = snapAfter.json.candidates.find(c => c.candidateId === 'artifice-pixel-art-studio');
     assert.equal(candAfter.state, 'installed');
     assert.equal(candAfter.revision, 2);
+    // CLOSE-14: real staging and replay on a disposable project. A reported
+    // activation is deliberately not a native host proof.
+    const v1Bytes=readFileSync(installedSkill,'utf8');
+    const activated=await api('/api/decision',{method:'POST',body:{eventType:'candidate.activated',payload:{candidateId:candAfter.candidateId,hostDefinitionId:'fixture-skill',reason:'Synthetic local activation report'},evidenceRefs:['fixture:manual-report']}});
+    assert.equal(activated.status,200,JSON.stringify(activated.json));
+    const prep2=await api('/api/academy/prepare',{token:agentToken,method:'POST',body:{candidateId:candAfter.candidateId,role:'builder',targetKind:'skill',title:'Artifice · Pixel Art Studio v2',description:'Synthetic successor',competencies:['pixel-art'],paths:['Assets/Fragmentos/Tools/PixelArtStudio'],acceptance:['Fixture only'],version:2}});
+    assert.equal(prep2.status,200,JSON.stringify(prep2.json));
+    const newHash=prep2.json.manifest.packageHash;
+    assert.notEqual(newHash,stagedHash);
+    const successor=await api('/api/events',{token:agentToken,method:'POST',body:{eventId:randomUUID(),projectId:pid,eventType:'candidate.proposed',source:'agent',sessionId:'s2',runId:'r3',agentDefinitionId:'guild.archmage',payload:{candidateId:candAfter.candidateId,title:'Synthetic v2',reason:'Versioned successor fixture',alternatives:'Keep v1',version:2}}});
+    assert.equal(successor.status,200,JSON.stringify(successor.json));
+    const next=(await api('/api/snapshot')).json.candidates.find(c=>c.candidateId===candAfter.candidateId);
+    assert.equal(next.version,2);
+    assert.equal(next.revision,3);
+    assert.equal(next.successorOf.version,1);
+    assert.equal(next.installedRecord.version,1);
+    assert.equal(next.lastActivation.provenance,'local_user_report_not_native_proof');
+    assert.equal(next.approvedHash,null);
+    assert.equal(readFileSync(installedSkill,'utf8'),v1Bytes);
+    const binding={candidateId:next.candidateId,version:2,packageHash:newHash,expectedCandidateRevision:next.revision};
+    const trial2=await api('/api/events',{token:agentToken,method:'POST',body:{eventId:randomUUID(),projectId:pid,eventType:'candidate.trialed',source:'agent',sessionId:'s2',runId:'r3',agentDefinitionId:'guild.archmage',payload:{...binding,summary:'Synthetic trial report'},evidenceRefs:['fixture:trial']}});
+    assert.equal(trial2.status,200,JSON.stringify(trial2.json));
+    const review2={eventType:'candidate.reviewed',payload:{...binding,reviewer:'local-user',decision:'recommend_approve',reason:'Synthetic review'},evidenceRefs:['fixture:review']};
+    assert.equal((await api('/api/decision',{method:'POST',body:{...review2,payload:{...review2.payload,expectedCandidateRevision:2}}})).status,409);
+    assert.equal((await api('/api/decision',{method:'POST',body:review2})).status,200);
+    const approved2=await api('/api/decision',{method:'POST',body:{eventType:'candidate.approved',payload:{...binding,reason:'Approve staging only'},evidenceRefs:['fixture:approval']}});
+    assert.equal(approved2.status,200,JSON.stringify(approved2.json));
+    const denied=await api('/api/academy/install',{method:'POST',body:{candidateId:next.candidateId,version:2,expectedCandidateRevision:next.revision,expectedHash:newHash}});
+    assert.equal(denied.status,403,JSON.stringify(denied.json));
+    assert.equal(readFileSync(installedSkill,'utf8'),v1Bytes,'missing behavioral gate must preserve v1');
+
   } finally {
     const waitExit = (proc) => proc && proc.exitCode === null && proc.signalCode === null
       ? Promise.race([once(proc, 'exit').catch(() => {}), delay(2000)])
