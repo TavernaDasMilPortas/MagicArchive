@@ -176,6 +176,13 @@ export function applyAgentMaterialization({
   if (!preview.ready) fail(preview.blockedReason ?? 'HOST_CONTRACT_UNVERIFIED', preview.message ?? 'Preview is blocked', 422);
   if (preview.previewHash !== expectedPreviewHash) fail('REVISION_CONFLICT', 'Materialization preview hash mismatch', 409, true);
 
+  const {previewHash,files,...meta}=preview;
+  if(!Array.isArray(files)||files.length!==2||digest({...meta,files:files.map(({content,...f})=>f)})!==previewHash)fail('INTEGRITY_FAILED','Materialization preview altered',422);
+  const definitionId=id(preview.definitionId,'definitionId');
+  const surface=preview.hostProjectionSurface;
+  if(!['docs/magicarchive/agents','.agents/agents'].includes(surface))fail('INTEGRITY_FAILED','Unexpected projection surface',422);
+  const exact=[surface+'/'+definitionId+'.md',surface+'/'+definitionId+(surface==='.agents/agents'?'.manifest.json':'.json')];
+  if(new Set(files.map(f=>f.path)).size!==2||files.some(f=>!exact.includes(f.path)||typeof f.content!=='string'||sha256(f.content)!==f.nextHash||!['create','update','unchanged'].includes(f.action)))fail('INTEGRITY_FAILED','Materialization artifact bytes or paths altered',422);
   const allowedPrefixes = ['docs/magicarchive/agents/', '.agents/agents/'];
   const rollbackRecords = [];
 
@@ -183,9 +190,8 @@ export function applyAgentMaterialization({
     const { fullPath } = resolveSafeProjectPath(root, f.path, { allowedPrefixes });
     const currentContent = existsSync(fullPath) ? readFileSync(fullPath, 'utf8') : null;
     const liveHash = currentContent !== null ? sha256(currentContent) : null;
-    const expectedBase = expectedBaseHashes && Object.hasOwn(expectedBaseHashes, f.path)
-      ? expectedBaseHashes[f.path]
-      : f.baseHash;
+    if(expectedBaseHashes&&Object.hasOwn(expectedBaseHashes,f.path)&&expectedBaseHashes[f.path]!==f.baseHash)fail('CAS_CONFLICT','Explicit base differs from preview',409);
+    const expectedBase=f.baseHash;
     if (liveHash !== expectedBase) {
       fail('CAS_CONFLICT', `File changed on disk since preview: ${f.path}`, 409, true);
     }
@@ -193,11 +199,6 @@ export function applyAgentMaterialization({
       fail('CUSTOMIZATION_CONFLICT', `Human customization detected in ${f.path}; pass preserveCustomizations=false to overwrite`, 409);
     }
     rollbackRecords.push({ path: f.path, priorContent: currentContent, priorHash: liveHash, nextHash: f.nextHash });
-  }
-
-  for (const f of preview.files) {
-    if (f.action === 'unchanged') continue;
-    writeAtomicSafe(root, f.path, f.content, { allowedPrefixes });
   }
 
   const entry = {
@@ -208,14 +209,31 @@ export function applyAgentMaterialization({
     manifestHash: preview.manifestHash,
     hostProjectionSurface: preview.hostProjectionSurface,
     hostDiscoveryStatus: 'materialized_only',
-    state: 'materialized',
+    state: 'materialization_intent',
     files: rollbackRecords,
     materializedAt: new Date().toISOString()
   };
   const items = readJournal(dataDir, projectId);
   items.push(entry);
-  writeJsonAtomic(journalPath(dataDir, projectId), items);
-  return entry;
+  const journal=journalPath(dataDir,projectId);
+  writeJsonAtomic(journal,items);
+  try{
+    for (const f of preview.files) {
+      const {fullPath}=resolveSafeProjectPath(root,f.path,{allowedPrefixes});
+      const live=existsSync(fullPath)?sha256(readFileSync(fullPath,'utf8')):null;
+      if(live!==f.baseHash)fail('CAS_CONFLICT','Artifact changed during materialization',409);
+      if(f.action!=='unchanged')writeAtomicSafe(root,f.path,f.content,{allowedPrefixes});
+    }
+    entry.state='materialized';
+    writeJsonAtomic(journal,items);
+    return entry;
+  }catch(e){
+    // Never replay an ambiguous write. Recovery may inspect current bytes and
+    // restore only files still matching either exact side of the intent.
+    entry.state='recovery_required';
+    try{writeJsonAtomic(journal,items)}catch{}
+    throw e;
+  }
 }
 
 export function rollbackAgentMaterialization({
@@ -237,13 +255,18 @@ export function rollbackAgentMaterialization({
   for (const f of entry.files) {
     const { fullPath } = resolveSafeProjectPath(root, f.path, { allowedPrefixes });
     const liveHash = existsSync(fullPath) ? sha256(readFileSync(fullPath, 'utf8')) : null;
-    if (liveHash !== f.nextHash) {
+    if (liveHash !== f.nextHash && !(['materialization_intent','recovery_required','rollback_intent'].includes(entry.state)&&liveHash===f.priorHash)) {
       fail('CUSTOMIZATION_CONFLICT', `Cannot roll back ${f.path}: file modified externally since materialization`, 409);
     }
   }
 
+  entry.state='rollback_intent';
+  writeJsonAtomic(journalPath(dataDir,projectId),items);
   for (const f of entry.files) {
     const { fullPath } = resolveSafeProjectPath(root, f.path, { allowedPrefixes });
+    const live=existsSync(fullPath)?sha256(readFileSync(fullPath,'utf8')):null;
+    if(live===f.priorHash)continue;
+    if(live!==f.nextHash)fail('CUSTOMIZATION_CONFLICT','Artifact changed during rollback',409);
     if (f.priorContent === null) {
       if (existsSync(fullPath)) rmSync(fullPath, { force: true });
     } else {
