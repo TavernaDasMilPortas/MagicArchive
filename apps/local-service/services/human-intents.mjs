@@ -8,7 +8,7 @@ import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs
 
 export const HUMAN_INTENT_CONTRACT_VERSION=1;
 const operationKind='task.authorize';
-const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration','expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode']);
+const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration','expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive']);
 const TTL=10*60*1000;
 export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=null,council=null,agentProjections=null,nativeExecution=null,expeditionContributions=null,expeditionControl=null,now=()=>Date.now()}={}){
  function principal(ctx,admin=false){
@@ -97,10 +97,12 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
   const mage=input.operationKind.startsWith('mage.')||input.operationKind.startsWith('native.')||input.operationKind.startsWith('expedition.'),review=input.operationKind==='council.review.attest';
   const common=['operationKind','targetId','targetRevision','reason','idempotencyKey'];
   const nativeReview=input.operationKind==='native.run'&&['reviewRequestId','reviewRevision','evidenceRefs'].some(k=>Object.hasOwn(input,k));
-  const fields=nativeReview?[...common,'reviewRequestId','reviewRevision','evidenceRefs']:mage?common:review?[...common,'decision','evidenceRefs']:[...common,'outcome','decision','criteriaUsed','evidenceRefs'];
+  const expeditionReview=['expedition.accept','expedition.human.pass','expedition.human.fail'].includes(input.operationKind);
+  const fields=expeditionReview?[...common,'taskId',...(input.operationKind==='expedition.accept'?[]:['criterionId'])]:nativeReview?[...common,'reviewRequestId','reviewRevision','evidenceRefs']:mage?common:review?[...common,'decision','evidenceRefs']:[...common,'outcome','decision','criteriaUsed','evidenceRefs'];
   assertShape(input,input.operationKind==='native.run'?[...fields,'modelId','effort']:fields,fields);
   assertRevision(input.targetRevision);
   const a={operationKind:input.operationKind,targetId:identifier(input.targetId),targetRevision:input.targetRevision,reason:shortText(input.reason,500)};
+  if(expeditionReview)return {...a,taskId:identifier(input.taskId),...(input.operationKind==='expedition.accept'?{}:{criterionId:identifier(input.criterionId)})};
   if(input.operationKind==='native.run'){if(input.modelId!==undefined){if(typeof input.modelId!=='string'||! /^[a-zA-Z0-9._-]{1,100}$/.test(input.modelId))fail('INVALID_INPUT','Invalid model');a.modelId=input.modelId;}if(input.effort!==undefined){if(!['low','medium','high','xhigh','max'].includes(input.effort))fail('INVALID_INPUT','Invalid effort');a.effort=input.effort;}}
   if(nativeReview){assertRevision(input.reviewRevision);if(!Array.isArray(input.evidenceRefs)||!input.evidenceRefs.length||input.evidenceRefs.length>20)fail('INSUFFICIENT_EVIDENCE','Native review requires exact evidence IDs',422);return {...a,reviewSpec:{requestId:identifier(input.reviewRequestId),revision:input.reviewRevision,evidenceRefs:input.evidenceRefs.map(x=>shortText(x,300))}};}
   if(mage)return a;
@@ -121,7 +123,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
    const preview=snapshot(ctx,normalized),previewHash=digest(preview),at=now();
    // One live pending intent per exact preview; bounded pending set prevents flood.
    const pending=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.expiresAt')>? ORDER BY rowid DESC LIMIT 21").all(p,at).map(view);
-   const duplicate=pending.find(b=>b.preview.operationKind===preview.operationKind&&(domainKinds.has(preview.operationKind)?b.preview.targetId===preview.targetId:b.preview.missionId===preview.missionId&&b.preview.taskId===preview.taskId&&b.preview.planHash===preview.planHash));
+   const duplicate=pending.find(b=>b.preview.operationKind===preview.operationKind&&(domainKinds.has(preview.operationKind)?b.preview.targetId===preview.targetId&&b.preview.control?.taskId===preview.control?.taskId&&b.preview.control?.criterionId===preview.control?.criterionId:b.preview.missionId===preview.missionId&&b.preview.taskId===preview.taskId&&b.preview.planHash===preview.planHash));
    if(duplicate)fail('REVISION_CONFLICT','A pending intent exists for this task and plan; consult its current status',409);
    if(pending.length>=20)fail('POLICY_DENIED','Too many pending human intents',429);
    const b={schemaVersion:HUMAN_INTENT_CONTRACT_VERSION,projectId:p,intentId:'intent-'+randomUUID(),requestKey,requestHash,requestedBy:ctx.principalId,preview,previewHash,state:'pending',revision:1,createdAt:at,expiresAt:at+TTL,decision:null,receipt:null,decisionNonce:randomBytes(32).toString('hex')};
@@ -211,7 +213,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
  }
  function pendingDomain(ctx){
   const p=principal(ctx);
-  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration','expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode') ORDER BY rowid DESC LIMIT 21").all(p);
+  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration','expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive') ORDER BY rowid DESC LIMIT 21").all(p);
   return {items:rows.slice(0,20).map(view).map(publicView),truncated:rows.length>20};
  }
  return {request,read,current,currentSummaries,pendingForMission,pendingDomain,readForDecision,decide};

@@ -98,7 +98,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(c.type==='human'){
     const item=(body.manualEvidence??[]).filter(x=>x.planVersion===cp.version&&x.taskId===t.id&&x.criterionId===c.id).at(-1);
     const row=item&&evidence.get(r.scope_id,item.evidenceId);
-    if(!item||item.outcome!=='passed'||item.actor!=='local-user'||(item.planHash!==undefined&&item.planHash!==cp.hash)||(item.baselineDigest!==undefined&&item.baselineDigest!==digest(live))||!row||row.kind!=='human_homologation'||row.provenance!=='local_user_manual_homologation'||row.baseline_digest!==(cp.baseline?.dirtyDigest??'0'.repeat(64))||row.artifact_hash!==digest(item)||digest(JSON.parse(row.body))!==digest(item))fail('INTEGRITY_FAILED','Human criterion evidence is missing or inconsistent: '+c.id,422);
+    if(!item||item.outcome!=='passed'||(t.work?.mode==='contribution'&&digest(item.artifact??null)!==digest(artifacts.find(a=>a.taskId===t.id)))||item.actor!=='local-user'||(item.planHash!==undefined&&item.planHash!==cp.hash)||(item.baselineDigest!==undefined&&item.baselineDigest!==digest(live))||!row||row.kind!=='human_homologation'||row.provenance!=='local_user_manual_homologation'||row.baseline_digest!==(cp.baseline?.dirtyDigest??'0'.repeat(64))||row.artifact_hash!==digest(item)||digest(JSON.parse(row.body))!==digest(item))fail('INTEGRITY_FAILED','Human criterion evidence is missing or inconsistent: '+c.id,422);
     verified.push({taskId:t.id,criterionId:c.id,evidenceId:item.evidenceId,kind:'human_homologation'});
     continue;
    }
@@ -151,6 +151,33 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   }
  }
  function taskReviewAllowed(r,cp,tid){return ['review','implemented'].includes(r.state)||r.state==='executing'&&!!cp.tasks.find(t=>t.id===tid)?.work;}
+ function previewExpeditionDecision(ctx,mid,operation,taskId=null,criterionId=null){
+  const p=projectOf(ctx),r=mission(p,mid),m=view(r),cp=m.plan,body=JSON.parse(r.body);
+  if(operation==='expedition.archive'){
+   if(r.state!=='validated')fail('INVALID_TRANSITION','Expedition archive requires a separately validated mission',422);
+   assertNoUnsettledEffects(p,mid);
+   return {missionId:mid,missionRevision:r.revision,planVersion:cp.version,planHash:cp.hash,state:r.state,homologationHash:digest(body.humanHomologation)};
+  }
+  if(!cp||['archived','validated'].includes(r.state))fail('INVALID_TRANSITION','Current open plan required',422);
+  const live=baselineFor(p,{scope:body.scope}),blocked=blockers(p,r),accepted=currentTaskAcceptances(p,r,body,cp,live,blocked);
+  if(live.status!=='observed'||digest(live)!==digest(cp.baseline))fail('STALE_BASELINE','Current baseline required',409);
+  const common={missionId:mid,missionRevision:r.revision,planVersion:cp.version,planHash:cp.hash,baselineHash:digest(live),state:r.state};
+  if(operation==='expedition.validate'){
+   assertNoUnsettledEffects(p,mid);
+   if(!['implemented','review'].includes(r.state)||blocked.length||accepted.length!==cp.tasks.length||leaseView(p,r).some(d=>d.requiresReconciliation&&d.state!=='expired_observed'))fail('INSUFFICIENT_EVIDENCE','All task acceptances, settled leases and mission review required',422);
+   const evidence=verifyClosureReceipts(p,r,body,cp);
+   if(cp.tasks.some(t=>t.work?.mode==='contribution'))evidence.integration=expeditionFinal(p,m);
+   return {...common,evidence,acceptedTaskIds:accepted};
+  }
+  const task=cp.tasks.find(t=>t.id===taskId);
+  if(!task||!taskReviewAllowed(r,cp,taskId)||blocked.includes(taskId)||task.dependsOn.some(d=>!accepted.includes(d)))fail('POLICY_DENIED','Task not currently reviewable',403);
+  assertNoUnsettledEffects(p,mid,taskId);
+  if(leaseView(p,r).some(d=>d.taskId===taskId&&d.requiresReconciliation&&d.state!=='expired_observed'))fail('RECOVERY_REQUIRED','Settle task lease first',409);
+  if(operation==='expedition.accept')return {...common,taskId,evidence:verifyClosureReceipts(p,r,body,cp,[task])};
+  const criterion=task.criteria.find(c=>c.id===criterionId&&c.type==='human');
+  if(!criterion)fail('POLICY_DENIED','Only an explicit human criterion may be manually reviewed',403);
+  return {...common,taskId,criterionId,criterion,artifact:task.work?.mode==='contribution'?expeditionArtifact(p,m,taskId).binding:null,outcome:operation==='expedition.human.pass'?'passed':'failed'};
+ }
  function acceptTask(ctx,mid,input,key){
   if(ctx.kind!=='local_user')fail('POLICY_DENIED','Task homologation requires local user',403);
   assertShape(input,['expectedRevision','expectedPlanVersion','expectedPlanHash','taskId','reason']);
@@ -434,7 +461,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const body=JSON.parse(r.body),live=baselineFor(pid,{scope:body.scope});
    if(live.status!=='observed'||digest(live)!==digest(cp.baseline))fail('STALE_BASELINE','Manual evidence requires the current observed plan baseline',409);
    const evidenceId=randomUUID(),at=now();
-   const record={evidenceId,planVersion:cp.version,planHash:cp.hash,baselineDigest:digest(live),taskId:task.id,criterionId:crit.id,outcome:input.outcome,notes,evidenceRefs:refs,actor:'local-user',at};
+   const record={evidenceId,planVersion:cp.version,planHash:cp.hash,baselineDigest:digest(live),...(task.work?.mode==='contribution'?{artifact:expeditionArtifact(pid,view(r),task.id).binding}:{}),taskId:task.id,criterionId:crit.id,outcome:input.outcome,notes,evidenceRefs:refs,actor:'local-user',at};
    body.manualEvidence=[...(body.manualEvidence??[]),record];
    const e=journal(ctx,r,'manual_evidence_recorded',record,events,[evidenceId]);
    db.prepare('INSERT INTO evidence(evidence_id,scope_id,event_id,kind,provenance,baseline_digest,artifact_hash,coverage_json,body) VALUES(?,?,?,?,?,?,?,?,?)').run(evidenceId,r.scope_id,e.eventId,'human_homologation','local_user_manual_homologation',cp.baseline?.dirtyDigest??'0'.repeat(64),digest(record),JSON.stringify({complete:true,criterionId:crit.id}),JSON.stringify(record));
@@ -460,6 +487,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(input.expectedPlanVersion!==undefined&&input.expectedPlanVersion!==cp.version)fail('REVISION_CONFLICT','Plan version changed; review the current plan before validating',409,true);
    if(input.expectedPlanHash!==undefined&&input.expectedPlanHash!==cp.hash)fail('REVISION_CONFLICT','Plan hash changed; review the current plan before validating',409,true);
    const body=JSON.parse(r.body);
+   if(cp.tasks.some(t=>t.work)&&(input.acceptAllHumanCriteria===true||input.acceptCriterionIds?.length))fail('POLICY_DENIED','Expedition requires individually reviewed human criteria and task acceptance',403);
    const critIndex=new Map();
    for(const t of cp.tasks)for(const c of t.criteria)critIndex.set(c.id,{task:t,crit:c});
    const groupedIds=[];
@@ -690,5 +718,5 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   });
  }
  function results(ctx,mid){const p=projectOf(ctx),r=mission(p,mid);return db.prepare('SELECT plan_version AS planVersion,task_id AS taskId,criterion_id AS criterionId,result_id AS resultId,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? ORDER BY rowid DESC LIMIT 200').all(p,r.mission_id).map(x=>({...JSON.parse(x.body),planVersion:x.planVersion,taskId:x.taskId,criterionId:x.criterionId,resultId:x.resultId}));}
- return {create,revise,bind,transition,read,list,resume,diagnose,previewPlanning,checkCriterion,recordManualEvidence,acceptTask,validate:validateMission,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
+ return {previewExpeditionDecision,create,revise,bind,transition,read,list,resume,diagnose,previewPlanning,checkCriterion,recordManualEvidence,acceptTask,validate:validateMission,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
 }

@@ -266,7 +266,7 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
   portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
-  portal_request_domain_decision:new Set(['expectedProjectId','operationKind','targetId','targetRevision','reason','idempotencyKey','outcome','decision','criteriaUsed','evidenceRefs','reviewRequestId','reviewRevision','modelId','effort']),
+  portal_request_domain_decision:new Set(['expectedProjectId','operationKind','targetId','targetRevision','taskId','criterionId','reason','idempotencyKey','outcome','decision','criteriaUsed','evidenceRefs','reviewRequestId','reviewRevision','modelId','effort']),
    portal_request_task_authority:new Set(['expectedProjectId','missionId','taskId','reason','idempotencyKey']),
   portal_get_human_intent:new Set(['expectedProjectId','intentId']),
   portal_get_current_task_intent:new Set(['expectedProjectId','missionId','taskId']),

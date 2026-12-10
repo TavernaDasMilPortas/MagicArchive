@@ -1,11 +1,12 @@
 import {digest,fail} from '../../../packages/domain/commands.mjs';
 import {corePolicyVersion,corePolicyDigest} from './policy.mjs';
-const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode']);
+const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive']);
 export function openExpeditionControl(db,{expedition,missions,delegations,worktrees,dagCoordination,now=()=>Date.now()}){
  function preview(ctx,a){
   if(!kinds.has(a.operationKind))fail('INVALID_INPUT','Unknown expedition control operation');
-  const control=a.operationKind.startsWith('expedition.unity.')?(()=>{const u=worktrees.unityPreview(ctx,a.targetId,a.operationKind.endsWith('editmode')?'EditMode':'PlayMode');return {...u,targetRevision:u.revision,targetId:u.resourceId,operation:a.operationKind};})():expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
-  if(control.targetRevision!==a.targetRevision)fail('REVISION_CONFLICT','Control target changed',409);
+  const reviewKinds=new Set(['expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive']);
+  const control=reviewKinds.has(a.operationKind)?{...missions.previewExpeditionDecision(ctx,a.targetId,a.operationKind,a.taskId??a.control?.taskId??null,a.criterionId??a.control?.criterionId??null),targetId:a.targetId,targetRevision:a.targetRevision,operation:a.operationKind}:a.operationKind.startsWith('expedition.unity.')?(()=>{const u=worktrees.unityPreview(ctx,a.targetId,a.operationKind.endsWith('editmode')?'EditMode':'PlayMode');return {...u,targetRevision:u.revision,targetId:u.resourceId,operation:a.operationKind};})():expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
+  if(control.targetRevision!==a.targetRevision||reviewKinds.has(a.operationKind)&&control.missionRevision!==a.targetRevision)fail('REVISION_CONFLICT','Control target changed',409);
   return control;
  }
  const key=intent=>'expcontrol:'+digest(intent.intentId);
@@ -35,7 +36,23 @@ export function openExpeditionControl(db,{expedition,missions,delegations,worktr
    // The test service writes its durable testing intent before its first await.
    return worktrees.testUnity(ctx,{resourceId:control.resourceId,expectedRevision:control.revision,expectedManifestHash:control.manifestHash,mode:control.mode,timeoutSeconds:control.timeoutSeconds,confirmTrustedCommittedCode:true}).then(()=>effect(ctx,intent));
   }
-  dagCoordination.executeCompensation({projectId:ctx.projectId,missionId:control.missionId,taskId:control.taskId,planVersion:control.planVersion,idempotencyKey:key(intent),actionKind:a.operationKind,compensateFn:()=>{
+  dagCoordination.executeCompensation({projectId:ctx.projectId,missionId:control.missionId,taskId:control.taskId??'mission-control',planVersion:control.planVersion,idempotencyKey:key(intent),actionKind:a.operationKind,compensateFn:()=>{
+   if(a.operationKind==='expedition.accept'){
+    const r=missions.acceptTask(ctx,control.missionId,{expectedRevision:control.missionRevision,expectedPlanVersion:control.planVersion,expectedPlanHash:control.planHash,taskId:control.taskId,reason:a.reason},key(intent));
+    return {ok:!!r.receipt,missionId:control.missionId,taskId:control.taskId,receiptHash:r.receipt.receiptHash,revision:r.mission.revision};
+   }
+   if(['expedition.human.pass','expedition.human.fail'].includes(a.operationKind)){
+    const r=missions.recordManualEvidence(ctx,control.missionId,{expectedRevision:control.missionRevision,planVersion:control.planVersion,taskId:control.taskId,criterionId:control.criterionId,outcome:control.outcome,notes:a.reason},key(intent));
+    return {ok:r.recorded===true,evidenceId:r.evidenceId,missionId:control.missionId,revision:r.mission.revision};
+   }
+   if(a.operationKind==='expedition.validate'){
+    const m=missions.validate(ctx,control.missionId,{expectedRevision:control.missionRevision,expectedPlanVersion:control.planVersion,expectedPlanHash:control.planHash,reason:a.reason},key(intent));
+    return {ok:m.state==='validated',missionId:m.missionId,state:m.state,revision:m.revision,sourceMerged:false};
+   }
+   if(a.operationKind==='expedition.archive'){
+    const m=missions.transition(ctx,control.missionId,{expectedRevision:control.missionRevision,targetState:'archived',reason:a.reason},key(intent));
+    return {ok:m.state==='archived',missionId:m.missionId,state:m.state,revision:m.revision,closureKind:m.archive?.closureKind??null};
+   }
    if(a.operationKind==='expedition.resume'){
     const m=expedition.checkpoint(ctx,control.missionId,{expectedSnapshotHash:control.snapshotHash,action:'resume',reason:a.reason},key(intent));
     return {ok:m.state===control.targetState,missionId:m.missionId,state:m.state,revision:m.revision};

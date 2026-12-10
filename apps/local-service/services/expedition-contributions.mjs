@@ -1,3 +1,4 @@
+import {ensureProjectScope} from './scopes.mjs';
 // Exact text-file proposals. A project principal may propose but not apply.
 import {createHash} from 'node:crypto';
 import {existsSync,lstatSync,readFileSync} from 'node:fs';
@@ -78,6 +79,7 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,mis
   // A proposal is durable source data, never an instruction to execute code.
   const b={schemaVersion:1,proposalId,projectId:p,missionId:mid,taskId:guard.task.id,revision:1,binding:guard.binding,requestHash,reason,files:exact,createdAt:now()};
   if(db.prepare("SELECT COUNT(*) AS n FROM operations WHERE scope_id=? AND kind=?").get('project:'+p,kind).n>=500)fail('CAPACITY_EXCEEDED','Contribution archive limit reached',409);
+  ensureProjectScope(db,p);
   db.prepare("INSERT INTO operations(operation_id,scope_id,principal_id,kind,idempotency_key,input_hash,state,revision,epoch,body) VALUES(?,?,?,?,?,?,'completed',0,0,?)").run(proposalId,'project:'+p,ctx.principalId,kind,input.idempotencyKey,digest(b),JSON.stringify(b));
   return summary(b);
  }

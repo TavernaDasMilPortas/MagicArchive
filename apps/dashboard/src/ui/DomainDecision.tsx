@@ -15,18 +15,18 @@ export function DomainDecision({item,projectId,transport,onChanged}:{item:Item;p
   inFlight.current=true;setBusy(true);
   try{
    const v=unwrap<View>(await transport.callTool(name,{expectedProjectId:projectId,...args}));
-   if(v.projectId!==projectId||!v.intentId||(action&&(v.preview.targetId!==item.id||v.preview.operationKind!==action.operationKind))||(item.domainIntent&&v.intentId!==item.id))throw Error('Intenção divergente');
+   if(v.projectId!==projectId||!v.intentId||(action&&(v.preview.targetId!==(action.targetId??item.id)||v.preview.operationKind!==action.operationKind))||(item.domainIntent&&v.intentId!==item.id))throw Error('Intenção divergente');
    if(!mounted.current)return;
    setView(v);setStatus(v.state==='pending'?'Aguardando confirmação local'+(v.dialog?.reason&&!v.dialog.launched?' · '+v.dialog.reason:''):v.state==='approved'?'Decisão registrada · '+(v.receipt?.state??'consulte o recibo'):v.state==='declined'?'Recusada':v.state==='expired'?'Expirada':v.state);
-   if(v.state!=='pending'&&!['dispatch_intent','running','cancel_intent'].includes(v.effect?.state??''))onChanged();
+   if(v.state!=='pending'&&!['dispatch_intent','running','cancel_intent','testing','approved_not_applied'].includes(v.effect?.state??''))onChanged();
   }catch(e){if(mounted.current)setStatus(String(e)+' · Consulte o registro ou repita a mesma solicitação.');}
   finally{inFlight.current=false;if(mounted.current)setBusy(false)}
  }
  useEffect(()=>{if(item.domainIntent)void invoke('portal_get_human_intent',{intentId:item.id});},[item.id]);
- useEffect(()=>{if(!intentId||(view?.state!=='pending'&&!['dispatch_intent','running','cancel_intent'].includes(view?.effect?.state??'')))return;const t=setInterval(()=>void invoke('portal_get_human_intent',{intentId}),5000);return()=>clearInterval(t)},[intentId,view?.state,view?.effect?.state]);
+ useEffect(()=>{if(!intentId||(view?.state!=='pending'&&!['dispatch_intent','running','cancel_intent','testing','approved_not_applied'].includes(view?.effect?.state??'')))return;const t=setInterval(()=>void invoke('portal_get_human_intent',{intentId}),5000);return()=>clearInterval(t)},[intentId,view?.state,view?.effect?.state]);
  function submit(){
   if(!action)return;
-  if(!request.current)request.current={operationKind:action.operationKind,targetId:item.id,targetRevision:action.targetRevision,reason:reason.trim(),idempotencyKey:key.current,...(native?{...(modelId.trim()?{modelId:modelId.trim()}:{}),...(effort?{effort}:{}),...(reviewRequestId.trim()?{reviewRequestId:reviewRequestId.trim(),reviewRevision:Number(reviewRevision),evidenceRefs:refs.split('\n').map(x=>x.trim()).filter(Boolean)}:{})}:{}),...(council||review?{decision:decision.trim(),evidenceRefs:refs.split('\n').map(x=>x.trim()).filter(Boolean),...(council?{outcome,criteriaUsed:criteria.split('\n').map(x=>x.trim()).filter(Boolean)}:{})}:{})};
+  if(!request.current)request.current={operationKind:action.operationKind,targetId:action.targetId??item.id,targetRevision:action.targetRevision,...(action.taskId?{taskId:action.taskId}:{}),...(action.criterionId?{criterionId:action.criterionId}:{}),reason:reason.trim(),idempotencyKey:key.current,...(native?{...(modelId.trim()?{modelId:modelId.trim()}:{}),...(effort?{effort}:{}),...(reviewRequestId.trim()?{reviewRequestId:reviewRequestId.trim(),reviewRevision:Number(reviewRevision),evidenceRefs:refs.split('\n').map(x=>x.trim()).filter(Boolean)}:{})}:{}),...(council||review?{decision:decision.trim(),evidenceRefs:refs.split('\n').map(x=>x.trim()).filter(Boolean),...(council?{outcome,criteriaUsed:criteria.split('\n').map(x=>x.trim()).filter(Boolean)}:{})}:{})};
   void invoke('portal_request_domain_decision',request.current);
  }
  const locked=busy||request.current!==null||view!==null;
