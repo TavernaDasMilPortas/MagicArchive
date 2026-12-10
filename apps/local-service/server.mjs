@@ -272,16 +272,8 @@ const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const missions=openMissions(store.db,{baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 // Council decisions are advisory; they never replace acceptance gates.
-const council=openCouncil(store.db,{
- validateMission:(ctx,input)=>{
-  if(!input.missionId)throw new CommandError('INVALID_INPUT','Council request requires a current mission',400);
-  const m=missions.read(ctx,input.missionId);
-  if(!m.plan||['archived','validated'].includes(m.state))throw new CommandError('INVALID_TRANSITION','Council requires a live mission plan',422);
-  if(input.taskId&&!m.plan.tasks.some(t=>t.id===input.taskId))throw new CommandError('INVALID_INPUT','Council task is outside current mission plan',400);
-  return m;
- },
- resolveEvidence:(ctx,request,refs)=>{
-  if(!request.missionId||!request.planHash||!refs.length)return [];
+function councilEvidence(ctx,request,refs=null){
+  if(!request.missionId||!request.planHash)return [];
   const current=missions.resume(ctx,request.missionId),m=current.mission;
   if(!m.plan||m.planVersion!==request.planVersion||m.plan.hash!==request.planHash||current.baselineChanged||['archived','validated'].includes(m.state))return [];
   const rows=store.db.prepare("SELECT evidence_id,task_id,criterion_id FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? ORDER BY rowid DESC LIMIT 500").all(ctx.projectId,m.missionId,m.planVersion);
@@ -303,8 +295,17 @@ const council=openCouncil(store.db,{
    const ev=store.db.prepare("SELECT kind,provenance,artifact_hash FROM evidence WHERE scope_id=? AND evidence_id=?").get(m.scopeId,item.evidenceId);
    if(ev?.kind==='human_homologation'&&ev.provenance==='local_user_manual_homologation'&&ev.artifact_hash===digest(item))available.add(item.evidenceId);
   }
-  return refs.filter(ref=>available.has(ref));
- }
+  return refs===null?[...available]:refs.filter(ref=>available.has(ref));
+}
+const council=openCouncil(store.db,{
+ validateMission:(ctx,input)=>{
+  if(!input.missionId)throw new CommandError('INVALID_INPUT','Council request requires a current mission',400);
+  const m=missions.read(ctx,input.missionId);
+  if(!m.plan||['archived','validated'].includes(m.state))throw new CommandError('INVALID_TRANSITION','Council requires a live mission plan',422);
+  if(input.taskId&&!m.plan.tasks.some(t=>t.id===input.taskId))throw new CommandError('INVALID_INPUT','Council task is outside current mission plan',400);
+  return m;
+ },
+ resolveEvidence:councilEvidence
 });
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
@@ -508,10 +509,14 @@ const server = createServer(async (req, res) => {
         if(!a.requestId)throw new CommandError('INVALID_INPUT','Stable requestId required for recoverable submission',400);
         return json(res,201,council.openRequest(ctx,a));
       }
-      const match=u.pathname.match(/^\/api\/v1\/council\/([a-zA-Z0-9._:-]{1,128})(?:\/(opinion|resolve|appeal))?$/);
+      const match=u.pathname.match(/^\/api\/v1\/council\/([a-zA-Z0-9._:-]{1,128})(?:\/(opinion|resolve|appeal|evidence))?$/);
       if(match){
         const [,requestId,action]=match;
         if(req.method==='GET'&&!action)return json(res,200,council.readRequest(ctx,requestId));
+        if(req.method==='GET'&&action==='evidence'){
+          const r=council.readRequest(ctx,requestId);
+          return json(res,200,{requestId,revision:r.revision,refs:councilEvidence(ctx,r),acceptanceAuthorized:false});
+        }
         if(req.method==='POST'&&action){
           const a=await body(req);
           if(Object.hasOwn(a,'requestId'))throw new CommandError('INVALID_INPUT','Use request ID from route',400);
