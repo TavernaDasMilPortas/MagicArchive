@@ -113,6 +113,16 @@ try{
  await consequencesCheckbox.uncheck();
  assert.equal(await approveButton.isDisabled(),true,'Aprovar Proposta must return to disabled when confirmation is unchecked');
  await close();
+ // The live V6 shell opens the operational Desk by default. Exercise that
+ // real navigation before testing the optional visual Library controls.
+ const viewSwitch=page.getByRole('group',{name:'Visualização principal'});
+ const desk=viewSwitch.getByRole('button',{name:'Mesa do Arquimago',exact:true});
+ const library=viewSwitch.getByRole('button',{name:'Biblioteca visual',exact:true});
+ await page.getByRole('region',{name:'Mesa do Arquimago'}).waitFor({state:'visible'});
+ assert.equal(await desk.getAttribute('aria-pressed'),'true');
+ await library.click();
+ assert.equal(await library.getAttribute('aria-pressed'),'true');
+ await page.locator('.world-canvas').waitFor({state:'visible'});
  for(const viewport of [{width:1440,height:900},{width:800,height:700},{width:390,height:844}]){
  await page.setViewportSize(viewport);await page.getByRole('button',{name:'Ajustar Tudo',exact:true}).click();
  const labels=page.getByRole('button',{name:'Rótulos',exact:true});const previous=await labels.getAttribute('aria-pressed');await labels.click();assert.notEqual(await labels.getAttribute('aria-pressed'),previous);await labels.click();
@@ -122,6 +132,9 @@ try{
  if(process.env.MA_SCREENSHOT_DIR)await page.screenshot({path:join(process.env.MA_SCREENSHOT_DIR,'foundation-'+viewport.width+'.png')});await close();
  }
  await page.setViewportSize({width:1440,height:900});
+ await desk.click();
+ await page.getByRole('region',{name:'Mesa do Arquimago'}).waitFor({state:'visible'});
+ assert.equal(await desk.getAttribute('aria-pressed'),'true');
  // A real mission from the UI is read and planned over actual stdio MCP.
  let panel=await open('Missões');
  await panel.getByText('Criar missão',{exact:true}).click();await panel.getByLabel('Objetivo',{exact:true}).fill('Browser fixture mission');
