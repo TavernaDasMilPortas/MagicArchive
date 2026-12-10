@@ -439,7 +439,9 @@ export function importLibraryBundle({
     rollbackCreated=true;
     for (const name of snapshotNames) {
       const p=join(absData,name);
-      if(existsSync(p)){safeExistingTree(p);cpSync(p,join(rollbackDir,name),{recursive:true,errorOnExist:true,force:false});}
+      // lstat also detects dangling symlinks, unlike existsSync.
+      let present=true;try{lstatSync(p)}catch(e){if(e?.code==='ENOENT')present=false;else throw e;}
+      if(present){safeExistingTree(p);cpSync(p,join(rollbackDir,name),{recursive:true,errorOnExist:true,force:false});}
     }
     mutationStarted=true;
 
