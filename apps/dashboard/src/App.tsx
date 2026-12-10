@@ -18,6 +18,7 @@ import {
 } from './world/model';
 import { SimulationEngine } from './world/simulation';
 import { AcademyPanel } from './components/AcademyPanel';
+import { ArchmageDesk } from './components/ArchmageDesk';
 import {ControlledExperimentsPanel,WorktreesPanel,ForgeUsesPanel,GlobalSummaryPanel} from './components/ConsecrationPanels';
 import {CatacombsPanel,ForgeToolsPanel,EvaluationReviewPanel,LearningReviewPanel,ScriptoriumPanel,GlobalGuildPanel,PromotionGatePanel,ForgeTrialsPanel} from './components/ReviewWorkbench';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
@@ -91,6 +92,7 @@ export const App: React.FC = () => {
     typeof window !== 'undefined' ? window.innerWidth <= 960 : false
   );
   const [activeDrawer, setActiveDrawer] = useState<DrawerKind | null>(null);
+  const [viewMode,setViewMode]=useState<'desk'|'library'>('desk');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery] = useState('');
 
@@ -370,6 +372,7 @@ export const App: React.FC = () => {
   };
 
   const handleSearchSelect = (item: SearchResultItem) => {
+    if(item.worldX!==undefined&&item.worldY!==undefined)setViewMode('library');
     if (item.worldX !== undefined && item.worldY !== undefined) {
       setCamera(c => focusWorldPoint(c, item.worldX!, item.worldY!, item.kind === 'Mago' ? 2.1 : 1.5));
     }
@@ -485,6 +488,7 @@ export const App: React.FC = () => {
 
       <main className="world-stage">
         <div className="canvas-column">
+          {!demo&&replayCursor===null&&previewSeed===null&&<div className="btn-row" role="group" aria-label="Visualização principal" style={{padding:'8px 12px'}}><button type="button" aria-pressed={viewMode==='desk'} onClick={()=>setViewMode('desk')}>Mesa do Arquimago</button><button type="button" aria-pressed={viewMode==='library'} onClick={()=>setViewMode('library')}>Biblioteca visual</button></div>}
           {loading && !catalog.length ? (
             <div className="viewport-wrap" style={{ display: 'grid', placeItems: 'center' }}>
               <div className="folio-card parchment" style={{ maxWidth: 420 }}>
@@ -492,6 +496,8 @@ export const App: React.FC = () => {
                 <p className="meta">Carregando catálogo, crônica e topologia procedural do projeto.</p>
               </div>
             </div>
+          ) : !demo&&replayCursor===null&&previewSeed===null&&viewMode==='desk'&&project ? (
+            <ErrorBoundary title="Mesa do Arquimago"><ArchmageDesk key={project} project={project} token={token} snapshot={snapshot} onOpen={setActiveDrawer}/></ErrorBoundary>
           ) : (
             <WorldViewport
               layout={worldLayout}
@@ -577,6 +583,7 @@ export const App: React.FC = () => {
             checkers={checkers}
             entityEvidence={snapshot.entityEvidence??[]}
             onInspectTarget={(target, zoom) => {
+              setViewMode('library');
               setSelectedTarget(target);
               setFollowingAgentId(target.kind === 'mage' && target.agentId ? target.agentId : null);
               setInspectorCollapsed(false);
@@ -686,7 +693,7 @@ export const App: React.FC = () => {
             project={project}
             token={token}
             layout={worldLayout}
-            onPreviewSeed={seed => setPreviewSeed(seed)}
+            onPreviewSeed={seed => {setViewMode('library');setPreviewSeed(seed)}}
             onCommitSeed={seed => {
               if (replayCursor !== null) return;
               const targetProj = project || 'default';
