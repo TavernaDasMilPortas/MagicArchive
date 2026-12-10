@@ -504,6 +504,7 @@ const server = createServer(async (req, res) => {
     const project = id(u.searchParams.get('project') ?? (demo ? 'demo' : 'default'));
     if (!actor.admin && project !== actor.project) return json(res,403,u.pathname.startsWith('/api/v1/')?{error:{code:'SCOPE_DENIED',message:'Project mismatch',retryable:false},requestId:randomUUID()}:{error:'Project mismatch'});
     const conf = configs().find(c => c.projectId === project);
+    if(!actor.admin&&!conf)return json(res,403,{error:'Project registration unavailable',code:'SCOPE_DENIED'});
     if(!demo&&conf&&sharedPeerExists(data,project)&&((req.method!=='GET'&&!['/api/v1/shared-authority','/api/v1/project-identity','/api/knowledge/search','/api/knowledge/context'].includes(u.pathname))||/^\/api\/v1\/(?:missions|questions|learning|orchestration|council)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
 
     if(u.pathname==='/api/v1/human-intents'||u.pathname==='/api/v1/human-intents/decide'){
@@ -1821,12 +1822,14 @@ const server = createServer(async (req, res) => {
         if(Object.keys(a).some(k=>!['guidanceId','guidanceHash'].includes(k)))throw Error('Guided composition uses persisted scope and budget only');
         const plan=foundationGuidance.resolvePlan(project,conf.root,a);
         if(plan.resumed)return json(res,200,{resumed:true,session:plan.session});
+        const prior=getFoundationStatus(store.db,project).session;
+        if(prior?.approval||prior?.stage==='approval'||prior?.materialization)return json(res,409,{error:'Approved or materialized Foundation requires reviewed regeneration or recovery',code:'REVISION_CONFLICT'});
         const result=startOrResumeFoundation(store.db,data,project,conf.root,{...plan.opts,cacheFile});
         metrics.recordContextBytes(project,'foundation_propose',result.session.observableCosts.discoveryBytesRead);
         return json(res,200,result);
       }
       if(foundationGuidance.get(project).exists&&foundationGuidance.get(project).state!=='composed')throw Error('Guidance in progress; submit scope plan and use its ID/hash');
-      if(a.force===true){const prior=getFoundationStatus(store.db,project).session;if(prior?.materialization)return json(res,409,{error:'Use a regeneração com continuidade de aprendizado para uma biblioteca já fundada'});if(prior?.proposal?.revisions?.length)return json(res,409,{error:'Preserve accepted semantic revisions; use continuity-aware regeneration instead of force'});}
+      if(a.force===true){const prior=getFoundationStatus(store.db,project).session;if(prior?.approval||prior?.stage==='approval')return json(res,409,{error:'Approved Foundation cannot be replaced by force discovery; use reviewed regeneration or recovery',code:'REVISION_CONFLICT'});if(prior?.materialization)return json(res,409,{error:'Use a regeneração com continuidade de aprendizado para uma biblioteca já fundada'});if(prior?.proposal?.revisions?.length)return json(res,409,{error:'Preserve accepted semantic revisions; use continuity-aware regeneration instead of force'});}
       const resFound = startOrResumeFoundation(store.db, data, project, conf.root, {
         forceRediscover: a.force === true,
         cacheFile,
@@ -1885,7 +1888,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, session);
     }
     if (req.method === 'POST' && u.pathname === '/api/foundation/activate') {
-      if (demo || !actor.admin) return json(res, 403, { error: 'Foundation activation requires local user token' });
+      if (demo || !actor.admin || !conf) return json(res, 403, { error: 'Foundation activation requires registered project and local user token' });
       const a = await body(req);
       const session = confirmFoundationActivation(store.db, project, {
         confirmations: a.confirmations,
@@ -2175,6 +2178,8 @@ const server = createServer(async (req, res) => {
             const ee = ensure(confItem.id, confItem.confirmedVersion, confItem.confirmedHash, confItem.hostType);
             ee.hostDiscovered = {
               confirmed: true,
+              provenance:'local_user_reported',
+              hostVerified:false,
               skillConfirmedInHost: Boolean(confItem.skillConfirmedInHost),
               subagentConfirmed: Boolean(confItem.subagentConfirmed),
               primaryAgentConfirmed: Boolean(confItem.primaryAgentConfirmed),

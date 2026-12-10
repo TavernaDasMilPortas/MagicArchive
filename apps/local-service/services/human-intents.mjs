@@ -38,7 +38,7 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
   const binding={missionId:mission.missionId,taskId:task.id,planVersion:mission.planVersion,planHash:mission.plan.hash};
   const authority=policyApprovals.taskAuthority(ctx,binding);
   if(authority.mode==='explicit_task_authority'&&authority.authorized)fail('INVALID_TRANSITION','Task already has an active explicit grant',409);
-  return {...binding,missionRevision:mission.revision,baselineHash:digest(m.liveBaseline),expectedCurrentApprovalId:authority.approvalId,currentApprovalHash:authority.approvalHash,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,computedRisk:'R2',operationKind,reason:a.reason};
+  return {...binding,missionRevision:mission.revision,baselineHash:digest(m.liveBaseline),expectedCurrentApprovalId:authority.approvalId,currentApprovalHash:authority.approvalHash,targetHash:authority.targetHash,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,computedRisk:'R2',operationKind,reason:a.reason};
  }
  function request(ctx,input){
   const p=principal(ctx);
@@ -79,7 +79,7 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    if(a.decision==='approve'){
     const live=snapshot(ctx,b.preview);
     if(digest(live)!==b.previewHash)fail('REVISION_CONFLICT','Mission, baseline, policy or prior grant changed',409);
-    const policyReceipt=requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:live.missionId,planVersion:live.planVersion,targetHash:live.planHash});
+    const policyReceipt=requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:live.missionId,planVersion:live.planVersion,targetHash:live.targetHash});
     const grant=policyApprovals.grantTask(ctx,live);
     receipt={kind:'canonical_task_grant',approvalId:grant.approvalId,approvalHash:grant.approvalHash,policyReceipt,authority:ctx.principalId};
    }
