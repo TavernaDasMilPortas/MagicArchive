@@ -334,7 +334,7 @@ function canonicalCatalog(root,pid){
  return {...base,agents,conflicts};
 }
 const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,dataDir:data});
-const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
+const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
 const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
@@ -577,7 +577,7 @@ const server = createServer(async (req, res) => {
         if(u.searchParams.get('decisionPreview')==='1')return json(res,200,humanIntents.readForDecision(ctx,u.searchParams.get('intentId')));
         if(u.searchParams.has('missionId')&&u.searchParams.has('taskId'))return json(res,200,{intent:humanIntents.current(ctx,u.searchParams.get('missionId'),u.searchParams.get('taskId'))});
         const intent=humanIntents.read(ctx,u.searchParams.get('intentId'));
-        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:{})});
+        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:{})});
       }
       if(req.method==='POST')return json(res,201,humanIntents.request(ctx,await body(req)));
       return json(res,405,{error:'Method not allowed'});
@@ -965,7 +965,7 @@ const server = createServer(async (req, res) => {
       // never to a running native instance. No inference from hooks.
       const observationBinding=dispatch.accepted?antigravityAdapter.bindSessionRun({projectId:project,sessionId:session,missionId:mid,runId:run,taskId:d.taskId}):null;
       let nativeRequest=null;
-      if(!isTemporary&&artifactKind==='agent_definition')try{const prepared=nativeExecution.prepare(ctx,did);nativeRequest={operationKind:'native.run',targetId:did,targetRevision:d.revision,previewHash:digest(prepared.binding),requiresLocalConfirmation:true,executionMode:'isolated_readonly_cli'};}catch{/* cooperative fallback remains available */}
+      if(artifactKind==='agent_definition')try{const prepared=nativeExecution.prepare(ctx,did);nativeRequest={operationKind:'native.run',targetId:did,targetRevision:d.revision,previewHash:digest(prepared.binding),requiresLocalConfirmation:true,executionMode:'isolated_readonly_cli'};}catch{/* cooperative fallback remains available */}
       return json(res,200,{...dispatch,binding,observationBinding,nativeRequest,artifactKind,hostDispatched:false,hostAcknowledged:false,executionAuthorized:false,writeAuthorized:false,instructions:'Use the current mission and reserved read scope for cooperative guidance. No agent has been launched; do not declare execution or acceptance from this receipt.'});
     }
     // Re-check live policy, task blockers and baseline on every continuation,
