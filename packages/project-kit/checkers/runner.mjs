@@ -2,11 +2,12 @@ import {runBoundaryStatic} from './boundary-static.mjs';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { index, safe, fingerprintAssociatedPaths } from '../knowledge.mjs';
 import { loadCatalog } from '../importer.mjs';
 import { getChecker } from './registry.mjs';
 import { registerUnityBridgeCheckers } from './unity-bridge.mjs';
+import { evaluateGuardianGate } from './guardian-gate.mjs';
 import {
   CONTRACT_CANDIDATE_PATHS,
   evaluateStaticCSharpContractSignals,
@@ -416,6 +417,39 @@ export async function runChecker(root, checkerId, opts = {}) {
   const revision = getRevision(root);
   const fpScope = scope.length ? scope : def.allowedRoots;
   const fingerprint = fingerprintAssociatedPaths(root, fpScope);
+  const baselineDigest = createHash('sha256')
+    .update(JSON.stringify({ revision, fingerprint, scope: fpScope }))
+    .digest('hex');
+
+  if (opts.selfAccept === true || (opts.authorPrincipalId && opts.checkerPrincipalId && opts.authorPrincipalId === opts.checkerPrincipalId)) {
+    return {
+      executionId,
+      checkerId: def.checkerId,
+      checkerVersion: def.version,
+      projectId: opts.projectId ?? 'default',
+      revision,
+      fingerprint,
+      baselineDigest,
+      scope,
+      status: 'blocked_self_acceptance',
+      verdict: 'not_executed',
+      trustClass: 'observed_not_acceptance',
+      acceptanceAuthorized: false,
+      findings: [{
+        code: 'SELF_ACCEPTANCE_FORBIDDEN',
+        severity: 'error',
+        path: '.',
+        expected: 'Independent reviewer/guardian distinct from author',
+        observed: 'Author attempted self-check acceptance',
+        suggestion: 'Assign an independent guardian or local_user review'
+      }],
+      totalFindings: 1,
+      coverage: { complete: false, kind: 'blocked_self_acceptance' },
+      durationMs: Date.now() - start,
+      evidenceRefs: [`checker:${executionId}`],
+      limitations: ['Self-acceptance is strictly forbidden']
+    };
+  }
 
   try {
     let raw;
@@ -448,6 +482,7 @@ export async function runChecker(root, checkerId, opts = {}) {
     else if (EXTERNAL_RUNNERS.has(def.runner)) raw = await EXTERNAL_RUNNERS.get(def.runner)(root, { ...opts, def, deadline, executionId, revision, fingerprint });
     else throw new Error('Runner is not allowlisted: ' + def.runner);
 
+    const normalizedCoverage = raw.coverage ?? { complete: raw.status !== 'partial', kind: 'explicit_checker_scope' };
     return {
       executionId,
       checkerId: def.checkerId,
@@ -455,20 +490,24 @@ export async function runChecker(root, checkerId, opts = {}) {
       projectId: opts.projectId ?? 'default',
       revision,
       fingerprint,
+      baselineDigest,
       scope,
       status: raw.status,
       verdict: deriveVerdict(raw),
+      trustClass: 'observed_not_acceptance',
+      acceptanceAuthorized: false,
       findings: (raw.findings ?? []).slice(0, 100),
       totalFindings: (raw.findings ?? []).length,
+      coverage: normalizedCoverage,
       durationMs: Date.now() - start,
       evidenceRefs: [`checker:${executionId}`],
       limitations: raw.limitations ?? [],
-      ...(raw.coverage ? { coverage: raw.coverage } : {}),
       ...(raw.meta ? { meta: raw.meta } : {})
     };
   } catch (err) {
     const isTimeout = err?.code === 'CHECKER_TIMEOUT';
     const isCancelled = err?.code === 'CHECKER_CANCELLED';
+    const isIncomplete = err?.code === 'CHECKER_COVERAGE_INCOMPLETE';
     return {
       executionId,
       checkerId: def.checkerId,
@@ -476,16 +515,20 @@ export async function runChecker(root, checkerId, opts = {}) {
       projectId: opts.projectId ?? 'default',
       revision,
       fingerprint,
+      baselineDigest,
       scope,
-      status: isCancelled ? 'cancelled' : isTimeout ? 'timeout' : 'infrastructure_error',
-      verdict: isCancelled || isTimeout ? 'not_executed' : 'blocked_by_dependency',
+      status: isCancelled ? 'cancelled' : isTimeout ? 'timeout' : isIncomplete ? 'incomplete_coverage' : 'infrastructure_error',
+      verdict: isCancelled || isTimeout || isIncomplete ? 'not_executed' : 'blocked_by_dependency',
+      trustClass: 'observed_not_acceptance',
+      acceptanceAuthorized: false,
+      coverage: { complete: false, kind: isIncomplete ? 'inventory_budget_reached' : 'interrupted' },
       findings: [{
-        code: isTimeout ? 'CHECKER_TIMEOUT' : 'RUNNER_ERROR',
+        code: isTimeout ? 'CHECKER_TIMEOUT' : isIncomplete ? 'CHECKER_COVERAGE_INCOMPLETE' : 'RUNNER_ERROR',
         severity: 'error',
         path: '.',
         expected: 'Completed checker run',
         observed: String(err?.message ?? err),
-        suggestion: isTimeout ? 'Narrow scope or inspect large folders' : 'Inspect checker configuration'
+        suggestion: isTimeout || isIncomplete ? 'Narrow scope or inspect large folders' : 'Inspect checker configuration'
       }],
       totalFindings: 1,
       durationMs: Date.now() - start,
@@ -494,3 +537,5 @@ export async function runChecker(root, checkerId, opts = {}) {
     };
   }
 }
+
+export { evaluateGuardianGate };
