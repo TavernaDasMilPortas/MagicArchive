@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M3.4
-currentSlice: M4.1
+lastCompletedSlice: M4.1
+currentSlice: M4.2
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -24,21 +24,22 @@ commits:
   - f595eafa8b3f437ec909b98500876bd49e6551df
   - 288818df543da6a788c0675e16cc0bc83a5b5f43
   - c9f55ef1604857279280c536367fb995ebccf3bb
+  - 79d1707e9ae2b3fd4f2f07300c12229cd092ecbe
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - packages/adapter-antigravity/native-handshake.mjs
-  - packages/mcp-server/pilot-app-bridge.mjs
-  - tests/v6-m3-4-native-handshake.test.mjs
+  - packages/project-kit/delegation/dag-replan.mjs
+  - apps/local-service/services/dag-coordination.mjs
+  - tests/v6-m4-1-dag-failover.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
-  - command: "node --test tests/v6-m3-4-native-handshake.test.mjs tests/v6-m3-3-swarm-gate.test.mjs tests/v6-m3-2-dispatch.test.mjs tests/v6-m3-1-adapter-hooks.test.mjs tests/v6-m0-5-capabilities.test.mjs"
-    result: "pass 7/7 (exit 0, 0.34s) em 2026-12-10"
+  - command: "node --test tests/v6-m4-1-dag-failover.test.mjs tests/orchestration-dag.test.mjs tests/operations.test.mjs tests/missions.test.mjs"
+    result: "pass 12/12 (exit 0, 7.90s) em 2026-12-10"
 blockers:
-  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; Gate M3 completo em fixtures locais"
-nextSlice: "M4.1 — Coordenação segura: DAG dinâmico com replaneamento, failover e compensação (apps/local-service/services/missions.mjs, operations.mjs)"
-nextAction: "Inspecionar apps/local-service/services/operations.mjs e packages/project-kit/delegation/orchestration-dag.mjs para adicionar replaneamento CAS e compensação"
+  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
+nextSlice: "M4.2 — Coordenação por caminho seguro e leases cooperativos endurecidos (packages/project-kit/safe-path.mjs, packages/project-kit/delegation/)"
+nextAction: "Inspecionar safe-path.mjs e hardened lease guards para colisão composta (.meta/prefab/scene), fencing epoch/CAS e expiração segura"
 ```
 
 ## Ledger de Fatias V6
@@ -62,7 +63,8 @@ nextAction: "Inspecionar apps/local-service/services/operations.mjs e packages/p
 | **M3.1** | `implemented_tested` | `f595eaf` | Criado `packages/adapter-antigravity/adapter.mjs` (`createAntigravityAdapter`: `capabilities()`, `bindSessionRun()`, `ingestHook()`, `flushQueue()`, `replayBoundEvents()`, `dispatch()`, `cancel()`, tabelas `adapter_explicit_bindings` e `adapter_hook_events`, allowlist/dedupe/reordenação/fila offline e separação estrita entre modo `mock` e host real sem inferência temporal). Verificado com `tests/v6-m3-1-adapter-hooks.test.mjs`, `v554-m6-hooks-telemetry` e `communication` (`4/4 pass`). | Avançar para `M3.2` (Despacho único/especialista + fallback cooperativo). |
 | **M3.2** | `implemented_tested` | `288818d` | Criado `packages/adapter-antigravity/dispatch.mjs` e integrado ao `adapter.mjs`: despacho nativo/mock verificado vs `cooperative_handoff_only`, guarda estrita de `skill_reference_only` (nunca conta como invocação programática), bloqueio por permissão revogada e versão incompatível de host, cancelamento e receipt de conclusão sem persistir prompt bruto. Verificado com `tests/v6-m3-2-dispatch.test.mjs`, `v6-m3-1` e `v6-m1-3` (`4/4 pass`). | Avançar para `M3.3` (Gate de Swarm / multiagente nativo). |
 | **M3.3** | `implemented_tested` | `c9f55ef` | Criado `packages/adapter-antigravity/swarm-gate.mjs` (`evaluateSwarmProof`, `invokeSwarm`, tabela `adapter_swarm_gates`): proíbe `Orchestrator == Swarm` e `Boost == agente independente`, rejeita `skill_only`/identidade duplicada/escrita sem isolamento/receipt ausente, degrada honestamente para `sequential_single_specialist` ou `cooperative_handoff_only` com `extraAiCallsTriggered: 0` e separa `mock_swarm_verified` de `native_swarm_verified`. Verificado com `tests/v6-m3-3-swarm-gate.test.mjs`, `v6-m3-2` e `v6-m2-2` (`5/5 pass`). | Avançar para `M3.4` (Handshake com interface nativa & estado de descoberta). |
-| **M3.4** | `implemented_tested` | *(commit desta fatia)* | Criado `packages/adapter-antigravity/native-handshake.mjs` (`validateNativeHandshake`, `normalizeWindowsSafePath`) e integrado `dispatchBridgeJsonRpc` em `packages/mcp-server/pilot-app-bridge.mjs`: validação explícita de versão de host Antigravity/protocolo MCP, supressão honesta de UI/botões placebo quando MCP App não está disponível, e segurança de caminhos Windows com espaços e Unicode. Verificado com suíte completa M3 + M0.5 (`7/7 pass`). | **Gate M3 atingido em fixtures!** Avançar para `M4.1` (Coordenação segura / DAG dinâmico). |
+| **M3.4** | `implemented_tested` | `79d1707` | Criado `packages/adapter-antigravity/native-handshake.mjs` (`validateNativeHandshake`, `normalizeWindowsSafePath`) e integrado `dispatchBridgeJsonRpc` em `packages/mcp-server/pilot-app-bridge.mjs`: validação explícita de versão de host Antigravity/protocolo MCP, supressão honesta de UI/botões placebo quando MCP App não está disponível, e segurança de caminhos Windows com espaços e Unicode. Verificado com suíte completa M3 + M0.5 (`7/7 pass`). | **Gate M3 atingido em fixtures!** Avançar para `M4.1` (Coordenação segura / DAG dinâmico). |
+| **M4.1** | `implemented_tested` | *(commit desta fatia)* | Criados `packages/project-kit/delegation/dag-replan.mjs` (`validateDagTopology`, `replanDagOnFailure`) e `apps/local-service/services/dag-coordination.mjs` (`openDagCoordination`, tabela `mission_compensations`): rejeição de ciclos/deps ausentes, failover de especialista preservando tarefas validadas, teto de 2 rodadas de correção antes do Conselho e compensação idempotente por `idempotencyKey`. Verificado com `v6-m4-1`, `orchestration-dag`, `operations` e `missions` (`12/12 pass`). | Avançar para `M4.2` (Safe path & leases cooperativos). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.
