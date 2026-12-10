@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
 import {openHumanIntents} from './services/human-intents.mjs';
+import {openNativeExecution} from './services/native-execution.mjs';
 import {openAgentProjections} from './services/agent-projections.mjs';
 import {buildArcaneDesk} from './services/arcane-desk.mjs';
 import {authorizeFoundationJob} from './services/foundation-job-authority.mjs';
@@ -332,7 +333,9 @@ function canonicalCatalog(root,pid){
  return {...base,agents,conflicts};
 }
 const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,dataDir:data});
-const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections});
+const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data});
+if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
+const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
@@ -342,7 +345,7 @@ if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
 function activeMissions(){
- return foundationJobs.hasActive() || missions.hasActive() || operations.hasUnsettled() || managedWorktrees.hasUnsettled() || forgeTrials.hasUnsettled() || forgeMissionUse.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
+ return nativeExecution.hasActive() || foundationJobs.hasActive() || missions.hasActive() || operations.hasUnsettled() || managedWorktrees.hasUnsettled() || forgeTrials.hasUnsettled() || forgeMissionUse.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
@@ -542,12 +545,19 @@ const server = createServer(async (req, res) => {
         temporaryMages:()=>temporaryMages.listForDesk(ctx),
         domainIntents:()=>humanIntents.pendingDomain(ctx),
         projections:()=>agentProjections.list(ctx),
+        nativeRuns:()=>nativeExecution.list(ctx),
         tools:()=>toolForge.list(ctx),
         foundation:()=>getFoundationStatus(store.db,project),
         unity:()=>portalCapabilities.read(ctx),
         guardians:()=>listCheckers(),
         knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
       },{cursor,query:query.trim()}));
+    }
+    if(u.pathname==='/api/v1/human-intents/apply-native'&&req.method==='POST'){
+      if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);
+      const intent=humanIntents.read(ctx,a.intentId);
+      return json(res,200,intent.preview.operationKind==='native.run'?nativeExecution.start(ctx,intent):intent.preview.operationKind==='native.cancel'?nativeExecution.cancel(ctx,intent):nativeExecution.reconcile(ctx,intent));
     }
     if(u.pathname==='/api/v1/human-intents/apply-projection'&&req.method==='POST'){
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local creator authority required',403);
@@ -565,7 +575,8 @@ const server = createServer(async (req, res) => {
       if(req.method==='GET'){
         if(u.searchParams.get('decisionPreview')==='1')return json(res,200,humanIntents.readForDecision(ctx,u.searchParams.get('intentId')));
         if(u.searchParams.has('missionId')&&u.searchParams.has('taskId'))return json(res,200,{intent:humanIntents.current(ctx,u.searchParams.get('missionId'),u.searchParams.get('taskId'))});
-        return json(res,200,humanIntents.read(ctx,u.searchParams.get('intentId')));
+        const intent=humanIntents.read(ctx,u.searchParams.get('intentId'));
+        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:{})});
       }
       if(req.method==='POST')return json(res,201,humanIntents.request(ctx,await body(req)));
       return json(res,405,{error:'Method not allowed'});
@@ -952,7 +963,9 @@ const server = createServer(async (req, res) => {
       // A cooperative handoff binds observations to a prepared task context,
       // never to a running native instance. No inference from hooks.
       const observationBinding=dispatch.accepted?antigravityAdapter.bindSessionRun({projectId:project,sessionId:session,missionId:mid,runId:run,taskId:d.taskId}):null;
-      return json(res,200,{...dispatch,binding,observationBinding,artifactKind,hostDispatched:false,hostAcknowledged:false,executionAuthorized:false,writeAuthorized:false,instructions:'Use the current mission and reserved read scope for cooperative guidance. No agent has been launched; do not declare execution or acceptance from this receipt.'});
+      let nativeRequest=null;
+      if(!isTemporary&&artifactKind==='agent_definition')try{const prepared=nativeExecution.prepare(ctx,did);nativeRequest={operationKind:'native.run',targetId:did,targetRevision:d.revision,previewHash:digest(prepared.binding),requiresLocalConfirmation:true,executionMode:'isolated_readonly_cli'};}catch{/* cooperative fallback remains available */}
+      return json(res,200,{...dispatch,binding,observationBinding,nativeRequest,artifactKind,hostDispatched:false,hostAcknowledged:false,executionAuthorized:false,writeAuthorized:false,instructions:'Use the current mission and reserved read scope for cooperative guidance. No agent has been launched; do not declare execution or acceptance from this receipt.'});
     }
     // Re-check live policy, task blockers and baseline on every continuation,
     // not merely when a cooperative reservation is first created.
