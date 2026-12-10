@@ -18,6 +18,7 @@ export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_request_local_consent',
   'portal_request_task_authority',
   'portal_get_human_intent',
+  'portal_get_current_task_intent',
   'portal_open_human_intent'
 ];
 const titles = ['Biblioteca Arcana', 'Fundação Arcana', 'Missões e Conselho', 'Academia e Genealogia', 'Forja Arcana'];
@@ -57,6 +58,11 @@ export function appOnlyPortalTools(projectId) {
       description:'Prepare one task authorization intent only, then request the separate local confirmation GUI. Never approves.',
       inputSchema:{type:'object',properties:{expectedProjectId:pin,missionId:{type:'string'},taskId:{type:'string'},reason:{type:'string',minLength:1,maxLength:500},idempotencyKey:{type:'string',minLength:1,maxLength:128}},required:['expectedProjectId','missionId','taskId','reason','idempotencyKey'],additionalProperties:false},
       _meta:appMeta
+    },
+    {
+      name:'portal_get_current_task_intent',
+      description:'Recover the latest task intent for the current plan, including after a lost response or reload.',
+      inputSchema:{type:'object',properties:{expectedProjectId:pin,missionId:{type:'string'},taskId:{type:'string'}},required:['expectedProjectId','missionId','taskId'],additionalProperties:false},_meta:appMeta
     },
     {
       name:'portal_get_human_intent',

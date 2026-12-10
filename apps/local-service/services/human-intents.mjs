@@ -52,15 +52,30 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    const preview=snapshot(ctx,normalized),previewHash=digest(preview),at=now();
    // One live pending intent per exact preview; bounded pending set prevents flood.
    const pending=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.expiresAt')>? ORDER BY rowid DESC LIMIT 21").all(p,at).map(view);
-   const duplicate=pending.find(b=>b.previewHash===previewHash);
-   if(duplicate)fail('REVISION_CONFLICT','An identical pending intent exists; recover it using the original request key',409);
+   const duplicate=pending.find(b=>b.preview.missionId===preview.missionId&&b.preview.taskId===preview.taskId&&b.preview.planHash===preview.planHash);
+   if(duplicate)fail('REVISION_CONFLICT','A pending intent exists for this task and plan; consult its current status',409);
    if(pending.length>=20)fail('POLICY_DENIED','Too many pending human intents',429);
    const b={schemaVersion:HUMAN_INTENT_CONTRACT_VERSION,projectId:p,intentId:'intent-'+randomUUID(),requestKey,requestHash,requestedBy:ctx.principalId,preview,previewHash,state:'pending',revision:1,createdAt:at,expiresAt:at+TTL,decision:null,receipt:null,decisionNonce:randomBytes(32).toString('hex')};
    db.prepare('INSERT INTO human_intents VALUES(?,?,?,?,?,?,?)').run(p,b.intentId,requestKey,b.state,b.revision,JSON.stringify(b),digest(b));
    return publicView(b);
   });
  }
- function read(ctx,intentId){return publicView(view(row(principal(ctx),intentId)))}
+ function read(ctx,intentId){
+  const b=view(row(principal(ctx),intentId)),v=publicView(b);
+  if(b.state==='approved'){
+   const m=missions.resume(ctx,b.preview.missionId).mission;
+   const authority=m.plan&&m.plan.tasks.some(t=>t.id===b.preview.taskId)?policyApprovals.taskAuthority(ctx,{missionId:m.missionId,taskId:b.preview.taskId,planVersion:m.planVersion,planHash:m.plan.hash}):null;
+   v.currentGrant=Boolean(authority?.authorized&&authority.approvalId===b.receipt?.approvalId&&authority.approvalHash===b.receipt?.approvalHash&&!['archived','validated','cancelled'].includes(m.state));
+  }
+  return v;
+ }
+ function current(ctx,missionId,taskId){
+  const p=principal(ctx);identifier(missionId);identifier(taskId);
+  const m=missions.resume(ctx,missionId).mission;
+  if(!m.plan?.tasks.some(t=>t.id===taskId))return null;
+  const r=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND json_extract(body,'$.preview.missionId')=? AND json_extract(body,'$.preview.taskId')=? AND json_extract(body,'$.preview.planHash')=? ORDER BY rowid DESC LIMIT 1").get(p,missionId,taskId,m.plan.hash);
+  return r?read(ctx,r.intent_id):null;
+ }
  function readForDecision(ctx,intentId){const b=view(row(principal(ctx,true),intentId));const v=publicView(b);return {...v,decisionNonce:v.decisionAllowed?b.decisionNonce??null:null};}
  function decide(ctx,input){
   const p=principal(ctx,true);
@@ -91,5 +106,5 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    return publicView(next);
   });
  }
- return {request,read,readForDecision,decide};
+ return {request,read,current,readForDecision,decide};
 }

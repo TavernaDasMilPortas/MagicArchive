@@ -259,6 +259,7 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
   portal_request_task_authority:new Set(['expectedProjectId','missionId','taskId','reason','idempotencyKey']),
   portal_get_human_intent:new Set(['expectedProjectId','intentId']),
+  portal_get_current_task_intent:new Set(['expectedProjectId','missionId','taskId']),
   portal_open_human_intent:new Set(['expectedProjectId','intentId'])
 };
 const VALID_CONSENT_ACTIONS = new Set(['activate_project', 'approve_foundation', 'materialize_foundation', 'open_repair', 'revoke_project']);
@@ -581,6 +582,13 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
     : resolvePersistentAppBinding(opts.persistentReceipt, pinned, opts);
   const callTool = (tool, params) => bridgeCallAsync(tool, { ...params, expectedProjectId: pinned }, opts);
   switch (name) {
+    case 'portal_get_current_task_intent': {
+      if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
+      const result=await callTool('get_current_task_intent',{missionId:args.missionId,taskId:args.taskId});
+      const payload=JSON.parse(result.content[0].text);
+      if(payload.intent&&(payload.intent.projectId!==pinned||payload.intent.preview.missionId!==args.missionId||payload.intent.preview.taskId!==args.taskId))throw Error('PORTAL_PROJECT_MISMATCH');
+      return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
+    }
     case 'portal_request_task_authority':
     case 'portal_get_human_intent':
     case 'portal_open_human_intent': {
@@ -903,7 +911,7 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
           if(session&&!session.portalNegotiated&&(PORTAL_TOOL_NAMES.includes(m.params?.name)||APP_ONLY_PORTAL_TOOL_NAMES.includes(m.params?.name)))throw Error('PORTAL_CAPABILITY_UNAVAILABLE');
           result = await bridgeCallAsync(m.params?.name, m.params?.arguments);
         } catch (e) {
-          result = { isError: true, content: [{ type: 'text', text: formatMcpErrorText(e, m.params?.name) }] };
+          result = { isError: true, content: [{ type: 'text', text: formatMcpErrorText(e, m.params?.name) }], structuredContent:{error:{code:typeof e.code==='string'?e.code:'TOOL_ERROR',message:formatMcpErrorText(e,m.params?.name),retryable:e.retryable===true,correlationId:e.correlationId??null}} };
         }
         break;
       default:

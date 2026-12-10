@@ -68,6 +68,8 @@ export function createCoreToolCaller(config, {
       const msg = typeof j.error === 'object' ? j.error.message : j.error ?? String(r.status);
       const err = Error(code ? `${code}: ${msg}` : msg);
       if (code) err.code = code;
+      if(typeof j.requestId==='string')err.correlationId=j.requestId;
+      if(typeof j.error?.retryable==='boolean')err.retryable=j.error.retryable;
       if (j.details) err.details = j.details;
       if (j.field || j.error?.field) err.field = j.field ?? j.error?.field;
       if (j.expected || j.error?.expected) err.expected = j.expected ?? j.error?.expected;
@@ -171,6 +173,7 @@ export function createCoreToolCaller(config, {
       case 'create_mission': return api('/api/v1/missions' + projectQuery, { objective: a.objective, scope: a.scope }, a.idempotencyKey);
       case 'read_mission': return api(missionPath(a.missionId) + projectQuery);
       case 'request_task_authority_intent': return api('/api/v1/human-intents'+projectQuery,{operationKind:'task.authorize',...a});
+      case 'get_current_task_intent': return api('/api/v1/human-intents'+projectQuery+'&missionId='+encodeURIComponent(a.missionId)+'&taskId='+encodeURIComponent(a.taskId));
       case 'get_human_intent': return api('/api/v1/human-intents'+projectQuery+'&intentId='+encodeURIComponent(a.intentId));
       case 'resume_mission': return api(missionPath(a.missionId) + '/resume' + projectQuery);
       case 'list_mission_results': return api(missionPath(a.missionId) + '/results' + projectQuery);
