@@ -51,7 +51,7 @@ export async function invokeDocumentedAgy({executable,workspace,agentName,prompt
  if(signal?.aborted)fail('POLICY_DENIED','Cancelled before model invocation',403);
  const args=['-p',prompt,'--agent',agentName,'--mode','plan','--output-format','json',...(modelId?['--model',modelId]:[]),...(effort?['--effort',effort]:[])];
  const result=await run(args,120000);
- if(result.forced||result.code!==0) return {state:result.forced==='cancelled'?'cancelled':'recovery_required',reason:result.forced??'host_exit_nonzero',hostVersion,hostExecutionVerified:false};
+ if(result.forced||result.code!==0) return {state:'recovery_required',reason:result.forced==='cancelled'?'local_process_stopped_host_effect_unverified':result.forced??'host_exit_nonzero',hostVersion,hostExecutionVerified:false};
  let envelope;try{envelope=JSON.parse(result.stdout)}catch{return {state:'recovery_required',reason:'host_output_unrecognized',hostVersion,hostExecutionVerified:false}}
  if(envelope.status!=='SUCCESS'||typeof envelope.conversation_id!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(envelope.conversation_id)||typeof envelope.response!=='string'||!envelope.response.trim())return {state:'recovery_required',reason:'host_completion_unverified',hostVersion,hostExecutionVerified:false};
  return {state:'completed',hostVersion,agentName,externalRunRef:envelope.conversation_id,promptDigest:digest(prompt),discoveryDigest:digest(discovery.stdout),summaryDigest:digest(envelope.response),response:envelope.response.slice(0,12000),responseTruncated:envelope.response.length>12000,modelRequested:modelId,effortRequested:effort,observedModel:null,hostExecutionVerified:runner===runBoundedProcess,provenance:runner===runBoundedProcess?'core_owned_cli_process':'deterministic_fixture'};
