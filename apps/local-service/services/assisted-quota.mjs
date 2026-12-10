@@ -60,8 +60,10 @@ export function evaluateBudgetAndModelGovernor({
 
  const defaultCap=efficiencyProfile==='economic'?1:efficiencyProfile==='balanced'?2:3;
  const cap=Math.min(4,Math.max(1,Number.isSafeInteger(maxConcurrency)?maxConcurrency:defaultCap));
- const quotaStatus=!quotaSnapshot?'unknown':quotaSnapshot.status==='expired'?'expired':'reported_current';
- const remainingPercent=quotaStatus==='reported_current'&&Number.isFinite(quotaSnapshot.remainingPercent)?quotaSnapshot.remainingPercent:null;
+ if(!Number.isSafeInteger(activeConcurrency)||activeConcurrency<0)fail('INVALID_INPUT','Invalid observed concurrency');
+ const quotaStatus=quotaSnapshot?.status==='expired'?'expired':quotaSnapshot?.status==='reported_current'&&Number.isFinite(quotaSnapshot.remainingPercent)&&quotaSnapshot.remainingPercent>=0&&quotaSnapshot.remainingPercent<=100?'reported_current':'unknown';
+ const remainingPercent=quotaStatus==='reported_current'?quotaSnapshot.remainingPercent:null;
+ const effectiveConcurrency=quotaStatus==='unknown'||quotaStatus==='expired'||efficiencyProfile==='economic'?1:cap;
 
  let paused=false;
  let pauseReason=null;
@@ -71,7 +73,7 @@ export function evaluateBudgetAndModelGovernor({
   paused=true;pauseReason='storage_low';
  }else if(remainingPercent!==null&&remainingPercent<=5){
   paused=true;pauseReason='quota_limit_reached';
- }else if(activeConcurrency>=cap){
+ }else if(activeConcurrency>=effectiveConcurrency){
   paused=true;pauseReason='concurrency_limit_reached';
  }
 
@@ -87,7 +89,6 @@ export function evaluateBudgetAndModelGovernor({
   }
  }
 
- const effectiveConcurrency=quotaStatus==='unknown'||quotaStatus==='expired'||efficiencyProfile==='economic'?1:cap;
  return {
   efficiencyProfile,
   autonomyProfile,
@@ -98,9 +99,9 @@ export function evaluateBudgetAndModelGovernor({
    tokens:{status:'unknown',value:null,derivedFromBytes:false}
   },
   concurrency:{active:activeConcurrency,maxAllowed:effectiveConcurrency,normativeCeiling:4},
-  storage:{freeBytes:storageFreeBytes,minRequiredBytes:minStorageBytes,sufficient:storageFreeBytes==null?true:storageFreeBytes>=minStorageBytes},
+  storage:{freeBytes:storageFreeBytes,minRequiredBytes:minStorageBytes,sufficient:storageFreeBytes==null?null:storageFreeBytes>=minStorageBytes},
   model:{requestedModel:requestedModel??null,status:modelStatus,supported:modelSupported,userChoiceRequired:!hostModelSwitchSupported},
-  extraCreditsAllowed:Boolean(extraCreditsAuthorized&&false===true),
+  extraCreditsAllowed:false,
   paused,
   pauseReason,
   action:paused?'pause_safe_checkpoint':modelSupported?'proceed':'require_user_model_choice',
