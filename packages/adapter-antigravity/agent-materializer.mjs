@@ -98,7 +98,6 @@ export function previewAgentMaterialization({
   }
   const cleanTools = [...new Set((Array.isArray(toolScope) ? toolScope : []).map(String).filter(Boolean))].sort();
   const cleanRefs = validatePortableRefs(portableRefs);
-  if(projectToHostAgentsDir&&(!/^[-a-zA-Z0-9_]{1,100}$/.test(def.id)||cleanTools.some(x=>!['read_file','list_directory','grep_search','find_by_name','analyze_impact'].includes(x))))fail('INVALID_INPUT','Native projection requires a bounded agent name and reviewed read-only tools');
 
   const hostVerified = Boolean(hostContract?.customAgentsVerified === true && typeof hostContract?.syntaxVersion === 'string' && hostContract.syntaxVersion.trim());
   const candidate=projectToHostAgentsDir&&documentedCandidate===true&&hostContract?.syntaxVersion==='antigravity-documented-v1';
@@ -115,6 +114,10 @@ export function previewAgentMaterialization({
     };
     return { ...blockedPreview, previewHash: digest(blockedPreview) };
   }
+
+  // Legacy Core read-only tool aliases are metadata only; host tools are
+  // restricted to the documented read_file mapping below.
+  if(projectToHostAgentsDir&&(!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(def.id)||cleanTools.some(x=>!['read_file','list_directory','grep_search','find_by_name','analyze_impact','buscar_conhecimento','build_context_pack'].includes(x))))fail('INVALID_INPUT','Native projection requires a bounded agent name and reviewed read-only tools');
 
   const targetMdPath = projectToHostAgentsDir
     ? `.agents/agents/${def.id}.md`
