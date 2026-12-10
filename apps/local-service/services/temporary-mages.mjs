@@ -29,13 +29,16 @@ export function openTemporaryMages(db, { now = () => new Date().toISOString(), m
   }
 
   function tx(fn) {
-    db.exec('BEGIN IMMEDIATE');
+    // Savepoint composes with the broker's outer transaction. A failed
+    // intent receipt rolls back the canonical domain mutation as well.
+    db.exec('SAVEPOINT n3_domain_decision');
     try {
       const out = fn();
-      db.exec('COMMIT');
+      db.exec('RELEASE n3_domain_decision');
       return out;
     } catch (e) {
-      db.exec('ROLLBACK');
+      db.exec('ROLLBACK TO n3_domain_decision');
+      db.exec('RELEASE n3_domain_decision');
       throw e;
     }
   }
