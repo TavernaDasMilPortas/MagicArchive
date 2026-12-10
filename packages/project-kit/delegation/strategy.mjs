@@ -57,7 +57,7 @@ export function selectAdaptiveStrategy({
  const risk=impact?.risk??(resume?.blockingTaskIds?.length?'R2':'R1');
  const readyIndependent=(base.tasks??[]).filter(t=>(t.dependsOn??[]).length===0&&t.state==='available_for_preparation');
  const parallelCapable=capabilities?.parallelSupported===true;
- const quotaKnown=quotaState?.status==='reported_current'&&Number.isFinite(quotaState?.remainingPercent);
+ const quotaKnown=quotaState?.status==='reported_current'&&Number.isFinite(quotaState?.remainingPercent)&&quotaState.remainingPercent>=0&&quotaState.remainingPercent<=100;
  const quotaSufficient=quotaKnown&&quotaState.remainingPercent>20;
  const quotaExhausted=quotaState?.status==='expired'||(quotaKnown&&quotaState.remainingPercent<=10);
 
@@ -103,12 +103,14 @@ export function selectAdaptiveStrategy({
 
  let appliedOverride=null;
  if(manualOverride&&typeof manualOverride==='object'){
-  if(manualOverride.topology==='parallel_independent'&&!parallelCapable){
-   degradedReason='Manual override to parallel_independent refused: host capability not verified.';
+  const proposed=manualOverride.topology??topology,proposedReasoning=manualOverride.reasoning??reasoning;
+  const permitted=alternatives.some(a=>a.topology===proposed&&a.eligible);
+  const critical=['R3','R4'].includes(risk)||base.strategy==='council'||base.strategy==='replan'||base.strategy==='investigate';
+  if(!permitted||(critical&&proposed!==topology)||!['standard','deterministic_first','deep_review'].includes(proposedReasoning)||(reasoning==='deep_review'&&proposedReasoning!=='deep_review')){
+   degradedReason='Manual override refused: current Core gates, risk or verified capability/quota do not permit the requested strategy.';
   }else{
-   if(manualOverride.topology)topology=manualOverride.topology;
-   if(manualOverride.reasoning)reasoning=manualOverride.reasoning;
-   appliedOverride={topology,reasoning,reason:String(manualOverride.reason??'User manual strategy override')};
+   topology=proposed;reasoning=proposedReasoning;
+   appliedOverride={topology,reasoning,reason:String(manualOverride.reason??'User manual strategy override').slice(0,500)};
   }
  }
 
