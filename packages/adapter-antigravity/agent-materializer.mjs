@@ -37,20 +37,42 @@ function validatePortableRefs(refs = []) {
 }
 
 function renderCustomAgentMarkdown({ definition, toolScope, portableRefs, hostSyntaxVersion }) {
-  const lines = [
+  // Documented Antigravity frontmatter. Core metadata remains in the
+  // adjacent manifest, not undocumented host keys.
+  const host=hostSyntaxVersion!=='local_definition_v1';
+  const frontmatter=host?[
+    '---',
+    'name: '+JSON.stringify(definition.id),
+    'description: '+JSON.stringify('MagicArchive specialist '+definition.id+' for '+(definition.ownershipPaths.join(', ')||'scoped consultation')),
+    'tools: '+JSON.stringify(toolScope),
+    'mainAgent: false',
+    'subagent: true',
+    'model: inherit',
+    'commandExecutionPolicy: off',
+    '---'
+  ]:[
     '---',
     `id: ${definition.id}`,
     `version: ${JSON.stringify(definition.version)}`,
     `role: ${definition.role}`,
-    `hostSyntax: ${JSON.stringify(hostSyntaxVersion ?? 'local_definition_v1')}`,
+    `hostSyntax: ${JSON.stringify(hostSyntaxVersion??'local_definition_v1')}`,
     `tools: ${JSON.stringify(toolScope)}`,
-    '---',
+    '---'
+  ];
+  const lines = [
+    ...frontmatter,
+
     '',
     `# Custom Agent — ${definition.id}`,
     '',
     `- **Versão:** \`${definition.version}\``,
     `- **OwnershipScope:** ${definition.ownershipPaths.map(p => `\`${p}\``).join(', ') || '(somente consulta)'}`,
     `- **Escopo de ferramentas:** ${toolScope.map(t => `\`${t}\``).join(', ') || '(read-only)'}`,
+    '',
+    '## Instruções e limites',
+    '- Trabalhe somente no escopo autorizado pelo Core. Não altere arquivos nem execute comandos nesta projeção de consulta.',
+    '- Evidências e resultados devem voltar ao Arquimago; não declare aprovação, identidade independente ou execução verificada.',
+    ...(definition.competencies??[]).map(x=>'- Competência: '+JSON.stringify(x)),
     '',
     '## Referências Portáteis',
     ...(portableRefs.length ? portableRefs.map(r => `- \`${r}\``) : ['- (nenhuma referência adicional)']),
@@ -75,6 +97,7 @@ export function previewAgentMaterialization({
   }
   const cleanTools = [...new Set((Array.isArray(toolScope) ? toolScope : []).map(String).filter(Boolean))].sort();
   const cleanRefs = validatePortableRefs(portableRefs);
+  if(projectToHostAgentsDir&&(!/^[-a-zA-Z0-9_]{1,100}$/.test(def.id)||cleanTools.some(x=>!['read_file','list_directory','grep_search','find_by_name','analyze_impact'].includes(x))))fail('INVALID_INPUT','Native projection requires a bounded agent name and reviewed read-only tools');
 
   const hostVerified = Boolean(hostContract?.customAgentsVerified === true && typeof hostContract?.syntaxVersion === 'string' && hostContract.syntaxVersion.trim());
   if (projectToHostAgentsDir && !hostVerified) {
@@ -115,7 +138,7 @@ export function previewAgentMaterialization({
   const manifestJson = JSON.stringify({ ...manifestPayload, manifestHash }, null, 2) + '\n';
   const mdContent = renderCustomAgentMarkdown({
     definition: def,
-    toolScope: cleanTools,
+    toolScope: projectToHostAgentsDir?cleanTools.filter(x=>x==='read_file'):cleanTools,
     portableRefs: cleanRefs,
     hostSyntaxVersion: manifestPayload.hostProjection.syntaxVersion
   });
