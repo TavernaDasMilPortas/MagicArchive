@@ -51,7 +51,32 @@ export function LivingLibraryPanel({project,token}:{project:string;token:string}
  </section>;
 }
 
-type OperationalSignal={signalKind:string;path?:string;distinctBaselineCount?:number;count?:number;evidenceRefs:string[]};
+type OperationalSignal={signalKind:string;path?:string;targetDir?:string|null;signalHash?:string;proposalEligible?:boolean;distinctBaselineCount?:number;count?:number;evidenceRefs:string[]};
+type SignalProposal={evolutionId:string;proposalHash:string;state:string;replayed:boolean;autoApplied:false;requiresHumanApproval:true};
+function RecurrenceProposalForm({project,token,signal}:{project:string;token:string;signal:OperationalSignal}){
+ const [reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[prepared,setPrepared]=useState<SignalProposal|null>(null);
+ const inFlight=useRef(false);
+ const active=useRef(true);
+ useEffect(()=>{active.current=true;return()=>{active.current=false}},[]);
+ const prepare=async()=>{
+  if(inFlight.current||!reason.trim()||!signal.signalHash||!signal.proposalEligible)return;
+  inFlight.current=true;setBusy(true);setError('');
+  try{
+   const result=await apiFetch<SignalProposal>('/api/v1/learning/continuous-signals/propose?project='+encodeURIComponent(project),token,{signalHash:signal.signalHash,reason:reason.trim()});
+   if(active.current)setPrepared(result);
+  }catch(e){if(active.current)setError(e instanceof Error?e.message:String(e))}
+  finally{inFlight.current=false;if(active.current)setBusy(false)}
+ };
+ if(!signal.proposalEligible||!signal.signalHash||!signal.targetDir)return <p className="meta">O sinal não delimita um subsistema específico; consulte a Fundação antes de propor alterações.</p>;
+ return <div>
+  <p className="meta">Escopo da proposta: <code>{signal.targetDir}</code>. O Core deriva os recibos e o caminho do sinal atual. Nenhum arquivo será materializado por esta ação.</p>
+  {prepared?<div role="status"><strong>{prepared.replayed?'Proposta já registrada':'Proposta preparada'}</strong><p>{prepared.evolutionId} · {prepared.state}</p><p className="meta">Abra a Fundação e revise a proposta, alternativas e hash antes de decidir. Esta ação não autoriza aplicação.</p></div>:<form onSubmit={e=>{e.preventDefault();void prepare()}}>
+   <label>Motivo da revisão<textarea value={reason} maxLength={1000} required disabled={busy} onChange={e=>setReason(e.target.value)} /></label>
+   <button type="submit" disabled={busy||!reason.trim()}>{busy?'Preparando…':'Preparar proposta na Fundação'}</button>
+  </form>}
+  {error&&<p role="alert">{error} Atualize os sinais caso o registro tenha mudado.</p>}
+ </div>;
+}
 type OperationalSignals={projectId:string;totalSignals:number;recurrenceSignals:OperationalSignal[];compensationSignals:OperationalSignal[];unverifiedCompensations:number;autoApplied:false;requiresHumanApproval:true};
 function OperationalSignalsPanel({project,token}:{project:string;token:string}){
  const [result,setResult]=useState<OperationalSignals|null>(null),[error,setError]=useState(false),[busy,setBusy]=useState(true),[refresh,setRefresh]=useState(0);
@@ -70,7 +95,7 @@ function OperationalSignalsPanel({project,token}:{project:string;token:string}){
   {result&&result.projectId===project&&<>
    <p>{result.totalSignals} sinais elegíveis para revisão · {result.unverifiedCompensations} registros de compensação não verificados e excluídos.</p>
    {result.totalSignals===0&&<p className="meta">Nenhum sinal elegível nos registros consultados. Isso não comprova ausência de problemas.</p>}
-   {result.recurrenceSignals.map((s,i)=><details key={'rec-'+i}><summary>Falha recorrente · {s.path??'caminho não informado'}</summary><p>Baselines distintos: {s.distinctBaselineCount??'indisponível'}</p><p className="meta">Recibos: {s.evidenceRefs.join(', ')}</p></details>)}
+   {result.recurrenceSignals.map((s,i)=><details key={s.signalHash??'rec-'+i}><summary>Falha recorrente · {s.path??'caminho não informado'}</summary><p>Baselines distintos: {s.distinctBaselineCount??'indisponível'}</p><p className="meta">Recibos: {s.evidenceRefs.join(', ')}</p><RecurrenceProposalForm key={s.signalHash??'rec-'+i} project={project} token={token} signal={s}/></details>)}
    {result.compensationSignals.map((s,i)=><details key={'comp-'+i}><summary>Compensações DAG · {s.count??'indisponível'} recibos</summary><p className="meta">Registros do Core, não prova independente de execução no host: {s.evidenceRefs.join(', ')}</p></details>)}
    <p className="meta">Revisão humana necessária. Nenhuma alteração foi aplicada por este painel.</p>
   </>}
