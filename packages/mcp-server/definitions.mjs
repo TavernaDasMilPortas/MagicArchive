@@ -493,11 +493,14 @@ export const defs = {
     ...context,
     review: object({
       candidateId: idStr,
+      version: intGe1,
+      packageHash: str,
+      expectedCandidateRevision: intGe1,
       decision: { type: 'string', enum: ['recommend_approve', 'recommend_reject'] },
       reason: nonEmptyStr
     }, ['candidateId', 'decision', 'reason']),
     evidenceRefs: strArr({ minItems: 1, maxItems: 30 })
-  }, ['review', 'agentDefinitionId', 'evidenceRefs']), 'Record independent review declaration (reviewer must differ from proposer); user approval separate'],
+  }, ['review', 'agentDefinitionId', 'evidenceRefs']), 'Record review declaration (reviewer differs from proposer); not native independence proof. Successors require exact revision, version and package hash.'],
   record_candidate_trial: [object({
     ...context,
     candidate: object({
