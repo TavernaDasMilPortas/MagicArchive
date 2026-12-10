@@ -33,7 +33,8 @@ import {migrateV38} from './migration-v38.mjs';
 import {migrateV39} from './migration-v39.mjs';
 import {migrateV40} from './migration-v40.mjs';
 import {migrateV41,verifyV41} from './migration-v41.mjs';
-export const LATEST_SCHEMA_VERSION = 41;
+import {migrateV42,verifyV42} from './migration-v42.mjs';
+export const LATEST_SCHEMA_VERSION = 42;
 
 const MIGRATIONS = [
   {
@@ -191,7 +192,8 @@ const MIGRATIONS = [
   { version: 38, name: 'v38_project_activations', up: migrateV38 },
   { version: 39, name: 'v39_consent_hmac_replay', up: migrateV39 },
   { version: 40, name: 'v40_learning_experiences_and_incremental_evolution', up: migrateV40 },
-  { version: 41, name: 'v41_v6_coordination_and_authority_tables', up: migrateV41 }
+  { version: 41, name: 'v41_v6_coordination_and_authority_tables', up: migrateV41 },
+  { version: 42, name: 'v42_native_human_intents', up: migrateV42 }
 ];
 
 export function getSchemaVersion(db) {
@@ -212,6 +214,9 @@ export function applyMigrations(db) {
     throw new Error(`Database schema version ${current} is newer than supported ${LATEST_SCHEMA_VERSION}`);
   }
 
+  // Reject damaged authority schemas before applying a later migration.
+  if(current>=41)verifyV41(db);
+  if(current>=42)verifyV42(db);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
   for (const m of MIGRATIONS) {
     if (m.version <= current) continue;
@@ -233,5 +238,6 @@ export function applyMigrations(db) {
   }
   // Verify existing v41 stores too; do not recreate missing authority tables.
   verifyV41(db);
+  verifyV42(db);
   return getSchemaVersion(db);
 }

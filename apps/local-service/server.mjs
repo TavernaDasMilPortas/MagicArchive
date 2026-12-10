@@ -9,6 +9,7 @@ import {proposeIncrementalEvolution,listIncrementalEvolutions,applyIncrementalEv
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
+import {openHumanIntents} from './services/human-intents.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep, extname, basename } from 'node:path';
@@ -272,6 +273,7 @@ const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const policyApprovals=openPolicyApprovals(store.db);
 const missions=openMissions(store.db,{taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>loadCatalog(rootFor(pid),{projectId:pid}).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const humanIntents=openHumanIntents(store.db,{missions,policyApprovals});
 // Council decisions are advisory; they never replace acceptance gates.
 function councilEvidence(ctx,request,refs=null){
   if(!request.missionId||!request.planHash)return [];
@@ -504,6 +506,15 @@ const server = createServer(async (req, res) => {
     const conf = configs().find(c => c.projectId === project);
     if(!demo&&conf&&sharedPeerExists(data,project)&&((req.method!=='GET'&&!['/api/v1/shared-authority','/api/v1/project-identity','/api/knowledge/search','/api/knowledge/context'].includes(u.pathname))||/^\/api\/v1\/(?:missions|questions|learning|orchestration|council)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
 
+    if(u.pathname==='/api/v1/human-intents'||u.pathname==='/api/v1/human-intents/decide'){
+      if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Registered local project required',403);
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      if(req.method==='POST'&&u.pathname.endsWith('/decide'))return json(res,200,humanIntents.decide(ctx,await body(req)));
+      if(u.pathname.endsWith('/decide'))return json(res,404,{error:'Not found'});
+      if(req.method==='GET')return json(res,200,humanIntents.read(ctx,u.searchParams.get('intentId')));
+      if(req.method==='POST')return json(res,201,humanIntents.request(ctx,await body(req)));
+      return json(res,405,{error:'Method not allowed'});
+    }
     if(u.pathname==='/api/v1/policy/task-authorizations'||u.pathname==='/api/v1/policy/task-authorizations/revoke'){
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project))return json(res,403,{error:'Local creator authority required'});
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'};

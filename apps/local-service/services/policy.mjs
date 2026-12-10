@@ -165,8 +165,10 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   return p;
  }
  function tx(fn){
-  db.exec('BEGIN IMMEDIATE');
-  try{const v=fn();db.exec('COMMIT');return v;}catch(e){db.exec('ROLLBACK');throw e;}
+  // Savepoint composes with the human-intent atomic commit; outside a
+  // transaction it is itself an atomic transaction. All callers are synchronous.
+  db.exec('SAVEPOINT policy_approval_write');
+  try{const v=fn();db.exec('RELEASE policy_approval_write');return v;}catch(e){db.exec('ROLLBACK TO policy_approval_write; RELEASE policy_approval_write');throw e;}
  }
  function view(row){
   if(!row)fail('NOT_FOUND','Policy approval not found',404);

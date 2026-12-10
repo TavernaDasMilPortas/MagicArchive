@@ -8,6 +8,7 @@ function legacyDb(version){
  const db=new DatabaseSync(':memory:');
  applyMigrations(db);
  for(const name of V6_SCHEMA_TABLES)db.exec('DROP TABLE '+name);
+ db.exec('DROP TABLE human_intents');
  db.prepare('DELETE FROM schema_migrations WHERE version>?').run(version);
  if(version===39)db.exec('DROP TABLE learning_experience_proposals; DROP TABLE foundation_incremental_proposals;');
  db.exec('PRAGMA user_version='+version);
@@ -51,7 +52,7 @@ test('CLOSE-02: a current schema with missing or altered authority tables fails 
    if(broken==='missing')db.exec('DROP TABLE policy_approvals');
    else db.exec('ALTER TABLE policy_approvals ADD COLUMN unexpected TEXT');
    assert.throws(()=>applyMigrations(db),/Incompatible existing V6 table: policy_approvals/);
-   assert.equal(db.prepare('PRAGMA user_version').get().user_version,41);
+   assert.equal(db.prepare('PRAGMA user_version').get().user_version,LATEST_SCHEMA_VERSION);
    assert.equal(db.prepare('SELECT body FROM council_requests WHERE request_id=?').get('req-1').body,'{"old":true}');
    if(broken==='missing')assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='policy_approvals'").get(),undefined);
    else assert(db.prepare("SELECT name FROM pragma_table_info('policy_approvals') WHERE name='unexpected'").get());

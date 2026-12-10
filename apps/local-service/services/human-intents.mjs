@@ -1,0 +1,93 @@
+// Durable, project-scoped intent broker. Requesting an intent is not approval.
+// Initial allowlist is intentionally narrow: authorize one current task.
+// The Core transaction commits the canonical grant and its intent receipt together.
+import {randomUUID} from 'node:crypto';
+import {assertShape,assertKey,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
+import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
+import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs';
+
+export const HUMAN_INTENT_CONTRACT_VERSION=1;
+const operationKind='task.authorize';
+const TTL=10*60*1000;
+export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()}={}){
+ function principal(ctx,admin=false){
+  if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||(admin&&ctx.kind!=='local_user'))fail('POLICY_DENIED','Authenticated local creator required for decision',403);
+  return identifier(ctx.projectId);
+ }
+ function tx(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v}catch(e){db.exec('ROLLBACK');throw e}}
+ function view(row){
+  if(!row)fail('NOT_FOUND','Human intent not found',404);
+  const b=JSON.parse(row.body);
+  if(digest(b)!==row.body_hash||b.projectId!==row.project_id||b.intentId!==row.intent_id||b.requestKey!==row.request_key||b.state!==row.state||b.revision!==row.revision||digest(b.preview)!==b.previewHash)fail('INTEGRITY_FAILED','Human intent integrity failed',422);
+  return b;
+ }
+ const row=(p,id)=>db.prepare('SELECT * FROM human_intents WHERE project_id=? AND intent_id=?').get(p,identifier(id));
+ function publicView(b){
+  const expired=b.state==='pending'&&now()>=b.expiresAt;
+  // Neither requestKey nor any secret is needed by the UI. Status is derived;
+  // read never mutates the ledger.
+  const {requestKey,requestHash,...v}=b;
+  return {...v,state:expired?'expired':b.state,decisionAllowed:!expired&&b.state==='pending',humanAuthorityVerified:false};
+ }
+ function snapshot(ctx,a){
+  const m=missions.resume(ctx,a.missionId);
+  const mission=m.mission;
+  const task=mission.plan?.tasks.find(t=>t.id===a.taskId);
+  if(!task||['archived','validated','cancelled'].includes(mission.state))fail('INVALID_TRANSITION','Current open mission task required',422);
+  if(m.baselineChanged)fail('STALE_BASELINE','Review the mission baseline before authorizing',409);
+  const binding={missionId:mission.missionId,taskId:task.id,planVersion:mission.planVersion,planHash:mission.plan.hash};
+  const authority=policyApprovals.taskAuthority(ctx,binding);
+  if(authority.mode==='explicit_task_authority'&&authority.authorized)fail('INVALID_TRANSITION','Task already has an active explicit grant',409);
+  return {...binding,missionRevision:mission.revision,baselineHash:digest(m.liveBaseline),expectedCurrentApprovalId:authority.approvalId,currentApprovalHash:authority.approvalHash,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,computedRisk:'R2',operationKind,reason:a.reason};
+ }
+ function request(ctx,input){
+  const p=principal(ctx);
+  const a=assertShape(input,['operationKind','missionId','taskId','reason','idempotencyKey']);
+  if(a.operationKind!==operationKind)fail('POLICY_DENIED','Unsupported human intent operation',403);
+  const normalized={operationKind,missionId:identifier(a.missionId),taskId:identifier(a.taskId),reason:shortText(a.reason,500)};
+  const requestKey=assertKey(a.idempotencyKey),requestHash=digest(normalized);
+  return tx(()=>{
+   const old=db.prepare('SELECT * FROM human_intents WHERE project_id=? AND request_key=?').get(p,requestKey);
+   if(old){const b=view(old);if(b.requestHash!==requestHash)fail('REVISION_CONFLICT','Intent key reused with different request',409);return publicView(b)}
+   const preview=snapshot(ctx,normalized),previewHash=digest(preview),at=now();
+   // One live pending intent per exact preview; bounded pending set prevents flood.
+   const pending=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.expiresAt')>? ORDER BY rowid DESC LIMIT 21").all(p,at).map(view);
+   const duplicate=pending.find(b=>b.previewHash===previewHash);
+   if(duplicate)fail('REVISION_CONFLICT','A current intent already exists for this exact operation',409);
+   if(pending.length>=20)fail('POLICY_DENIED','Too many pending human intents',429);
+   const b={schemaVersion:HUMAN_INTENT_CONTRACT_VERSION,projectId:p,intentId:'intent-'+randomUUID(),requestKey,requestHash,requestedBy:ctx.principalId,preview,previewHash,state:'pending',revision:1,createdAt:at,expiresAt:at+TTL,decision:null,receipt:null};
+   db.prepare('INSERT INTO human_intents VALUES(?,?,?,?,?,?,?)').run(p,b.intentId,requestKey,b.state,b.revision,JSON.stringify(b),digest(b));
+   return publicView(b);
+  });
+ }
+ function read(ctx,intentId){return publicView(view(row(principal(ctx),intentId)))}
+ function decide(ctx,input){
+  const p=principal(ctx,true);
+  const a=assertShape(input,['intentId','expectedRevision','previewHash','decision']);
+  assertRevision(a.expectedRevision);hashValue(a.previewHash);
+  if(!['approve','decline'].includes(a.decision))fail('INVALID_INPUT','Explicit approve or decline required');
+  return tx(()=>{
+   const b=view(row(p,a.intentId));
+   if(b.previewHash!==a.previewHash)fail('REVISION_CONFLICT','Preview changed',409);
+   // A repeated identical decision returns the same immutable receipt.
+   if(b.state!=='pending'){
+    if(b.decision===a.decision&&b.revision===a.expectedRevision+1)return publicView(b);
+    fail('REVISION_CONFLICT','Intent already resolved',409);
+   }
+   if(b.revision!==a.expectedRevision||now()>=b.expiresAt)fail('REVISION_CONFLICT','Intent expired or changed; prepare a new preview',409);
+   let receipt=null;
+   if(a.decision==='approve'){
+    const live=snapshot(ctx,b.preview);
+    if(digest(live)!==b.previewHash)fail('REVISION_CONFLICT','Mission, baseline, policy or prior grant changed',409);
+    const policyReceipt=requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:live.missionId,planVersion:live.planVersion,targetHash:live.planHash});
+    const grant=policyApprovals.grantTask(ctx,live);
+    receipt={kind:'canonical_task_grant',approvalId:grant.approvalId,approvalHash:grant.approvalHash,policyReceipt,authority:ctx.principalId};
+   }
+   const next={...b,state:a.decision==='approve'?'approved':'declined',revision:b.revision+1,decision:a.decision,decidedAt:now(),decidedBy:ctx.principalId,receipt};
+   const result=db.prepare('UPDATE human_intents SET state=?,revision=?,body=?,body_hash=? WHERE project_id=? AND intent_id=? AND revision=?').run(next.state,next.revision,JSON.stringify(next),digest(next),p,b.intentId,b.revision);
+   if(Number(result.changes)!==1)fail('REVISION_CONFLICT','Intent changed',409);
+   return publicView(next);
+  });
+ }
+ return {request,read,decide};
+}

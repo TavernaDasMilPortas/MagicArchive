@@ -14,7 +14,8 @@ const groups=[
       "/api/v1/project-identity",
       "/api/activation/confirm",
       "/api/v1/policy/task-authorizations",
-      "/api/v1/policy/task-authorizations/revoke"
+      "/api/v1/policy/task-authorizations/revoke",
+      "/api/v1/human-intents/decide"
     ]
   },
   {
@@ -70,6 +71,7 @@ const groups=[
       "/api/v1/temporary-mages/archive",
       "/api/v1/temporary-mages/ascension/propose",
       "/api/v1/questions",
+      "/api/v1/human-intents",
       "/api/v1/missions",
       "/api/v1/operations",
       "/api/academy/prepare",
