@@ -291,7 +291,7 @@ export function openCouncil(db, { now = () => new Date().toISOString(), resolveE
         independentOpinionsCount: cur.opinions.filter(o=>o.independentEvaluation===true&&o.effectiveProvenance==='verified_distinct_cli_review').length,
         humanAttestedOpinionsCount:cur.opinions.filter(o=>o.humanReviewAttested===true&&o.authorPrincipalId==='local-user').length,
         simulatedOpinionsCount: cur.opinions.filter(o => o.effectiveProvenance==='simulated_by_primary_agent').length,
-        unverifiedOpinionsCount:cur.opinions.filter(o=>o.effectiveProvenance!=='simulated_by_primary_agent').length,
+        unverifiedOpinionsCount:cur.opinions.filter(o=>o.effectiveProvenance!=='simulated_by_primary_agent'&&o.independentEvaluation!==true&&o.humanReviewAttested!==true).length,
         appealAvailable: nextTier !== 'supreme' && outcome === 'resolved',
         resolvedAt: at
       };
