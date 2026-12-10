@@ -3,7 +3,7 @@ import {identifier,shortText} from '../../../packages/domain/missions.mjs';
 import {normalizeToolPackage,validateStoredPackage} from '../../../packages/tool-forge/manifest.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
- function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind))fail('POLICY_DENIED','Project actor required',403);return identifier(ctx.projectId)}
+ function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project actor required',403);return identifier(ctx.projectId)}
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Source review requires local user',403);return project(ctx)}
  function version(v){if(!Number.isSafeInteger(v)||v<1)fail('INVALID_INPUT','Positive version required');return v}
  const row=(p,id,v)=>db.prepare('SELECT * FROM engineering_tool_versions WHERE project_id=? AND tool_id=? AND version=?').get(p,id,v);

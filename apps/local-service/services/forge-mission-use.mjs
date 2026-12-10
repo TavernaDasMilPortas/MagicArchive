@@ -2,9 +2,10 @@ import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/c
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
 import {schemaMatches,sandboxEligible,openRootlessSandbox} from '../../../packages/tool-forge/rootless-sandbox.mjs';
 import {ensureProjectScope} from './scopes.mjs';
+import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
 const POLICY={version:'forge-mission-pure-r0-v1',effect:'pure_json_only',reviewer:'local-user',maxApprovalMs:15*60000,automatic:false};
 export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null,sandboxFor=cfg=>openRootlessSandbox(cfg),now=()=>new Date().toISOString()}={}){
- function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind))fail('POLICY_DENIED','Project actor required',403);return identifier(ctx.projectId)}
+ function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project actor required',403);return identifier(ctx.projectId)}
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Independent local-user review required',403);return project(ctx)}
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
  const latest=(p,id)=>db.prepare('SELECT * FROM forge_mission_uses WHERE project_id=? AND use_id=? ORDER BY revision DESC LIMIT 1').get(p,identifier(id));
@@ -46,7 +47,8 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
   if(old.revision!==input.expectedRevision||old.useHash!==hashValue(input.expectedUseHash)){if(old.revision===input.expectedRevision+1&&old.reviewHash===requestHash)return old;fail('REVISION_CONFLICT','Use changed',409)}
   if(old.state!=='proposed'||input.confirmSourceLicenseAndInput!==true)fail('POLICY_DENIED','Explicit source, license and input review required',403);
   const {cfg,trial}=evidence(ctx,old,input.trialId,input.trialHash);
-  const approval={trialId:trial.trialId,trialHash:trial.trialHash,environmentHash:trial.environmentHash,configHash:digest(cfg),policyHash:digest(POLICY),inputHash:digest(old.input),reviewer:'local-user',reason:shortText(input.reason,1000),expiresAt:new Date(Date.parse(now())+POLICY.maxApprovalMs).toISOString()};
+  const corePolicyReceipt=requireCoreAction(ctx,{operationKind:'tool.execute',missionId:old.missionId,planVersion:old.planVersion,targetHash:old.useHash});
+  const approval={corePolicyReceipt,trialId:trial.trialId,trialHash:trial.trialHash,environmentHash:trial.environmentHash,configHash:digest(cfg),policyHash:digest(POLICY),inputHash:digest(old.input),reviewer:'local-user',reason:shortText(input.reason,1000),expiresAt:new Date(Date.parse(now())+POLICY.maxApprovalMs).toISOString()};
   return next(old,'approved_once',{approval,reviewHash:requestHash});
  }
  async function execute(ctx,input){
@@ -56,10 +58,12 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
   if(old.state!=='approved_once'||old.revision!==input.expectedRevision||old.useHash!==hashValue(input.expectedUseHash))fail('REVISION_CONFLICT','Current one-shot approval required',409);
   const a=old.approval;
   if(a.policyHash!==digest(POLICY)||a.inputHash!==digest(old.input)||Date.parse(now())>=Date.parse(a.expiresAt))fail('POLICY_DENIED','Approval stale or expired',403);
+  const corePolicyReceipt=requireCoreAction(ctx,{operationKind:'tool.execute',missionId:old.missionId,planVersion:old.planVersion,targetHash:old.previousHash});
+  if(!a.corePolicyReceipt||digest(a.corePolicyReceipt)!==digest(corePolicyReceipt))fail('POLICY_DENIED','Core execution policy changed or approval lacks a current receipt',403);
   const {cfg,pkg}=evidence(ctx,old,a.trialId,a.trialHash);
   if(digest(cfg)!==a.configHash)fail('POLICY_DENIED','Sandbox configuration changed',403);
   if(trials.hasUnsettled()||db.prepare("SELECT 1 FROM forge_mission_uses a WHERE a.revision=(SELECT MAX(b.revision) FROM forge_mission_uses b WHERE b.project_id=a.project_id AND b.use_id=a.use_id) AND json_extract(a.body,'$.state') IN ('running','recovery_required') LIMIT 1").get())fail('RECOVERY_REQUIRED','Other sandbox execution active or unresolved',409);
-  const pending=next(old,'running',{executeHash:requestHash});
+  const pending=next(old,'running',{executeHash:requestHash,corePolicyReceipt});
   try{
    const result=await sandboxFor(cfg).execute(pkg,old.input,{expectedEnvironmentHash:a.environmentHash});
    if(result.status==='recovery_required')return next(pending,'recovery_required',{result:{status:result.status,reason:result.reason??null,evidence:result.evidence??null}});
@@ -74,7 +78,7 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
    const rows=db.prepare('SELECT * FROM forge_mission_uses WHERE project_id=? AND use_id=? ORDER BY revision').all(p,x.useId),chain=rows.map(view);
    if(chain.length!==4||chain.some((r,i)=>r.revision!==i+1||r.previousHash!==(i?chain[i-1].useHash:null)||r.requestHash!==x.requestHash)||chain.map(r=>r.state).join(',')!=='proposed,approved_once,running,completed')return false;
    const a=x.approval;
-   if(!a||a.reviewer!=='local-user'||a.policyHash!==digest(POLICY)||a.inputHash!==digest(x.input)||digest(chain[1].approval)!==digest(a)||digest(chain[2].approval)!==digest(a)||chain[2].executeHash!==x.executeHash||x.result?.isolationVerified===false||x.result?.evidence?.environmentHash!==a.environmentHash||!schemaMatches(t.manifest.outputSchema,x.result.output))return false;
+   if(!a||a.corePolicyReceipt?.policyDigest!==corePolicyDigest||a.corePolicyReceipt?.policyVersion!==corePolicyVersion||a.corePolicyReceipt?.targetHash!==chain[0].useHash||a.corePolicyReceipt?.missionId!==x.missionId||a.corePolicyReceipt?.planVersion!==x.planVersion||a.corePolicyReceipt?.authority!=='local-user'||a.reviewer!=='local-user'||a.policyHash!==digest(POLICY)||a.inputHash!==digest(x.input)||digest(chain[1].approval)!==digest(a)||digest(chain[2].approval)!==digest(a)||chain[2].executeHash!==x.executeHash||x.result?.isolationVerified===false||x.result?.evidence?.environmentHash!==a.environmentHash||!schemaMatches(t.manifest.outputSchema,x.result.output))return false;
    const trial=trials.verifyReceipt(p,a.trialId,a.trialHash);
    return trial.toolId===x.toolId&&trial.toolVersion===x.toolVersion&&trial.packageHash===x.packageHash&&trial.environmentHash===a.environmentHash;
   }catch{return false}

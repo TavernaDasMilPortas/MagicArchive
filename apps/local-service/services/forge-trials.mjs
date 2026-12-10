@@ -2,6 +2,7 @@ import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/c
 import {identifier,hashValue} from '../../../packages/domain/missions.mjs';
 import {schemaMatches,sandboxEligible,openRootlessSandbox} from '../../../packages/tool-forge/rootless-sandbox.mjs';
 import {ensureProjectScope} from './scopes.mjs';
+import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
 export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>openRootlessSandbox(cfg),now=()=>new Date().toISOString()}={}){
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Private suite and sandbox execution require local user',403);return identifier(ctx.projectId)}
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const x=fn();db.exec('COMMIT');return x}catch(e){db.exec('ROLLBACK');throw e}}
@@ -37,8 +38,9 @@ export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>ope
   const pkg=forge.packageForTrial(ctx,s.toolId,s.toolVersion);
   const cfg=configFor(p);
   if(!cfg||cfg.enabled!==true||!sandboxEligible(pkg))return {status:'not_executed',reason:'sandbox_or_package_not_eligible',executionAuthorized:false,promotionAuthorized:false};
+  const corePolicyReceipt=requireCoreAction(ctx,{operationKind:'tool.sandbox_trial',targetHash:digest(s)});
   const sandbox=sandboxFor(cfg);
-  const pending={projectId:p,trialId:id,suiteId:s.suiteId,suiteVersion:s.version,suiteHash:digest(s),toolId:s.toolId,toolVersion:s.toolVersion,packageHash:s.packageHash,status:'running',at:now(),cases:[]};
+  const pending={corePolicyReceipt,projectId:p,trialId:id,suiteId:s.suiteId,suiteVersion:s.version,suiteHash:digest(s),toolId:s.toolId,toolVersion:s.toolVersion,packageHash:s.packageHash,status:'running',at:now(),cases:[]};
   tx(()=>{if(db.prepare('SELECT COUNT(*) AS n FROM forge_sandbox_trials WHERE project_id=?').get(p).n>=200)fail('CAPACITY_EXCEEDED','Trial capacity',409);db.prepare('INSERT INTO forge_sandbox_trials VALUES(?,?,?,?)').run(p,id,JSON.stringify(pending),digest(pending))});
   let terminal='observed',environmentHash=null;const results=[];
   try{
@@ -63,7 +65,7 @@ export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>ope
  // Internal receipt validation: never returns reserved case inputs or outputs.
  function verifyReceipt(projectId,id,expectedHash){
   const p=identifier(projectId),t=view(trialRow(p,identifier(id))),s=suite(p,t.suiteId,t.suiteVersion);
-  if(t.trialHash!==hashValue(expectedHash)||t.suiteHash!==digest(s)||t.toolId!==s.toolId||t.toolVersion!==s.toolVersion||t.packageHash!==s.packageHash||t.authority!=='core_sandbox_trial_local_user'||t.status!=='observed'||t.allCasesPassed!==true||!t.environmentHash||!Array.isArray(t.cases)||t.cases.length!==s.cases.length||!s.cases.some(c=>c.split==='heldout'&&c.critical)||!s.cases.every((c,i)=>{const r=t.cases[i];return r.caseId===c.id&&r.caseHash===digest(c)&&r.split===c.split&&r.critical===c.critical&&r.status==='observed'&&r.passed===true&&r.environmentHash===t.environmentHash&&r.evidence?.environmentHash===t.environmentHash}))fail('POLICY_DENIED','Complete exact-version sandbox receipt required',403);
+  if(t.corePolicyReceipt?.policyDigest!==corePolicyDigest||t.corePolicyReceipt?.policyVersion!==corePolicyVersion||t.corePolicyReceipt?.targetHash!==digest(s)||t.corePolicyReceipt?.authority!=='local-user'||t.trialHash!==hashValue(expectedHash)||t.suiteHash!==digest(s)||t.toolId!==s.toolId||t.toolVersion!==s.toolVersion||t.packageHash!==s.packageHash||t.authority!=='core_sandbox_trial_local_user'||t.status!=='observed'||t.allCasesPassed!==true||!t.environmentHash||!Array.isArray(t.cases)||t.cases.length!==s.cases.length||!s.cases.some(c=>c.split==='heldout'&&c.critical)||!s.cases.every((c,i)=>{const r=t.cases[i];return r.caseId===c.id&&r.caseHash===digest(c)&&r.split===c.split&&r.critical===c.critical&&r.status==='observed'&&r.passed===true&&r.environmentHash===t.environmentHash&&r.evidence?.environmentHash===t.environmentHash}))fail('POLICY_DENIED','Complete exact-version sandbox receipt required',403);
   return {trialId:t.trialId,trialHash:t.trialHash,toolId:t.toolId,toolVersion:t.toolVersion,packageHash:t.packageHash,environmentHash:t.environmentHash};
  }
  function read(ctx,id){return view(trialRow(user(ctx),identifier(id)))}

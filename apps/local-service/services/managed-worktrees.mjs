@@ -3,7 +3,8 @@ import {createHash} from 'node:crypto';
 import {existsSync,lstatSync,realpathSync} from 'node:fs';
 import {dirname,join,resolve,relative,isAbsolute,sep} from 'node:path';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
-import {identifier,hashValue} from '../../../packages/domain/missions.mjs';
+import {identifier,hashValue,scopeAllows} from '../../../packages/domain/missions.mjs';
+import {requireCoreAction} from './policy.mjs';
 import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath,writeAtomicSafe} from '../../../packages/project-kit/safe-path.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {workspaceInspection} from './workspace-inspection.mjs';
@@ -87,13 +88,14 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const status=s.run(['status','--porcelain=v1','-z','--untracked-files=all']);
   if(status&&!input.allowDirtySource)fail('DIRTY_SOURCE','Explicit committed-only baseline required when source is dirty',422);
   inspectTree(s.run,commit);
+  const policyReceipt=requireCoreAction(ctx,{operationKind:'worktree.create',missionId:mid,planVersion:plan.version,targetHash:planHash});
   ensureSafeDirectory(s.dataRoot,s.loc.parent);
   const target=resolveSafeProjectPath(s.dataRoot,s.loc.targetRel).fullPath;
   if(existsSync(target)||worktreeEntries(s.run).some(x=>x.path&&same(resolve(x.path),target)))fail('RECOVERY_REQUIRED','Managed target already exists; no overwrite',409);
   const pending=tx(()=>{ensureProjectScope(db,p);if(row(p,id))fail('REVISION_CONFLICT','Resource already exists',409);
    const count=db.prepare('SELECT COUNT(DISTINCT resource_id) AS n FROM managed_worktree_revisions WHERE project_id=?').get(p).n;
    if(count>=100)fail('CAPACITY_EXCEEDED','Worktree history limit reached',409);
-   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,commit,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:!!status,baselineCoverage:'committed_tree_only',requestHash,revision:1,state:'creating',createdAt:now(),updatedAt:now(),previousHash:null});
+   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,commit,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:!!status,baselineCoverage:'committed_tree_only',policyReceipt,requestHash,revision:1,state:'creating',createdAt:now(),updatedAt:now(),previousHash:null});
   });
   try{
    s.run(['worktree','add','--detach','--',target,commit]);
@@ -128,18 +130,21 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const config=s.run(['config','--list','--name-only','-z']).split('\0').map(x=>x.toLowerCase());
   if(config.some(k=>k.startsWith('merge.')||k.startsWith('rerere.')||k.startsWith('diff.'))||existsSync(join(commonDir(s.root,s.run),'info','attributes')))fail('CAPABILITY_UNAVAILABLE','Custom merge/diff/rerere/attributes require separate trusted handling',422);
   inspectTree(s.run,base);
+  const changedPaths=new Set();
   for(const c of contributions){
    if(s.run(['rev-parse','--verify',c.commit+'^{commit}']).trim()!==c.commit||s.run(['rev-list','--parents','-n','1',c.commit]).trim()!==c.commit+' '+base)fail('INVALID_INPUT','Each contribution must be an exact single-parent commit on the shared baseline');
    inspectTree(s.run,c.commit);
-   const names=s.run(['diff','--no-ext-diff','--no-textconv','--name-only','-z',base,c.commit]).split('\0').filter(Boolean);
+   const names=s.run(['diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',base,c.commit]).split('\0').filter(Boolean);
    if(!names.length||names.length>500||names.some(n=>n.split('/').at(-1)==='.gitattributes'||n.split('/').at(-1)==='.gitmodules'))fail('POLICY_DENIED','Empty/oversized contribution or attributes/modules change requires separate review',403);
+   for(const path of names){if(!m.scope||!scopeAllows(m.scope,normalizeSafeRelPath(path)))fail('SCOPE_DENIED','Contribution path outside canonical mission scope',403);changedPaths.add(path)}
   }
+  const policyReceipt=requireCoreAction(ctx,{operationKind:'worktree.integrate',missionId:mid,planVersion:plan.version,targetHash:planHash,targetPaths:[...changedPaths].sort()});
   ensureSafeDirectory(s.dataRoot,s.loc.parent);
   const target=resolveSafeProjectPath(s.dataRoot,s.loc.targetRel).fullPath;
   if(existsSync(target)||worktreeEntries(s.run).some(x=>x.path&&same(resolve(x.path),target)))fail('RECOVERY_REQUIRED','Managed target already exists',409);
   let pending=tx(()=>{ensureProjectScope(db,p);if(row(p,id))fail('REVISION_CONFLICT','Resource exists',409);
    if(db.prepare('SELECT COUNT(DISTINCT resource_id) AS n FROM managed_worktree_revisions WHERE project_id=?').get(p).n>=100)fail('CAPACITY_EXCEEDED','Worktree archive capacity',409);
-   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,baseCommit:base,commit:base,contributions,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:false,baselineCoverage:'integrated_committed_tree_only',requestHash,revision:1,state:'integrating',createdAt:now(),updatedAt:now(),previousHash:null});
+   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,baseCommit:base,commit:base,contributions,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:false,baselineCoverage:'integrated_committed_tree_only',policyReceipt,requestHash,revision:1,state:'integrating',createdAt:now(),updatedAt:now(),previousHash:null});
   });
   try{
    let tip=contributions[0].commit;
@@ -173,7 +178,10 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const observed=observe(ctx,{resourceId:old.resourceId,expectedManifestHash:old.manifestHash});
   if(observed.observationHash!==input.expectedObservationHash||observed.criteria.some(c=>c.status!=='matched')||new Set(observed.criteria.map(c=>c.taskId)).size<3)fail('POLICY_DENIED','All fixed cross-task technical criteria must match before review branch publication',403);
   const ref='refs/heads/magicarchive-integration/'+digest({p,id:old.resourceId}).slice(0,32);
-  const pending=next(old,'publishing',{publishRequestHash:requestHash,reviewRef:ref,reviewObservationHash:observed.observationHash});
+  const paths=s.run(['diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',old.baseCommit,old.commit]).split('\0').filter(Boolean);
+  if(!paths.length||paths.some(path=>!m.scope||!scopeAllows(m.scope,normalizeSafeRelPath(path))))fail('SCOPE_DENIED','Integrated path outside canonical mission scope',403);
+  const publicationPolicyReceipt=requireCoreAction(ctx,{operationKind:'worktree.integrate',missionId:old.missionId,planVersion:old.planVersion,targetHash:old.manifestHash,targetPaths:paths});
+  const pending=next(old,'publishing',{publishRequestHash:requestHash,reviewRef:ref,reviewObservationHash:observed.observationHash,publicationPolicyReceipt});
   try{
    // CAS against nonexistence. This creates only a NEW local review branch;
    // never moves main/current branch, pushes remotely or accepts the mission.
@@ -190,7 +198,8 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(old.state!=='created')fail('RECOVERY_REQUIRED','Worktree is not safely removable',409);
   const s=source(p,old.resourceId),owned=inspectOwned(old,s);
   if(!owned.clean||owned.rootHash!==old.worktreeRootHash)fail('DIRTY_WORKTREE','Worktree contains changes or ownership differs; preserve all files',422);
-  const pending=next(old,'removing',{removeHash});
+  const removalPolicyReceipt=requireCoreAction(ctx,{operationKind:'worktree.remove',missionId:old.missionId,planVersion:old.planVersion,targetHash:old.manifestHash});
+  const pending=next(old,'removing',{removeHash,removalPolicyReceipt});
   try{
    const rechecked=inspectOwned(pending,s);
    if(!rechecked.clean||rechecked.rootHash!==old.worktreeRootHash)fail('DIRTY_WORKTREE','Worktree changed immediately before removal',422);
@@ -240,7 +249,8 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(!owned.clean||owned.rootHash!==old.worktreeRootHash)fail('DIRTY_WORKTREE','Tests require clean owned committed-only worktree',422);
   const rel='artifacts/unity-tests/'+digest({p,resourceId:old.resourceId,requestHash});
   const outputRel=rel+'/results.xml';
-  const pending=next(old,'testing',{testRequestHash:requestHash,testMode:input.mode,testReportRel:outputRel});
+  const testPolicyReceipt=requireCoreAction(ctx,{operationKind:'worktree.unity_test',missionId:old.missionId,planVersion:old.planVersion,targetHash:old.manifestHash});
+  const pending=next(old,'testing',{testRequestHash:requestHash,testMode:input.mode,testReportRel:outputRel,testPolicyReceipt});
   try{
    ensureSafeDirectory(s.dataRoot,'artifacts/unity-tests');
    const folder=resolveSafeProjectPath(s.dataRoot,rel).fullPath;
@@ -319,6 +329,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   // The checked path is inside a dedicated clean worktree. External races
   // remain possible; do not force cleanup or overwrite unexpected contents.
   observePromotionVariant(ctx,{...ref,sha256:ref.baselineSha256,initial:true});
+  requireCoreAction(ctx,{operationKind:'candidate.promote',missionId:b.missionId,planVersion:b.planVersion,targetHash:b.manifestHash,targetPaths:[ref.path]});
   writeAtomicSafe(owned.target,ref.path,content,{allowedPrefixes:['.agents/skills/']});
   return observePromotionVariant(ctx,{...ref,initial:true});
  }
@@ -357,6 +368,8 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const files=promotionBundle(input.kind,input.entityId,input.files,{content:true});
   if(files.some(f=>typeof f.content!=='string'||createHash('sha256').update(f.content,'utf8').digest('hex')!==f.sha256)||files.reduce((n,f)=>n+Buffer.byteLength(f.content),0)>262144)fail('INTEGRITY_FAILED','Archive bundle bytes do not match',422);
   const request={...input,files:files.map(({content,...f})=>f),initial:true};
+  const b=view(row(user(ctx),input.resourceId));
+  requireCoreAction(ctx,{operationKind:'candidate.promote',missionId:b.missionId,planVersion:b.planVersion,targetHash:b.manifestHash,targetPaths:files.map(f=>f.path)});
   for(const f of files){
    const state=promotionBundleState(ctx,request,{allowMixed:true});
    if(state.observedFiles.find(x=>x.path===f.path).sha256===f.sha256)continue;

@@ -24,7 +24,7 @@ test('O05: real owned detached worktree, dirty source preserved, no forced clean
   writeFileSync(join(root,'tracked.txt'),'human edit\n');writeFileSync(join(root,'untracked.txt'),'human untracked');
   assert.throws(()=>svc.create(user,req),{code:'DIRTY_SOURCE'});
   const input={...req,allowDirtySource:true},created=svc.create(user,input);
-  assert.equal(created.state,'created',JSON.stringify(created));assert.equal(created.sourceWasDirty,true);assert.equal(created.executionAuthorized,false);
+  assert.equal(created.state,'created',JSON.stringify(created));assert.equal(created.sourceWasDirty,true);assert.equal(created.policyReceipt.authority,'local-user');assert.equal(created.policyReceipt.targetHash,plan.hash);assert.equal(created.executionAuthorized,false);
   const target=join(data,created.targetRel);assert.equal(readFileSync(join(target,'tracked.txt'),'utf8'),'baseline\n');assert.equal(readFileSync(join(root,'tracked.txt'),'utf8'),'human edit\n');assert.equal(readFileSync(join(root,'untracked.txt'),'utf8'),'human untracked');
   assert.equal(svc.create(user,input).manifestHash,created.manifestHash);assert.throws(()=>svc.create(user,{...input,missionId:'other'}),{code:'IDEMPOTENCY_CONFLICT'});
   assert.throws(()=>svc.read({...user,projectId:'q'},created.resourceId),{code:'NOT_FOUND'});
@@ -124,5 +124,27 @@ test('V5 promotion variant verifies committed baseline and exact skill bytes in 
   writeFileSync(join(data,c.targetRel,'extra.txt'),'unauthorized');
   assert.throws(()=>svc.observePromotionVariant(ctx,args(c,next)),{code:'DIRTY_WORKTREE'});
   assert.equal(readFileSync(join(root,path),'utf8'),'old\n');
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});
+
+test('CLOSE-05: integration rejects contribution paths outside mission before creating a worktree',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-wt-scope-')),root=join(dir,'repo'),data=join(dir,'data');mkdirSync(root);mkdirSync(data);
+ const git=(...args)=>{const x=spawnSync('git',['-C',root,...args],{encoding:'utf8'});assert.equal(x.status,0,x.stderr);return x.stdout.trim()};
+ const st=openStore(join(data,'db'));
+ try{
+  git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture');git('config','core.autocrlf','false');
+  writeFileSync(join(root,'base.txt'),'baseline');git('add','.');git('commit','-m','baseline');
+  const base=git('rev-parse','HEAD');const contributions=[];
+  for(const [i,path] of ['a.txt','b.txt','outside.txt'].entries()){
+   git('checkout','--detach',base);writeFileSync(join(root,path),'change');git('add',path);git('commit','-m',path);contributions.push({taskId:'t'+i,commit:git('rev-parse','HEAD')});
+  }
+  git('checkout','--detach',base);
+  const plan={version:1,hash:'a'.repeat(64),baseline:{status:'observed',commit:base},tasks:[{id:'t0',dependsOn:[]},{id:'t1',dependsOn:['t0']},{id:'t2',dependsOn:['t1']}]};
+  const user={kind:'local_user',principalId:'local-user',projectId:'p'};
+  const svc=openManagedWorktrees(st.db,data,{rootFor:()=>root,missions:{read:()=>({plan,state:'planned',scope:{included:['a.txt','b.txt'],excluded:[]}})}});
+  const req={resourceId:'outside',missionId:'m',planVersion:1,planHash:plan.hash,confirmTrustedCommits:true,contributions};
+  assert.throws(()=>svc.createIntegration(user,req),{code:'SCOPE_DENIED'});
+  assert.throws(()=>svc.read(user,'outside'),{code:'NOT_FOUND'});
+  assert.equal(git('rev-parse','HEAD'),base);
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
