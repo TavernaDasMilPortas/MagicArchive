@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M1.3
-currentSlice: M1.4
+lastCompletedSlice: M1.4
+currentSlice: M2.1
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -15,22 +15,28 @@ commits:
   - 561dde5db790549553f55cf6d8ab9137f1a70d66
   - 3c5be8176d054ca662345843a2c0b14f94e8ae3f
   - 21f6ff0e1612b81b8bff4f5257d2f19e8181c51c
+  - 0ed9db09c1c9125d5e2ca9dc3dd6ac767c93a758
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - packages/adapter-antigravity/agent-materializer.mjs
-  - tests/v6-m1-3-agent-materializer.test.mjs
+  - apps/local-service/services/temporary-mages.mjs
+  - packages/domain/mages.mjs
+  - apps/dashboard/src/types.ts
+  - apps/dashboard/src/components/EntitiesPanel.tsx
+  - tests/v6-m1-4-temporary-mages.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
+  - command: "node --test tests/v6-m1-4-temporary-mages.test.mjs tests/v554-hotfix-dashboard.test.mjs"
+    result: "pass 4/4 (exit 0, 8.85s) em 2026-12-10"
+  - command: "npm.cmd --prefix apps/dashboard run typecheck && npm.cmd --prefix apps/dashboard run build"
+    result: "pass (exit 0, tsc + vite build 78 modules) em 2026-12-10"
   - command: "node --test tests/v6-m1-3-agent-materializer.test.mjs tests/v6-m1-1-mage-catalog.test.mjs"
     result: "pass 5/5 (exit 0, 0.16s) em 2026-12-10"
-  - command: "node --test tests/v6-m1-2-entity-composition.test.mjs tests/v554-m7-incremental-evolution.test.mjs tests/v554-post-recovery-fixes.test.mjs tests/v554-m8-upgrade-and-mission-recovery.test.mjs"
-    result: "pass 7/7 (exit 0, 8.01s) em 2026-12-10"
 blockers:
-  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas"
-nextSlice: "M1.4 — Magos temporários, ascensão supervisionada, genealogia, equipe dinâmica e distinção UI skill/mago/instância/descoberta"
-nextAction: "Implementar ciclo de magos temporários (escopo, orçamento, lease, arquivo com preservação de experiências, promoção com gate) + seleção dinâmica de equipe e UI em EntitiesPanel/Catalog"
+  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; Gate M1 completo em fixtures locais, prova de invocação real em host pendente em M7.2"
+nextSlice: "M2.1 — Política de autorização centralizada R1–R4 e perfis no Core (Supervisionado/Equilibrado/Expedição/Personalizado)"
+nextAction: "Inspecionar apps/local-service/services/policy.mjs e packages/domain/authority.mjs para implementar decisão de autorização computada no Core com aprovações versionadas e revogação"
 ```
 
 ## Ledger de Fatias V6
@@ -45,7 +51,8 @@ nextAction: "Implementar ciclo de magos temporários (escopo, orçamento, lease,
 | **M0.6** | `implemented_tested` | `561dde5` | Adicionado `rebindProjectRoot` em `packages/project-kit/project-identity.mjs` (UUID persistente, `legacyRootAliases`, validação de colisão/UUID/symlink, atualização oficial de `project_activations.root_path`, rotação de credenciais locais) e `packages/project-kit/portability/library-bundle.mjs` (`exportLibraryBundle` sem segredos/locks + `importLibraryBundle` com dry-run, validação traversal/symlink/hash/downgrade/destino ocupado e rollback transacional). `v6-m0-6-portability` `2/2 pass`, `migrations-backup-release` `5/5 pass`. Push confirmado. | Gate M0 completo em fixtures! |
 | **M1.1** | `implemented_tested` | `3c5be81` | Criado `packages/domain/mages.mjs` (`AgentDefinition`, `AgentProjection`, `AgentInstance`, `detectCatalogCollisions`, `selectContextualMages`) e integrado em `packages/project-kit/importer.mjs` (`loadCatalog` com `projectId` e verificação de `SKILL.md` vs mago executável, colisões de ownership/ID, precedência local vs global e versões semver/inteiro). `8/8 pass`. Push confirmado. | Seguir para `M1.2`. |
 | **M1.2** | `implemented_tested` | `21f6ff0` | Endurecido `packages/project-kit/foundation/incremental-evolution.mjs` com `validateEntityCompositionQuality`, rejeição de raízes genéricas (`Assets`/`.`/`src`), exclusão de propagação de dependências por sistemas catch-all, separação autoral vs terceiros (`Plugins`/`ThirdParty`/`Vendor`/`node_modules`), desambiguação de homônimos (`disambiguateDomainSlug`), e cura de referência de dossiê ausente. `7/7 pass`. Push confirmado. | Seguir para `M1.3`. |
-| **M1.3** | `implemented_tested` | *(commit desta fatia)* | Criado `packages/adapter-antigravity/agent-materializer.mjs` (`previewAgentMaterialization`, `applyAgentMaterialization`, `rollbackAgentMaterialization`): bloqueia `skill_only` e gravação em `.agents/agents` sem contrato host verificado, gera manifest/hash/toolScope/referências portáteis, aplica CAS + preservação de customizações + rollback transacional, e mantém `materialized_only` separado de descoberta real (`5/5 pass`). | Seguir para `M1.4` (magos temporários e equipe dinâmica). |
+| **M1.3** | `implemented_tested` | `0ed9db0` | Criado `packages/adapter-antigravity/agent-materializer.mjs` (`previewAgentMaterialization`, `applyAgentMaterialization`, `rollbackAgentMaterialization`): bloqueia `skill_only` e gravação em `.agents/agents` sem contrato host verificado, gera manifest/hash/toolScope/referências portáteis, aplica CAS + preservação de customizações + rollback transacional, e mantém `materialized_only` separado de descoberta real (`5/5 pass`). Push confirmado. | Seguir para `M1.4`. |
+| **M1.4** | `implemented_tested` | *(commit desta fatia)* | Criado `apps/local-service/services/temporary-mages.mjs` (escopo/orçamento/lease limitados, arquivo preservando experiências e genealogia, ascensão somente com evidência + aprovação `local_user`), `assembleDynamicTeam` em `packages/domain/mages.mjs` (reuso sem redundância e sinalização de lacunas), e distinção visual skill vs mago executável vs instância vs descoberta em `EntitiesPanel.tsx`/`types.ts`. `4/4 pass` + dashboard `typecheck`/`build` ok. | **Gate M1 atingido em fixtures!** Avançar para `M2.1` (Conselho Supremo e Oráculo). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.

@@ -260,3 +260,67 @@ export function selectContextualMages({
     all: ranked
   };
 }
+
+export function assembleDynamicTeam({
+  projectId,
+  catalogEntries = [],
+  globalEntries = [],
+  tasks = [],
+  hostCustomAgentsVerified = false
+} = {}) {
+  const assignments = [];
+  const competencyGaps = [];
+  const seenPermanent = new Set();
+
+  for (const task of tasks) {
+    const tPaths = Array.isArray(task.paths) ? task.paths : [];
+    const tComps = Array.isArray(task.requiredCompetencies) ? task.requiredCompetencies : [];
+    const sel = selectContextualMages({
+      projectId,
+      catalogEntries,
+      globalEntries,
+      targetPaths: tPaths,
+      requiredCompetencies: tComps,
+      requireExecutableMage: false
+    });
+
+    const best = sel.all[0] ?? null;
+    if (!best || best.score <= 0) {
+      competencyGaps.push({
+        taskId: task.taskId,
+        paths: tPaths,
+        missingCompetencies: tComps,
+        recommendation: 'spawn_temporary_mage',
+        reason: 'No permanent specialist covers target paths or competencies; use a bounded temporary mage instead of creating a redundant permanent agent.'
+      });
+      continue;
+    }
+
+    const canDispatchNative = best.executableMage && hostCustomAgentsVerified && best.hostDiscoveryStatus === 'discovered';
+    const selectedMode = canDispatchNative ? 'native_custom_agent' : 'skill_reference_only';
+    const redundant = seenPermanent.has(best.id);
+    seenPermanent.add(best.id);
+
+    assignments.push({
+      taskId: task.taskId,
+      agentId: best.id,
+      version: best.version,
+      artifactKind: best.artifactKind,
+      selectedMode,
+      hostDiscoveryStatus: best.hostDiscoveryStatus,
+      score: best.score,
+      matchedPaths: best.matchedPaths,
+      matchedCompetencies: best.matchedCompetencies,
+      reusedExistingSpecialist: redundant,
+      justification: `Matched ${best.id} (score=${best.score}, paths=${best.matchedPaths.join(',') || 'none'}, competencies=${best.matchedCompetencies.join(',') || 'none'}); mode=${selectedMode}.`
+    });
+  }
+
+  return {
+    projectId: projectId ?? null,
+    assignments,
+    competencyGaps,
+    requiresTemporaryMages: competencyGaps.length > 0,
+    noRedundantPermanentCreated: true
+  };
+}

@@ -23,8 +23,12 @@ export interface CatalogAgent {
   state?: string;
   entityKind?: string;
   executionMode?: string;
+  lifecycleKind?: 'permanent' | 'temporary';
+  executableMage?: boolean;
   skillPath?: string | null;
   hostAvailability?: string;
+  definition?: { artifactKind?: string; scope?: string; executableMage?: boolean };
+  projection?: { hostSurface?: string; hostDiscoveryStatus?: string };
 }
 
 export interface EntityEvidenceProjection {
