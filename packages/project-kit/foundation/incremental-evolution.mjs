@@ -597,6 +597,28 @@ export function listIncrementalEvolutions(db, projectId, { state = null, mission
   };
 }
 
+function verifiedEvolutionProposal(row) {
+  let proposal;
+  try { proposal=JSON.parse(row.body); }
+  catch { fail('INTEGRITY_FAILED','Evolution proposal body is not valid JSON',422); }
+  if (!proposal || typeof proposal!=='object' || Array.isArray(proposal)) {
+    fail('INTEGRITY_FAILED','Evolution proposal body is invalid',422);
+  }
+  const {proposalHash,...body}=proposal;
+  if (proposalHash!==row.proposal_hash || digest(body)!==row.proposal_hash ||
+      proposal.projectId!==row.project_id || proposal.evolutionId!==row.evolution_id ||
+      proposal.state!==row.state || proposal.revision!==row.revision) {
+    fail('INTEGRITY_FAILED','Evolution proposal no longer matches its persisted revision',422);
+  }
+  return proposal;
+}
+
+function requireEvolutionHash(expectedHash) {
+  if (typeof expectedHash!=='string'||! /^[a-f0-9]{64}$/.test(expectedHash)) {
+    fail('INVALID_INPUT','Exact SHA-256 expectedHash is required for evolution decisions');
+  }
+}
+
 export function applyIncrementalEvolution(db, _dataDir, projectId, root, { evolutionId, expectedHash, selectedStrategy = null, actor = 'agent' } = {}) {
   ensureTable(db);
   id(projectId, 'projectId');
@@ -607,11 +629,12 @@ export function applyIncrementalEvolution(db, _dataDir, projectId, root, { evolu
   const row = db.prepare('SELECT * FROM foundation_incremental_proposals WHERE project_id=? AND evolution_id=?').get(projectId, id(evolutionId, 'evolutionId'));
   if (!row) fail('NOT_FOUND', 'Incremental evolution proposal not found', 404);
   if (row.state !== 'proposed') fail('INVALID_TRANSITION', `Evolution proposal is already in state "${row.state}"`, 422);
-  if (expectedHash && row.proposal_hash !== expectedHash) {
+  requireEvolutionHash(expectedHash);
+  if (row.proposal_hash !== expectedHash) {
     fail('REVISION_CONFLICT', 'Evolution proposal hash mismatch', 409, true);
   }
 
-  const proposal = JSON.parse(row.body);
+  const proposal = verifiedEvolutionProposal(row);
   const strategy = selectedStrategy ?? proposal.recommendedStrategy;
   const chosen = proposal.alternatives.find(a => a.strategy === strategy);
   if (!chosen) fail('INVALID_INPUT', `Unknown evolution strategy "${strategy}"`);
@@ -737,8 +760,9 @@ export function applyIncrementalEvolution(db, _dataDir, projectId, root, { evolu
   }
 
   const at = new Date().toISOString();
+  const {proposalHash: _previousProposalHash, ...proposalBody} = proposal;
   const updated = {
-    ...proposal,
+    ...proposalBody,
     state: 'applied',
     revision: proposal.revision + 1,
     selectedStrategy: strategy,
@@ -770,9 +794,7 @@ export function rejectIncrementalEvolution(db, projectId, { evolutionId, expecte
   if (cleanReason.length > 1000) {
     fail('INVALID_INPUT', 'Rejection reason exceeds 1000 characters');
   }
-  if (!expectedHash || typeof expectedHash !== 'string') {
-    fail('INVALID_INPUT', 'expectedHash is required');
-  }
+  requireEvolutionHash(expectedHash);
   const row = db.prepare('SELECT * FROM foundation_incremental_proposals WHERE project_id=? AND evolution_id=?').get(projectId, id(evolutionId, 'evolutionId'));
   if (!row) fail('NOT_FOUND', 'Incremental evolution proposal not found', 404);
   if (row.proposal_hash !== expectedHash) {
@@ -782,7 +804,7 @@ export function rejectIncrementalEvolution(db, projectId, { evolutionId, expecte
     fail('INVALID_TRANSITION', `Evolution proposal is already in state "${row.state}"`, 422);
   }
 
-  const proposal = JSON.parse(row.body);
+  const proposal = verifiedEvolutionProposal(row);
   const at = new Date().toISOString();
   const { proposalHash: _prevHash, ...withoutHash } = proposal;
   const updated = {
