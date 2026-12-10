@@ -41,3 +41,20 @@ test('CLOSE-02: incompatible preexisting V6 table rolls back migration without d
   assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='temporary_mages'").get(),undefined);
  }finally{db.close()}
 });
+
+test('CLOSE-02: a current schema with missing or altered authority tables fails closed before service boot',()=>{
+ for(const broken of ['missing','altered']){
+  const db=new DatabaseSync(':memory:');
+  try{
+   applyMigrations(db);
+   db.prepare('INSERT INTO council_requests VALUES(?,?,?,?,?,?,?,?,?)').run('fixture','req-1','technical','open',1,'{"old":true}','historical-hash','at','at');
+   if(broken==='missing')db.exec('DROP TABLE policy_approvals');
+   else db.exec('ALTER TABLE policy_approvals ADD COLUMN unexpected TEXT');
+   assert.throws(()=>applyMigrations(db),/Incompatible existing V6 table: policy_approvals/);
+   assert.equal(db.prepare('PRAGMA user_version').get().user_version,41);
+   assert.equal(db.prepare('SELECT body FROM council_requests WHERE request_id=?').get('req-1').body,'{"old":true}');
+   if(broken==='missing')assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='policy_approvals'").get(),undefined);
+   else assert(db.prepare("SELECT name FROM pragma_table_info('policy_approvals') WHERE name='unexpected'").get());
+  }finally{db.close()}
+ }
+});

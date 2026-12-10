@@ -30,15 +30,18 @@ function signature(db,table) {
   return JSON.stringify({columns,unique});
 }
 
-export function migrateV41(db) {
+// The version flag is not evidence that every required table is intact.
+ // Verify before service constructors can silently recreate a lost table.
+export function verifyV41(db) {
   const expected = new DatabaseSync(':memory:');
   try {
-    for(const group of Object.keys(GROUPS)) {
-      ensureV6SchemaGroup(expected,group);
-      ensureV6SchemaGroup(db,group);
-    }
+    for(const group of Object.keys(GROUPS))ensureV6SchemaGroup(expected,group);
     for(const name of V6_SCHEMA_TABLES) {
-      if(signature(db,name)!==signature(expected,name))throw Error('Incompatible existing V6 table: '+name+'; preserve database for review');
+      if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name)||signature(db,name)!==signature(expected,name))throw Error('Incompatible existing V6 table: '+name+'; preserve database for review');
     }
   } finally { expected.close(); }
+}
+export function migrateV41(db) {
+  for(const group of Object.keys(GROUPS))ensureV6SchemaGroup(db,group);
+  verifyV41(db);
 }

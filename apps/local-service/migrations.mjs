@@ -32,7 +32,7 @@ import {migrateV37} from './migration-v37.mjs';
 import {migrateV38} from './migration-v38.mjs';
 import {migrateV39} from './migration-v39.mjs';
 import {migrateV40} from './migration-v40.mjs';
-import {migrateV41} from './migration-v41.mjs';
+import {migrateV41,verifyV41} from './migration-v41.mjs';
 export const LATEST_SCHEMA_VERSION = 41;
 
 const MIGRATIONS = [
@@ -231,5 +231,7 @@ export function applyMigrations(db) {
       throw new Error(`Migration v${m.version} (${m.name}) failed: ${err.message}`);
     }
   }
+  // Verify existing v41 stores too; do not recreate missing authority tables.
+  verifyV41(db);
   return getSchemaVersion(db);
 }
