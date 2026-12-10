@@ -9,6 +9,7 @@ import {ensureSafeDirectory,resolveSafeProjectPath,normalizeSafeRelPath,writeAto
 import {ensureProjectScope} from './scopes.mjs';
 import {workspaceInspection} from './workspace-inspection.mjs';
 import {runUnityTests,readNUnitSummary} from '../../../packages/portal-unity/test-runner.mjs';
+import {observeExpeditionGuardian} from '../../../packages/project-kit/checkers/expedition-static.mjs';
 import {auditUnityMetaPairing} from '../../../packages/portal-unity/coordination.mjs';
 import {promotionBundle} from '../../../packages/project-kit/academy/promotion-paths.mjs';
 const canonical=p=>realpathSync.native(p);
@@ -55,7 +56,7 @@ function worktreeEntries(run){
  return run(['worktree','list','--porcelain','-z']).split('\0\0').filter(Boolean).map(block=>{const lines=block.split('\0').filter(Boolean);return {path:lines.find(x=>x.startsWith('worktree '))?.slice(9),head:lines.find(x=>x.startsWith('HEAD '))?.slice(5),detached:lines.includes('detached'),locked:lines.some(x=>x==='locked'||x.startsWith('locked ')),prunable:lines.some(x=>x==='prunable'||x.startsWith('prunable '))}})
 }
 export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,unityTests=runUnityTests,allowUnityTests=()=>false,now=()=>new Date().toISOString()}={}){
- const runningUnityTests=new Set();
+ const runningUnityTests=new Set(),guardianCache=new Map();
  const unityTestKey=(p,id)=>p+':'+id;
  function isUnityTesting(p,id){return runningUnityTests.has(unityTestKey(p,id));}
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Worktree effects require local user',403);return identifier(ctx.projectId)}
@@ -439,6 +440,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const criteria=task.criteria.map(c=>{
    const common={criterionId:c.id,criterionHash:digest(c),type:c.type};
    if(c.type==='human')return {...common,status:'human_review_required'};
+   if(c.check?.kind==='pending_checker')try{const g=observeExpeditionGuardian(owned.target,c.check,{cache:guardianCache});return {...common,status:g.report.status,evidence:g};}catch(e){return {...common,status:'not_executed',reason:e.code??'UNAVAILABLE'};}
    if(c.check?.kind==='unity_test')try{return {...common,status:'passed',evidence:unityEvidence(projectId,mission,resourceId,c.check.mode,c.check.minimumTests)}}catch(e){return {...common,status:e.code==='CHECK_FAILED'?'failed':'not_executed',reason:e.code??'UNAVAILABLE'};}
    if(c.check?.kind!=='file_sha256')return {...common,status:'not_executed'};
    try{const f=resolveSafeProjectPath(owned.target,c.check.path,{allowMissingLeaf:false}).fullPath,st=lstatSync(f);if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)throw Error('Invalid file');const sha256=createHash('sha256').update(readFileSync(f)).digest('hex');return {...common,status:sha256===c.check.sha256?'passed':'failed',sha256};}catch{return {...common,status:'not_executed'};}
@@ -446,6 +448,11 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Candidate changed during comparison',409);
   const result={resourceId,manifestHash:b.manifestHash,missionId:b.missionId,planHash:plan.hash,taskId:b.taskId,commit:b.commit,parentCommit:b.contribution.parentCommit??b.baseCommit,environmentHash:digest({checker:'expedition-chamber-v1',platform:process.platform,node:process.versions.node}),criteria,sourceMerged:false};
   return {...result,observationHash:digest(result)};
+ }
+ function expeditionGuardian(projectId,mission,taskId,criterion){
+  const a=expeditionArtifact(projectId,mission,taskId),result=observeExpeditionGuardian(a.root,criterion.check,{cache:guardianCache});
+  if(a.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Contribution changed during guardian inspection',409);
+  return {artifact:a.binding,sha256:result.reportHash,guardian:result.report};
  }
  function expeditionUnity(projectId,mission,taskId,criterion){
   const a=expeditionArtifact(projectId,mission,taskId),proof=unityEvidence(projectId,mission,a.binding.resourceId,criterion.check.mode,criterion.check.minimumTests);
@@ -462,6 +469,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    for(const a of required)owned.run(['merge-base','--is-ancestor',a.binding.commit,b.commit]);
    const checks=[];
    for(const t of plan.tasks)for(const c of t.criteria)if(c.type==='technical'){
+    if(c.check?.kind==='pending_checker'){const g=observeExpeditionGuardian(owned.target,c.check,{cache:guardianCache});if(g.report.status!=='passed')fail('CHECK_FAILED','Integration guardian failed: '+c.id,422);checks.push({taskId:t.id,criterionId:c.id,guardian:g});continue;}
     if(c.check?.kind==='unity_test'){checks.push({taskId:t.id,criterionId:c.id,unity:unityEvidence(p,mission,b.resourceId,c.check.mode,c.check.minimumTests)});continue;}
     if(c.check?.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Required integration checker not implemented: '+c.id,422);
     const path=resolveSafeProjectPath(owned.target,c.check.path,{allowMissingLeaf:false}).fullPath,st=lstatSync(path);
@@ -619,5 +627,5 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
  }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {isUnityTesting,expeditionReadFile,observeExpeditionCandidate,unityPreview,unityEvidence,expeditionUnity,expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
+ return {expeditionGuardian,isUnityTesting,expeditionReadFile,observeExpeditionCandidate,unityPreview,unityEvidence,expeditionUnity,expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
 }
