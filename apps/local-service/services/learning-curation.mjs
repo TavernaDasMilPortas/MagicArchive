@@ -232,8 +232,8 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
         const old=formatExpRow(existingByFp);
         const reports=old.provenance.restatements??[];
         if(old.provenance.requestHash===requestHash||reports.some(r=>r.requestHash===requestHash))return {...old,duplicate:true};
-        if(reports.length>=32)fail('CAPACITY_EXCEEDED','Experience restatement capacity reached; submit a separately keyed report',409);
         const provenance={...old.provenance,restatements:[...reports,{requestHash,claim,actorKind:ctx.kind,actorPrincipal:ctx.principalId,capturedAt:now()}]};
+        if(reports.length>=32||Buffer.byteLength(JSON.stringify(provenance),'utf8')>65536)fail('CAPACITY_EXCEEDED','Experience restatement capacity reached; submit a separately keyed report',409);
         const next={...existingByFp,revision:existingByFp.revision+1,provenance_json:JSON.stringify(provenance),updated_at:now()};
         db.prepare('UPDATE learning_experience_proposals SET provenance_json=?,revision=?,updated_at=?,body_hash=? WHERE project_id=? AND proposal_id=? AND revision=?').run(next.provenance_json,next.revision,next.updated_at,digest(expCore(next)),p,existingByFp.proposal_id,existingByFp.revision);
         return formatExpRow(getExp(p,existingByFp.proposal_id),{duplicate:true});
@@ -383,7 +383,7 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
     const subject=item.title ? item.title.trim().toLowerCase().replace(/\s+/g,' ') : item.proposal?.path;
     return subject?digest({kind,subject}):null;
   }
-  function assess(item,all) {
+  function assess(item,all,full=false) {
     const key=relationKey(item);
     const related=key?all.filter(x=>x.proposalId!==item.proposalId&&relationKey(x)===key).map(x=>{
       const differentCause=Boolean(item.rootCause&&x.rootCause&&item.rootCause.trim().toLowerCase()!==x.rootCause.trim().toLowerCase());
@@ -391,12 +391,12 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       const relation=differentCause||differentFix?'potential_conflict':item.fingerprint&&x.fingerprint===item.fingerprint?'related_observation':'related_subject';
       return {proposalId:x.proposalId,revision:x.revision,recordHash:x.recordHash,state:x.state,relation,missionId:x.missionId??x.source?.missionId??null};
     }).sort((a,b)=>a.proposalId.localeCompare(b.proposalId)):[];
-    return {related,relatedHash:digest(related),potentialConflictCount:related.filter(x=>x.relation==='potential_conflict').length,validatedLearning:false,scope:'bounded_persisted_curation_not_semantic_or_causal_proof'};
+    return {related:full?related:related.slice(0,30),relatedCount:related.length,relatedTruncated:!full&&related.length>30,relatedHash:digest(related),potentialConflictCount:related.filter(x=>x.relation==='potential_conflict').length,validatedLearning:false,scope:'bounded_persisted_curation_not_semantic_or_causal_proof'};
   }
 
   function reviewDecision(ctx,item,input,reason) {
     const explicit=['incorporate','replace','archive'].includes(input.decision);
-    const related=assess(item,allCurrent(ctx.projectId));
+    const related=assess(item,allCurrent(ctx.projectId),true);
     if(explicit&&hashValue(input.expectedRelatedHash)!==related.relatedHash)fail('REVISION_CONFLICT','Related learning changed; refresh curation before decision',409);
     if(!explicit&&(input.expectedRelatedHash!==undefined||input.replaces!==undefined))fail('INVALID_INPUT','Explicit curatorial decision required for relationship fields');
     if(input.decision!=='replace'&&input.replaces!==undefined)fail('INVALID_INPUT','Replacement target is only valid for replace');
@@ -472,6 +472,8 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       if (exp.revision !== input.expectedRevision || exp.body_hash !== input.expectedRecordHash) fail('REVISION_CONFLICT', 'Curation revision changed', 409);
       if (exp.state !== 'accepted_for_staging' || exp.candidate_json) fail('POLICY_DENIED', 'Only accepted unlinked curation items can link a candidate', 409);
       const a = history.read(ctx, identifier(ref.entityId), ref.version);
+      const source=formatExpRow(exp),kindMap={skill:['skill'],grimoire:['skill','dossier'],specialist:['skill','agent','custom_agent'],workflow:['workflow'],dossier:['dossier'],rule:['rule'],decree:['decree']};
+      if(a.kind&&!kindMap[source.targetKind]?.includes(a.kind)||source.entityIds.length&&!source.entityIds.includes(a.entityId))fail('SCOPE_DENIED','Candidate does not match learning target or entity scope',403);
       if (a.snapshotHash !== hashValue(ref.snapshotHash) || a.state !== 'registered_review_only') fail('REVISION_CONFLICT', 'Exact unretired archived candidate required', 409);
       const nextRevision = exp.revision + 1;
       const updatedAt = now();

@@ -519,6 +519,16 @@ const server = createServer(async (req, res) => {
             }
             e.payload.packageHash=staged.computedHash;
             e.payload.version=staged.manifest.version;
+            const archiveRow=store.db.prepare('SELECT 1 FROM academy_entity_versions WHERE project_id=? AND entity_id=? AND version=?').get(e.projectId,e.payload.candidateId,e.payload.version);
+            if(archiveRow){
+              const ctx={projectId:e.projectId,kind:'project_agent',principalId:'agent:'+e.projectId};
+              const archived=entityHistory.read(ctx,e.payload.candidateId,e.payload.version);
+              if(archived.reviewContext){
+                const source=learningCuration.read(ctx,archived.reviewContext.proposalId);
+                if(e.payload.experienceProposalId!==source.proposalId||source.state!=='candidate_linked'||source.candidate?.snapshotHash!==archived.snapshotHash||source.candidate?.packageHash!==staged.computedHash||source.candidate?.linkedFromRecordHash!==archived.reviewContext.recordHash)throw new CommandError('REVISION_CONFLICT','Curated successor requires the exact linked Academy source and archive',409);
+                e.payload.targetKind=archived.kind;
+              }
+            }
             verifiedStaging=true;
           }
         }
@@ -1258,7 +1268,19 @@ const server = createServer(async (req, res) => {
     if(req.method==='POST'&&['/api/v1/academy/successor/preview','/api/v1/academy/successor/prepare'].includes(u.pathname)){
       if(demo||!conf||!actor.admin)throw new CommandError('POLICY_DENIED','Registered creator authority required',403);
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'},input=await body(req);
-      return json(res,200,u.pathname.endsWith('/preview')?academySuccessors.preview(ctx,input):academySuccessors.prepare(ctx,input));
+      if(u.pathname.endsWith('/preview'))return json(res,200,academySuccessors.preview(ctx,input));
+      // Prepare and archive before submitting the lifecycle event. All effects
+      // are review-only; a different pending candidate must be resolved first.
+      const current=store.replay(project).candidates.find(c=>c.candidateId===input?.parent?.entityId);
+      const expectedVersion=Number(input?.parent?.version)+1;
+      if(current&&current.version!==expectedVersion&&!['activated','rejected','install_failed','rolled_back'].includes(current.state))throw new CommandError('REVISION_CONFLICT','Resolve the previous candidate before preparing a successor',409);
+      const result=academySuccessors.prepare(ctx,input);
+      if(current?.version===result.archive.version){
+        if(current.packageHash!==result.archive.packageHash)throw new CommandError('REVISION_CONFLICT','Different lifecycle candidate exists for this version',409);
+        return json(res,200,{...result,lifecycle:{state:current.state,version:current.version,revision:current.revision,replayed:true}});
+      }
+      const event=publish({eventId:'academy-successor-'+digest({project,entityId:result.archive.entityId,version:result.archive.version,packageHash:result.archive.packageHash}).slice(0,48),projectId:project,eventType:'candidate.proposed',source:'user',agentDefinitionId:'local-user',payload:result.proposalPayload,evidenceRefs:['academy-archive:'+result.archive.snapshotHash,'learning-curation:'+result.archive.reviewContext.recordHash]});
+      return json(res,200,{...result,lifecycle:{state:'proposed',cursor:event.cursor,replayed:event.duplicate===true}});
     }
     if(u.pathname==='/api/v1/learning/curation'||u.pathname.startsWith('/api/v1/learning/curation/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});

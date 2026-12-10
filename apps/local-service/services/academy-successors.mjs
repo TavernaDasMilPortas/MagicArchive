@@ -1,6 +1,7 @@
 import {assertShape,digest,fail,assertRevision} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
 import {planExactSuccessor,stageExactSuccessor} from '../../../packages/project-kit/academy/staging.mjs';
+import {parseVersionTuple} from '../../../packages/domain/mages.mjs';
 import {previewAgentMaterialization} from '../../../packages/adapter-antigravity/agent-materializer.mjs';
 
 const targetKinds={skill:['skill'],grimoire:['skill','dossier'],specialist:['skill','agent','custom_agent'],workflow:['workflow'],dossier:['dossier']};
@@ -29,7 +30,10 @@ export function openAcademySuccessors({data,history,curation,rootFor,catalogFor,
    const def=entry?.definition;
    if(!def||def.projectId!==p||def.scope!=='local'||!def.executableMage||def.artifactKind!=='agent_definition')fail('POLICY_DENIED','Active local Custom Agent definition required',403);
    const competencies=[...new Set(input.competencies.map(x=>shortText(x,500)))];
-   const next={...def,version:parent.version+1,competencies};
+   const previousVersion=parseVersionTuple(def.version);
+   const nextBody={...def,version:Math.max(parent.version+1,previousVersion[0]+1),competencies};
+   delete nextBody.definitionHash;
+   const next={...nextBody,definitionHash:digest(nextBody)};
    const projected=previewAgentMaterialization({root,definition:next,toolScope:['read_file'],hostContract:{syntaxVersion:'antigravity-documented-v1'},documentedCandidate:true,projectToHostAgentsDir:true,lastKnownHashes:Object.fromEntries(parent.files.map(f=>[f.path,f.sha256]))});
    if(!projected.ready||projected.files.some(f=>f.customizationConflict))fail('CUSTOMIZATION_CONFLICT','Custom Agent projection changed',409);
    files=projected.files.map(f=>({relativePath:f.path,content:f.content}));
@@ -49,8 +53,18 @@ export function openAcademySuccessors({data,history,curation,rootFor,catalogFor,
   if(latest.version!==parent.version&&!(latest.version===candidateVersion&&latest.packageHash===plan.packageHash&&latest.reviewContext?.recordHash===input.expectedRecordHash))fail('REVISION_CONFLICT','A different successor already exists; replan',409);
   const preview={projectId:p,proposalId:source.proposalId,sourceRevision:input.expectedRevision,sourceRecordHash:input.expectedRecordHash,parent:parentRef,candidateVersion,kind:parent.kind,packageHash:plan.packageHash,rootFingerprint:binding.rootFingerprint,reason,impact,risks,native,changes:plan.diff.map(({preview,...f})=>f),activationAuthorized:false};
   const previewHash=digest(preview);
-  if(source.state==='candidate_linked'&&(source.candidate.entityId!==parent.entityId||source.candidate.version!==candidateVersion||source.candidate.packageHash!==plan.packageHash||latest.reviewContext?.previewHash!==previewHash))fail('REVISION_CONFLICT','Curation already linked to different successor',409);
-  return {p,root,parent,source,files,plan,preview:{...preview,previewHash,diff:plan.diff},reviewContext:{proposalId:source.proposalId,recordHash:input.expectedRecordHash,previewHash,impact,risks}};
+  if(source.state==='candidate_linked'&&(source.candidate.entityId!==parent.entityId||source.candidate.version!==candidateVersion||source.candidate.packageHash!==plan.packageHash||source.candidate.snapshotHash!==latest.snapshotHash||latest.reviewContext?.previewHash!==previewHash))fail('REVISION_CONFLICT','Curation already linked to different successor',409);
+  const diff=plan.diff.map(f=>{
+   const previous=history.source(ctx,parent.entityId,parent.version,f.relativePath).content;
+   const next=files.find(x=>x.relativePath===f.relativePath).content;
+   const before=previous.split('\n'),after=next.split('\n');
+   let prefix=0,suffix=0;
+   while(prefix<before.length&&prefix<after.length&&before[prefix]===after[prefix])prefix++;
+   while(suffix<before.length-prefix&&suffix<after.length-prefix&&before[before.length-1-suffix]===after[after.length-1-suffix])suffix++;
+   const oldExcerpt=before.slice(prefix,before.length-suffix).join('\n'),newExcerpt=after.slice(prefix,after.length-suffix).join('\n');
+   return {...f,changeRange:{fromLine:prefix+1,beforeLines:before.length-prefix-suffix,afterLines:after.length-prefix-suffix,beforeExcerpt:oldExcerpt.slice(0,4096),afterExcerpt:newExcerpt.slice(0,4096),truncated:oldExcerpt.length>4096||newExcerpt.length>4096}};
+  });
+  return {p,root,parent,source,files,plan,preview:{...preview,previewHash,diff},reviewContext:{proposalId:source.proposalId,recordHash:input.expectedRecordHash,previewHash,impact,risks}};
  }
  function preview(ctx,input){return validate(ctx,input).preview;}
  function prepare(ctx,input){
@@ -62,7 +76,8 @@ export function openAcademySuccessors({data,history,curation,rootFor,catalogFor,
   const staged=stageExactSuccessor(data,v.p,v.root,v.parent,v.files,v.plan.packageHash);
   const archive=history.register(ctx,{entityId:v.parent.entityId,version:v.plan.version,expectedLatestVersion:v.parent.version,expectedHash:staged.manifest.packageHash,parents:[v.preview.parent],reason:v.preview.reason,reviewContext:v.reviewContext});
   const linked=v.source.state==='candidate_linked'?v.source:curation.linkCandidate(ctx,{proposalId:v.source.proposalId,expectedRevision:req.expectedRevision,expectedRecordHash:req.expectedRecordHash,candidate:{entityId:archive.entityId,version:archive.version,snapshotHash:archive.snapshotHash}});
-  return {state:'staged_review_only',archive,curation:linked,preview:v.preview,activeVersionChanged:false,activationAuthorized:false,executionAuthorized:false};
+  const proposalPayload={candidateId:archive.entityId,title:linked.title??archive.entityId,reason:v.preview.reason,alternatives:['Preservar a versão anterior','Revisar o escopo antes de evoluir'],version:archive.version,packageHash:archive.packageHash,experienceProposalId:linked.proposalId,targetKind:archive.kind};
+  return {state:'staged_review_only',archive,curation:linked,preview:v.preview,proposalPayload,activeVersionChanged:false,activationAuthorized:false,executionAuthorized:false};
  }
  return {preview,prepare};
 }

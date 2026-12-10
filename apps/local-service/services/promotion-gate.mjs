@@ -138,7 +138,8 @@ export function openPromotionGate(db,{history,evaluations,worktrees,missions,now
  function requireInstall(ctx,{candidateId,packageHash,gateId,gateHash,replacesExisting=false}){
   const p=user(ctx),id=identifier(candidateId),h=hashValue(packageHash);
   const rows=db.prepare('SELECT version,package_hash,body FROM academy_entity_versions WHERE project_id=? AND entity_id=? ORDER BY version DESC').all(p,id);
-  const curated=Boolean(db.prepare("SELECT 1 FROM learning_curation_revisions WHERE project_id=? AND json_extract(body,'$.candidate.entityId')=? AND json_extract(body,'$.candidate.packageHash')=? LIMIT 1").get(p,id,h));
+  const curated=Boolean(db.prepare("SELECT 1 FROM learning_curation_revisions WHERE project_id=? AND json_extract(body,'$.candidate.entityId')=? AND json_extract(body,'$.candidate.packageHash')=? LIMIT 1").get(p,id,h)||
+   (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='learning_experience_proposals'").get()&&db.prepare("SELECT 1 FROM learning_experience_proposals WHERE project_id=? AND state='candidate_linked' AND json_extract(candidate_json,'$.entityId')=? AND json_extract(candidate_json,'$.packageHash')=? LIMIT 1").get(p,id,h)));
   const target=rows.find(x=>x.package_hash===h),successor=rows.length>0&&(rows.length>1||!target||curated);
   if(!successor&&!curated&&!replacesExisting)return null;
   if(!gateId||!gateHash)fail('POLICY_DENIED','Existing entity replacement, registered successor or curated version requires current behavioral gate',403);
