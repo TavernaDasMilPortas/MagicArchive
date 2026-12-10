@@ -52,7 +52,7 @@ import {incident} from '../../packages/project-kit/knowledge.mjs';
 import {recordDossierReview} from '../../packages/project-kit/dossier-review.mjs';
 import { drain, queueStats } from '../../packages/adapter-antigravity/queue.mjs';
 import {createAntigravityAdapter} from '../../packages/adapter-antigravity/adapter.mjs';
-import {classifyArtifactKind} from '../../packages/domain/mages.mjs';
+import {classifyArtifactKind,buildAgentDefinition,buildAgentProjection} from '../../packages/domain/mages.mjs';
 import { id, hash } from '../../packages/domain/index.mjs';
 import { assertAgentIngress, assertHookIngress } from '../../packages/domain/authority.mjs';
 import { loadCatalog } from '../../packages/project-kit/importer.mjs';
@@ -274,7 +274,7 @@ const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluation
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const policyApprovals=openPolicyApprovals(store.db);
-const missions=openMissions(store.db,{taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>loadCatalog(rootFor(pid),{projectId:pid}).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const missions=openMissions(store.db,{taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>canonicalCatalog(rootFor(pid),pid).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 // Council decisions are advisory; they never replace acceptance gates.
 function councilEvidence(ctx,request,refs=null){
   if(!request.missionId||!request.planHash)return [];
@@ -314,6 +314,22 @@ const council=openCouncil(store.db,{
  resolveEvidence:councilEvidence
 });
 const temporaryMages=openTemporaryMages(store.db,{missions,rootFor,catalogFor:p=>loadCatalog(rootFor(p),{projectId:p}).agents,resolveEvidence:councilEvidence});
+// Merge durable permanent definitions into the same catalog consumed by
+// planning, handoff, and the authorized portal. Never shadow disk definitions.
+function canonicalCatalog(root,pid){
+ const base=loadCatalog(root,{projectId:pid});
+ if(!pid||!root)return base;
+ const additions=temporaryMages.permanentDefinitions({projectId:pid,kind:'project_agent',principalId:'agent:'+pid});
+ const seen=new Set(base.agents.flatMap(e=>[e.id,...(e.aliases??[])]).map(x=>x.toLowerCase()));
+ const agents=[...base.agents],conflicts=[...(base.conflicts??[])];
+ for(const a of additions){
+  if(seen.has(a.id.toLowerCase())){conflicts.push({type:'ascension_collision',agentId:a.id});continue;}
+  seen.add(a.id.toLowerCase());
+  const definition=buildAgentDefinition(a,{projectId:pid});
+  agents.push({...a,hash:definition.definitionHash,definition,projection:buildAgentProjection(definition,a),hostAvailability:'registered_not_confirmed_in_host'});
+ }
+ return {...base,agents,conflicts};
+}
 const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
@@ -520,7 +536,7 @@ const server = createServer(async (req, res) => {
         missionAttention:mid=>{const m=missions.read(ctx,mid);return {questions:missions.questions(ctx,mid,{limit:30}),intents:humanIntents.pendingForMission(ctx,m)}},
         council:()=>council.listRequests(ctx,{limit:30}),
         learning:()=>learningCuration.list(ctx,{limit:30}),
-        catalog:()=>loadCatalog(conf.root,{projectId:project}),
+        catalog:()=>canonicalCatalog(conf.root,project),
         temporaryMages:()=>temporaryMages.listForDesk(ctx),
         domainIntents:()=>humanIntents.pendingDomain(ctx),
         tools:()=>toolForge.list(ctx),
@@ -734,7 +750,7 @@ const server = createServer(async (req, res) => {
       }));
     }
 
-    if (req.method === 'GET' && u.pathname === '/api/catalog') return json(res, 200, loadCatalog(conf?.root));
+    if (req.method === 'GET' && u.pathname === '/api/catalog') return json(res, 200, canonicalCatalog(conf?.root,project));
 
     if (req.method === 'GET' && u.pathname === '/api/diagnostics') {
       const s = store.replay(project);
@@ -755,7 +771,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST' && u.pathname === '/api/academy/prepare') {
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
-      const cat = loadCatalog(conf.root);
+      const cat = canonicalCatalog(conf.root,project);
       return json(res, 200, prepareCandidate(data, project, conf.root, a, cat));
     }
 
@@ -861,7 +877,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/suggest') {
       const a = await body(req);
-      return json(res, 200, suggestSpecialist(loadCatalog(conf?.root), a));
+      return json(res, 200, suggestSpecialist(canonicalCatalog(conf?.root,project), a));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/reserve') {
       if (demo) return json(res, 403, { error: 'Demo cannot reserve real workspace leases' });
@@ -913,7 +929,7 @@ const server = createServer(async (req, res) => {
       let artifactKind,definitionHash;
       if(isTemporary){temporaryMages.guardLiveReservation(ctx,d);artifactKind='agent_definition';definitionHash=digest(d.temporaryMage);}
       else{
-        const entry=loadCatalog(conf.root,{projectId:project}).agents.find(x=>x.id===d.specialistId&&(x.state??'active')==='active');
+        const entry=canonicalCatalog(conf.root,project).agents.find(x=>x.id===d.specialistId&&(x.state??'active')==='active');
         if(!entry)throw new CommandError('NOT_FOUND','Active canonical specialist required',404);
         artifactKind=classifyArtifactKind(entry);definitionHash=digest({id:entry.id,version:entry.version,hash:entry.hash??null,artifactKind});
       }
@@ -1737,7 +1753,7 @@ const server = createServer(async (req, res) => {
           sentinelsCount: reusedDefs.length
         };
       } else {
-        effectiveCatalog = loadCatalog(conf.root);
+        effectiveCatalog = canonicalCatalog(conf.root,project);
         reusedDefs = (effectiveCatalog.agents ?? []).filter(ag => String(ag.id ?? '').toLowerCase().startsWith('sentinela-'));
         try {
           const boundaryPath = join(conf.root, 'docs', 'magicarchive', 'boundary-contracts.json');
