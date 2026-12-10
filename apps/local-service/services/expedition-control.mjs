@@ -19,7 +19,7 @@ export function openExpeditionControl(db,{expedition,missions,delegations,worktr
    const requestHash=digest({resourceId:v.resourceId,expectedRevision:v.revision,expectedManifestHash:v.manifestHash,mode:v.mode,timeoutSeconds:v.timeoutSeconds,confirmTrustedCommittedCode:true});
    const result=(b.testHistory??[]).find(x=>x.requestHash===requestHash)?.result;
    if(result)return {state:result.uncertain?'recovery_required':result.status,resourceId:v.resourceId,report:result.report??null,reason:result.reason??null};
-   return {state:b.testRequestHash===requestHash?(b.state==='testing'?'testing':b.state==='recovery_required'?'recovery_required':b.testResult?.status??b.state):'approved_not_applied',resourceId:v.resourceId};
+   return {state:b.testRequestHash===requestHash?(b.state==='testing'?(worktrees.isUnityTesting(ctx.projectId,v.resourceId)?'testing':'recovery_required'):b.state==='recovery_required'?'recovery_required':b.testResult?.status??b.state):'approved_not_applied',resourceId:v.resourceId};
   }
   const r=db.prepare('SELECT * FROM mission_compensations WHERE project_id=? AND mission_id=? AND idempotency_key=?').get(ctx.projectId,v.missionId,key(intent));
   if(!r)return {state:'approved_not_applied'};
@@ -34,7 +34,13 @@ export function openExpeditionControl(db,{expedition,missions,delegations,worktr
   if(now()>=intent.expiresAt||a.policyVersion!==corePolicyVersion||a.policyDigest!==corePolicyDigest||digest(control)!==digest(a.control))fail('REVISION_CONFLICT','Control authorization expired or changed',409);
   if(a.operationKind.startsWith('expedition.unity.')){
    // The test service writes its durable testing intent before its first await.
-   return worktrees.testUnity(ctx,{resourceId:control.resourceId,expectedRevision:control.revision,expectedManifestHash:control.manifestHash,mode:control.mode,timeoutSeconds:control.timeoutSeconds,confirmTrustedCommittedCode:true}).then(()=>effect(ctx,intent));
+   const job=worktrees.testUnity(ctx,{resourceId:control.resourceId,expectedRevision:control.revision,expectedManifestHash:control.manifestHash,mode:control.mode,timeoutSeconds:control.timeoutSeconds,confirmTrustedCommittedCode:true});
+   // The durable intent precedes the child process; a restarted Core never retries it.
+   // Return the observed testing state so the native confirmation window need not wait.
+   let failure=null;const settled=job.catch(e=>{failure=e});
+   const current=effect(ctx,intent);
+   if(current?.state==='testing')return current;
+   return settled.then(()=>{if(failure)throw failure;return effect(ctx,intent)});
   }
   dagCoordination.executeCompensation({projectId:ctx.projectId,missionId:control.missionId,taskId:control.taskId??'mission-control',planVersion:control.planVersion,idempotencyKey:key(intent),actionKind:a.operationKind,compensateFn:()=>{
    if(a.operationKind==='expedition.accept'){

@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import type {PortalTransport} from '../transport/index';
 import {unwrap,type Item} from './model';
 import {Button,Notice} from './components';
-type View={projectId:string;intentId:string;state:string;preview:{operationKind:string;targetId:string};receipt?:{kind:string;state:string}|null;effect?:{state:string;hostExecutionVerified?:boolean;receipt?:{response?:string};code?:string}|null;dialog?:{launched:boolean;reason?:string}};
+type View={projectId:string;intentId:string;state:string;preview:{operationKind:string;targetId:string;control?:{taskId?:string;criterionId?:string}};receipt?:{kind:string;state:string}|null;effect?:{state:string;hostExecutionVerified?:boolean;receipt?:{response?:string};code?:string}|null;dialog?:{launched:boolean;reason?:string}};
 const makeKey=()=> 'ui-domain-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
 export function DomainDecision({item,projectId,transport,onChanged}:{item:Item;projectId:string;transport:PortalTransport;onChanged:()=>void}){
  const [reason,setReason]=useState(''),[decision,setDecision]=useState(''),[outcome,setOutcome]=useState('blocked_insufficient_evidence'),[refs,setRefs]=useState(''),[criteria,setCriteria]=useState(''),[status,setStatus]=useState(''),[view,setView]=useState<View|null>(null),[busy,setBusy]=useState(false);
@@ -15,7 +15,7 @@ export function DomainDecision({item,projectId,transport,onChanged}:{item:Item;p
   inFlight.current=true;setBusy(true);
   try{
    const v=unwrap<View>(await transport.callTool(name,{expectedProjectId:projectId,...args}));
-   if(v.projectId!==projectId||!v.intentId||(action&&(v.preview.targetId!==(action.targetId??item.id)||v.preview.operationKind!==action.operationKind))||(item.domainIntent&&v.intentId!==item.id))throw Error('Intenção divergente');
+   if(v.projectId!==projectId||!v.intentId||(action&&(v.preview.targetId!==(action.targetId??item.id)||v.preview.operationKind!==action.operationKind||(action.taskId&&v.preview.control?.taskId!==action.taskId)||(action.criterionId&&v.preview.control?.criterionId!==action.criterionId)))||(item.domainIntent&&v.intentId!==item.id))throw Error('Intenção divergente');
    if(!mounted.current)return;
    setView(v);setStatus(v.state==='pending'?'Aguardando confirmação local'+(v.dialog?.reason&&!v.dialog.launched?' · '+v.dialog.reason:''):v.state==='approved'?'Decisão registrada · '+(v.receipt?.state??'consulte o recibo'):v.state==='declined'?'Recusada':v.state==='expired'?'Expirada':v.state);
    if(v.state!=='pending'&&!['dispatch_intent','running','cancel_intent','testing','approved_not_applied'].includes(v.effect?.state??''))onChanged();

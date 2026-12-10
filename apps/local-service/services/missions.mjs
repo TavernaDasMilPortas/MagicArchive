@@ -6,7 +6,7 @@ import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
 import {planStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
 import {buildMissionPlanningProjection} from './mission-planning.mjs';
 import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
-export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],taskAuthorityFor=null,expeditionArtifact=null,expeditionFile=null,expeditionUnity=null,expeditionFinal=null}={}){
+export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],taskAuthorityFor=null,expeditionArtifact=null,expeditionFile=null,expeditionReadFile=null,expeditionUnity=null,expeditionFinal=null}={}){
  const get=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id=?');
  const current=db.prepare('SELECT * FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?');
  const event=db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)');
@@ -108,8 +108,8 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const acceptance=evaluateAcceptance({criterion:c,planHash:cp.hash,planVersion:cp.version,missionId:r.mission_id,taskId:t.id,baseline:cp.baseline,liveBaseline:live,receipt,scopeId:r.scope_id});
    if(!acceptance.accepted||digest(acceptance)!==digest(recorded)||receipt.evidenceId!==result.evidence_id||row.baseline_digest!==receipt.baselineDigest||row.artifact_hash!==receipt.observedSha256)fail('INTEGRITY_FAILED','Technical criterion receipt invalid: '+c.id,422);
    const unity=c.check?.kind==='unity_test';
-   const observed=unity?expeditionUnity(p,view(r),t.id,c):t.work?.mode==='contribution'?expeditionFile(p,view(r),t.id,c.check.path):inspectFile(p,c.check.path);
-   if((t.work?.mode==='contribution'&&digest(receipt.artifact??null)!==digest(observed.artifact))||(unity?digest(receipt.unity)!==digest(observed.unity):observed?.path!==c.check.path)||observed.sha256!==receipt.observedSha256)fail('STALE_BASELINE','Criterion bytes changed after review: '+c.id,409);
+   const observed=unity?expeditionUnity(p,view(r),t.id,c):t.work?.mode==='contribution'?expeditionFile(p,view(r),t.id,c.check.path):(t.work&&expeditionReadFile?expeditionReadFile(p,view(r),t.id,c.check.path,receipt.artifact??null):null)??inspectFile(p,c.check.path);
+   if((t.work&&digest(receipt.artifact??null)!==digest(observed.artifact??null))||(unity?digest(receipt.unity)!==digest(observed.unity):observed?.path!==c.check.path)||observed.sha256!==receipt.observedSha256)fail('STALE_BASELINE','Criterion bytes changed after review: '+c.id,409);
    verified.push({taskId:t.id,criterionId:c.id,evidenceId:receipt.evidenceId,kind:'criterion_check'});
   }
   return {baselineDigest:digest(live),verified,...(artifacts.length?{artifacts}:{})};
@@ -642,7 +642,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   }
   const task=initialPlan.tasks.find(t=>t.id===input.taskId);
   const unity=criterion.check.kind==='unity_test';
-  const observed=unity?expeditionUnity(p,view(initial),task.id,criterion):task.work?.mode==='contribution'?expeditionFile(p,view(initial),task.id,criterion.check.path):inspectFile(p,criterion.check.path);
+  const observed=unity?expeditionUnity(p,view(initial),task.id,criterion):task.work?.mode==='contribution'?expeditionFile(p,view(initial),task.id,criterion.check.path):(task.work&&expeditionReadFile?expeditionReadFile(p,view(initial),task.id,criterion.check.path):null)??inspectFile(p,criterion.check.path);
   if((!unity&&observed?.path!==criterion.check.path)||!/^[a-f0-9]{64}$/.test(observed.sha256??''))fail('INSUFFICIENT_EVIDENCE','Invalid file observation',422);
   const after=baselineFor(p,{scope:JSON.parse(initial.body).scope});
   return command(ctx,'check',key,request,(pid,events)=>{
