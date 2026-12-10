@@ -1,0 +1,262 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { id } from './index.mjs';
+
+const hashStr = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
+
+export function parseVersionTuple(v) {
+  if (Number.isSafeInteger(v) && v >= 0) return [v, 0, 0];
+  if (typeof v === 'string') {
+    const m = v.trim().match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+    if (m) return [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)];
+  }
+  return [1, 0, 0];
+}
+
+export function compareVersions(a, b) {
+  const ta = parseVersionTuple(a);
+  const tb = parseVersionTuple(b);
+  for (let i = 0; i < 3; i++) {
+    if (ta[i] !== tb[i]) return ta[i] - tb[i];
+  }
+  return 0;
+}
+
+export function classifyArtifactKind(entry) {
+  const kind = String(entry?.entityKind ?? '');
+  const mode = String(entry?.executionMode ?? '');
+  if (kind === 'skill_only' || kind === 'skill' || mode === 'skill_reference_only') return 'skill_only';
+  if (kind === 'spell' || entry?.role === 'checker' || mode === 'service_checker_role') return 'service_checker';
+  if (String(entry?.id ?? '').startsWith('guild.') || mode === 'primary_agent_role' || mode === 'colmeia_coordinator') return 'universal_protocol';
+  return 'agent_definition';
+}
+
+export function buildAgentDefinition(entry, { projectId = null } = {}) {
+  const canonicalId = id(entry.id, 'definitionId');
+  const artifactKind = classifyArtifactKind(entry);
+  const scope = entry.scope === 'global' || entry.scope === 'general' ? 'global' : 'local';
+  const lifecycleKind = entry.lifecycleKind === 'temporary' ? 'temporary' : 'permanent';
+  const executableMage = artifactKind === 'agent_definition' && entry.executionMode !== 'skill_reference_only';
+  return {
+    id: canonicalId,
+    version: entry.version ?? 1,
+    lifecycleKind,
+    artifactKind,
+    scope,
+    projectId: scope === 'local' ? (entry.projectId ?? projectId ?? null) : null,
+    role: entry.role ?? 'specialist',
+    competencies: [...new Set((entry.competencies ?? []).map(String))],
+    ownershipPaths: [...new Set((entry.paths ?? []).map(String))],
+    ownershipMode: entry.ownershipMode ?? 'exclusive',
+    permissions: [...new Set((entry.expectedPermissions ?? ['read-only']).map(String))],
+    executableMage,
+    definitionHash: entry.hash ?? hashStr({ id: canonicalId, version: entry.version ?? 1, artifactKind, paths: entry.paths ?? [] }).slice(0, 16)
+  };
+}
+
+export function buildAgentProjection(definition, entry, { diskSkillExists = false, diskAgentExists = false, hostDiscovered = null } = {}) {
+  const hostSurface = definition.artifactKind === 'skill_only'
+    ? 'skill_manifest'
+    : definition.artifactKind === 'universal_protocol'
+      ? 'primary_agent_role'
+      : definition.artifactKind === 'service_checker'
+        ? 'service_checker_role'
+        : 'custom_agent_manifest';
+  const hostPath = entry.agentPath ?? entry.skillPath ?? null;
+  let hostDiscoveryStatus = 'not_tested';
+  if (hostDiscovered === true) hostDiscoveryStatus = 'discovered';
+  else if (diskSkillExists || diskAgentExists) hostDiscoveryStatus = 'materialized_only';
+
+  const projectionPayload = {
+    definitionId: definition.id,
+    version: definition.version,
+    artifactKind: definition.artifactKind,
+    hostSurface,
+    hostPath,
+    executionMode: entry.executionMode ?? 'skill_reference_only'
+  };
+  return {
+    definitionId: definition.id,
+    version: definition.version,
+    hostSurface,
+    hostPath,
+    projectionHash: hashStr(projectionPayload).slice(0, 16),
+    hostDiscoveryStatus,
+    skillMaterialized: Boolean(diskSkillExists),
+    customAgentMaterialized: Boolean(diskAgentExists),
+    executableInHost: hostDiscoveryStatus === 'discovered' && definition.artifactKind === 'agent_definition'
+  };
+}
+
+export function createAgentInstance({
+  definition,
+  projection = null,
+  missionId,
+  taskId = null,
+  runId = null,
+  observedModel = null,
+  leaseId = null,
+  receipts = []
+}) {
+  if (!definition?.id) throw new Error('AgentInstance requires an AgentDefinition');
+  if (!missionId) throw new Error('AgentInstance requires missionId');
+  return {
+    instanceId: `inst-${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    definitionId: definition.id,
+    definitionVersion: definition.version,
+    lifecycleKind: definition.lifecycleKind ?? 'permanent',
+    projectId: definition.projectId ?? null,
+    missionId,
+    taskId,
+    runId,
+    projectionHash: projection?.projectionHash ?? null,
+    observedModel: observedModel ?? null,
+    leaseId: leaseId ?? null,
+    receipts: Array.isArray(receipts) ? [...receipts] : [],
+    state: 'prepared',
+    createdAt: new Date().toISOString()
+  };
+}
+
+const insidePath = (a, b) => {
+  const na = String(a ?? '').replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
+  const nb = String(b ?? '').replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
+  if (!na || !nb) return false;
+  return na === nb || na.startsWith(nb + '/');
+};
+
+export function detectCatalogCollisions(entries = []) {
+  const collisions = [];
+  const byIdProject = new Map();
+  for (const e of entries) {
+    const def = e.definition ?? buildAgentDefinition(e);
+    const key = `${def.projectId ?? 'global'}::${def.id}`;
+    const prev = byIdProject.get(key);
+    if (prev) {
+      collisions.push({
+        type: 'definition_id_collision',
+        projectId: def.projectId,
+        agentId: def.id,
+        versions: [prev.version, def.version],
+        message: `Duplicate definition ID "${def.id}" in scope ${def.projectId ?? 'global'}`
+      });
+    } else {
+      byIdProject.set(key, def);
+    }
+
+    if (def.artifactKind === 'skill_only' && e.executionMode === 'native_subagent') {
+      collisions.push({
+        type: 'skill_cannot_claim_native_subagent',
+        projectId: def.projectId,
+        agentId: def.id,
+        message: `Skill-only entry "${def.id}" cannot claim native_subagent executionMode`
+      });
+    }
+  }
+
+  // Ownership path overlap across exclusive local project specialists
+  const locals = entries.filter(e => {
+    const def = e.definition ?? buildAgentDefinition(e);
+    return def.scope === 'local' && def.ownershipMode !== 'explicit_shared' && def.ownershipPaths.length > 0 && def.role !== 'coordinator';
+  });
+  for (let i = 0; i < locals.length; i++) {
+    for (let j = i + 1; j < locals.length; j++) {
+      const a = locals[i];
+      const b = locals[j];
+      if ((a.definition?.projectId ?? null) !== (b.definition?.projectId ?? null)) continue;
+      if (a.id === b.id) continue;
+      const pathsA = a.paths ?? [];
+      const pathsB = b.paths ?? [];
+      const overlap = pathsA.find(pa => pathsB.some(pb => insidePath(pa, pb) || insidePath(pb, pa)));
+      if (overlap) {
+        collisions.push({
+          type: 'ownership_collision',
+          projectId: a.definition?.projectId ?? null,
+          agentIds: [a.id, b.id],
+          path: overlap,
+          message: `Exclusive ownership overlap between "${a.id}" and "${b.id}" near "${overlap}"`
+        });
+      }
+    }
+  }
+  return collisions;
+}
+
+export function selectContextualMages({
+  projectId,
+  catalogEntries = [],
+  globalEntries = [],
+  targetPaths = [],
+  requiredCompetencies = [],
+  requireExecutableMage = false
+} = {}) {
+  const normTargets = targetPaths.map(p => String(p).replace(/\\/g, '/').replace(/\/$/, ''));
+  const normComps = new Set(requiredCompetencies.map(c => String(c).toLowerCase()));
+
+  // Project isolation: reject local entries belonging to a different project
+  const combined = new Map();
+  const ingest = (rawList, expectedScope) => {
+    for (const raw of rawList) {
+      const def = raw.definition ?? buildAgentDefinition(raw, { projectId: expectedScope === 'local' ? projectId : null });
+      if (def.scope === 'local' && def.projectId && projectId && def.projectId !== projectId) continue;
+      if (expectedScope === 'global' && def.scope !== 'global') continue;
+      if (['superseded', 'retired', 'historical'].includes(raw.lifecycleState) || raw.routingEligible === false) continue;
+
+      const existing = combined.get(def.id);
+      // Local project definition takes precedence over global; higher version takes precedence within same scope
+      if (!existing) {
+        combined.set(def.id, { entry: raw, def, proj: raw.projection ?? buildAgentProjection(def, raw) });
+      } else if (existing.def.scope === 'global' && def.scope === 'local') {
+        combined.set(def.id, { entry: raw, def, proj: raw.projection ?? buildAgentProjection(def, raw), overridesGlobal: existing.def.version });
+      } else if (existing.def.scope === def.scope && compareVersions(def.version, existing.def.version) > 0) {
+        combined.set(def.id, { entry: raw, def, proj: raw.projection ?? buildAgentProjection(def, raw), priorVersion: existing.def.version });
+      }
+    }
+  };
+  ingest(globalEntries, 'global');
+  ingest(catalogEntries, 'local');
+
+  const ranked = [];
+  for (const item of combined.values()) {
+    const { entry, def, proj } = item;
+    if (requireExecutableMage && (!def.executableMage || def.artifactKind === 'skill_only')) continue;
+    let score = 0;
+    const matchedPaths = [];
+    for (const tp of normTargets) {
+      if (def.ownershipPaths.some(op => insidePath(tp, op) || insidePath(op, tp))) {
+        score += 5;
+        matchedPaths.push(tp);
+      }
+    }
+    const matchedCompetencies = [];
+    for (const c of def.competencies) {
+      if (normComps.has(c.toLowerCase())) {
+        score += 3;
+        matchedCompetencies.push(c);
+      }
+    }
+    if (score > 0 || (normTargets.length === 0 && normComps.size === 0)) {
+      ranked.push({
+        id: def.id,
+        version: def.version,
+        scope: def.scope,
+        projectId: def.projectId,
+        artifactKind: def.artifactKind,
+        executableMage: def.executableMage,
+        hostDiscoveryStatus: proj.hostDiscoveryStatus,
+        score,
+        matchedPaths,
+        matchedCompetencies,
+        definition: def,
+        projection: proj,
+        raw: entry
+      });
+    }
+  }
+  ranked.sort((a, b) => b.score - a.score || compareVersions(b.version, a.version) || a.id.localeCompare(b.id));
+  return {
+    projectId: projectId ?? null,
+    executableMages: ranked.filter(r => r.executableMage),
+    referenceSkills: ranked.filter(r => !r.executableMage),
+    all: ranked
+  };
+}

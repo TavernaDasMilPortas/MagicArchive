@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { safe } from './knowledge.mjs';
 import { id, hash } from '../domain/index.mjs';
+import { buildAgentDefinition, buildAgentProjection, detectCatalogCollisions } from '../domain/mages.mjs';
 
 const generic = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8'));
 const families = {
@@ -39,7 +40,7 @@ function defaultExecutionMode(entryId, role, raw) {
   return 'specialist_definition';
 }
 
-function normalizeEntry(raw, { origin, scope, roleFallback, layer }) {
+function normalizeEntry(raw, { origin, scope, roleFallback, layer, projectId = null, root = null, hostDiscoveries = null }) {
   const entryId = id(raw.id);
   const role = raw.role ?? genericRoles[raw.family] ?? roleFallback ?? 'specialist';
   const aliases = Array.isArray(raw.aliases) ? raw.aliases.map(x => id(x, 'alias')) : [];
@@ -51,10 +52,16 @@ function normalizeEntry(raw, { origin, scope, roleFallback, layer }) {
   const entityKind = String(raw.entityKind ?? 'agent_definition');
   const executionMode = defaultExecutionMode(entryId, role, raw);
   const skillPath = raw.skillPath ?? (entityKind === 'skill_only' || (raw.scope ?? scope) === 'project' ? `.agents/skills/${entryId}/SKILL.md` : null);
+  const agentPath = raw.agentPath ?? null;
   const hostAvailability = String(
     raw.hostAvailability ??
       (executionMode === 'primary_agent_role' ? 'primary_agent_role' : 'registered_not_confirmed_in_host')
   );
+  const diskSkillExists = Boolean(root && skillPath && existsSync(join(root, skillPath)));
+  const diskAgentExists = Boolean(root && agentPath && existsSync(join(root, agentPath)));
+  const effectiveExecutionMode = diskSkillExists && !diskAgentExists && executionMode === 'native_subagent'
+    ? 'skill_reference_only'
+    : executionMode;
 
   const normalized = {
     id: entryId,
@@ -65,9 +72,13 @@ function normalizeEntry(raw, { origin, scope, roleFallback, layer }) {
     origin,
     layer: raw.layer ?? layer ?? scope,
     entityKind,
-    executionMode,
+    executionMode: effectiveExecutionMode,
     skillPath,
+    ...(agentPath ? { agentPath } : {}),
     hostAvailability,
+    ...(projectId && (raw.scope ?? scope) === 'project' ? { projectId } : {}),
+    ...(raw.lifecycleKind ? { lifecycleKind: String(raw.lifecycleKind) } : {}),
+    ...(raw.ownershipMode ? { ownershipMode: String(raw.ownershipMode) } : {}),
     version: raw.version ?? 1,
     description: String(raw.description ?? ''),
     responsibilities: Array.isArray(raw.responsibilities) ? raw.responsibilities.map(String) : [],
@@ -97,13 +108,23 @@ function normalizeEntry(raw, { origin, scope, roleFallback, layer }) {
     evidenceIds: Array.isArray(raw.evidenceIds) ? raw.evidenceIds.map(String) : [],
     reviewed_commit: raw.reviewed_commit
   };
+  const entryHash = raw.hash ?? hash(JSON.stringify(normalized)).slice(0, 16);
+  const definition = buildAgentDefinition({ ...normalized, hash: entryHash }, { projectId });
+  const projection = buildAgentProjection(definition, normalized, {
+    diskSkillExists,
+    diskAgentExists,
+    hostDiscovered: hostDiscoveries ? Boolean(hostDiscoveries.has(entryId)) : null
+  });
   return {
     ...normalized,
-    hash: raw.hash ?? hash(JSON.stringify(normalized)).slice(0, 16)
+    hash: entryHash,
+    executableMage: definition.executableMage,
+    definition,
+    projection
   };
 }
 
-export function loadCatalog(root) {
+export function loadCatalog(root, { projectId = null, hostDiscoveries = null } = {}) {
   const colmeiaPath = 'docs/colmeia/catalogo.json';
   const foundationPath = 'docs/magicarchive/guild-catalog.json';
   const extensionsPath = 'docs/magicarchive/guild-extensions.json';
@@ -155,7 +176,10 @@ export function loadCatalog(root) {
         origin: path,
         scope: 'project',
         roleFallback: 'specialist',
-        layer: hasColmeia ? 'colmeia' : 'foundation'
+        layer: hasColmeia ? 'colmeia' : 'foundation',
+        projectId,
+        root,
+        hostDiscoveries
       });
       if (seen.has(entry.id)) throw new Error('Duplicate imported agent ID');
       seen.add(entry.id);
@@ -184,7 +208,10 @@ export function loadCatalog(root) {
         origin: extensionsPath,
         scope: 'project',
         roleFallback: 'specialist',
-        layer: 'extension'
+        layer: 'extension',
+        projectId,
+        root,
+        hostDiscoveries
       });
       if (entry.role === 'coordinator' && hasCoordinatorAlready) {
         conflicts.push({
@@ -259,12 +286,19 @@ export function loadCatalog(root) {
   }
   composedLayers.push('general');
 
+  const allAgents = [...agents, ...fallbackGenerals];
+  const extraCollisions = detectCatalogCollisions(allAgents);
+  for (const c of extraCollisions) {
+    conflicts.push(c);
+  }
+
   return {
     origin: hasColmeia ? colmeiaPath : hasFoundation ? foundationPath : extensionsPath,
     extensionOrigin: hasExtensions ? extensionsPath : null,
     composedLayers,
+    projectId: projectId ?? null,
     version: baseDoc.version ?? 1,
-    agents: [...agents, ...fallbackGenerals],
+    agents: allAgents,
     spells,
     dossiers,
     warnings,

@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M0.6
-currentSlice: M1.1
+lastCompletedSlice: M1.1
+currentSlice: M1.2
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -12,29 +12,26 @@ commits:
   - 0d7eb74c7d769e99b6596250698772328bc74969
   - 274618f466c88716367ab412bd00934b0ee1557a
   - 0500cd3176108f84633484e6c794f96e0d802f61
+  - 561dde5db790549553f55cf6d8ab9137f1a70d66
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - packages/project-kit/project-identity.mjs
-  - packages/project-kit/portability/library-bundle.mjs
-  - tests/v6-m0-6-portability.test.mjs
+  - packages/domain/mages.mjs
+  - packages/project-kit/importer.mjs
+  - tests/v6-m1-1-mage-catalog.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
+  - command: "node --test tests/v6-m1-1-mage-catalog.test.mjs tests/importer.test.mjs tests/v554-m7-incremental-evolution.test.mjs tests/v554-post-recovery-fixes.test.mjs"
+    result: "pass 8/8 (exit 0, 7.57s) em 2026-12-10"
   - command: "node --test tests/v6-m0-6-portability.test.mjs"
     result: "pass 2/2 (exit 0, 2.54s) em 2026-12-10"
   - command: "node --test tests/migrations-backup-release.test.mjs"
     result: "pass 5/5 (exit 0, 13.39s) em 2026-12-10"
-  - command: "node --test tests/v4-project-identity.test.mjs tests/v4-shared-authority.test.mjs"
-    result: "1 pass / 0 fail / 1 skip (OpenSSL fixture unavailable) em 2026-12-10"
-  - command: "node --test tests/v6-m0-5-capabilities.test.mjs tests/diagnostics.test.mjs"
-    result: "pass 5/5 (exit 0, 0.17s) em 2026-12-10"
-  - command: "node --test tests/v6-m0-4-mission-closure.test.mjs tests/v554-m2-mission-lifecycle.test.mjs tests/v554-hotfix-dashboard.test.mjs tests/missions.test.mjs"
-    result: "pass 10/10 (exit 0, 15.8s) em 2026-12-10"
 blockers:
   - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; Gate M0 completo em fixtures locais, provas host real pendentes em M7.2/M7.3"
-nextSlice: "M1.1 — Fábrica de Magos: catálogo/identidade, versão, competências/ownership, projeção/instância e distinção skill vs mago"
-nextAction: "Inspecionar packages/domain/index.mjs, apps/local-service/services/global-guild.mjs e entity-evolution.mjs para estender identidade/projeção/instância sem quebrar IDs e versões existentes"
+nextSlice: "M1.2 — Composição incremental de entidades robustas (integridade de dossiês, exclusão de propagação espúria por Assets, separação autoral/terceiros e quality gates)"
+nextAction: "Inspecionar packages/project-kit/foundation/incremental-evolution.mjs e quality-gates para endurecer validação de dossiês, paths Assets/terceiros e fixtures Unity/C#/JS/genérico"
 ```
 
 ## Ledger de Fatias V6
@@ -46,7 +43,8 @@ nextAction: "Inspecionar packages/domain/index.mjs, apps/local-service/services/
 | **M0.3** | `implemented_tested` | `0d7eb74` | Corrigido CAS inicial em `record_mission_strategy` (omite/`null` somente quando nenhuma estratégia existe ainda), `oneOf` mutuamente exclusivo em `capture_learning_proposal` com `not` em `schema-validator.mjs` e `proposalKind` opcional, e `entityVersion` (inteiro `>=1` ou semver) + validação de `executionMode` em `lifecycle.mjs`. `22/22 pass`. Push confirmado. | Seguir para `M0.4`. |
 | **M0.4** | `implemented_tested` | `274618f` | Adicionado `computeClosureGates` em `diagnoseRow` (separando `runFinished`, `implemented`, `validated`, `archived`, critérios pendentes/falhos, `staleHomologation` e `nextAction`), endurecido `validateMission` (CAS por `expectedPlanVersion`/`expectedPlanHash`, aceite agrupado somente de critérios humanos, bloqueio de falhos/arquivados), liberado arquivamento oficial pelo `local_user` sem fabricar validação (`validated_archive` vs `unvalidated_archive`), e atualizado `PersistentMissionsPanel.tsx`. `10/10 pass` + dashboard `typecheck`/`build` ok. Push confirmado. | Seguir para `M0.5`. |
 | **M0.5** | `implemented_tested` | `0500cd3` | Executados probes não invasivos `agy 1.5.27` (`--version`, `--help`, `plugin`, `mcp`, `agent`, `models`, `usage`), atualizado `packages/diagnostics/capabilities.mjs` (`KNOWN.agy`, `evaluateHostCompatibility`), documentada matriz de capacidades + auditoria UX/erros em `V6_CAPABILITIES.md`, e adicionados testes em `tests/v6-m0-5-capabilities.test.mjs` (`5/5 pass`). Push confirmado. | Seguir para `M0.6`. |
-| **M0.6** | `implemented_tested` | *(commit desta fatia)* | Adicionado `rebindProjectRoot` em `packages/project-kit/project-identity.mjs` (UUID persistente, `legacyRootAliases`, validação de colisão/UUID/symlink, atualização oficial de `project_activations.root_path`, rotação de credenciais locais) e `packages/project-kit/portability/library-bundle.mjs` (`exportLibraryBundle` sem segredos/locks + `importLibraryBundle` com dry-run, validação traversal/symlink/hash/downgrade/destino ocupado e rollback transacional). `v6-m0-6-portability` `2/2 pass`, `v554-m8` `1/1 pass`. | **Gate M0 atingido em fixtures!** Avançar para `M1.1` (Fábrica de Magos). |
+| **M0.6** | `implemented_tested` | `561dde5` | Adicionado `rebindProjectRoot` em `packages/project-kit/project-identity.mjs` (UUID persistente, `legacyRootAliases`, validação de colisão/UUID/symlink, atualização oficial de `project_activations.root_path`, rotação de credenciais locais) e `packages/project-kit/portability/library-bundle.mjs` (`exportLibraryBundle` sem segredos/locks + `importLibraryBundle` com dry-run, validação traversal/symlink/hash/downgrade/destino ocupado e rollback transacional). `v6-m0-6-portability` `2/2 pass`, `migrations-backup-release` `5/5 pass`. Push confirmado. | Gate M0 completo em fixtures! |
+| **M1.1** | `implemented_tested` | *(commit desta fatia)* | Criado `packages/domain/mages.mjs` (`AgentDefinition`, `AgentProjection`, `AgentInstance`, `detectCatalogCollisions`, `selectContextualMages`) e integrado em `packages/project-kit/importer.mjs` (`loadCatalog` com `projectId` e verificação de `SKILL.md` vs mago executável, colisões de ownership/ID, precedência local vs global e versões semver/inteiro). `8/8 pass`. | Seguir para `M1.2` (composição incremental e integridade de dossiês). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.
