@@ -97,7 +97,7 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,mis
   for(const id of snap.waves.flat()){
    const task=snap.tasks.find(t=>t.taskId===id);
    const carried=m.plan.carryForward?.some(x=>x.taskId===id);
-   if(carried&&task.state==='accepted'&&task.work?.mode==='contribution'){
+   if(carried&&task.state==='accepted'&&m.plan.tasks.find(t=>t.id===id)?.work?.mode==='contribution'){
     const a=worktrees.expeditionArtifact(p,m,id),row=db.prepare('SELECT body,body_hash FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1').get(p,a.binding.resourceId),b=JSON.parse(row.body);
     if(digest(b)!==row.body_hash)fail('INTEGRITY_FAILED','Carried artifact manifest altered',422);
     contributions.push({taskId:id,resourceId:b.resourceId,commit:b.commit,manifestHash:row.body_hash,proposalHash:b.contribution.proposalHash,paths:b.contribution.files.map(f=>f.path)});continue;

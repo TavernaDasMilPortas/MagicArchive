@@ -58,7 +58,11 @@ function worktreeEntries(run){
  return run(['worktree','list','--porcelain','-z']).split('\0\0').filter(Boolean).map(block=>{const lines=block.split('\0').filter(Boolean);return {path:lines.find(x=>x.startsWith('worktree '))?.slice(9),head:lines.find(x=>x.startsWith('HEAD '))?.slice(5),detached:lines.includes('detached'),locked:lines.some(x=>x==='locked'||x.startsWith('locked ')),prunable:lines.some(x=>x==='prunable'||x.startsWith('prunable '))}})
 }
 export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,unityTests=runUnityTests,unityCompile=runUnityBatchBridge,unityPathFor=()=>null,allowUnityTests=()=>false,now=()=>new Date().toISOString()}={}){
- const runningUnityTests=new Set(),guardianCache=new Map();
+ const runningUnityTests=new Set();
+ function guardianCacheFor(p,baselineHash,commit){
+  const kind='expedition-guardian-v1',cacheKey=k=>digest({baselineHash,commit,key:k});
+  return {get(k){const r=db.prepare('SELECT content_hash,payload FROM foundation_compute_cache WHERE project_id=? AND cache_kind=? AND cache_key=?').get(p,kind,cacheKey(k));if(!r)return undefined;const v=JSON.parse(r.payload);if(digest(v)!==r.content_hash)fail('INTEGRITY_FAILED','Guardian cache payload altered',422);return v;},set(k,value){const payload=JSON.stringify(value);if(Buffer.byteLength(payload)>32768)return;const at=now();db.prepare('INSERT OR IGNORE INTO foundation_compute_cache(project_id,cache_kind,cache_key,content_hash,parser_version,generator_version,schema_version,baseline_hash,policy_hash,payload,byte_length,created_at,last_accessed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(p,kind,cacheKey(k),digest(value),'guardian-inventory-v1','guardian-contract-v1',1,baselineHash,null,payload,Buffer.byteLength(payload),at,at);db.prepare('DELETE FROM foundation_compute_cache WHERE project_id=? AND cache_kind=? AND cache_key IN (SELECT cache_key FROM foundation_compute_cache WHERE project_id=? AND cache_kind=? ORDER BY last_accessed_at DESC,cache_key DESC LIMIT -1 OFFSET 128)').run(p,kind,p,kind);}};
+ }
  const unityTestKey=(p,id)=>p+':'+id;
  function isUnityTesting(p,id){return runningUnityTests.has(unityTestKey(p,id));}
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Worktree effects require local user',403);return identifier(ctx.projectId)}
@@ -460,7 +464,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const criteria=task.criteria.map(c=>{
    const common={criterionId:c.id,criterionHash:digest(c),type:c.type};
    if(c.type==='human')return {...common,status:'human_review_required'};
-   if(c.check?.kind==='pending_checker')try{const g=observeExpeditionGuardian(owned.target,c.check,{cache:guardianCache});return {...common,status:g.report.status,evidence:g};}catch(e){return {...common,status:'not_executed',reason:e.code??'UNAVAILABLE'};}
+   if(c.check?.kind==='pending_checker')try{const g=observeExpeditionGuardian(owned.target,c.check,{cache:guardianCacheFor(projectId,mission.plan.hash,b.commit)});return {...common,status:g.report.status,evidence:g};}catch(e){return {...common,status:'not_executed',reason:e.code??'UNAVAILABLE'};}
    if(['unity_test','unity_compile'].includes(c.check?.kind))try{return {...common,status:'passed',evidence:unityEvidence(projectId,mission,resourceId,c.check.kind==='unity_compile'?'Compile':c.check.mode,c.check.minimumTests??1)}}catch(e){return {...common,status:e.code==='CHECK_FAILED'?'failed':'not_executed',reason:e.code??'UNAVAILABLE'};}
    if(c.check?.kind!=='file_sha256')return {...common,status:'not_executed'};
    try{const f=resolveSafeProjectPath(owned.target,c.check.path,{allowMissingLeaf:false}).fullPath,st=lstatSync(f);if(!st.isFile()||st.nlink!==1||st.size>8*1024*1024)throw Error('Invalid file');const sha256=createHash('sha256').update(readFileSync(f)).digest('hex');return {...common,status:sha256===c.check.sha256?'passed':'failed',sha256};}catch{return {...common,status:'not_executed'};}
@@ -494,7 +498,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return summary;
  }
  function expeditionGuardian(projectId,mission,taskId,criterion){
-  const a=expeditionArtifact(projectId,mission,taskId),result=observeExpeditionGuardian(a.root,criterion.check,{cache:guardianCache});
+  const a=expeditionArtifact(projectId,mission,taskId),result=observeExpeditionGuardian(a.root,criterion.check,{cache:guardianCacheFor(projectId,mission.plan.hash,a.binding.commit)});
   if(a.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Contribution changed during guardian inspection',409);
   return {artifact:a.binding,sha256:result.reportHash,guardian:result.report};
  }
@@ -513,7 +517,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    for(const a of required)owned.run(['merge-base','--is-ancestor',a.binding.commit,b.commit]);
    const checks=[];
    for(const t of plan.tasks)for(const c of t.criteria)if(c.type==='technical'){
-    if(c.check?.kind==='pending_checker'){const g=observeExpeditionGuardian(owned.target,c.check,{cache:guardianCache});if(g.report.status!=='passed')fail('CHECK_FAILED','Integration guardian failed: '+c.id,422);checks.push({taskId:t.id,criterionId:c.id,guardian:g});continue;}
+    if(c.check?.kind==='pending_checker'){const g=observeExpeditionGuardian(owned.target,c.check,{cache:guardianCacheFor(p,mission.plan.hash,b.commit)});if(g.report.status!=='passed')fail('CHECK_FAILED','Integration guardian failed: '+c.id,422);checks.push({taskId:t.id,criterionId:c.id,guardian:g});continue;}
     if(['unity_test','unity_compile'].includes(c.check?.kind)){checks.push({taskId:t.id,criterionId:c.id,unity:unityEvidence(p,mission,b.resourceId,c.check.kind==='unity_compile'?'Compile':c.check.mode,c.check.minimumTests??1)});continue;}
     if(c.check?.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Required integration checker not implemented: '+c.id,422);
     const path=resolveSafeProjectPath(owned.target,c.check.path,{allowMissingLeaf:false}).fullPath,st=lstatSync(path);

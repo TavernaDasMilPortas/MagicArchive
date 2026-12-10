@@ -36,7 +36,7 @@ function inventory(root){
 export function observeExpeditionGuardian(root,check,{cache=new Map()}={}){
  const contract=guardianContract(check);if(!contract)fail('CAPABILITY_UNAVAILABLE','Unrecognized deterministic guardian contract',422);
  const before=inventory(root),key=digest({suiteHash:contract.suiteHash,scope:contract.scope,inputHash:before.inputHash});
- const cached=cache.get(key);if(cached){if(cached.reportHash!==digest(cached.report))fail('INTEGRITY_FAILED','Guardian cache changed',422);return cached;}
+ const cached=cache.get(key);if(cached){if(cached.reportHash!==digest(cached.report)||cached.report.inputHash!==before.inputHash||cached.report.suiteHash!==contract.suiteHash||digest(cached.report.scope)!==digest(contract.scope))fail('INTEGRITY_FAILED','Guardian cache changed',422);if(inventory(root).inputHash!==before.inputHash)fail('STALE_BASELINE','Guardian inputs changed during cache lookup',409);return cached;}
  const paths=new Set(before.entries.map(e=>e.path)),guids=new Map(),errors=[];
  const add=(code,path)=>{errors.push({code,path});};
  for(const [path,text] of before.texts)if(path.endsWith('.meta')){

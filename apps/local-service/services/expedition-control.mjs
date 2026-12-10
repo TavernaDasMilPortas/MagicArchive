@@ -1,11 +1,11 @@
 import {digest,fail} from '../../../packages/domain/commands.mjs';
 import {corePolicyVersion,corePolicyDigest} from './policy.mjs';
-const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.unity.compile','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive']);
+const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.unity.compile','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive','expedition.reconcile']);
 export function openExpeditionControl(db,{expedition,missions,delegations,worktrees,dagCoordination,now=()=>Date.now()}){
  function preview(ctx,a){
   if(!kinds.has(a.operationKind))fail('INVALID_INPUT','Unknown expedition control operation');
   const reviewKinds=new Set(['expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive']);
-  const control=reviewKinds.has(a.operationKind)?{...missions.previewExpeditionDecision(ctx,a.targetId,a.operationKind,a.taskId??a.control?.taskId??null,a.criterionId??a.control?.criterionId??null),targetId:a.targetId,targetRevision:a.targetRevision,operation:a.operationKind}:a.operationKind.startsWith('expedition.unity.')?(()=>{const u=worktrees.unityPreview(ctx,a.targetId,a.operationKind.endsWith('compile')?'Compile':a.operationKind.endsWith('editmode')?'EditMode':'PlayMode');return {...u,targetRevision:u.revision,targetId:u.resourceId,operation:a.operationKind};})():expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
+  const control=a.operationKind==='expedition.reconcile'?dagCoordination.previewRecovery(ctx,a.targetId):reviewKinds.has(a.operationKind)?{...missions.previewExpeditionDecision(ctx,a.targetId,a.operationKind,a.taskId??a.control?.taskId??null,a.criterionId??a.control?.criterionId??null),targetId:a.targetId,targetRevision:a.targetRevision,operation:a.operationKind}:a.operationKind.startsWith('expedition.unity.')?(()=>{const u=worktrees.unityPreview(ctx,a.targetId,a.operationKind.endsWith('compile')?'Compile':a.operationKind.endsWith('editmode')?'EditMode':'PlayMode');return {...u,targetRevision:u.revision,targetId:u.resourceId,operation:a.operationKind};})():expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
   if(control.targetRevision!==a.targetRevision||reviewKinds.has(a.operationKind)&&control.missionRevision!==a.targetRevision)fail('REVISION_CONFLICT','Control target changed',409);
   return control;
  }
@@ -13,6 +13,7 @@ export function openExpeditionControl(db,{expedition,missions,delegations,worktr
  function effect(ctx,intent){
   if(intent.projectId!==ctx.projectId||intent.state!=='approved'||intent.receipt?.kind!=='canonical_expedition_control')return null;
   const v=intent.preview.control;
+  if(v.operation==='expedition.reconcile')return dagCoordination.recoveryEffect(ctx,v.targetId,intent.intentId);
   if(v.operation.startsWith('expedition.unity.')){
    const row=db.prepare('SELECT body,body_hash FROM managed_worktree_revisions WHERE project_id=? AND resource_id=? ORDER BY revision DESC LIMIT 1').get(ctx.projectId,v.resourceId);
    if(!row)return {state:'approved_not_applied'};const b=JSON.parse(row.body);if(digest(b)!==row.body_hash)fail('INTEGRITY_FAILED','Unity worktree manifest altered',422);
@@ -32,6 +33,7 @@ export function openExpeditionControl(db,{expedition,missions,delegations,worktr
   const previous=effect(ctx,intent);if(previous?.state!=='approved_not_applied')return previous;
   const a=intent.preview,control=preview(ctx,a);
   if(now()>=intent.expiresAt||a.policyVersion!==corePolicyVersion||a.policyDigest!==corePolicyDigest||digest(control)!==digest(a.control))fail('REVISION_CONFLICT','Control authorization expired or changed',409);
+  if(a.operationKind==='expedition.reconcile')return dagCoordination.reconcileRecovery(ctx,{compensationId:control.targetId,recordHash:control.recordHash,intentId:intent.intentId,reason:a.reason});
   if(a.operationKind.startsWith('expedition.unity.')){
    // The test service writes its durable testing intent before its first await.
    const job=worktrees.testUnity(ctx,{resourceId:control.resourceId,expectedRevision:control.revision,expectedManifestHash:control.manifestHash,mode:control.mode,timeoutSeconds:control.timeoutSeconds,confirmTrustedCommittedCode:true});

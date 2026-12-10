@@ -13,6 +13,7 @@ export function ensureDagCoordinationTables(db) {
 export function openDagCoordination(db, { now = () => new Date().toISOString() } = {}) {
   if (!db) throw new Error('SQLite db required for DAG coordination');
   ensureDagCoordinationTables(db);
+  const active=new Set();
 
   function effectiveStatus(row,receipt){
     if(['intent_recorded','compensation_unverified','recovery_required'].includes(row.status))return 'recovery_required';
@@ -52,6 +53,7 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
       project_id, compensation_id, mission_id, task_id, plan_version,
       idempotency_key, action_kind, status, receipt_json, created_at, updated_at
     ) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(p,compensationId,m,t,planVersion,idempotencyKey,actionKind,'intent_recorded',JSON.stringify(intent),at,at);
+    active.add(compensationId);
     let resultPayload;
     let status = 'recovery_required';
     try {
@@ -86,7 +88,7 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
       at
     };
 
-    const updated=db.prepare("UPDATE mission_compensations SET status=?,receipt_json=?,updated_at=? WHERE compensation_id=? AND project_id=? AND status='intent_recorded'").run(status,JSON.stringify(receipt),now(),compensationId,p);
+    let updated;try{updated=db.prepare("UPDATE mission_compensations SET status=?,receipt_json=?,updated_at=? WHERE compensation_id=? AND project_id=? AND status='intent_recorded'").run(status,JSON.stringify(receipt),now(),compensationId,p);}finally{active.delete(compensationId)}
     if(updated.changes!==1)fail('REVISION_CONFLICT','Compensation intent changed; reconcile before retry',409);
 
     return {
@@ -167,6 +169,35 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
       return {ok:released.state==='cancelled'&&released.leaseExpiresAt===null,delegationId,taskId:released.taskId,state:released.state,revision:released.revision,cooperativeReservationReleased:true,workspaceReverted:false,hostCancelled:false};
     }});
   }
+  function unsettled(projectId,missionId){
+    return db.prepare('SELECT * FROM mission_compensations WHERE project_id=? AND mission_id=? ORDER BY created_at,compensation_id LIMIT 501').all(projectId,missionId).filter(r=>!active.has(r.compensation_id)&&effectiveStatus(r,JSON.parse(r.receipt_json??'null'))==='recovery_required').map(r=>({compensationId:r.compensation_id,taskId:r.task_id==='mission-control'?null:r.task_id,planVersion:r.plan_version,actionKind:r.action_kind,state:'recovery_required',kind:'compensation',revision:1}));
+  }
+  function recoveryRow(ctx,compensationId){
+   if(!['project_agent','local_user'].includes(ctx?.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project required',403);
+   const p=id(ctx.projectId,'projectId'),cid=id(compensationId,'compensationId');
+   const r=db.prepare('SELECT * FROM mission_compensations WHERE project_id=? AND compensation_id=?').get(p,cid);
+   if(!r)fail('NOT_FOUND','Compensation not found',404);
+   return r;
+  }
+  function previewRecovery(ctx,compensationId){
+   const r=recoveryRow(ctx,compensationId);
+   if(active.has(r.compensation_id)||effectiveStatus(r,JSON.parse(r.receipt_json??'null'))!=='recovery_required')fail('INVALID_TRANSITION','Interrupted settled compensation required',422);
+   return {operation:'expedition.reconcile',targetId:r.compensation_id,targetRevision:1,missionId:r.mission_id,taskId:r.task_id,planVersion:r.plan_version,actionKind:r.action_kind,recordHash:digest({status:r.status,receipt:r.receipt_json,updatedAt:r.updated_at}),priorStatus:r.status,decision:'acknowledge_uncertain_without_repeating',workspaceReverted:false};
+  }
+  function reconcileRecovery(ctx,input){
+   if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Local reconciliation required',403);
+   const current=previewRecovery(ctx,input.compensationId);
+   if(current.recordHash!==input.recordHash)fail('REVISION_CONFLICT','Compensation changed',409);
+   const r=recoveryRow(ctx,input.compensationId),reason=shortText(input.reason,500);
+   const receipt={compensationId:r.compensation_id,actionKind:r.action_kind,status:'reconciled_uncertain',priorStatus:r.status,priorReceiptHash:digest(r.receipt_json),priorReceipt:JSON.parse(r.receipt_json??'null'),intentId:id(input.intentId,'intentId'),reason,authority:'local-user',workspaceReverted:false,replayed:false,at:now()};
+   const update=db.prepare("UPDATE mission_compensations SET status='reconciled_uncertain',receipt_json=?,updated_at=? WHERE project_id=? AND compensation_id=? AND status=? AND updated_at=?").run(JSON.stringify(receipt),now(),ctx.projectId,r.compensation_id,r.status,r.updated_at);
+   if(update.changes!==1)fail('REVISION_CONFLICT','Compensation changed during recovery',409);
+   return {state:'reconciled_uncertain',compensationId:r.compensation_id,replayed:false};
+  }
+  function recoveryEffect(ctx,compensationId,intentId){
+   const r=recoveryRow(ctx,compensationId),v=JSON.parse(r.receipt_json??'null');
+   return r.status==='reconciled_uncertain'&&v?.intentId===intentId&&v?.authority==='local-user'?{state:'reconciled_uncertain',compensationId:r.compensation_id,replayed:false}:{state:'approved_not_applied'};
+  }
   function listCompensations(ctx,mid,{missions}){
     const p=id(ctx.projectId,'projectId'),m=id(mid,'missionId');missions.read(ctx,m);
     return db.prepare('SELECT compensation_id,task_id,plan_version,action_kind,status,receipt_json,created_at,updated_at FROM mission_compensations WHERE project_id=? AND mission_id=? ORDER BY created_at DESC LIMIT 200').all(p,m).map(row=>({
@@ -174,6 +205,7 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
     }));
   }
   return {
+    unsettled,previewRecovery,reconcileRecovery,recoveryEffect,
     executeCompensation,
     applyFailoverAndCompensate,
     releaseReservation,

@@ -59,8 +59,9 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   const topology=validateDagTopology(plan.tasks),byId=new Map(plan.tasks.map(t=>[t.id,t])),lengths=new Map();
   for(const wave of [...topology.waves].reverse())for(const id of wave)lengths.set(id,1+Math.max(0,...plan.tasks.filter(t=>t.dependsOn.includes(id)).map(t=>lengths.get(t.id))));
   const ds=records(p,mid),all=records(p),rs=runs(p,mid),ws=managed(p,mid);
-  const recoveryResources=[...rs.filter(x=>uncertain.has(x.state)),...ws.filter(x=>uncertainWorktree.has(x.state))];
-  const missionRecoveryRequired=recoveryResources.some(x=>!x.taskId||!byId.has(x.taskId)||x.planHash!==plan.hash);
+  const compensations=dagCoordination?.unsettled?.(p,mid)??[];
+  const recoveryResources=[...rs.filter(x=>uncertain.has(x.state)),...ws.filter(x=>uncertainWorktree.has(x.state)),...compensations];
+  const missionRecoveryRequired=recoveryResources.some(x=>!x.taskId||!byId.has(x.taskId)||(x.kind==='compensation'?x.planVersion!==plan.version:x.planHash!==plan.hash));
   const accepted=new Set(r.acceptedTaskIds),blocked=new Set(r.blockingTaskIds),authorityBlocked=new Set(r.authorityBlockedTaskIds??[]);
   const live=all.filter(d=>active.has(d.state)&&(!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt>now()));
   const tasks=topology.waves.flatMap((wave,i)=>wave.map(id=>{
@@ -72,7 +73,7 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
    const unmet=t.dependsOn.filter(d=>!accepted.has(d));
    let dependencyBase=null,dependencyError=null;
    if(!unmet.length&&dependencyBaseFor&&work)try{dependencyBase=dependencyBaseFor(p,m,t.id,[...accepted]);}catch(e){dependencyError=e.code??'DEPENDENCY_INTEGRATION_REQUIRED';}
-   const unknown=missionRecoveryRequired||taskRuns.some(x=>uncertain.has(x.state))||taskWorktrees.some(x=>uncertainWorktree.has(x.state));
+   const unknown=missionRecoveryRequired||compensations.some(x=>x.taskId===id)||taskRuns.some(x=>uncertain.has(x.state))||taskWorktrees.some(x=>uncertainWorktree.has(x.state));
    const own=live.filter(d=>d.missionId===mid&&d.taskId===id);
    const scopeConflict=work&&live.some(d=>d.taskId!==id||d.missionId!==mid ? conflicts(work.writeScope,[...(d.readScope??[]),...(d.writeScope??[])])||conflicts(work.readScope,d.writeScope??[]):false);
    const review=latest?.state==='review';
@@ -102,6 +103,7 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
  function guardManaged(ctx,mid,delegationId,{contributionOnly=false}={}){
   const p=actor(ctx),r=missions.resume(ctx,mid),m=r.mission,d=records(p,mid).find(x=>x.delegationId===delegationId);
   if(!d||!m.plan||m.state!=='executing'||r.baselineChanged||d.planVersion!==m.planVersion||d.managedBinding?.planHash!==m.plan.hash||!active.has(d.state)||!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt<=now())fail('REVISION_CONFLICT','Current managed reservation and baseline required',409);
+  if(dagCoordination?.unsettled?.(p,mid).some(x=>!x.taskId||x.taskId===d.taskId))fail('RECOVERY_REQUIRED','Interrupted compensation blocks reservation effects',409);
   const t=m.plan.tasks.find(x=>x.id===d.taskId);
   if(!t||r.acceptedTaskIds.includes(t.id)||r.blockingTaskIds.includes(t.id)||t.dependsOn.some(x=>!r.acceptedTaskIds.includes(x)))fail('POLICY_DENIED','Task or predecessor blocked',403);
   const w=workContract(ctx,m,t);

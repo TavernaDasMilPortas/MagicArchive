@@ -6,7 +6,7 @@ import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
 import {planStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
 import {buildMissionPlanningProjection} from './mission-planning.mjs';
 import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
-export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],taskAuthorityFor=null,expeditionArtifact=null,expeditionFile=null,expeditionReadFile=null,expeditionUnity=null,expeditionGuardian=null,expeditionFinal=null}={}){
+export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],taskAuthorityFor=null,expeditionArtifact=null,expeditionFile=null,expeditionReadFile=null,expeditionUnity=null,expeditionGuardian=null,expeditionFinal=null,unsettledCompensations=null}={}){
  const get=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id=?');
  const current=db.prepare('SELECT * FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?');
  const event=db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)');
@@ -153,6 +153,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
  }
  // Uncertain external effects remain fenced even after lease expiry or plan change.
  function assertNoUnsettledEffects(p,mid,taskId=null){
+  if(unsettledCompensations?.(p,mid).some(x=>!taskId||!x.taskId||x.taskId===taskId))fail('RECOVERY_REQUIRED','Reconcile interrupted compensation first',409);
   const table=n=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(n);
   if(table('adapter_dispatches')){
    const rows=db.prepare("SELECT task_id,status FROM adapter_dispatches WHERE project_id=? AND mission_id=? AND execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required')").all(p,mid);
