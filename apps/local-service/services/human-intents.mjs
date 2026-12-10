@@ -1,5 +1,5 @@
 // Durable, project-scoped intent broker. Requesting an intent is not approval.
-// Initial allowlist is intentionally narrow: authorize one current task.
+// Closed allowlist: task authorization, temporary mage ascension, Council resolution.
 // The Core transaction commits the canonical grant and its intent receipt together.
 import {randomUUID,randomBytes,timingSafeEqual} from 'node:crypto';
 import {assertShape,assertKey,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
@@ -8,8 +8,9 @@ import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs
 
 export const HUMAN_INTENT_CONTRACT_VERSION=1;
 const operationKind='task.authorize';
+const domainKinds=new Set(['mage.ascension.approve','council.resolve']);
 const TTL=10*60*1000;
-export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()}={}){
+export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=null,council=null,now=()=>Date.now()}={}){
  function principal(ctx,admin=false){
   if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||(admin&&ctx.kind!=='local_user'))fail('POLICY_DENIED','Authenticated local creator required for decision',403);
   return identifier(ctx.projectId);
@@ -30,6 +31,7 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
   return {...v,contractVersion:1,availability:'available',correlationId:b.intentId,state:expired?'expired':b.state,decisionAllowed:!expired&&b.state==='pending',humanAuthorityVerified:false};
  }
  function snapshot(ctx,a){
+  if(domainKinds.has(a.operationKind))return domainSnapshot(ctx,a);
   const m=missions.resume(ctx,a.missionId);
   const mission=m.mission;
   const task=mission.plan?.tasks.find(t=>t.id===a.taskId);
@@ -40,11 +42,43 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
   if(authority.mode==='explicit_task_authority'&&authority.authorized)fail('INVALID_TRANSITION','Task already has an active explicit grant',409);
   return {...binding,missionRevision:mission.revision,baselineHash:digest(m.liveBaseline),expectedCurrentApprovalId:authority.approvalId,currentApprovalHash:authority.approvalHash,targetHash:authority.targetHash,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,computedRisk:'R2',operationKind,reason:a.reason};
  }
+ function domainSnapshot(ctx,a){
+  const mage=a.operationKind==='mage.ascension.approve';
+  const service=mage?temporaryMages:council;
+  if(!service)fail('CAPABILITY_UNAVAILABLE','Domain decision service unavailable',503);
+  const record=mage?service.read(ctx,a.targetId):service.readRequest(ctx,a.targetId);
+  if(record.revision!==a.targetRevision)fail('REVISION_CONFLICT','Domain record changed',409);
+  if(mage?record.state!=='ascension_proposed':!['open','opinions_recorded','blocked_insufficient_evidence'].includes(record.state))fail('INVALID_TRANSITION','Record is not awaiting a decision',422);
+  if(!mage&&record.deadlineAt&&Date.parse(record.deadlineAt)<=now())fail('INVALID_TRANSITION','Council request expired',422);
+  const recordHash=mage?record.recordHash:record.requestHash;
+  hashValue(recordHash);
+  const missionId=record.missionId??null;
+  let missionRevision=null,planVersion=null,planHash=null,baselineHash=null;
+  if(missionId){
+   const resumed=missions.resume(ctx,missionId),m=resumed.mission;
+   if(!m.plan||resumed.baselineChanged||(!mage&&['archived','validated','cancelled'].includes(m.state)))fail('STALE_BASELINE','Current mission baseline required',409);
+   if(!mage&&(record.planVersion!==m.planVersion||record.planHash!==m.plan.hash))fail('REVISION_CONFLICT','Council plan changed',409);
+   missionRevision=m.revision;planVersion=m.planVersion;planHash=m.plan.hash;baselineHash=digest(resumed.liveBaseline);
+  }
+  return {operationKind:a.operationKind,targetId:a.targetId,targetRevision:a.targetRevision,targetHash:recordHash,missionId,missionRevision,planVersion,planHash,baselineHash,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,reason:a.reason,computedRisk:mage?'R2':record.riskLevel,
+   ...(mage?{targetPermanentId:record.ascensionProposal?.targetPermanentId??null,evidenceRefs:record.ascensionProposal?.evidenceRefs??[]}:{tier:record.tier,question:record.question,outcome:a.outcome,decision:a.decision,criteriaUsed:a.criteriaUsed,evidenceRefs:a.evidenceRefs})};
+ }
+ function normalizedDomain(input){
+  const mage=input.operationKind==='mage.ascension.approve';
+  const common=['operationKind','targetId','targetRevision','reason','idempotencyKey'];
+  assertShape(input,mage?common:[...common,'outcome','decision','criteriaUsed','evidenceRefs'],mage?common:[...common,'outcome','decision','criteriaUsed','evidenceRefs']);
+  assertRevision(input.targetRevision);
+  const a={operationKind:input.operationKind,targetId:identifier(input.targetId),targetRevision:input.targetRevision,reason:shortText(input.reason,500)};
+  if(mage)return a;
+  if(!['resolved','blocked_insufficient_evidence','blocked_non_bypassable_gate','escalated_to_supreme'].includes(input.outcome))fail('INVALID_INPUT','Invalid Council outcome');
+  const bounded=(v,max)=>{if(!Array.isArray(v)||v.length>20)fail('INVALID_INPUT','Bounded list required');return v.map(x=>shortText(x,max))};
+  return {...a,outcome:input.outcome,decision:shortText(input.decision,1000),criteriaUsed:bounded(input.criteriaUsed,200),evidenceRefs:bounded(input.evidenceRefs,300)};
+ }
  function request(ctx,input){
   const p=principal(ctx);
-  const a=assertShape(input,['operationKind','missionId','taskId','reason','idempotencyKey']);
-  if(a.operationKind!==operationKind)fail('POLICY_DENIED','Unsupported human intent operation',403);
-  const normalized={operationKind,missionId:identifier(a.missionId),taskId:identifier(a.taskId),reason:shortText(a.reason,500)};
+  if(!input||typeof input!=='object'||(input.operationKind!==operationKind&&!domainKinds.has(input.operationKind)))fail('POLICY_DENIED','Unsupported human intent operation',403);
+  const a=input.operationKind===operationKind?assertShape(input,['operationKind','missionId','taskId','reason','idempotencyKey']):input;
+  const normalized=a.operationKind===operationKind?{operationKind,missionId:identifier(a.missionId),taskId:identifier(a.taskId),reason:shortText(a.reason,500)}:normalizedDomain(a);
   const requestKey=assertKey(a.idempotencyKey),requestHash=digest(normalized);
   return tx(()=>{
    const old=db.prepare('SELECT * FROM human_intents WHERE project_id=? AND request_key=?').get(p,requestKey);
@@ -52,7 +86,7 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    const preview=snapshot(ctx,normalized),previewHash=digest(preview),at=now();
    // One live pending intent per exact preview; bounded pending set prevents flood.
    const pending=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.expiresAt')>? ORDER BY rowid DESC LIMIT 21").all(p,at).map(view);
-   const duplicate=pending.find(b=>b.preview.missionId===preview.missionId&&b.preview.taskId===preview.taskId&&b.preview.planHash===preview.planHash);
+   const duplicate=pending.find(b=>b.preview.operationKind===preview.operationKind&&(domainKinds.has(preview.operationKind)?b.preview.targetId===preview.targetId:b.preview.missionId===preview.missionId&&b.preview.taskId===preview.taskId&&b.preview.planHash===preview.planHash));
    if(duplicate)fail('REVISION_CONFLICT','A pending intent exists for this task and plan; consult its current status',409);
    if(pending.length>=20)fail('POLICY_DENIED','Too many pending human intents',429);
    const b={schemaVersion:HUMAN_INTENT_CONTRACT_VERSION,projectId:p,intentId:'intent-'+randomUUID(),requestKey,requestHash,requestedBy:ctx.principalId,preview,previewHash,state:'pending',revision:1,createdAt:at,expiresAt:at+TTL,decision:null,receipt:null,decisionNonce:randomBytes(32).toString('hex')};
@@ -62,7 +96,7 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
  }
  function read(ctx,intentId){
   const b=view(row(principal(ctx),intentId)),v=publicView(b);
-  if(b.state==='approved'){
+  if(b.state==='approved'&&b.preview.operationKind===operationKind){
    const resumed=missions.resume(ctx,b.preview.missionId),m=resumed.mission;
    const authority=m.plan&&m.plan.tasks.some(t=>t.id===b.preview.taskId)?policyApprovals.taskAuthority(ctx,{missionId:m.missionId,taskId:b.preview.taskId,planVersion:m.planVersion,planHash:m.plan.hash}):null;
    v.currentGrant=Boolean(!resumed.baselineChanged&&authority?.authorized&&authority.approvalId===b.receipt?.approvalId&&authority.approvalHash===b.receipt?.approvalHash&&!['archived','validated','cancelled'].includes(m.state));
@@ -103,9 +137,15 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
    if(a.decision==='approve'){
     const live=snapshot(ctx,b.preview);
     if(digest(live)!==b.previewHash)fail('REVISION_CONFLICT','Mission, baseline, policy or prior grant changed',409);
+    if(domainKinds.has(live.operationKind)){
+     const mage=live.operationKind==='mage.ascension.approve';
+     const result=mage?temporaryMages.approveAscension(ctx,{temporaryId:live.targetId,expectedRevision:live.targetRevision,reason:live.reason}):council.resolveRequest(ctx,{requestId:live.targetId,expectedRevision:live.targetRevision,decision:live.decision,outcome:live.outcome,criteriaUsed:live.criteriaUsed,reason:live.reason,evidenceRefs:live.evidenceRefs});
+     receipt={kind:mage?'canonical_ascension_approval':'canonical_council_resolution',targetId:live.targetId,targetRevision:result.revision,targetHash:result.recordHash??result.requestHash,state:result.state,authority:ctx.principalId,executionAuthorized:false};
+    }else{
     const policyReceipt=requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:live.missionId,planVersion:live.planVersion,targetHash:live.targetHash});
     const grant=policyApprovals.grantTask(ctx,live);
     receipt={kind:'canonical_task_grant',approvalId:grant.approvalId,approvalHash:grant.approvalHash,policyReceipt,authority:ctx.principalId};
+    }
    }
    const next={...b,state:a.decision==='approve'?'approved':'declined',revision:b.revision+1,decision:a.decision,decidedAt:now(),decidedBy:ctx.principalId,receipt};
    const result=db.prepare('UPDATE human_intents SET state=?,revision=?,body=?,body_hash=? WHERE project_id=? AND intent_id=? AND revision=?').run(next.state,next.revision,JSON.stringify(next),digest(next),p,b.intentId,b.revision);
@@ -120,5 +160,10 @@ export function openHumanIntents(db,{missions,policyApprovals,now=()=>Date.now()
   for(const entry of rows.slice(0,512)){const b=view(entry),taskId=b.preview.taskId;if(seen.has(taskId)||!m.plan.tasks.some(t=>t.id===taskId))continue;seen.add(taskId);const v=publicView(b);if(v.state==='pending'||v.state==='expired')items.push({intentId:v.intentId,taskId,state:v.state,planVersion:v.preview.planVersion});}
   return {items:items.slice(0,30),truncated:rows.length>512||items.length>30};
  }
- return {request,read,current,currentSummaries,pendingForMission,readForDecision,decide};
+ function pendingDomain(ctx){
+  const p=principal(ctx);
+  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','council.resolve') ORDER BY rowid DESC LIMIT 21").all(p);
+  return {items:rows.slice(0,20).map(view).map(publicView),truncated:rows.length>20};
+ }
+ return {request,read,current,currentSummaries,pendingForMission,pendingDomain,readForDecision,decide};
 }
