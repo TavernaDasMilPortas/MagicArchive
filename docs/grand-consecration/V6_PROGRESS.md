@@ -3,8 +3,8 @@
 ```yaml
 branch: magicarchive-post-pilot-v6
 baseRef: ca38e20
-lastCompletedSlice: M3.2
-currentSlice: M3.3
+lastCompletedSlice: M3.3
+currentSlice: M3.4
 status: implemented_tested
 commits:
   - 9cfac55cc0461d7d2e75e40315048c3835a513ce
@@ -22,21 +22,22 @@ commits:
   - 27742d5945f3312a2fa8e11d4d346db877d5c027
   - 9b70990d51c00b17004a52bff2d886435e2e02fa
   - f595eafa8b3f437ec909b98500876bd49e6551df
+  - 288818df543da6a788c0675e16cc0bc83a5b5f43
 remotePush: confirmed
 schema: 40
 changedPaths:
-  - packages/adapter-antigravity/dispatch.mjs
+  - packages/adapter-antigravity/swarm-gate.mjs
   - packages/adapter-antigravity/adapter.mjs
-  - tests/v6-m3-2-dispatch.test.mjs
+  - tests/v6-m3-3-swarm-gate.test.mjs
   - docs/grand-consecration/V6_PROGRESS.md
   - docs/grand-consecration/V6_TRACEABILITY.md
 tests:
-  - command: "node --test tests/v6-m3-2-dispatch.test.mjs tests/v6-m3-1-adapter-hooks.test.mjs tests/v6-m1-3-agent-materializer.test.mjs"
-    result: "pass 4/4 (exit 0, 0.27s) em 2026-12-10"
+  - command: "node --test tests/v6-m3-3-swarm-gate.test.mjs tests/v6-m3-2-dispatch.test.mjs tests/v6-m2-2-oracle-strategy.test.mjs"
+    result: "pass 5/5 (exit 0, 0.33s) em 2026-12-10"
 blockers:
-  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; despacho nativo testado via contratos simulados/determinísticos até prova no host real"
-nextSlice: "M3.3 — Gate estrito de Swarm / Teamwork / Boost / Dynamic Workflows (packages/adapter-antigravity/swarm-gate.mjs)"
-nextAction: "Implementar swarm-gate.mjs exigindo prova de isolamento, identidade própria, permissões e receipt de retorno antes de declarar Swarm/multiagente nativo, degradando honestamente para sequencial/especialista sem chamadas extras de IA"
+  - "BL01..BL06 permanecem aplicáveis; instalação ativa (0.9.1) e Biblioteca real preservadas intactas; execução Swarm nativa só é declarada com prova real do host"
+nextSlice: "M3.4 — Handshake com interface nativa (pilot-app-bridge / portal nativo), descoberta explícita de versão/compatibilidade e segurança Windows espaços/Unicode"
+nextAction: "Inspecionar packages/mcp-server/pilot-app-bridge.mjs e adicionar contrato explícito de handshake/descoberta/erro sem botões placebo"
 ```
 
 ## Ledger de Fatias V6
@@ -58,7 +59,8 @@ nextAction: "Implementar swarm-gate.mjs exigindo prova de isolamento, identidade
 | **M2.3** | `implemented_tested` | `27742d5` | Criado `apps/local-service/services/council.mjs` (`openCouncil`): Conselho em 4 níveis (`consultation`, `assistance`, `technical`, `supreme`), detecção de parecer simulado, preservação de divergências/critérios, bloqueio por falta de evidência e gates não contornáveis, recurso ao Supremo, expiração por timeout sem autoaprovação e Correspondência Arcana persistente sem escrita em sistema alheio. `3/3 pass`. Push confirmado. | Seguir para `M2.4`. |
 | **M2.4** | `implemented_tested` | `9b70990` | Adicionado `evaluateBudgetAndModelGovernor` e `openBudgetCheckpoints` em `apps/local-service/services/assisted-quota.mjs` (perfis de eficiência independentes, cota `unknown != 0`, tokens nunca derivados de bytes, pausa segura por limite de cota/disco/concorrência e bloqueio de retomada após revogação) + card de Orçamento na Mesa em `PersistentMissionsPanel.tsx`. `5/5 pass` + dashboard `typecheck`/`build` ok. | **Gate M2 atingido em fixtures!** Avançar para `M3.1` (Adaptador Antigravity). |
 | **M3.1** | `implemented_tested` | `f595eaf` | Criado `packages/adapter-antigravity/adapter.mjs` (`createAntigravityAdapter`: `capabilities()`, `bindSessionRun()`, `ingestHook()`, `flushQueue()`, `replayBoundEvents()`, `dispatch()`, `cancel()`, tabelas `adapter_explicit_bindings` e `adapter_hook_events`, allowlist/dedupe/reordenação/fila offline e separação estrita entre modo `mock` e host real sem inferência temporal). Verificado com `tests/v6-m3-1-adapter-hooks.test.mjs`, `v554-m6-hooks-telemetry` e `communication` (`4/4 pass`). | Avançar para `M3.2` (Despacho único/especialista + fallback cooperativo). |
-| **M3.2** | `implemented_tested` | *(commit desta fatia)* | Criado `packages/adapter-antigravity/dispatch.mjs` e integrado ao `adapter.mjs`: despacho nativo/mock verificado vs `cooperative_handoff_only`, guarda estrita de `skill_reference_only` (nunca conta como invocação programática), bloqueio por permissão revogada e versão incompatível de host, cancelamento e receipt de conclusão sem persistir prompt bruto. Verificado com `tests/v6-m3-2-dispatch.test.mjs`, `v6-m3-1` e `v6-m1-3` (`4/4 pass`). | Avançar para `M3.3` (Gate de Swarm / multiagente nativo). |
+| **M3.2** | `implemented_tested` | `288818d` | Criado `packages/adapter-antigravity/dispatch.mjs` e integrado ao `adapter.mjs`: despacho nativo/mock verificado vs `cooperative_handoff_only`, guarda estrita de `skill_reference_only` (nunca conta como invocação programática), bloqueio por permissão revogada e versão incompatível de host, cancelamento e receipt de conclusão sem persistir prompt bruto. Verificado com `tests/v6-m3-2-dispatch.test.mjs`, `v6-m3-1` e `v6-m1-3` (`4/4 pass`). | Avançar para `M3.3` (Gate de Swarm / multiagente nativo). |
+| **M3.3** | `implemented_tested` | *(commit desta fatia)* | Criado `packages/adapter-antigravity/swarm-gate.mjs` (`evaluateSwarmProof`, `invokeSwarm`, tabela `adapter_swarm_gates`): proíbe `Orchestrator == Swarm` e `Boost == agente independente`, rejeita `skill_only`/identidade duplicada/escrita sem isolamento/receipt ausente, degrada honestamente para `sequential_single_specialist` ou `cooperative_handoff_only` com `extraAiCallsTriggered: 0` e separa `mock_swarm_verified` de `native_swarm_verified`. Verificado com `tests/v6-m3-3-swarm-gate.test.mjs`, `v6-m3-2` e `v6-m2-2` (`5/5 pass`). | Avançar para `M3.4` (Handshake com interface nativa & estado de descoberta). |
 
 ## Notas de Reconciliação (M0.1 / M0.2)
 - `origin/magicarchive-post-pilot-v5.5` está na referência 0.9.0/schema 39; `magicarchive-post-pilot-v5.5.4` (`ca38e20`) contém 11 commits posteriores alinhando `0.9.1` e `LATEST_SCHEMA_VERSION = 40`.

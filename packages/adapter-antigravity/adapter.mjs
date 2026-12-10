@@ -5,6 +5,7 @@ import { digest, fail } from '../domain/commands.mjs';
 import { id } from '../domain/index.mjs';
 import { enqueue, drain, queueStats } from './queue.mjs';
 import { createDispatchManager } from './dispatch.mjs';
+import { createSwarmGate } from './swarm-gate.mjs';
 
 export const HOOK_ALLOWLIST = Object.freeze([
   'SessionStart',
@@ -232,6 +233,14 @@ export function createAntigravityAdapter({
     nativeTransport,
     now
   });
+  const swarmGate = createSwarmGate({
+    db,
+    mode,
+    hostCapabilities,
+    mockTransport,
+    nativeTransport,
+    now
+  });
 
   function dispatch(request) {
     return dispatchManager.dispatch(request);
@@ -249,6 +258,14 @@ export function createAntigravityAdapter({
     return dispatchManager.getDispatch(projectId, dispatchId);
   }
 
+  function evaluateSwarmProof(request) {
+    return swarmGate.evaluateSwarmProof(request);
+  }
+
+  function invokeSwarm(request) {
+    return swarmGate.invokeSwarm(request);
+  }
+
   return {
     mode,
     capabilities,
@@ -260,6 +277,8 @@ export function createAntigravityAdapter({
     dispatch,
     completeDispatch,
     cancel,
-    getDispatch
+    getDispatch,
+    evaluateSwarmProof,
+    invokeSwarm
   };
 }
