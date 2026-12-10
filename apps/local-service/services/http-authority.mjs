@@ -19,7 +19,8 @@ const groups=[
       "/api/v1/human-intents/apply-projection",
       "/api/v1/human-intents/apply-native",
       "/api/v1/expedition/release",
-      "/api/v1/human-intents/apply-contribution"
+      "/api/v1/human-intents/apply-contribution",
+      "/api/v1/human-intents/apply-foundation"
     ]
   },
   {
@@ -227,6 +228,7 @@ const fixedReads=new Set([
   "/api/foundation/risks",
   "/api/foundation/section",
   "/api/foundation/status",
+  "/api/foundation/workbench",
   "/api/foundation/telemetry",
   "/api/history",
   "/api/incidents/search",

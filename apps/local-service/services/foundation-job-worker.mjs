@@ -7,6 +7,7 @@ import { hash } from '../../../packages/domain/index.mjs';
 import {
   buildFoundationPreview,
   getFoundationStatus,
+  materializeFoundation,
   recoverFoundationSession,
   reviseFoundationProposal,
   startOrResumeFoundation,
@@ -61,6 +62,12 @@ try {
   let commitPersist = null;
 
   switch (row.job_kind) {
+    case 'materialization': {
+      if(body.dryRun||current.session?.stage!=='approval'||current.session.approval?.previewHash!==payload.expectedPreviewHash||current.session.approval?.proposalHash!==body.expectedProposalHash)throw Error('Exact approved Foundation required');
+      setPhase('materializing_foundation');
+      const s=materializeFoundation(db,dataDir,projectId,absRoot,{reconciliationDecisions:current.session.approval.reconciliationDecisions??{},approvedDocConflicts:{},_afterWriteFile:(path,index)=>setPhase('materializing_foundation',{path,index})});
+      receipt={receiptId:'rcpt-mat-'+hash(jobId+':'+body.expectedProposalHash).slice(0,16),jobKind:'materialization',proposalHash:body.expectedProposalHash,previewHash:payload.expectedPreviewHash,stage:s.stage,materializedCount:s.materialization?.materializedDefinitions?.length??0};result={stage:s.stage,proposalHash:body.expectedProposalHash};break;
+    }
     case 'preview': {
       if (!current.session) throw new Error('Foundation session not found');
       setPhase('building_preview');

@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
 import {openHumanIntents} from './services/human-intents.mjs';
+import {openFoundationWorkbench} from './services/foundation-workbench.mjs';
 import {expeditionDesk} from './services/expedition-desk.mjs';
 import {openExpeditionControl} from './services/expedition-control.mjs';
 import {openExpeditionContributions} from './services/expedition-contributions.mjs';
@@ -347,7 +348,8 @@ const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,r
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,unityReadinessFor:ctx=>portalCapabilities.readiness(ctx),unityPathFor:pid=>configs().find(c=>c.projectId===pid)?.unityPath??null,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const expeditionContributions=openExpeditionContributions(store.db,{expedition,worktrees:managedWorktrees,rootFor,missions,policyApprovals});
 const expeditionControl=openExpeditionControl(store.db,{expedition,missions,delegations,worktrees:managedWorktrees,dagCoordination,portalCapabilities});
-const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions,expeditionControl});
+const foundationWorkbench=openFoundationWorkbench(store.db,{rootFor,guidance:foundationGuidance,jobs:foundationJobs,inspection:missionInspection});
+const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions,expeditionControl,foundationWorkbench});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
@@ -580,6 +582,14 @@ const server = createServer(async (req, res) => {
         knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
       },{cursor,query:query.trim()}));
     }
+    if(u.pathname==='/api/v1/human-intents/apply-foundation'&&req.method==='POST'){
+      if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active creator authority required',403);
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);return json(res,200,foundationWorkbench.apply(ctx,humanIntents.read(ctx,a.intentId)));
+    }
+    if(u.pathname==='/api/foundation/workbench'&&req.method==='GET'){
+      if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Registered local project required',403);
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};return json(res,200,foundationWorkbench.read(ctx,{offset:Number(u.searchParams.get('offset')??0),limit:Number(u.searchParams.get('limit')??20)}));
+    }
     if(u.pathname==='/api/v1/human-intents/apply-contribution'&&req.method==='POST'){
       if(demo||!conf||!actor.admin||sharedPeerExists(data,project)||closingForUpdate||maintenanceState(data).frozen)throw new CommandError('POLICY_DENIED','Active local creator authority required',403);
       const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);
@@ -609,7 +619,7 @@ const server = createServer(async (req, res) => {
         if(u.searchParams.get('decisionPreview')==='1')return json(res,200,humanIntents.readForDecision(ctx,u.searchParams.get('intentId')));
         if(u.searchParams.has('missionId')&&u.searchParams.has('taskId'))return json(res,200,{intent:humanIntents.current(ctx,u.searchParams.get('missionId'),u.searchParams.get('taskId'))});
         const intent=humanIntents.read(ctx,u.searchParams.get('intentId'));
-        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:['expedition.contribution','expedition.integration'].includes(intent.preview.operationKind)?{effect:expeditionContributions.effect(ctx,intent)}:intent.preview.operationKind.startsWith('expedition.')?{effect:expeditionControl.effect(ctx,intent)}:{})});
+        return json(res,200,{...intent,...(intent.preview.operationKind.startsWith('foundation.')?{effect:foundationWorkbench.effect(ctx,intent)}:intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:['expedition.contribution','expedition.integration'].includes(intent.preview.operationKind)?{effect:expeditionContributions.effect(ctx,intent)}:intent.preview.operationKind.startsWith('expedition.')?{effect:expeditionControl.effect(ctx,intent)}:{})});
       }
       if(req.method==='POST')return json(res,201,humanIntents.request(ctx,await body(req)));
       return json(res,405,{error:'Method not allowed'});

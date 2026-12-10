@@ -10,7 +10,7 @@ import { openFoundationGuidance } from '../../../packages/project-kit/foundation
 const fail = (code, message) => { const e = Error(message); e.code = code; throw e; };
 const now = () => new Date().toISOString();
 const active = "('queued','running')";
-const VALID_JOB_KINDS = new Set(['composition', 'investigation', 'revision', 'reconciliation', 'regeneration', 'preview', 'recovery']);
+const VALID_JOB_KINDS = new Set(['composition', 'investigation', 'revision', 'reconciliation', 'regeneration', 'preview', 'recovery','materialization']);
 
 function ensureGeneralJobsTable(db) {
   db.exec(`
@@ -166,12 +166,13 @@ export function openFoundationJobs(db, { dbFile, rootFor, isPaused = () => false
       return viewGen(prior);
     }
 
-    if (['revision', 'reconciliation', 'preview', 'regeneration', 'recovery'].includes(input.jobKind)) {
+    if (['revision', 'reconciliation', 'preview', 'regeneration', 'recovery','materialization'].includes(input.jobKind)) {
       const current = getFoundationStatus(db, projectId).session;
       if (!current) fail('FOUNDATION_NOT_STARTED', 'Start Foundation before queueing this job');
       if (expectedProposalHash && current.proposal?.proposalHash !== expectedProposalHash) {
         fail('PROPOSAL_HASH_MISMATCH', 'Proposal hash mismatch; reload before queueing');
       }
+      if(input.jobKind==='materialization'&&(!coreAuthority||dryRun||current.stage!=='approval'||current.approval?.previewHash!==payload.expectedPreviewHash||current.approval?.proposalHash!==expectedProposalHash))fail('POLICY_DENIED','Exact creator-authorized approved materialization required');
       if (input.jobKind === 'recovery') {
         assertRecoveryAllowed(current, {
           allowMaterialized: payload.allowMaterialized === true,

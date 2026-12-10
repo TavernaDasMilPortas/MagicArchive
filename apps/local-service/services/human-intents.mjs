@@ -8,9 +8,9 @@ import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs
 
 export const HUMAN_INTENT_CONTRACT_VERSION=1;
 const operationKind='task.authorize';
-const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration','expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.unity.compile','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive','expedition.reconcile','expedition.publish','expedition.unity.probe']);
+const domainKinds=new Set(['mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration','expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.unity.compile','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive','expedition.reconcile','expedition.publish','expedition.unity.probe','foundation.approve','foundation.materialize','foundation.activate']);
 const TTL=10*60*1000;
-export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=null,council=null,agentProjections=null,nativeExecution=null,expeditionContributions=null,expeditionControl=null,now=()=>Date.now()}={}){
+export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=null,council=null,agentProjections=null,nativeExecution=null,expeditionContributions=null,expeditionControl=null,foundationWorkbench=null,now=()=>Date.now()}={}){
  function principal(ctx,admin=false){
   if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||(admin&&ctx.kind!=='local_user'))fail('POLICY_DENIED','Authenticated local creator required for decision',403);
   return identifier(ctx.projectId);
@@ -43,6 +43,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
   return {...binding,missionRevision:mission.revision,baselineHash:digest(m.liveBaseline),expectedCurrentApprovalId:authority.approvalId,currentApprovalHash:authority.approvalHash,targetHash:authority.targetHash,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,computedRisk:'R2',operationKind,reason:a.reason};
  }
  function domainSnapshot(ctx,a){
+  if(a.operationKind.startsWith('foundation.')){if(!foundationWorkbench)fail('CAPABILITY_UNAVAILABLE','Foundation workbench unavailable',503);return foundationWorkbench.preview(ctx,a);}
   if(a.operationKind.startsWith('expedition.')&&!['expedition.contribution','expedition.integration'].includes(a.operationKind)){
    if(!expeditionControl)fail('CAPABILITY_UNAVAILABLE','Expedition control unavailable',503);
    const control=expeditionControl.preview(ctx,a);
@@ -96,6 +97,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
  function normalizedDomain(input){
   const mage=input.operationKind.startsWith('mage.')||input.operationKind.startsWith('native.')||input.operationKind.startsWith('expedition.'),review=input.operationKind==='council.review.attest';
   const common=['operationKind','targetId','targetRevision','reason','idempotencyKey'];
+  if(input.operationKind.startsWith('foundation.')){assertShape(input,[...common,'foundationInput']);assertRevision(input.targetRevision);return {operationKind:input.operationKind,targetId:identifier(input.targetId),targetRevision:input.targetRevision,reason:shortText(input.reason,500),foundationInput:input.foundationInput};}
   const nativeReview=input.operationKind==='native.run'&&['reviewRequestId','reviewRevision','evidenceRefs'].some(k=>Object.hasOwn(input,k));
   const expeditionReview=['expedition.accept','expedition.human.pass','expedition.human.fail'].includes(input.operationKind);
   const fields=expeditionReview?[...common,'taskId',...(input.operationKind==='expedition.accept'?[]:['criterionId'])]:nativeReview?[...common,'reviewRequestId','reviewRevision','evidenceRefs']:mage?common:review?[...common,'decision','evidenceRefs']:[...common,'outcome','decision','criteriaUsed','evidenceRefs'];
@@ -180,6 +182,8 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
      receipt={kind:'canonical_integration_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
     }else if(live.operationKind==='expedition.contribution'){
      receipt={kind:'canonical_contribution_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
+    }else if(live.operationKind.startsWith('foundation.')){
+     receipt={kind:'canonical_foundation_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
     }else if(live.operationKind.startsWith('native.')){
      receipt={kind:live.operationKind==='native.run'?'canonical_native_run_authorization':live.operationKind==='native.cancel'?'canonical_native_cancel_authorization':'canonical_native_reconcile_authorization',targetId:live.targetId,targetHash:live.targetHash,authority:ctx.principalId,executionAuthorized:false};
     }else if(live.operationKind.startsWith('mage.projection.')){
@@ -213,7 +217,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
  }
  function pendingDomain(ctx){
   const p=principal(ctx);
-  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration','expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.unity.compile','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive','expedition.reconcile','expedition.publish','expedition.unity.probe') ORDER BY rowid DESC LIMIT 21").all(p);
+  const rows=db.prepare("SELECT * FROM human_intents WHERE project_id=? AND state='pending' AND json_extract(body,'$.preview.operationKind') IN ('mage.ascension.approve','mage.ascension.activate','mage.ascension.rollback','council.resolve','mage.projection.install','mage.projection.rollback','council.review.attest','native.run','native.cancel','native.reconcile','expedition.contribution','expedition.integration','expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.unity.compile','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive','expedition.reconcile','expedition.publish','expedition.unity.probe','foundation.approve','foundation.materialize','foundation.activate') ORDER BY rowid DESC LIMIT 21").all(p);
   return {items:rows.slice(0,20).map(view).map(publicView),truncated:rows.length>20};
  }
  return {request,read,current,currentSummaries,pendingForMission,pendingDomain,readForDecision,decide};

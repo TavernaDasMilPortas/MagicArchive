@@ -7,7 +7,7 @@ export function foundationJobProtection(input,session,{legacy=false}={}){
  const dryRun=input?.dryRun===true||payload?.dryRun===true;
  const recovery=kind==='recovery'&&(payload?.allowMaterialized===true||payload?.invalidateApproval===true||Object.hasOwn(payload??{},'historicalProjectIds'));
  const revision=kind==='revision'&&!dryRun&&(Boolean(session?.approval)||session?.stage==='approval');
- return {required:recovery||revision,expected:input?.expectedProposalHash??payload?.baseProposalHash??payload?.expectedProposalHash??null,kind,dryRun};
+ return {required:recovery||revision||kind==='materialization',expected:input?.expectedProposalHash??payload?.baseProposalHash??payload?.expectedProposalHash??null,kind,dryRun};
 }
 function binding(input,options){
  const payload=options.legacy?input.revision:input.payload??{};
@@ -18,7 +18,7 @@ export function authorizeFoundationJob(ctx,input,session,options={}){
  if(!required)return null;
  if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Local creator authority required for protected Foundation job',403);
  if(!session?.proposal?.proposalHash||expected!==session.proposal.proposalHash)fail('REVISION_CONFLICT','Protected Foundation job requires exact current proposal hash',409);
- const policy=requireCoreAction(ctx,{operationKind:'foundation.recover_protected',targetHash:expected});
+ const policy=requireCoreAction(ctx,{operationKind:kind==='materialization'?'foundation.materialize':'foundation.recover_protected',targetHash:expected});
  const receipt={projectId:ctx.projectId,kind,proposalHash:expected,sessionStateHash:digest(session),inputDigest:binding(input,options),policy};
  return {...receipt,receiptHash:digest(receipt)};
 }
