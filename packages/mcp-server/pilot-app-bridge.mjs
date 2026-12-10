@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import {createHash} from 'node:crypto';
-import {readLiveServiceLock} from '../../scripts/service-lock.mjs';
+import {readLiveServiceLock,inspectOrphanLock,archiveOrphanLock} from '../../scripts/service-lock.mjs';
 import {verifyLocalPilotCore} from '../../scripts/pilot-workspace-autostart.mjs';
 import {selectPilotPort} from '../../scripts/pilot-port.mjs';
 import { join, resolve } from 'node:path';
@@ -413,8 +413,16 @@ async function ensureActivatedCoreReady({ installRoot, dataDir, port = 47831,con
     }catch{return false;}
   }
   if(await verified())return {ok:true,alreadyRunning:true};
-  if(readLiveServiceLock(dataDir))return {ok:false,error:'CORE_IDENTITY_UNVERIFIED: existing instance not replaced'};
   if(process.env.MAGICARCHIVE_NO_AUTOSTART_CORE==='1')return {ok:false,error:'CORE_OFFLINE: autostart disabled'};
+  // Concurrent callers share the same startup; only the owner may archive a
+  // proven dead lock. Never remove a live or uncertain lock.
+  const existingBoot=coreBootInFlight.get(resolve(dataDir)+':'+port);
+  if(existingBoot){await existingBoot;return await verified()?{ok:true}:{ok:false,error:'CORE_IDENTITY_UNVERIFIED'};}
+  const orphan=inspectOrphanLock(dataDir);
+  if(orphan.present&&!orphan.canArchive)return {ok:false,error:'CORE_IDENTITY_UNVERIFIED: existing instance not replaced'};
+  if(orphan.canArchive){
+    try{archiveOrphanLock(dataDir,{expectedHash:orphan.hash,confirm:true});}catch{return {ok:false,error:'CORE_LOCK_CHANGED'};}
+  }
   const key=resolve(dataDir)+':'+port;
   let pending=coreBootInFlight.get(key);
   if(!pending){
