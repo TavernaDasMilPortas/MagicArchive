@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
 import {openHumanIntents} from './services/human-intents.mjs';
+import {openAgentProjections} from './services/agent-projections.mjs';
 import {buildArcaneDesk} from './services/arcane-desk.mjs';
 import {authorizeFoundationJob} from './services/foundation-job-authority.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
@@ -330,7 +331,8 @@ function canonicalCatalog(root,pid){
  }
  return {...base,agents,conflicts};
 }
-const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council});
+const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,dataDir:data});
+const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
@@ -539,12 +541,21 @@ const server = createServer(async (req, res) => {
         catalog:()=>canonicalCatalog(conf.root,project),
         temporaryMages:()=>temporaryMages.listForDesk(ctx),
         domainIntents:()=>humanIntents.pendingDomain(ctx),
+        projections:()=>agentProjections.list(ctx),
         tools:()=>toolForge.list(ctx),
         foundation:()=>getFoundationStatus(store.db,project),
         unity:()=>portalCapabilities.read(ctx),
         guardians:()=>listCheckers(),
         knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
       },{cursor,query:query.trim()}));
+    }
+    if(u.pathname==='/api/v1/human-intents/apply-projection'&&req.method==='POST'){
+      if(demo||!conf||!actor.admin||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local creator authority required',403);
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'},a=assertShape(await body(req),['intentId']);
+      const intent=humanIntents.read(ctx,a.intentId);
+      const result=agentProjections.apply(ctx,intent);
+      const {files,...meta}=result;
+      return json(res,200,{...meta,files:files.map(({priorContent,...f})=>f),executionAuthorized:false});
     }
     if(u.pathname==='/api/v1/human-intents'||u.pathname==='/api/v1/human-intents/decide'){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Registered local project required',403);
