@@ -49,17 +49,19 @@ export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
   const current=disposition(r);
   return {current,items:db.prepare('SELECT body,body_hash FROM engineering_tool_dispositions WHERE project_id=? AND tool_id=? AND version=? ORDER BY revision').all(r.project_id,r.tool_id,r.version).map(x=>({...JSON.parse(x.body),recordHash:x.body_hash})),executionAuthorized:false};
  }
+ function reuseReview(r){const x=db.prepare('SELECT * FROM arsenal_reuse_reviews WHERE project_id=? AND tool_id=? AND version=?').get(r.project_id,r.tool_id,r.version);if(!x)return {state:'legacy_without_search_receipt'};const b=JSON.parse(x.body);if(digest(b)!==x.body_hash||b.packageHash!==r.package_hash||b.toolId!==r.tool_id||b.version!==r.version||b.projectId!==r.project_id)fail('INTEGRITY_FAILED','Reuse review changed',422);return {...b,recordHash:x.body_hash};}
  function view(r,pkg=validated(r)){
-  return {toolId:r.tool_id,version:r.version,packageHash:pkg.packageHash,manifest:pkg.manifest,files:pkg.fileManifest,bytes:pkg.bytes,proposedBy:r.proposed_by,createdAt:r.created_at,state:disposition(r).state,disposition:disposition(r),executionAuthorized:false,effectivePermissions:{readPaths:[],writePaths:[],network:false},limitations:['Provenance, risk and permissions are declarations, not independently verified grants.','Local dependency hashes and source bytes verified; imports, compilation, tests and sandbox not executed.','No promotion, install, dependency resolution or tool execution. Source is local-only and not comprehensively secret-scanned.']};
+  return {toolId:r.tool_id,version:r.version,packageHash:pkg.packageHash,manifest:pkg.manifest,files:pkg.fileManifest,bytes:pkg.bytes,reuseReview:reuseReview(r),proposedBy:r.proposed_by,createdAt:r.created_at,state:disposition(r).state,disposition:disposition(r),executionAuthorized:false,effectivePermissions:{readPaths:[],writePaths:[],network:false},limitations:['Provenance, risk and permissions are declarations, not independently verified grants.','Local dependency hashes and source bytes verified; imports, compilation, tests and sandbox not executed.','No promotion, install, dependency resolution or tool execution. Source is local-only and not comprehensively secret-scanned.']};
  }
- function search(ctx,{query,limit=20}={}){
+ function search(ctx,{query,limit=20}={},decorate=null){
   const p=project(ctx),q=shortText(query,1000),tokens=[...new Set(q.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu)??[])];
   if(!Number.isSafeInteger(limit)||limit<1||limit>50)fail('INVALID_INPUT','Invalid Arsenal page');
   const rows=db.prepare('SELECT * FROM engineering_tool_versions WHERE project_id=? ORDER BY tool_id,version DESC LIMIT 200').all(p);
   const catalog=rows.map(r=>({id:r.tool_id,version:r.version,hash:r.package_hash,disposition:disposition(r)}));
   const items=[];let invalid=0;
   for(const r of rows){try{const t=view(r),m=t.manifest,text=[m.toolId,m.title,m.purpose].join(' ').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase(),matched=tokens.filter(x=>text.includes(x));if(matched.length||m.toolId===q)items.push({toolId:t.toolId,version:t.version,packageHash:t.packageHash,title:m.title,purpose:m.purpose,runtime:m.runtime,license:m.license,permissions:m.permissions,risk:m.risk,state:t.state,matched,score:matched.length+(m.toolId===q?100:0),executionAuthorized:false});}catch{invalid++}}
-  items.sort((a,b)=>Number(b.state==='staged_review_only')-Number(a.state==='staged_review_only')||b.score-a.score||a.toolId.localeCompare(b.toolId)||b.version-a.version);
+  if(decorate)for(let i=0;i<items.length;i++)items[i]=decorate(items[i]);
+  items.sort((a,b)=>Number(b.arsenal==='arsenal_registered')-Number(a.arsenal==='arsenal_registered')||Number(b.state==='staged_review_only')-Number(a.state==='staged_review_only')||b.score-a.score||a.toolId.localeCompare(b.toolId)||b.version-a.version);
   const catalogHash=digest(catalog),searchHash=digest({projectId:p,query:q,catalogHash});
   return {projectId:p,query:q,catalogHash,searchHash,items:items.slice(0,limit),totalCount:items.length,invalid,truncated:items.length>limit,coverage:'bounded lexical match; not semantic equivalence',executionAuthorized:false};
  }
@@ -71,11 +73,12 @@ export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
    ensureProjectScope(db,p);
    const prior=row(p,id,target);
    if(prior){if(prior.package_hash!==pkg.packageHash)fail('REVISION_CONFLICT','Immutable version already exists',409);const result=view(prior);db.exec('COMMIT');return result}
+   let review=null;
    if(input.reuseReview!==undefined){
     assertShape(input.reuseReview,['query','searchHash','reason']);
     const checked=search(ctx,{query:input.reuseReview.query});
     if(checked.searchHash!==input.reuseReview.searchHash)fail('REVISION_CONFLICT','Arsenal search changed; review again before staging',409);
-    shortText(input.reuseReview.reason,1000);
+    review={projectId:p,toolId:id,version:target,packageHash:pkg.packageHash,state:'search_reviewed',query:checked.query,searchHash:checked.searchHash,catalogHash:checked.catalogHash,matchedCount:checked.totalCount,reason:shortText(input.reuseReview.reason,1000),actor:ctx.principalId,at:now()};
    }
    const latest=db.prepare('SELECT COALESCE(MAX(version),0) AS v FROM engineering_tool_versions WHERE project_id=? AND tool_id=?').get(p,id).v;
    if(latest!==input.expectedVersion)fail('REVISION_CONFLICT','Tool version changed',409,true);
@@ -83,6 +86,7 @@ export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
    if(count>=200)fail('CAPACITY_EXCEEDED','Project tool version limit reached; review storage before staging more',409);
    const body=JSON.stringify({manifest:pkg.manifest,files:pkg.files});
    db.prepare('INSERT INTO engineering_tool_versions VALUES(?,?,?,?,?,?,?)').run(p,id,target,pkg.packageHash,body,ctx.kind,now());
+   if(review)db.prepare('INSERT INTO arsenal_reuse_reviews VALUES(?,?,?,?,?)').run(p,id,target,JSON.stringify(review),digest(review));
    const result=view(row(p,id,target));db.exec('COMMIT');return result;
   }catch(e){db.exec('ROLLBACK');throw e}
  }

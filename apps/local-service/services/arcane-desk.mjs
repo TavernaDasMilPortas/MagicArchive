@@ -79,7 +79,10 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  for(const q of projections?.items??[])if(['materialization_intent','rollback_intent','recovery_required'].includes(q.state))add(q);
  const domainIntents=sources.domainIntents?safe(sources.domainIntents,v=>page(v,i=>({...row('intent',i.intentId,'Decisão: '+i.preview.operationKind,i.state,'Confirmação gráfica local',i.preview.missionId,null,1),domainIntent:true}),20)):null;
  for(const i of domainIntents?.items??[])add(i);
- const attentionOrder={question:0,council:1,intent:2,entity:3,foundation:4,learning:5,mission:6};
+ const learningAttention=sources.learningAttention?safe(sources.learningAttention,v=>page(v,i=>({...row(i.kind,i.id,i.title,i.state,i.detail,null,null,i.priority),...(i.kind==='intent'?{domainIntent:true}:{})}),80)):null;
+ for(const i of learningAttention?.items??[])add(i);
+ attentionPartial||=Boolean(learningAttention&&!learningAttention.available);attentionTruncated||=Boolean(learningAttention?.truncated);
+ const attentionOrder={question:0,council:1,intent:2,entity:3,foundation:4,learning:5,tool:6,mission:7};
  const inbox=[...attention.values()].sort((a,b)=>a.priority-b.priority||(attentionOrder[a.kind]??7)-(attentionOrder[b.kind]??7)||a.id.localeCompare(b.id));
  const knowledge=query?safe(()=>sources.knowledge(query),v=>page(v,k=>row('knowledge',k.id??k.path,k.title??k.path,k.status,k.relativePath??k.path),20)):null;
  const all=[...missions.items,...guild.items,...council.items,...learning.items,...tools.items,...guardians.items,...inbox,...(knowledge?.items??[])];

@@ -353,7 +353,7 @@ const expeditionControl=openExpeditionControl(store.db,{expedition,missions,dele
 const foundationWorkbench=openFoundationWorkbench(store.db,{rootFor,guidance:foundationGuidance,jobs:foundationJobs,inspection:missionInspection});
 
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
-const arsenal=openArsenal(store.db,{forge:toolForge,uses:forgeMissionUse,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
+const arsenal=openArsenal(store.db,{forge:toolForge,uses:forgeMissionUse,otherSandboxBusy:()=>forgeTrials.hasUnsettled(),configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
@@ -447,7 +447,8 @@ function approveCandidate(project,a){const c=store.replay(project).candidates.fi
  const ctx={projectId:project,kind:'local_user',principalId:'local-user'};const proof=promotionGate.requireInstall(ctx,{candidateId:c.candidateId,packageHash:c.packageHash,gateId:a.gateId,gateHash:a.gateHash,replacesExisting:Boolean(c.successorOf||c.curatedSuccessor)||d.diff.some(f=>f.action==='modify')});requireCoreAction(ctx,{operationKind:'candidate.promote',targetHash:c.packageHash,targetPaths:d.diff.map(f=>f.relativePath)});
  publish({eventId:randomUUID(),projectId:project,eventType:'candidate.approved',source:'user',agentDefinitionId:'local-user',payload:{candidateId:c.candidateId,version:c.version,packageHash:c.packageHash,expectedCandidateRevision:c.revision,reason:a.reason},evidenceRefs:[proof?'promotion-gate:'+proof.receiptHash:'staged-package:'+c.packageHash]});return {state:'approved',candidateId:c.candidateId};}
 function activateCandidate(project,a){const ctx={projectId:project,kind:'local_user',principalId:'local-user'};academyActivation.requireInstalled(ctx,a);publish({eventId:randomUUID(),projectId:project,eventType:'candidate.activated',source:'user',agentDefinitionId:'local-user',payload:{candidateId:a.candidateId,version:a.version,packageHash:a.packageHash,expectedCandidateRevision:a.expectedCandidateRevision,hostDefinitionId:a.hostDefinitionId,reason:a.reason},evidenceRefs:['human-observation:'+digest(a.evidence)]});return {state:'human_discovery_report_recorded',hostInvocationVerified:false};}
-const learningWorkbench=openLearningWorkbench(store.db,{curation:learningCuration,history:entityHistory,gate:promotionGate,activation:academyActivation,successors:academySuccessors,evaluations,forge:toolForge,trials:forgeTrials,uses:forgeMissionUse,arsenal,candidatesFor:p=>store.replay(p).candidates,prepareSuccessor,installAcademy,rollbackAcademy,approveCandidate,activateCandidate,rootFor,diffFor:(p,id,v)=>getCandidateDiff(data,p,rootFor(p),id,v),blocked:(p,op)=>closingForUpdate||maintenanceState(data).frozen||foundationJobs.hasActive(p)||(op.startsWith('forge.')&&(forgeTrials.hasUnsettled()||forgeMissionUse.hasUnsettled()))});
+const learningWorkbench=openLearningWorkbench(store.db,{curation:learningCuration,history:entityHistory,gate:promotionGate,activation:academyActivation,successors:academySuccessors,evaluations,forge:toolForge,trials:forgeTrials,uses:forgeMissionUse,arsenal,candidatesFor:p=>store.replay(p).candidates,prepareSuccessor,installAcademy,rollbackAcademy,approveCandidate,activateCandidate,rootFor,diffFor:(p,id,v)=>getCandidateDiff(data,p,rootFor(p),id,v),blocked:(p,op)=>closingForUpdate||maintenanceState(data).frozen||foundationJobs.hasActive(p)||(['forge.trial','forge.use.execute','forge.promote'].includes(op)&&(forgeTrials.hasUnsettled()||forgeMissionUse.hasUnsettled()||arsenal.hasUnsettled()))});
+if(!demo&&!bootMaintenance.frozen){arsenal.recoverInterrupted();learningWorkbench.recoverInterrupted();}
 const humanIntents=openHumanIntents(store.db,{missions,policyApprovals,temporaryMages,council,agentProjections,nativeExecution,expeditionContributions,expeditionControl,foundationWorkbench,learningWorkbench});
 
 const chamber=openChamber(store.db,{missions,worktrees:managedWorktrees});
@@ -456,7 +457,7 @@ if(!demo&&!bootMaintenance.frozen)operations.recoverInterrupted();
 let operationWorkerBusy=false;
 if(!demo)setInterval(async()=>{if(operationWorkerBusy)return;operationWorkerBusy=true;try{await operations.workOnce()}catch{/* Durable running operation is recovered on next boot; no blind retry. */}finally{operationWorkerBusy=false}},250).unref();
 function activeMissions(){
- return nativeExecution.hasActive() || foundationJobs.hasActive() || missions.hasActive() || operations.hasUnsettled() || managedWorktrees.hasUnsettled() || forgeTrials.hasUnsettled() || forgeMissionUse.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
+ return nativeExecution.hasActive() || foundationJobs.hasActive() || missions.hasActive() || operations.hasUnsettled() || managedWorktrees.hasUnsettled() || forgeTrials.hasUnsettled() || forgeMissionUse.hasUnsettled() || arsenal.hasUnsettled() || learningWorkbench.hasUnsettled() || store.projects().some(p=>store.replay(p).runs.some(r=>['working','blocked'].includes(r.state)))
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
@@ -667,6 +668,7 @@ const server = createServer(async (req, res) => {
         catalog:()=>canonicalCatalog(conf.root,project),
         temporaryMages:()=>temporaryMages.listForDesk(ctx),
         domainIntents:()=>humanIntents.pendingDomain(ctx),
+        learningAttention:()=>learningWorkbench.attention(ctx),
         projections:()=>agentProjections.list(ctx),
         nativeRuns:()=>nativeExecution.list(ctx),
         tools:()=>toolForge.list(ctx),
@@ -1269,12 +1271,12 @@ const server = createServer(async (req, res) => {
       if(u.pathname==='/api/v1/tool-forge/disposition'&&req.method==='POST')return json(res,200,toolForge.setDisposition(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/history'&&req.method==='GET')return json(res,200,toolForge.history(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version'))));
       if(u.pathname==='/api/v1/tool-forge/reserved-suite'&&req.method==='POST')return json(res,201,forgeTrials.prepare(ctx,await body(req)));
-      if(u.pathname==='/api/v1/tool-forge/trial'&&req.method==='POST'){if(forgeMissionUse.hasUnsettled())return json(res,409,{error:'Mission tool execution active or uncertain'});return json(res,201,await forgeTrials.run(ctx,await body(req)));}
+      if(u.pathname==='/api/v1/tool-forge/trial'&&req.method==='POST'){const input=await body(req);if(forgeMissionUse.hasUnsettled()||arsenal.hasUnsettled())return json(res,409,{error:'Sandbox execution active or uncertain'});return json(res,201,await forgeTrials.run(ctx,input));}
       if(u.pathname==='/api/v1/tool-forge/uses'&&req.method==='GET')return json(res,200,forgeMissionUse.list(ctx));
       if(u.pathname==='/api/v1/tool-forge/use'&&req.method==='POST')return json(res,201,forgeMissionUse.propose(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/use'&&req.method==='GET')return json(res,200,forgeMissionUse.read(ctx,u.searchParams.get('useId')));
       if(u.pathname==='/api/v1/tool-forge/use/review'&&req.method==='POST')return json(res,200,forgeMissionUse.review(ctx,await body(req)));
-      if(u.pathname==='/api/v1/tool-forge/use/execute'&&req.method==='POST')return json(res,200,await forgeMissionUse.execute(ctx,await body(req)));
+      if(u.pathname==='/api/v1/tool-forge/use/execute'&&req.method==='POST'){const input=await body(req);if(arsenal.hasUnsettled())throw new CommandError('RECOVERY_REQUIRED','Unsettled Arsenal probe',409);return json(res,200,await forgeMissionUse.execute(ctx,input));}
       if(u.pathname==='/api/v1/tool-forge/arsenal-review'&&req.method==='POST')return json(res,200,forgeMissionUse.recommendArsenalPromotion(ctx,await body(req)));
       if(u.pathname==='/api/v1/tool-forge/reuse'&&req.method==='GET')return json(res,200,forgeMissionUse.reuse(ctx,u.searchParams.get('toolId'),Number(u.searchParams.get('version')),u.searchParams.get('packageHash')));
       if(u.pathname==='/api/v1/tool-forge/trial'&&req.method==='GET')return json(res,200,forgeTrials.read(ctx,u.searchParams.get('trialId')));

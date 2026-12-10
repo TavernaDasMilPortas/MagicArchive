@@ -9,7 +9,7 @@ export function openLearningWorkbench(db,{curation,history,gate,activation,succe
  // No private suite cases, full source, credentials or raw gate observations are exposed to the app.
  const local=p=>({projectId:p,kind:'local_user',principalId:'local-user'});
  const candidate=(p,id)=>{const c=candidatesFor(p).find(x=>x.candidateId===id);if(!c)fail('NOT_FOUND','Candidate not found',404);return c};
- const gateSummary=g=>({gateId:g.gateId,gateHash:g.gateHash,revision:g.revision,state:g.state,spec:g.spec,candidatePackageHash:g.candidatePackageHash,remainingBlockers:g.remainingBlockers,comparison:g.evidence?.comparison??null,preparedVariants:g.preparedVariants??null,protocolHash:g.behavior?.protocolHash??null,receiptHash:g.behavior?.receiptHash??null,caseCount:g.behavior?.cases?.length??0,eligibleForLocalInstall:g.eligibleForLocalInstall,hostInvocationVerified:false});
+ const gateSummary=g=>({gateId:g.gateId,gateHash:g.gateHash,revision:g.revision,state:g.state,spec:g.spec,candidatePackageHash:g.candidatePackageHash,remainingBlockers:g.remainingBlockers,comparison:g.evidence?.comparison?{heldoutGain:g.evidence.comparison.heldoutGain,heldoutCount:g.evidence.comparison.heldoutCount,heldoutPassed:g.evidence.comparison.heldoutPassed,regressionCount:g.evidence.comparison.regressions?.length??0,criticalFailureCount:g.evidence.comparison.criticalFailed?.length??0}:null,preparedVariants:g.preparedVariants??null,protocolHash:g.behavior?.protocolHash??null,receiptHash:g.behavior?.receiptHash??null,caseCount:g.behavior?.cases?.length??0,eligibleForLocalInstall:g.eligibleForLocalInstall,hostInvocationVerified:false});
  function read(ctx,{section='academy',offset=0,limit=15}={}){
   const p=principal(ctx),u=local(p);if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>20)fail('INVALID_INPUT','Invalid page');
   if(section==='academy'){const items=history.list(ctx).items.map(x=>({entityId:x.entityId,kind:x.kind,version:x.version,snapshotHash:x.snapshotHash,packageHash:x.packageHash,parents:x.parents,reason:x.reason,reviewContext:x.reviewContext,state:x.state,files:x.files}));const gates=gate.list(u).items.map(gateSummary);return {projectId:p,section,curation:curation.list(ctx,{offset,limit}),evaluation:{suites:evaluations.list(u).suites.slice(offset,offset+limit),trials:evaluations.list(u).trials.slice(offset,offset+limit)},versions:items.slice(offset,offset+limit),gates:gates.slice(offset,offset+limit),candidates:candidatesFor(p).slice(offset,offset+limit).map(c=>({candidateId:c.candidateId,version:c.version,revision:c.revision,state:c.state,packageHash:c.packageHash,installedRecord:c.installedRecord??null,decision:c.decision??null})),nextOffset:Math.max(items.length,gates.length,candidatesFor(p).length)>offset+limit?offset+limit:null};}
@@ -98,7 +98,8 @@ export function openLearningWorkbench(db,{curation,history,gate,activation,succe
   const authoring=['academy.suite.prepare','forge.suite.prepare'].includes(op);
   if(authoring&&(!privateInput||typeof privateInput!=='object'||Array.isArray(privateInput)||Buffer.byteLength(JSON.stringify(privateInput))>196608))fail('INVALID_INPUT','Private suite data required in trusted local window');
   if(!authoring&&privateInput!==null)fail('INVALID_INPUT','Unexpected private input');
-  save(p,intent.intentId,'applying',authoring?{privateInputHash:digest(privateInput)}:{});
+  const audit={operationKind:op,...(authoring?{privateInputHash:digest(privateInput)}:{})};
+  save(p,intent.intentId,'applying',audit);
   try{let result;
    if(op==='academy.baseline')result=history.captureBaseline(ctx,{entityId:id,...v,expectedPreviewHash:a.learning.previewHash,reason,confirm:true});
    else if(op==='academy.suite.prepare'){assertShape(privateInput,['description','cases']);result=evaluations.prepare(ctx,{expectedVersion:v.expectedVersion,suite:{suiteId:v.suiteId,entityId:id,description:privateInput.description,cases:privateInput.cases}});}
@@ -120,8 +121,18 @@ export function openLearningWorkbench(db,{curation,history,gate,activation,succe
    else if(op==='forge.use.execute')result=await uses.execute(ctx,{useId:id,expectedRevision:rev,expectedUseHash:v.expectedUseHash});
    else fail('INVALID_INPUT','Unknown operation');
    // Store only a bounded receipt projection; never leak source or heldout cases.
-   return save(p,intent.intentId,'effect_recorded',{operationKind:op,resultState:result.state??result.status??result.lifecycle?.state??'recorded',resultHash:digest(result),recordId:result.gateId??result.operationId??result.trialId??result.useId??result.proposalId??null,executionAuthorized:false});
-  }catch(err){save(p,intent.intentId,'recovery_required',{operationKind:op,code:err.code??'EFFECT_FAILED',message:String(err.message).slice(0,500)});throw err;}
+   return save(p,intent.intentId,'effect_recorded',{...audit,resultState:result.state??result.status??result.lifecycle?.state??'recorded',resultHash:digest(result),recordId:result.gateId??result.operationId??result.trialId??result.useId??result.proposalId??null,executionAuthorized:false});
+  }catch(err){save(p,intent.intentId,'recovery_required',{...audit,code:err.code??'EFFECT_FAILED',message:String(err.message).slice(0,500)});throw err;}
  }
- return {read,detail,preview,privateReview,apply,effect};
+ function recoverInterrupted(){for(const r of db.prepare("SELECT * FROM learning_intent_effects WHERE state='applying'").all()){const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.intentId!==r.intent_id||b.state!==r.state)fail('INTEGRITY_FAILED','Learning journal changed',422);const {intentId,state,...rest}=b;save(r.project_id,intentId,'recovery_required',{...rest,code:'INTERRUPTED_EFFECT',message:'Inspect domain receipts before any new decision; no automatic retry.'})}}
+ function attention(ctx){const p=principal(ctx),u=local(p),items=[];const add=(kind,id,title,state,detail,priority=2)=>items.push({kind,id,title,state,detail,priority});
+  for(const g of gate.list(u).items.filter(g=>['review_pending','static_reviewed_behavior_blocked','behavior_preregistered','behavior_recorded'].includes(g.state)))add('learning',g.gateId,'Gate de graduação',g.state,'Academia: revisar evidências');
+  for(const c of candidatesFor(p).filter(c=>['reviewed','approved','installed'].includes(c.state)))add('learning',c.candidateId,'Candidata '+c.candidateId,c.state,'Academia: revisar versão e instalação');
+  for(const x of uses.list(u).items.filter(x=>['proposed','approved_once','running','recovery_required'].includes(x.state)))add('tool',x.useId,'Uso de '+x.toolId,x.state,'Forja: revisar autorização ou recibo',x.state==='recovery_required'?0:2);
+  for(const x of arsenal.pending(ctx))add('tool',x.attemptId,'Promoção de '+x.toolId,x.state,'Forja: inspecionar isolamento',0);
+  for(const r of db.prepare("SELECT * FROM learning_intent_effects WHERE project_id=? AND state IN ('applying','recovery_required') LIMIT 81").all(p)){const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.intentId!==r.intent_id||b.state!==r.state)fail('INTEGRITY_FAILED','Learning journal changed',422);add('intent',r.intent_id,'Efeito de decisão',r.state,'Inspecionar recibo; não repetir automaticamente',0);}
+  for(const r of db.prepare("SELECT evolution_id,state FROM foundation_incremental_journals WHERE project_id=? AND state IN ('prepared','rolling_back','rollback_conflict') LIMIT 81").all(p))add('foundation',r.evolution_id,'Evolução da Fundação',r.state,'Revisar journal antes de nova escrita',0);
+  return {items:items.slice(0,80),truncated:items.length>80};}
+ const hasUnsettled=()=>!!db.prepare("SELECT 1 FROM learning_intent_effects WHERE state IN ('applying','recovery_required') LIMIT 1").get();
+ return {read,detail,preview,privateReview,apply,effect,recoverInterrupted,attention,hasUnsettled};
 }
