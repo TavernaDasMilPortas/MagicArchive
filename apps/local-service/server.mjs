@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
-import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './services/policy.mjs';
+import {requireCoreAction,corePolicyDigest,corePolicyVersion,openPolicyApprovals} from './services/policy.mjs';
 import {openTemporaryMages} from './services/temporary-mages.mjs';
 import {openDagCoordination} from './services/dag-coordination.mjs';
 import {openCouncil} from './services/council.mjs';
@@ -280,6 +280,7 @@ const entityEvolution=openEntityEvolution(store.db,{history:entityHistory,evalua
 const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluations,worktrees:{observePromotionVariant:(...args)=>managedWorktrees.observePromotionVariant(...args),create:(...args)=>managedWorktrees.create(...args),applyPromotionVariant:(...args)=>managedWorktrees.applyPromotionVariant(...args),observePromotionBundle:(...args)=>managedWorktrees.observePromotionBundle(...args),applyPromotionBundle:(...args)=>managedWorktrees.applyPromotionBundle(...args)},missions:{read:(...args)=>missions.read(...args)}});
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
+const policyApprovals=openPolicyApprovals(store.db);
 const missions=openMissions(store.db,{catalogFor:pid=>loadCatalog(rootFor(pid),{projectId:pid}).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 // Council decisions are advisory; they never replace acceptance gates.
 function councilEvidence(ctx,request,refs=null){
@@ -512,6 +513,25 @@ const server = createServer(async (req, res) => {
     const conf = configs().find(c => c.projectId === project);
     if(!demo&&conf&&sharedPeerExists(data,project)&&((req.method!=='GET'&&!['/api/v1/shared-authority','/api/v1/project-identity','/api/knowledge/search','/api/knowledge/context'].includes(u.pathname))||/^\/api\/v1\/(?:missions|questions|learning|orchestration|council)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
 
+    if(u.pathname==='/api/v1/policy/task-authorizations'||u.pathname==='/api/v1/policy/task-authorizations/revoke'){
+      if(demo||!conf||!actor.admin||sharedPeerExists(data,project))return json(res,403,{error:'Local creator authority required'});
+      const ctx={projectId:project,kind:'local_user',principalId:'local-user'};
+      if(req.method==='POST'&&u.pathname.endsWith('/revoke')){
+        const a=assertShape(await body(req),['approvalId','expectedRevision','reason']);
+        const old=policyApprovals.read(ctx,a.approvalId);
+        if(old.operationKind!=='delegation.reserve'||!old.missionId)throw new CommandError('POLICY_DENIED','Only task approvals can be revoked on this route',403);
+        return json(res,200,policyApprovals.revoke(ctx,a));
+      }
+      if(u.pathname.endsWith('/revoke'))return json(res,404,{error:'Not found'});
+      const a=req.method==='POST'?assertShape(await body(req),['missionId','planVersion','planHash','taskId','reason','expectedCurrentApprovalId']):{missionId:u.searchParams.get('missionId'),taskId:u.searchParams.get('taskId')};
+      const m=missions.read(ctx,a.missionId);
+      if(!m.plan||!m.plan.tasks.some(t=>t.id===a.taskId)||['archived','validated'].includes(m.state))throw new CommandError('INVALID_TRANSITION','Current open mission task required',422);
+      const binding={missionId:m.missionId,planVersion:m.planVersion,planHash:m.plan.hash,taskId:a.taskId};
+      if(req.method==='GET')return json(res,200,policyApprovals.taskAuthority(ctx,binding));
+      if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+      if(a.planVersion!==binding.planVersion||a.planHash!==binding.planHash)throw new CommandError('REVISION_CONFLICT','Current plan changed',409);
+      return json(res,201,policyApprovals.grantTask(ctx,{...binding,reason:a.reason,expectedCurrentApprovalId:a.expectedCurrentApprovalId}));
+    }
     if(u.pathname==='/api/v1/council'||u.pathname.startsWith('/api/v1/council/')){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
@@ -819,15 +839,16 @@ const server = createServer(async (req, res) => {
       // the existing stronger independent-review gate below.
       const writePaths=a.writeScope??a.paths??[];
       if(!Array.isArray(writePaths)||writePaths.length>100||writePaths.some(p=>typeof p!=='string'))throw new CommandError('INVALID_INPUT','Invalid delegation write scope',400);
-      let planBinding={};
+      let planBinding={},taskAuthority=null;
       const durable=a.missionId?store.db.prepare('SELECT project_id FROM missions WHERE mission_id=?').get(a.missionId):null;
       if(durable){
         if(durable.project_id!==project)throw new CommandError('SCOPE_DENIED','Mission belongs to another project',403);
         const resume=missions.resume(ctx,a.missionId);
         guardMissionLease(resume,a,planStrategy(resume,missions.results(ctx,a.missionId),resume.leaseReconciliation));
         planBinding={missionId:resume.mission.missionId,planVersion:resume.mission.planVersion,targetHash:resume.mission.plan.hash};
+        taskAuthority=policyApprovals.guardTaskAuthority(ctx,{missionId:planBinding.missionId,planVersion:planBinding.planVersion,planHash:planBinding.targetHash,taskId:a.taskId});
       }
-      const policyReceipt=requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:writePaths,...planBinding});
+      const policyReceipt={...requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:writePaths,...planBinding}),taskAuthority};
       const isTemporary=typeof a.specialistId==='string'&&(a.specialistId.startsWith('temp-')||Boolean(store.db.prepare('SELECT 1 FROM temporary_mages WHERE project_id=? AND temporary_id=?').get(project,a.specialistId)));
       if(isTemporary&&!durable)throw new CommandError('POLICY_DENIED','Temporary definitions require a durable mission',403);
       const beforePersist=record=>{
@@ -853,6 +874,7 @@ const server = createServer(async (req, res) => {
       if(!store.db.prepare("SELECT 1 FROM session_bindings WHERE project_id=? AND mission_id=? AND session_id=? AND state='active' AND is_primary=1").get(project,mid,session)||!store.db.prepare('SELECT 1 FROM mission_run_links WHERE project_id=? AND mission_id=? AND session_id=? AND run_id=?').get(project,mid,session,run)||(d.parentRunId&&d.parentRunId!==run))throw new CommandError('SCOPE_DENIED','Explicit current mission/session/run binding required',403);
       if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.missionId!==mid||d.policyReceipt?.planVersion!==m.planVersion||d.policyReceipt?.targetHash!==m.plan.hash)throw new CommandError('POLICY_DENIED','Reservation has no current plan-bound policy receipt; release and reserve again',403);
       requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.writeScope,missionId:mid,planVersion:m.planVersion,targetHash:m.plan.hash});
+      policyApprovals.guardTaskAuthority(ctx,{missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId},d.policyReceipt.taskAuthority??{});
       const isTemporary=Boolean(d.temporaryMage)||d.specialistId.startsWith('temp-');
       let artifactKind,definitionHash;
       if(isTemporary){temporaryMages.guardLiveReservation(ctx,d);artifactKind='agent_definition';definitionHash=digest(d.temporaryMage);}
@@ -882,6 +904,7 @@ const server = createServer(async (req, res) => {
         const receipt=d.policyReceipt;
         if(receipt?.policyDigest!==corePolicyDigest||receipt?.policyVersion!==corePolicyVersion||receipt?.missionId!==m.missionId||receipt?.planVersion!==m.planVersion||receipt?.targetHash!==m.plan.hash)throw new CommandError('POLICY_DENIED','Current plan-bound policy receipt required',403);
         requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.writeScope,missionId:m.missionId,planVersion:m.planVersion,targetHash:m.plan.hash});
+        policyApprovals.guardTaskAuthority(ctx,{missionId:m.missionId,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId},receipt.taskAuthority??{});
       }
       if(d.temporaryMage||d.specialistId.startsWith('temp-'))temporaryMages.guardLiveReservation(ctx,d);
     }

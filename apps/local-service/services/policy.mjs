@@ -175,7 +175,7 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   return {...b,approvalHash:row.body_hash};
  }
 
- function grant(ctx,{operationKind,targetHash,planVersion=null,missionId=null,reason,computedRisk}){
+ function grant(ctx,{operationKind,targetHash,planVersion=null,missionId=null,reason,computedRisk,expectedCurrentApprovalId=undefined}){
   const p=userOf(ctx);
   if(!['R1','R2','R3','R4'].includes(computedRisk))fail('INVALID_INPUT','Valid computedRisk (R1..R4) required');
   hashValue(targetHash);
@@ -186,6 +186,10 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   const at=now();
   return tx(()=>{
    ensureProjectScope(db,p);
+   if(expectedCurrentApprovalId!==undefined){
+    const latest=latestApproval(p,operationKind,targetHash,missionId,planVersion);
+    if((latest?.approvalId??null)!==expectedCurrentApprovalId||latest?.state==='approved')fail('REVISION_CONFLICT','Current approval changed or remains active; revoke before regranting',409);
+   }
    const body={schemaVersion:1,policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,projectId:p,approvalId,operationKind:shortText(operationKind,100),targetHash,planVersion,missionId:missionId?identifier(missionId):null,computedRisk,state:'approved',revision:1,grantedBy:'local-user',reason:cleanReason,revokedAt:null,revokeReason:null,createdAt:at,updatedAt:at};
    db.prepare('INSERT INTO policy_approvals VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(p,approvalId,body.operationKind,targetHash,planVersion,1,'approved',JSON.stringify(body),digest(body),at,at);
    return view(db.prepare('SELECT * FROM policy_approvals WHERE project_id=? AND approval_id=?').get(p,approvalId));
@@ -209,6 +213,38 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   });
  }
 
+ function latestApproval(p,operationKind,targetHash,missionId,planVersion){
+  const row=db.prepare('SELECT * FROM policy_approvals WHERE project_id=? AND operation_kind=? AND target_hash=? AND plan_version IS ? ORDER BY rowid DESC LIMIT 1').get(p,operationKind,targetHash,planVersion);
+  if(!row)return null;
+  const a=view(row);
+  if((a.missionId??null)!==missionId)fail('INTEGRITY_FAILED','Approval mission binding mismatch',422);
+  return a;
+ }
+ function taskBinding(ctx,{missionId,planVersion,planHash,taskId}){
+  const projectId=projectOf(ctx);
+  if(!Number.isSafeInteger(planVersion)||planVersion<1)fail('INVALID_INPUT','Current plan version required');
+  const binding={projectId,missionId:identifier(missionId),planVersion,planHash:hashValue(planHash),taskId:identifier(taskId)};
+  return {...binding,targetHash:digest({kind:'cooperative_task_authority_v1',...binding})};
+ }
+ function taskAuthority(ctx,input){
+  const b=taskBinding(ctx,input),a=latestApproval(b.projectId,'delegation.reserve',b.targetHash,b.missionId,b.planVersion);
+  if(!a)return {mode:'balanced_default',approvalId:null,approvalHash:null,targetHash:b.targetHash,authorized:true};
+  const decision=evaluateAuthorization({actor:ctx,operationKind:'delegation.reserve',targetHash:b.targetHash,missionId:b.missionId,planVersion:b.planVersion,approval:a});
+  return {mode:'explicit_task_authority',approvalId:a.approvalId,approvalHash:a.approvalHash,targetHash:b.targetHash,authorized:decision.authorized,state:a.state,revision:a.revision};
+ }
+ function grantTask(ctx,input){
+  userOf(ctx);
+  const b=taskBinding(ctx,input);
+  if(input.expectedCurrentApprovalId!==null&&typeof input.expectedCurrentApprovalId!=='string')fail('INVALID_INPUT','Exact prior approval ID or null required');
+  return grant(ctx,{operationKind:'delegation.reserve',targetHash:b.targetHash,missionId:b.missionId,planVersion:b.planVersion,computedRisk:'R2',reason:input.reason,expectedCurrentApprovalId:input.expectedCurrentApprovalId});
+ }
+ function guardTaskAuthority(ctx,input,prior=null){
+  const current=taskAuthority(ctx,input);
+  if(!current.authorized)fail('POLICY_DENIED','Task authority revoked or stale',403);
+  // Legacy leases had no explicit grant. They cannot acquire a new grant by replay.
+  if(prior!==null&&(!prior||prior.targetHash!==current.targetHash||prior.approvalId!==current.approvalId||prior.approvalHash!==current.approvalHash))fail('POLICY_DENIED','Task authority changed; release and reserve again',403);
+  return current;
+ }
  function read(ctx,approvalId){
   return view(db.prepare('SELECT * FROM policy_approvals WHERE project_id=? AND approval_id=?').get(projectOf(ctx),identifier(approvalId)));
  }
@@ -218,5 +254,5 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
   projectOf(ctx);
   return evaluateAuthorization({...request,actor:ctx,approval:approvalId?read(ctx,approvalId):null,independentReviewSatisfied});
  }
- return {grant,revoke,read,evaluate};
+ return {grant,revoke,read,evaluate,taskAuthority,grantTask,guardTaskAuthority};
 }

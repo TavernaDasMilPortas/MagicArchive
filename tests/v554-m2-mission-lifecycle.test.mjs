@@ -103,6 +103,8 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
 
     // A live Core/MCP handoff binds the exact cooperative lease and real
     // mission plan; it must never claim that the host ran a separate agent.
+    const grantResponse=await adminCall('/api/v1/policy/task-authorizations',{missionId:m.missionId,planVersion:1,planHash:m.plan.hash,taskId:'t1',reason:'Authorize cooperative review',expectedCurrentApprovalId:null});
+    assert.equal(grantResponse.status,201,JSON.stringify(grantResponse.body));
     const lease=await caller.call('reserve_task',{contract:{missionId:m.missionId,planVersion:1,taskId:'t1',specialistId:'guild.artificer',goal:'Inspect studio',acceptance:'Review only',readScope:['Assets/Tools'],writeScope:[],parentRunId:'run-a'}});
     const handoffRequest={missionId:m.missionId,delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision,expectedMissionRevision:m.revision,expectedPlanHash:m.plan.hash,sessionId:'sess-a',runId:'run-a'};
     await assert.rejects(()=>caller.call('prepare_delegation_handoff',{...handoffRequest,runId:'unbound-run'}),{code:'SCOPE_DENIED'});
@@ -111,6 +113,11 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
     assert.equal(handoff.hostDispatched,false);
     assert.equal(handoff.executionAuthorized,false);
     assert.equal((await caller.call('prepare_delegation_handoff',handoffRequest)).idempotentReplay,true);
+    assert.equal(lease.policyReceipt.taskAuthority.approvalId,grantResponse.body.approvalId);
+    const revoked=await adminCall('/api/v1/policy/task-authorizations/revoke',{approvalId:grantResponse.body.approvalId,expectedRevision:grantResponse.body.revision,reason:'Fence this task'});
+    assert.equal(revoked.status,200,JSON.stringify(revoked.body));
+    await assert.rejects(()=>caller.call('renew_task_lease',{delegationId:lease.delegationId,leaseId:lease.leaseId,fencingEpoch:lease.fencingEpoch,expectedRevision:lease.revision}),{code:'POLICY_DENIED'});
+    await assert.rejects(()=>caller.call('prepare_delegation_handoff',handoffRequest),{code:'POLICY_DENIED'});
     const advisory=await caller.call('open_council_request',{requestId:'m2-blocking-council',missionId:m.missionId,taskId:'t1',tier:'technical',blocking:true,requesterId:'guild.archmage',question:'Review before continuing'});
     assert.equal(advisory.blocking,true);
     assert.deepEqual((await caller.call('resume_mission',{missionId:m.missionId})).blockingTaskIds,['t1']);

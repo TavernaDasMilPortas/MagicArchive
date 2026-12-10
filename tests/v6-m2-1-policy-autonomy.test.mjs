@@ -167,3 +167,28 @@ test('M2.1 / R-V6-06: versioned approvals bind targetHash/planVersion, reject ag
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
+
+test('CLOSE-03/05: task grants are exact, revocable, isolated and never revive an earlier lease',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-task-policy-'));let st=openStore(join(dir,'db'));
+ const u={kind:'local_user',principalId:'local-user',projectId:'p'},a={kind:'project_agent',principalId:'agent:p',projectId:'p'};
+ const b={missionId:'m',planVersion:1,planHash:'a'.repeat(64),taskId:'t'};
+ try{
+  let svc=openPolicyApprovals(st.db);const initial=svc.guardTaskAuthority(a,b);
+  assert.equal(initial.mode,'balanced_default');
+  assert.throws(()=>svc.grantTask(a,{...b,reason:'self',expectedCurrentApprovalId:null}),{code:'POLICY_DENIED'});
+  const grant=svc.grantTask(u,{...b,reason:'authorize task',expectedCurrentApprovalId:null});const current=svc.guardTaskAuthority(a,b);
+  assert.equal(current.approvalId,grant.approvalId);
+  assert.throws(()=>svc.guardTaskAuthority(a,b,initial),{code:'POLICY_DENIED'});
+  assert.throws(()=>svc.grantTask(u,{...b,reason:'duplicate',expectedCurrentApprovalId:null}),{code:'REVISION_CONFLICT'});
+  svc.revoke(u,{approvalId:grant.approvalId,expectedRevision:grant.revision,reason:'stop'});
+  st.close();st=openStore(join(dir,'db'));svc=openPolicyApprovals(st.db);
+  assert.throws(()=>svc.guardTaskAuthority(a,b),{code:'POLICY_DENIED'});
+  assert.throws(()=>svc.guardTaskAuthority(a,b,current),{code:'POLICY_DENIED'});
+  assert.equal(svc.guardTaskAuthority(a,{...b,taskId:'other'}).authorized,true);
+  assert.equal(svc.guardTaskAuthority({kind:'project_agent',principalId:'agent:q',projectId:'q'},b).approvalId,null);
+  const next=svc.grantTask(u,{...b,reason:'resume',expectedCurrentApprovalId:grant.approvalId});
+  assert.notEqual(next.approvalId,grant.approvalId);
+  assert.throws(()=>svc.guardTaskAuthority(a,b,current),{code:'POLICY_DENIED'});
+  assert.equal(svc.guardTaskAuthority(a,b).approvalId,next.approvalId);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:50})}
+});
