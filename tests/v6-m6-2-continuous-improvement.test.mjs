@@ -31,8 +31,15 @@ test('M6.2 / E01-E12 / B01-B12 / R-V6-03: collects operational compensation/lear
       taskId: 'combat_task',
       planVersion: 1,
       idempotencyKey: 'k-comp-1',
-      actionKind: 'release_lease'
+      actionKind: 'release_lease',
+      compensateFn: () => ({released:true})
     });
+    const missing=dagCoord.executeCompensation({
+      projectId,missionId:'mis_m62',taskId:'combat_task',planVersion:1,
+      idempotencyKey:'missing-handler',actionKind:'release_lease'
+    });
+    assert.equal(missing.status,'not_executed');
+    assert.equal(missing.receipt.result.ok,false);
 
     const learning = openLearning(store.db);
     const svc = openContinuousImprovement(store.db, {
@@ -46,6 +53,11 @@ test('M6.2 / E01-E12 / B01-B12 / R-V6-03: collects operational compensation/lear
     assert.equal(signals.requiresHumanApproval, true);
     assert.equal(signals.compensationSignals.length, 1);
     assert.equal(signals.compensationSignals[0].evidenceRefs[0], comp.compensationId);
+    assert.equal(signals.unverifiedCompensations,1);
+    assert.throws(()=>svc.proposeFoundationFromSignals(agent,{targetPaths:['Assets/Game/Combat'],evidenceRefs:[missing.compensationId],reason:'Unverified receipt'}),{code:'INSUFFICIENT_EVIDENCE'});
+    assert.throws(()=>svc.proposeFoundationFromSignals(agent,{targetPaths:['Assets/Game/Combat'],evidenceRefs:['invented-receipt'],reason:'Unknown receipt'}),{code:'INSUFFICIENT_EVIDENCE'});
+    const other=svc.collectSignals({kind:'project_agent',projectId:'other',principalId:'agent:other'});
+    assert.equal(other.totalSignals,0);
 
     // 2. Empty evidenceRefs rejected
     assert.throws(() => svc.proposeFoundationFromSignals(agent, {
