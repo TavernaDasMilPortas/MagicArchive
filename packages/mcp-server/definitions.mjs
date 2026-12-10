@@ -160,6 +160,7 @@ const toolJsonSchemaNode = openObject({
 
 export const defs = {
   get_catalog: [object({}), 'Project catalog with general fallbacks'],
+  get_expedition_desk: [object({missionId:idStr},['missionId']), 'Read native Expedition criteria, recovery and integration controls; no authorization.'],
   get_expedition: [object({missionId:idStr},['missionId']), 'Read current durable DAG waves, ready tasks, ownership, blockers and receipts; never infers host execution.'],
   advance_expedition: [object({missionId:idStr,expectedSnapshotHash:{...str,pattern:'^[a-f0-9]{64}$'},taskId:idStr,idempotencyKey:{...nonEmptyStr,maxLength:128}},['missionId','expectedSnapshotHash','taskId','idempotencyKey']), 'Reserve one ready task using immutable scoped work contract; no host invocation or workspace write permission.'],
   checkpoint_expedition: [object({missionId:idStr,expectedSnapshotHash:{...str,pattern:'^[a-f0-9]{64}$'},action:{type:'string',enum:['pause','resume','review']},reason:{...nonEmptyStr,maxLength:500},idempotencyKey:{...nonEmptyStr,maxLength:128}},['missionId','expectedSnapshotHash','action','reason','idempotencyKey']), 'Journal mission checkpoint; resume requires local authority and reconciled effects.'],

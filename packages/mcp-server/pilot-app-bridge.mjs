@@ -260,6 +260,8 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_list_projects: new Set(),
   portal_check_activation: new Set(['expectedProjectId', 'workspaceRoot']),
   portal_get_summary: new Set(['expectedProjectId']),
+  portal_get_expedition:new Set(['expectedProjectId','missionId']),
+  portal_expedition_action:new Set(['expectedProjectId','action','payload']),
   portal_get_desk:new Set(['expectedProjectId','cursor','query']),
   portal_get_room_data: new Set(['expectedProjectId', 'room', 'section', 'cursor', 'limit', 'missionId']),
   portal_get_entity_detail: new Set(['expectedProjectId', 'entityId', 'entityKind']),
@@ -650,6 +652,21 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
         setupUiAvailable: Boolean(findInstalledSetupExe(opts.installRoot, opts.bootstrapDataDir))
       };
       return snap;
+    }
+    case 'portal_get_expedition':
+    case 'portal_expedition_action': {
+      if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
+      if(name==='portal_get_expedition'){
+       const res=await callTool('get_expedition_desk',{missionId:args.missionId}),payload=JSON.parse(res.content[0].text);
+       if(payload.projectId!==pinned||payload.missionId!==args.missionId)throw Error('PORTAL_PROJECT_MISMATCH');
+       return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
+      }
+      const map={create:['create_mission',['objective','scope','idempotencyKey']],plan:['revise_mission_plan',['missionId','expectedRevision','expectedVersion','plan','reason','idempotencyKey']],start:['transition_mission',['missionId','expectedRevision','reason','idempotencyKey']],reserve:['advance_expedition',['missionId','expectedSnapshotHash','taskId','idempotencyKey']],check:['check_mission_criterion',['missionId','expectedRevision','planVersion','taskId','criterionId','idempotencyKey']],pause:['checkpoint_expedition',['missionId','expectedSnapshotHash','reason','idempotencyKey']],review:['checkpoint_expedition',['missionId','expectedSnapshotHash','reason','idempotencyKey']],escalate:['escalate_expedition',['missionId','expectedSnapshotHash','taskId','requestId','reason']]};
+      const entry=Object.hasOwn(map,args.action)?map[args.action]:null,params=args.payload;
+      if(!entry||!params||typeof params!=='object'||Array.isArray(params)||Object.keys(params).some(k=>!entry[1].includes(k))||entry[1].some(k=>!Object.hasOwn(params,k)))throw Error('INVALID_EXPEDITION_ACTION');
+      const result=await callTool(entry[0],{...params,...(args.action==='start'?{targetState:'executing'}:['pause','review'].includes(args.action)?{action:args.action}:{})});
+      if(result.isError)return result;const payload=JSON.parse(result.content[0].text);
+      return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
     }
     case 'portal_get_desk': {
       if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');

@@ -266,6 +266,25 @@ export class LocalHttpTransport implements PortalTransport {
         const payload=post?{...v,dialog:{launched:false,reason:'local_http_no_gui'}}:v;
         return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
       }
+      if(name==='portal_get_expedition'||name==='portal_expedition_action'){
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        let path='/api/v1/expedition/desk'+q+'&missionId='+encodeURIComponent(String(args.missionId??'')),method='GET',body:Record<string,unknown>|undefined,key:unknown;
+        if(name==='portal_expedition_action'){
+          const a=args.payload as Record<string,unknown>;if(!a||typeof a!=='object'||Array.isArray(a))throw Error('INVALID_ACTION');
+          const {missionId,idempotencyKey,...rest}=a;key=idempotencyKey;const m='/api/v1/missions/'+encodeURIComponent(String(missionId??''));
+          const action=String(args.action);method='POST';
+          if(action==='create'){path='/api/v1/missions'+q;body=rest}
+          else if(action==='plan'){path=m+'/plans'+q;body=rest}
+          else if(action==='start'){path=m+'/transitions'+q;body={...rest,targetState:'executing'}}
+          else if(action==='check'){path=m+'/criteria'+q;body=rest}
+          else if(action==='reserve'){path='/api/v1/expedition/advance'+q;body={...a}}
+          else if(action==='escalate'){path='/api/v1/expedition/escalate'+q;body={...a}}
+          else if(action==='pause'||action==='review'){path='/api/v1/expedition/checkpoint'+q;body={missionId,...rest,action}}
+          else throw Error('INVALID_ACTION');
+        }
+        const res=await fetch(this.baseUrl+path,{method,headers:{...headers,...(typeof key==='string'?{'Idempotency-Key':key}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
+        const v=await res.json();if(!res.ok)throw Error(v.error?.message??v.error??('Core HTTP '+res.status));return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]} as T;
+      }
       if(name==='portal_get_desk'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const res=await fetch(this.baseUrl+'/api/v1/portal/desk'+q+(args.cursor?'&cursor='+encodeURIComponent(String(args.cursor)):'')+(args.query?'&q='+encodeURIComponent(String(args.query)):''),{headers,redirect:'error',signal:AbortSignal.timeout(15000)});

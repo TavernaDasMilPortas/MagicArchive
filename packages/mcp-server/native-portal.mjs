@@ -15,6 +15,8 @@ export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_check_activation',
   'portal_get_summary',
   'portal_get_desk',
+  'portal_get_expedition',
+  'portal_expedition_action',
   'portal_get_room_data',
   'portal_get_entity_detail',
   'portal_get_preview_artifact',
@@ -98,6 +100,10 @@ export function appOnlyPortalTools(projectId) {
       },
       _meta: appMeta
     },
+    {
+      name:'portal_get_expedition',description:'Read current Expedition for pinned mission.',inputSchema:{type:'object',properties:{expectedProjectId:pin,missionId:{type:'string',minLength:1,maxLength:128}},required:['expectedProjectId','missionId'],additionalProperties:false},_meta:appMeta
+    },
+    {name:'portal_expedition_action',description:'Register mission/plan, reserve, checkpoint or deterministic check. No approval.',inputSchema:{type:'object',properties:{expectedProjectId:pin,action:{type:'string',enum:['create','plan','start','reserve','check','pause','review','escalate']},payload:{type:'object'}},required:['expectedProjectId','action','payload'],additionalProperties:false},_meta:appMeta},
     {
       name:'portal_get_desk',description:'Read project-scoped Desk, attention and search projection.',inputSchema:{type:'object',properties:{expectedProjectId:pin,cursor:{type:'string'},query:{type:'string',maxLength:160}},required:['expectedProjectId'],additionalProperties:false},_meta:appMeta
     },
