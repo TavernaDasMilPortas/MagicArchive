@@ -1,3 +1,4 @@
+import {workspaceInspection} from './workspace-inspection.mjs';
 // Explicitly approved, isolated read-only Antigravity CLI execution.
 // Native App subagent execution, workspace writes and parallel scheduling are
 // separate capabilities; no project token or hook can manufacture this receipt.
@@ -48,10 +49,11 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    definition=buildAgentDefinition({id:mage.temporaryId,scope:'project',projectId:p,role:'specialist',entityKind:'agent_definition',lifecycleKind:'temporary',executionMode:'specialist_definition',version:mage.revision,paths:mage.paths,competencies:mage.competencies,expectedPermissions:['read-only']},{projectId:p});
   }else definition=catalogFor(p).find(x=>x.id===d.specialistId&&(x.state??'active')==='active'&&x.routingEligible!==false)?.definition;
   if(!definition||definition.artifactKind!=='agent_definition'||!definition.executableMage||definition.scope!=='local'||definition.projectId!==p)fail('CAPABILITY_UNAVAILABLE','Native CLI requires an active scoped agent definition',503);
-  const scoped=inspection.validate({paths:d.canonicalReadScope??d.readScope});
+  const taskInspection=managed?.dependencyRoot?workspaceInspection(()=>managed.dependencyRoot):inspection;
+  const scoped=taskInspection.validate({paths:d.canonicalReadScope??d.readScope});
   if(scoped.paths.some(x=>/(?:^|\/)(?:\.agents|\.agent|\.gemini|\.mcp|\.git)(?:\/|$)|(?:^|\/)(?:AGENTS|GEMINI)\.md$|(?:^|\/)mcp_config\.json$/i.test(x)))fail('POLICY_DENIED','Host control files may not be copied into isolated agent context',403);
   if(scoped.paths.some(x=>!scopeAllows(m.scope,x)||!definition.ownershipPaths.some(y=>x.toLowerCase()===y.toLowerCase()||x.toLowerCase().startsWith(y.toLowerCase()+'/'))))fail('SCOPE_DENIED','Exact files outside specialist or mission scope',403);
-  const rootBinding=inspection.bind(ctx),observed=inspection.run(scoped,{...ctx,binding:rootBinding});
+  const rootBinding=taskInspection.bind(ctx),observed=taskInspection.run(scoped,{...ctx,binding:rootBinding});
   const brief={goal:String(d.goal??task.title).slice(0,2000),acceptance:String(d.acceptance??'').slice(0,2000),taskTitle:String(task.title??'').slice(0,300)};
   let review=null;
   if(reviewSpec){
@@ -63,7 +65,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    review={requestId:q.requestId,revision:q.revision,requestHash:q.requestHash,question:q.question,evidenceRefs:refs,requesterPrincipalId:q.requesterPrincipalId,requesterSessionId:q.requesterSessionId,requesterRunId:q.requesterRunId,requesterId:q.requesterId};
   }
   const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,review,managedContribution:managed?.work.mode==='contribution'?{contractHash:d.managedBinding.contractHash,writeScope:managed.work.writeScope}:null,executionMode:'isolated_readonly_cli',hostProofRequired:true,modelSelection:{modelId,effort,observedModel:null},writeAuthorized:false,acceptanceAuthorized:false};
-  return {binding,definition};
+  return {binding,definition,contextRoot:managed?.dependencyRoot??null};
  }
  function read(ctx,id){return view(row(actor(ctx),id))}
  function list(ctx){const p=actor(ctx),rows=db.prepare("SELECT * FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' ORDER BY updated_at DESC LIMIT 31").all(p);
@@ -106,7 +108,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    const {binding,definition}=fresh,reviewSpec=binding.review?{requestId:binding.review.requestId,revision:binding.review.revision,evidenceRefs:binding.review.evidenceRefs}:null,base=ensureSafeDirectory(dataDir,'native-runs');scratch=mkdtempSync(join(base,'run-'));scratchIdentity=lstatSync(scratch);
    // Only exact previously inspected and approved bytes are staged.
    for(const file of binding.files){
-    const {fullPath}=resolveSafeProjectPath(root,file.path,{allowMissingLeaf:false});
+    const {fullPath}=resolveSafeProjectPath(fresh.contextRoot??root,file.path,{allowMissingLeaf:false});
     const bytes=readFileSync(fullPath);if(bytes.length!==file.bytes||sha(bytes)!==file.sha256)fail('STALE_BASELINE','Approved context changed',409);
     writeAtomicSafe(scratch,file.path,bytes);
    }

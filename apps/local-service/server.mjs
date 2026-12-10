@@ -339,7 +339,7 @@ function canonicalCatalog(root,pid){
 const agentProjections=openAgentProjections({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,dataDir:data});
 const nativeExecution=openNativeExecution(store.db,{missions,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection,dataDir:data,temporaryMages,guardManaged:(ctx,mid,did)=>expedition.guardManaged(ctx,mid,did),onManagedCompleted:(ctx,binding,id)=>expedition.finishManagedAttempt(ctx,binding.missionId,binding.delegationId,'native:'+id),councilFor:(ctx,id)=>council.readRequest(ctx,id),reviewEvidenceFor:councilEvidence,onReviewCompleted:(ctx,input)=>council.recordNativeReview(ctx,input)});
 if(!demo&&!bootMaintenance.frozen)nativeExecution.recoverInterrupted();
-const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,temporaryMages,council,dagCoordination});
+const expedition=openExpedition(store.db,{missions,delegations,policyApprovals,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,temporaryMages,council,dagCoordination,dependencyBaseFor:(...args)=>managedWorktrees.expeditionDependencyBase(...args),dependencyRootFor:(...args)=>managedWorktrees.expeditionDependencyRoot(...args)});
 const managedWorktrees=openManagedWorktrees(store.db,data,{rootFor,missions,allowUnityTests:pid=>configs().find(c=>c.projectId===pid)?.allowUnityBatchmode===true});
 const expeditionContributions=openExpeditionContributions(store.db,{expedition,worktrees:managedWorktrees,rootFor,missions,policyApprovals});
 const expeditionControl=openExpeditionControl(store.db,{expedition,missions,delegations,worktrees:managedWorktrees,dagCoordination});

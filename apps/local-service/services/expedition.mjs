@@ -13,7 +13,7 @@ const overlap=(a,b)=>within(a,b)||within(b,a);
 const conflicts=(a,b)=>a.flatMap(expandCompoundAssetPaths).some(p=>b.flatMap(expandCompoundAssetPaths).some(q=>overlap(p,q)));
 const same=(a,b)=>digest(a)===digest(b);
 const isProtected=p=>/(?:^|\/)(?:\.env[^/]*|[^/]*(?:credential|secret|token|password)[^/]*)(?:\/|$)/i.test(p)||/(?:^|\/)(?:\.git|\.agents|\.agent|\.gemini|\.mcp|node_modules|Library|Temp|Logs|obj|\.github)(?:\/|$)|(?:^|\/)(?:AGENTS\.md|GEMINI\.md|mcp_config\.json|\.gitmodules|\.gitattributes)$/i.test(p);
-export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,catalogFor,temporaryMages,council,dagCoordination,now=()=>Date.now()}){
+export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,catalogFor,temporaryMages,council,dagCoordination,dependencyBaseFor=null,dependencyRootFor=null,now=()=>Date.now()}){
  function actor(ctx,admin=false){
   if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||admin&&ctx.kind!=='local_user')fail('POLICY_DENIED','Authenticated project authority required',403);
   return identifier(ctx.projectId);
@@ -70,12 +70,14 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
    let work=null,contractError=null;
    try{work=workContract(ctx,m,t)}catch(e){contractError=e.code??'INVALID_WORK_CONTRACT'}
    const unmet=t.dependsOn.filter(d=>!accepted.has(d));
+   let dependencyBase=null,dependencyError=null;
+   if(!unmet.length&&dependencyBaseFor&&work)try{dependencyBase=dependencyBaseFor(p,m,t.id,[...accepted]);}catch(e){dependencyError=e.code??'DEPENDENCY_INTEGRATION_REQUIRED';}
    const unknown=missionRecoveryRequired||taskRuns.some(x=>uncertain.has(x.state))||taskWorktrees.some(x=>uncertainWorktree.has(x.state));
    const own=live.filter(d=>d.missionId===mid&&d.taskId===id);
    const scopeConflict=work&&live.some(d=>d.taskId!==id||d.missionId!==mid ? conflicts(work.writeScope,[...(d.readScope??[]),...(d.writeScope??[])])||conflicts(work.readScope,d.writeScope??[]):false);
    const review=latest?.state==='review';
-   const state=unknown||own.some(d=>d.planVersion!==plan.version||!Number.isFinite(d.leaseExpiresAt))?'recovery_required':accepted.has(id)?'accepted':r.baselineChanged?'stale_baseline':blocked.has(id)?'awaiting_decision':authorityBlocked.has(id)?'awaiting_creator_authority':own.length?'reserved':review?'review_pending':attemptsUsed>=3?'replan_required':unmet.length?'awaiting_predecessors':contractError?'contract_blocked':!work?'needs_work_contract':m.state!=='executing'?'mission_not_executing':scopeConflict?'scope_conflict':live.length>=2?'awaiting_slot':'ready';
-   return {taskId:id,title:t.title,weight:t.weight,dependsOn:t.dependsOn,wave:i,criticalDepth:lengths.get(id),state,unmetPredecessors:unmet,work,contractError,attemptsUsed,correctionCount:Math.min(2,attemptsUsed),latestDelegationId:latest?.delegationId??null,latestDelegationState:latest?.state??null,activeDelegationIds:own.map(d=>d.delegationId),runs:taskRuns,worktrees:taskWorktrees};
+   const state=unknown||own.some(d=>d.planVersion!==plan.version||!Number.isFinite(d.leaseExpiresAt))?'recovery_required':accepted.has(id)?'accepted':r.baselineChanged?'stale_baseline':blocked.has(id)?'awaiting_decision':authorityBlocked.has(id)?'awaiting_creator_authority':own.length?'reserved':review?'review_pending':attemptsUsed>=3?'replan_required':unmet.length?'awaiting_predecessors':dependencyError?'awaiting_dependency_integration':contractError?'contract_blocked':!work?'needs_work_contract':m.state!=='executing'?'mission_not_executing':scopeConflict?'scope_conflict':live.length>=2?'awaiting_slot':'ready';
+   return {taskId:id,title:t.title,weight:t.weight,dependsOn:t.dependsOn,wave:i,criticalDepth:lengths.get(id),state,unmetPredecessors:unmet,work,contractError,dependencyBase,dependencyError,attemptsUsed,correctionCount:Math.min(2,attemptsUsed),latestDelegationId:latest?.delegationId??null,latestDelegationState:latest?.state??null,activeDelegationIds:own.map(d=>d.delegationId),runs:taskRuns,worktrees:taskWorktrees};
   }));
   const ready=tasks.filter(t=>t.state==='ready').sort((a,b)=>b.criticalDepth-a.criticalDepth||b.weight-a.weight||a.taskId.localeCompare(b.taskId));
   const out={missionId:mid,projectId:p,state:m.state,revision:m.revision,planHash:plan.hash,planVersion:plan.version,baselineHash:digest(r.liveBaseline),waves:topology.waves,tasks,recoveryResources,missionRecoveryRequired,readyTaskIds:ready.map(t=>t.taskId),acceptedWeight:tasks.filter(t=>t.state==='accepted').reduce((sum,t)=>sum+t.weight,0),capacity:{activeReservations:live.length,maxReservations:2,hostParallelism:'not_verified',actualNativeConcurrency:rs.filter(x=>['running','cancel_intent'].includes(x.state)).length},nextAction:ready.length?'reserve_ready_task':tasks.some(t=>t.state==='recovery_required')?'reconcile_effect':tasks.some(t=>t.state==='replan_required')?'replan_or_escalate':tasks.some(t=>t.state==='review_pending')?'review_task':tasks.every(t=>t.state==='accepted')?'mission_review':'await_current_gates',executionAuthorized:false,writeAuthorized:false};
@@ -93,7 +95,7 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   const m=missions.read(ctx,mid),t=m.plan.tasks.find(t=>t.id===taskId),w=item.work;
   const taskAuthority=policyApprovals.guardTaskAuthority(ctx,{missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,taskId});
   const policyReceipt={...requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:mid,planVersion:m.planVersion,targetHash:m.plan.hash,targetPaths:[]}),taskAuthority};
-  const managedBinding={kind:'expedition_task_contract',planHash:m.plan.hash,contractHash:digest(w),requestHash:digest(input),mode:w.mode,definitionHash:w.definitionHash,computedWriteRisk:computeRiskLevel({operationKind:'delegation.reserve',targetPaths:w.writeScope}),sourceWriteAuthorized:false};
+  const managedBinding={kind:'expedition_task_contract',planHash:m.plan.hash,contractHash:digest(w),requestHash:digest(input),mode:w.mode,definitionHash:w.definitionHash,dependencyBase:item.dependencyBase??null,computedWriteRisk:computeRiskLevel({operationKind:'delegation.reserve',targetPaths:w.writeScope}),sourceWriteAuthorized:false};
   const reservation=delegations.reserveTask(rootFor(p),{projectId:p,missionId:mid,planVersion:m.planVersion,taskId,delegationId:did,specialistId:w.specialistId,goal:t.title,paths:[...new Set([...w.readScope,...w.writeScope])],readScope:w.readScope,writeScope:w.writeScope,acceptance:JSON.stringify(t.criteria),correctionCount:item.correctionCount,depth:1},{managedBinding,policyReceipt,beforePersist:w.specialistId.startsWith('temp-')?d=>temporaryMages.bindReservation(ctx,d):undefined,now:now()});
   return {reservation,replay:false,executionAuthorized:false,writeAuthorized:false,nextAction:w.mode==='contribution'?'propose_reviewed_contribution':w.mode==='direct'?'coordinate_directly':'request_native_or_cooperative_handoff'};
  }
@@ -107,7 +109,12 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.targetHash!==m.plan.hash)fail('POLICY_DENIED','Reservation policy changed',403);
   policyApprovals.guardTaskAuthority(ctx,{missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,taskId:t.id},d.policyReceipt.taskAuthority??{});
   if(d.temporaryMage)temporaryMages.guardLiveReservation(ctx,d);
-  return {mission:m,task:t,work:w,reservation:d,binding:{projectId:p,missionId:mid,planHash:m.plan.hash,planVersion:m.planVersion,taskId:t.id,delegationId:d.delegationId,leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,revision:d.revision,leaseExpiresAt:d.leaseExpiresAt,definitionHash:w.definitionHash,contractHash:d.managedBinding.contractHash,baselineHash:digest(r.liveBaseline)}};
+  const dependencyBase=dependencyBaseFor?dependencyBaseFor(p,m,t.id,r.acceptedTaskIds):null;
+  // Retain the originally approved ancestor artifact even if a later equivalent integration exists.
+  const pinned=d.managedBinding.dependencyBase??null;
+  if(digest(dependencyBase?.required??[])!==digest(pinned?.required??[]))fail('STALE_BASELINE','Accepted dependency set changed',409);
+  const dependencyRoot=pinned?dependencyRootFor(p,m,pinned).root:null;
+  return {mission:m,task:t,work:w,reservation:d,dependencyRoot,binding:{dependencyBase:pinned,projectId:p,missionId:mid,planHash:m.plan.hash,planVersion:m.planVersion,taskId:t.id,delegationId:d.delegationId,leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,revision:d.revision,leaseExpiresAt:d.leaseExpiresAt,definitionHash:w.definitionHash,contractHash:d.managedBinding.contractHash,baselineHash:digest(r.liveBaseline)}};
  }
  function guardContribution(ctx,mid,delegationId){return guardManaged(ctx,mid,delegationId,{contributionOnly:true});}
  function finishManagedAttempt(ctx,mid,delegationId,evidenceRef){

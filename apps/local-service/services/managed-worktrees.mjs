@@ -84,8 +84,10 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(prior){const old=view(prior);if(old.requestHash===requestHash)return old;fail('IDEMPOTENCY_CONFLICT','Resource ID already used',409)}
   const m=missions.read(ctx,mid),plan=m.plan;
   if(!plan||plan.version!==input.planVersion||plan.hash!==planHash||plan.baseline?.status!=='observed'||!commitHash(plan.baseline.commit)||['archived','validated'].includes(m.state))fail('REVISION_CONFLICT','Current observed mission baseline required',409);
-  const s=source(p,id),commit=plan.baseline.commit,head=s.run(['rev-parse','HEAD']).trim();
-  if(head!==commit)fail('STALE_BASELINE','Source HEAD differs from mission plan',409);
+  const s=source(p,id),head=s.run(['rev-parse','HEAD']).trim();
+  const dependency=expeditionBinding?.dependencyBase?expeditionDependencyRoot(p,m,expeditionBinding.dependencyBase):null;
+  const commit=dependency?.binding.commit??plan.baseline.commit;
+  if(head!==plan.baseline.commit)fail('STALE_BASELINE','Source HEAD differs from mission plan',409);
   const status=s.run(['status','--porcelain=v1','-z','--untracked-files=all']);
   if(status&&!input.allowDirtySource)fail('DIRTY_SOURCE','Explicit committed-only baseline required when source is dirty',422);
   inspectTree(s.run,commit);
@@ -96,7 +98,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   const pending=tx(()=>{ensureProjectScope(db,p);if(row(p,id))fail('REVISION_CONFLICT','Resource already exists',409);
    const count=db.prepare('SELECT COUNT(DISTINCT resource_id) AS n FROM managed_worktree_revisions WHERE project_id=?').get(p).n;
    if(count>=100)fail('CAPACITY_EXCEEDED','Worktree history limit reached',409);
-   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,...(expeditionBinding?{taskId:identifier(expeditionBinding.taskId),delegationId:identifier(expeditionBinding.delegationId),proposalId:identifier(expeditionBinding.proposalId)}:{}),commit,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:!!status,baselineCoverage:'committed_tree_only',policyReceipt,requestHash,revision:1,state:'creating',createdAt:now(),updatedAt:now(),previousHash:null});
+   return insert({projectId:p,resourceId:id,missionId:mid,planVersion:plan.version,planHash,...(expeditionBinding?{taskId:identifier(expeditionBinding.taskId),delegationId:identifier(expeditionBinding.delegationId),proposalId:identifier(expeditionBinding.proposalId),dependencyBase:expeditionBinding.dependencyBase??null}:{}),commit,rootHash:s.rootHash,commonHash:s.commonHash,targetRel:s.loc.targetRel,sourceWasDirty:!!status,baselineCoverage:'committed_tree_only',policyReceipt,requestHash,revision:1,state:'creating',createdAt:now(),updatedAt:now(),previousHash:null});
   });
   try{
    s.run(['worktree','add','--detach','--',target,commit]);
@@ -112,9 +114,9 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   if(old.contribution?.proposalHash===c.proposalHash&&old.state==='created')return old;
   if(old.state!=='created'||old.contribution||old.baseCommit||old.revision!==input.expectedRevision||old.manifestHash!==input.expectedManifestHash||old.missionId!==c.missionId||old.planHash!==c.planHash||typeof guard!=='function')fail('REVISION_CONFLICT','Current dedicated managed worktree required',409);
   const m=missions.read(ctx,c.missionId),plan=m.plan;
-  if(!plan||plan.hash!==c.planHash||plan.version!==c.planVersion||plan.baseline.commit!==old.commit)fail('REVISION_CONFLICT','Contribution baseline changed',409);
+  if(!plan||plan.hash!==c.planHash||plan.version!==c.planVersion||(old.dependencyBase?old.dependencyBase.commit:plan.baseline.commit)!==old.commit)fail('REVISION_CONFLICT','Contribution baseline changed',409);
   const s=source(p,old.resourceId),owned=inspectOwned(old,s),base=old.commit;
-  if(!owned.clean||owned.rootHash!==old.worktreeRootHash||s.run(['rev-parse','HEAD']).trim()!==base||s.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('DIRTY_WORKTREE','Clean source and dedicated worktree required; preserve external changes',409);
+  if(!owned.clean||owned.rootHash!==old.worktreeRootHash||s.run(['rev-parse','HEAD']).trim()!==plan.baseline.commit||s.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('DIRTY_WORKTREE','Clean source and dedicated worktree required; preserve external changes',409);
   if(digest(guard())!==digest(c.binding))fail('REVISION_CONFLICT','Lease binding changed',409);
   const sha=v=>createHash('sha256').update(v).digest('hex'),paths=c.files.map(f=>normalizeSafeRelPath(f.path));
   if(!paths.length||paths.length>16||new Set(paths.map(x=>x.toLowerCase())).size!==paths.length||paths.some(x=>!scopeAllows(m.scope,x)))fail('SCOPE_DENIED','Contribution paths outside approved mission scope',403);
@@ -122,7 +124,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   for(const f of c.files)if(preimage(f)!==f.baseHash||(f.content===null?null:sha(f.content))!==f.nextHash)fail('STALE_BASELINE','Worktree bytes differ from approved contribution',409);
   const policyReceipt=requireCoreAction(ctx,{operationKind:'worktree.integrate',missionId:c.missionId,planVersion:c.planVersion,targetHash:c.proposalHash,targetPaths:paths});
   const contribution={proposalId:c.proposalId,proposalHash:c.proposalHash,taskId:c.taskId,bindingHash:digest(c.binding),files:c.files.map(({before,content,...f})=>f),policyReceipt};
-  const pending=next(old,'writing_contribution',{baseCommit:base,taskId:c.taskId,delegationId:c.binding.delegationId,contribution});
+  const pending=next(old,'writing_contribution',{baseCommit:plan.baseline.commit,taskId:c.taskId,delegationId:c.binding.delegationId,contribution:{...contribution,parentCommit:base}});
   try{
    // The intent and exact file hashes are durable before the first write.
    for(const f of c.files){
@@ -142,8 +144,8 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    if(digest(guard())!==digest(c.binding))fail('REVISION_CONFLICT','Authority changed before detached HEAD publication',409);
    owned.run(['update-ref','HEAD',commit,base]);
    const final=inspectOwned({...pending,commit},s);
-   if(!final.clean||final.rootHash!==old.worktreeRootHash||s.run(['rev-parse','HEAD']).trim()!==base||s.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('RECOVERY_REQUIRED','Contribution or source changed; preserve worktree',409);
-   return next(pending,'created',{commit,contribution:{...contribution,commit,tree,observed:true,accepted:false},integrationAcceptance:false,mergeIntoSourceAuthorized:false});
+   if(!final.clean||final.rootHash!==old.worktreeRootHash||s.run(['rev-parse','HEAD']).trim()!==plan.baseline.commit||s.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('RECOVERY_REQUIRED','Contribution or source changed; preserve worktree',409);
+   return next(pending,'created',{commit,contribution:{...contribution,parentCommit:base,commit,tree,observed:true,accepted:false},integrationAcceptance:false,mergeIntoSourceAuthorized:false});
   }catch(e){return next(pending,'recovery_required',{failure:e.code??'CONTRIBUTION_EFFECT_UNCERTAIN'});}
  }
  function createIntegration(ctx,input,expeditionReceipts=null){
@@ -174,9 +176,12 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   inspectTree(s.run,base);
   const changedPaths=new Set();
   for(const c of contributions){
-   if(s.run(['rev-parse','--verify',c.commit+'^{commit}']).trim()!==c.commit||s.run(['rev-list','--parents','-n','1',c.commit]).trim()!==c.commit+' '+base)fail('INVALID_INPUT','Each contribution must be an exact single-parent commit on the shared baseline');
+   const receipt=expeditionReceipts?.find(x=>x.taskId===c.taskId),record=receipt?view(row(p,receipt.resourceId)):null;
+   const parent=record?.contribution?.parentCommit??base;
+   if(s.run(['rev-parse','--verify',c.commit+'^{commit}']).trim()!==c.commit||s.run(['rev-list','--parents','-n','1',c.commit]).trim()!==c.commit+' '+parent)fail('INVALID_INPUT','Each contribution must be an exact single-parent commit on its approved baseline');
+   s.run(['merge-base','--is-ancestor',base,parent]);
    inspectTree(s.run,c.commit);
-   const names=s.run(['diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',base,c.commit]).split('\0').filter(Boolean);
+   const names=s.run(['diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',parent,c.commit]).split('\0').filter(Boolean);
    if(!names.length||names.length>500||names.some(n=>n.split('/').at(-1)==='.gitattributes'||n.split('/').at(-1)==='.gitmodules'))fail('POLICY_DENIED','Empty/oversized contribution or attributes/modules change requires separate review',403);
    if(expeditionReceipts){
     const expected=expeditionReceipts.find(x=>x.taskId===c.taskId),record=expected&&view(row(p,expected.resourceId));
@@ -198,6 +203,7 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
    for(const c of contributions.slice(1)){
     // Git creates objects, never checks out or changes the registered branch.
     // A nonzero conflict exit is not automatically resolved.
+    // A descendant already contains its approved ancestors; merge-tree also handles independent branches.
     const out=s.run(['merge-tree','--write-tree',tip,c.commit]).split(/\r?\n/)[0].trim();
     if(!commitHash(out)||s.run(['cat-file','-t',out]).trim()!=='tree')fail('RECOVERY_REQUIRED','Merge tree not conclusively observed',409);
     const merged=s.run(['-c','user.name=MagicArchive Integration','-c','user.email=integration@magicarchive.invalid','-c','commit.gpgsign=false','commit-tree',out,'-p',tip,'-p',c.commit,'-m','MagicArchive integration '+id]).trim();
@@ -344,6 +350,35 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   }
   const binding={resourceId:b.resourceId,commit:b.commit,proposalHash:b.contribution.proposalHash,rootHash:owned.rootHash,planHash:plan.hash,taskId,delegationId:d.delegation_id};
   return {binding,root:owned.target,run:owned.run,files};
+ }
+ // Dependencies are read only from verified accepted artifact lineage, never
+ // an arbitrary caller path. A join needs a reviewed integration containing
+ // exactly its accepted contribution ancestors.
+ function expeditionDependencyBase(projectId,mission,taskId,acceptedIds){
+  const p=identifier(projectId),plan=mission.plan,byId=new Map(plan.tasks.map(t=>[t.id,t])),ancestors=new Set();
+  const visit=id=>{for(const d of byId.get(id)?.dependsOn??[])if(!ancestors.has(d)){ancestors.add(d);visit(d)}};
+  visit(taskId);
+  const required=[...ancestors].filter(id=>byId.get(id)?.work?.mode==='contribution').sort().map(id=>{
+   if(!acceptedIds.includes(id))fail('POLICY_DENIED','Contribution predecessor not accepted',403);
+   return expeditionArtifact(p,mission,id).binding;
+  });
+  if(!required.length)return null;
+  const rows=db.prepare("SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.missionId')=?").all(p,mission.missionId).map(view);
+  const candidates=rows.filter(b=>b.state==='created'&&b.planHash===plan.hash&&(b.contribution?.observed&&required.some(a=>a.resourceId===b.resourceId)||Array.isArray(b.expeditionReceipts)&&b.expeditionReceipts.every(x=>required.some(a=>a.resourceId===x.resourceId))));
+  for(const b of candidates.sort((a,b)=>a.resourceId.localeCompare(b.resourceId))){
+   try{
+    const owned=inspectOwned(b,source(p,b.resourceId));if(owned.rootHash!==b.worktreeRootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))continue;
+    for(const a of required)owned.run(['merge-base','--is-ancestor',a.commit,b.commit]);
+    return {resourceId:b.resourceId,commit:b.commit,rootHash:owned.rootHash,required:required.map(a=>({taskId:a.taskId,resourceId:a.resourceId,commit:a.commit}))};
+   }catch{/* No matching ancestor snapshot: keep task blocked. */}
+  }
+  fail('DEPENDENCY_INTEGRATION_REQUIRED','Integrate accepted predecessor contributions before reserving this task',409);
+ }
+ function expeditionDependencyRoot(projectId,mission,binding){
+  const p=identifier(projectId),b=view(row(p,binding.resourceId)),owned=inspectOwned(b,source(p,b.resourceId));
+  if(b.missionId!==mission.missionId||b.planHash!==mission.plan.hash||b.state!=='created'||b.commit!==binding.commit||owned.rootHash!==binding.rootHash||owned.run(['status','--porcelain=v1','-z','--untracked-files=all']))fail('STALE_BASELINE','Dependency artifact changed',409);
+  for(const a of binding.required){const current=expeditionArtifact(p,mission,a.taskId);if(current.binding.resourceId!==a.resourceId||current.binding.commit!==a.commit)fail('STALE_BASELINE','Predecessor artifact changed',409);owned.run(['merge-base','--is-ancestor',a.commit,b.commit]);}
+  return {root:owned.target,binding};
  }
  function expeditionFile(projectId,mission,taskId,path){
   const artifact=expeditionArtifact(projectId,mission,taskId),inspection=workspaceInspection(()=>artifact.root),ctx={projectId},binding=inspection.bind(ctx);
@@ -516,5 +551,5 @@ export function openManagedWorktrees(db,data,{rootFor,missions,runner=spawnSync,
   return next(old,'created',{worktreeRootHash:owned.rootHash,recovery:{decision:input.decision,reason:input.reason.trim(),at:now()}});
  }
  function list(ctx){const p=user(ctx);return {items:db.prepare('SELECT a.* FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) ORDER BY a.resource_id LIMIT 100').all(p).map(view)}}
- return {expeditionArtifact,expeditionFile,expeditionFinal,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
+ return {expeditionArtifact,expeditionFile,expeditionFinal,expeditionDependencyBase,expeditionDependencyRoot,create,applyExpeditionContribution,createIntegration,createExpeditionIntegration,publishIntegrationReview,preMergeCheck,recoverInterruptedWorktree,remove,observe,observeExperimentCondition,observePromotionVariant,applyPromotionVariant,observePromotionBundle,applyPromotionBundle,testUnity,list,read:(ctx,id)=>view(row(user(ctx),id)),hasUnsettled:()=>!!db.prepare("SELECT 1 FROM managed_worktree_revisions a WHERE a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.state') IN ('creating','removing','testing','integrating','publishing','writing_contribution','recovery_required') LIMIT 1").get()};
 }

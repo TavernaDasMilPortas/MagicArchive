@@ -41,7 +41,7 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,mis
   }).sort((a,b)=>a.path.localeCompare(b.path));
  }
  function verifyFiles(ctx,guard,files){
-  const root=rootFor(guard.binding.projectId),approved=new Set(guard.work.writeScope);
+  const root=guard.dependencyRoot??rootFor(guard.binding.projectId),approved=new Set(guard.work.writeScope);
   let total=0;
   const result=files.map(f=>{
    if(!approved.has(f.path))fail('SCOPE_DENIED','File is not in the immutable exact write scope: '+f.path,403);
@@ -135,7 +135,7 @@ export function openExpeditionContributions(db,{expedition,worktrees,rootFor,mis
   const fresh=preview(ctx,v.targetId);
   if(digest(fresh)!==digest(v.contribution))fail('REVISION_CONFLICT','Approved contribution changed',409);
   requireCoreAction(ctx,{operationKind:'worktree.integrate',missionId:fresh.missionId,planVersion:fresh.planVersion,targetHash:fresh.proposalHash,targetPaths:fresh.files.map(f=>f.path)});
-  const prepared=worktrees.create(ctx,{resourceId:fresh.resourceId,missionId:fresh.missionId,planVersion:fresh.planVersion,planHash:fresh.planHash,allowDirtySource:false},{taskId:fresh.taskId,delegationId:fresh.binding.delegationId,proposalId:fresh.proposalId});
+  const prepared=worktrees.create(ctx,{resourceId:fresh.resourceId,missionId:fresh.missionId,planVersion:fresh.planVersion,planHash:fresh.planHash,allowDirtySource:false},{taskId:fresh.taskId,delegationId:fresh.binding.delegationId,proposalId:fresh.proposalId,dependencyBase:fresh.binding.dependencyBase??null});
   if(prepared.state!=='created'||prepared.contribution)return effect(ctx,intent);
   const applied=worktrees.applyExpeditionContribution(ctx,{resourceId:prepared.resourceId,expectedRevision:prepared.revision,expectedManifestHash:prepared.manifestHash,contribution:fresh},()=>{
    const next=preview(ctx,v.targetId);if(digest(next)!==digest(fresh))fail('REVISION_CONFLICT','Live contribution authorization changed',409);return next.binding;
