@@ -55,7 +55,7 @@ export function collectContinuousImprovementSignals(db, learning, ctx) {
           r.status===row.status && digest(r.result??{})===r.digest &&
           // Legacy default fabricated {ok:true} without a callback. It
           // cannot be distinguished from that legacy path and is excluded.
-          !(row.status==='compensated' && Object.keys(r.result??{}).length===1 && r.result.ok===true);
+          (row.status==='compensated' ? r.result?.ok===true && Object.keys(r.result).length>1 : r.result?.ok===false && r.result.effectNotApplied===true);
       } catch { return false; }
     });
     unverifiedCompensations=rows.length-observed.length;

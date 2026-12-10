@@ -32,13 +32,15 @@ test('M6.2 / E01-E12 / B01-B12 / R-V6-03: collects operational compensation/lear
       planVersion: 1,
       idempotencyKey: 'k-comp-1',
       actionKind: 'release_lease',
-      compensateFn: () => ({released:true})
+      compensateFn: () => ({ok:true,released:true})
     });
     const missing=dagCoord.executeCompensation({
       projectId,missionId:'mis_m62',taskId:'combat_task',planVersion:1,
       idempotencyKey:'missing-handler',actionKind:'release_lease'
     });
     assert.equal(missing.status,'not_executed');
+    const ambiguous=dagCoord.executeCompensation({projectId,missionId:'mis_m62',taskId:'combat_task',planVersion:1,idempotencyKey:'ambiguous-handler',actionKind:'release_lease',compensateFn:()=>({released:true})});
+    assert.equal(ambiguous.status,'recovery_required');
     assert.equal(missing.receipt.result.ok,false);
 
     const learning = openLearning(store.db);
@@ -53,7 +55,8 @@ test('M6.2 / E01-E12 / B01-B12 / R-V6-03: collects operational compensation/lear
     assert.equal(signals.requiresHumanApproval, true);
     assert.equal(signals.compensationSignals.length, 1);
     assert.equal(signals.compensationSignals[0].evidenceRefs[0], comp.compensationId);
-    assert.equal(signals.unverifiedCompensations,1);
+    assert.equal(signals.unverifiedCompensations,2);
+    assert.throws(()=>svc.proposeFoundationFromSignals(agent,{targetPaths:['Assets/Game/Combat'],evidenceRefs:[ambiguous.compensationId],reason:'Ambiguous effect'}),{code:'INSUFFICIENT_EVIDENCE'});
     assert.throws(()=>svc.proposeFoundationFromSignals(agent,{targetPaths:['Assets/Game/Combat'],evidenceRefs:[missing.compensationId],reason:'Unverified receipt'}),{code:'INSUFFICIENT_EVIDENCE'});
     assert.throws(()=>svc.proposeFoundationFromSignals(agent,{targetPaths:['Assets/Game/Combat'],evidenceRefs:['invented-receipt'],reason:'Unknown receipt'}),{code:'INSUFFICIENT_EVIDENCE'});
     const other=svc.collectSignals({kind:'project_agent',projectId:'other',principalId:'agent:other'});

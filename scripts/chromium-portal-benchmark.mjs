@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, readFileSync, mkdtempSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -136,8 +136,8 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
   await once(srv, 'listening');
   const httpPort = srv.address().port;
 
-  const profileDir = join(tmpdir(), `ma-cdp-${Date.now()}`);
-  mkdirSync(profileDir, { recursive: true });
+  const profileDir = mkdtempSync(join(tmpdir(), 'ma-cdp-'));
+  const hostUrl=`http://127.0.0.1:${httpPort}/host`;
   let browserProc;
   let cdp;
   try {
@@ -155,7 +155,7 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
       `--user-data-dir=${profileDir}`,
       '--window-size=1440,900',
       '--remote-debugging-port=0',
-      `http://127.0.0.1:${httpPort}/host`
+      hostUrl
     ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     browserProc.stderr.on('data', d => { stderrBuf += d.toString(); });
     browserProc.stdout.on('data', d => { stderrBuf += d.toString(); });
@@ -163,14 +163,16 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
     let wsEndpoint = null;
     for (let i = 0; i < 200; i++) {
       if (browserProc.exitCode !== null) break;
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        // Discover page target via /json
-        const baseHttp = m[1].replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '');
-        const list = await fetch(`${baseHttp}/json/list`).then(r => r.json());
-        const target = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
-        if (target) { wsEndpoint = target.webSocketDebuggerUrl; break; }
-      }
+      // Edge on Windows may expose a welcome tab before the intended page.
+      // DevToolsActivePort is authoritative for this isolated profile.
+      try {
+        const port=Number(readFileSync(join(profileDir,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0]);
+        if(Number.isInteger(port)&&port>0&&port<=65535){
+          const list=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(1500)}).then(r=>r.json());
+          const target=list.find(t=>t.type==='page'&&t.url===hostUrl&&t.webSocketDebuggerUrl);
+          if(target){wsEndpoint=target.webSocketDebuggerUrl;break;}
+        }
+      }catch{}
       await new Promise(r => setTimeout(r, 100));
     }
     assert.ok(wsEndpoint, 'Chromium DevTools endpoint did not start: ' + stderrBuf.slice(0, 400));
@@ -181,7 +183,8 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
 
     // Wait for portal inside iframe to initialize (tolerating early navigation context swaps)
     let ready = false;
-    for (let i = 0; i < 100 && !ready; i++) {
+    const readinessDeadline=Date.now()+15000;
+    while (Date.now()<readinessDeadline && !ready) {
       try {
         ready = Boolean(await cdp.eval(`(() => {
           const doc = document.getElementById('native')?.contentDocument;
@@ -192,7 +195,8 @@ export async function runChromiumPortalBenchmark({ projectId = 'project-01234567
       }
       if (!ready) await new Promise(r => setTimeout(r, 60));
     }
-    assert.equal(ready, true, 'Portal did not bind projectId inside iframe');
+    const diagnostic=ready?null:await cdp.eval(`({url:location.href,iframe:document.getElementById('native')?.contentDocument?.readyState,project:document.getElementById('native')?.contentDocument?.getElementById('project')?.textContent,connection:document.getElementById('native')?.contentDocument?.getElementById('connection')?.textContent})`).catch(()=>null);
+    assert.equal(ready, true, 'Portal did not bind projectId inside iframe: '+JSON.stringify(diagnostic));
 
     // Measure FPS & interactive button click latency + zoom + pan + selection + rooms + reconnection + delay
     const perf = await cdp.eval(`(async () => {
