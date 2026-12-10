@@ -38,11 +38,14 @@ export function runNativePortalSmoke() {
         '--headless=new',
         '--disable-gpu',
         '--no-first-run',
+        '--disable-background-networking',
+        '--disable-component-update',
+        '--no-default-browser-check',
         `--user-data-dir=${profileDir}`,
         '--window-size=1440,900',
         '--dump-dom',
         fileUrl
-      ], { encoding: 'utf8', timeout: 20000, windowsHide: true });
+      ], { encoding: 'utf8', timeout: 60000, windowsHide: true });
       const domOk = r.status === 0 && r.stdout.includes('Biblioteca Arcana') && r.stdout.includes('ma-portal-root');
       headlessEdge = {
         executed: true,
@@ -160,7 +163,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, scre
     await page.goto(origin + '/host');
     const frame = page.frameLocator('#native');
 
-    await frame.getByText('Conectado · somente leitura', { exact: true }).waitFor({ timeout: 30000 });
+    await frame.getByText('Conectado · leitura e solicitações de decisão', { exact: true }).waitFor({ timeout: 30000 });
     await frame.getByRole('button', { name: 'Abrir dashboard local' }).click();
     await frame.locator('#dashboard-status').filter({ hasText: 'Solicitação enviada' }).waitFor();
     assert.equal(await page.evaluate(() => window.openedDashboard), 'http://127.0.0.1:' + port + '/');
@@ -245,7 +248,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, scre
     await page.evaluate(() => window.fixtureCancel());
     await frame.getByRole('alert').filter({ hasText: 'Consulta cancelada' }).waitFor();
     await frame.getByRole('button', { name: 'Atualizar', exact: true }).click();
-    await frame.getByText('Conectado · somente leitura', { exact: true }).waitFor();
+    await frame.getByText('Conectado · leitura e solicitações de decisão', { exact: true }).waitFor();
 
     // Delayed background call responsiveness
     simulateDelayMs = 120;
