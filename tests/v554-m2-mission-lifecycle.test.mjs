@@ -180,6 +180,9 @@ test('M2: full mission lifecycle (create -> plan -> edit -> refresh -> check -> 
     assert.equal(manual.status, 201);
     m = manual.body.mission;
 
+    const taskAccepted=await adminCall(`/api/v1/missions/${m.missionId}/task-acceptance`,{expectedRevision:m.revision,expectedPlanVersion:2,expectedPlanHash:m.plan.hash,taskId:'t1',reason:'Creator verified task evidence'},'m2-task-accept');
+    assert.equal(taskAccepted.status,201,JSON.stringify(taskAccepted.body));m=taskAccepted.body.mission;
+    assert.deepEqual((await caller.call('resume_mission',{missionId:m.missionId})).acceptedTaskIds,['t1']);
     const valRes = await adminCall(`/api/v1/missions/${m.missionId}/validate`, {
       expectedRevision: m.revision,
       reason: 'All technical & manual homologation checks verified',

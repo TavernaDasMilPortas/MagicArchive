@@ -575,7 +575,7 @@ const server = createServer(async (req, res) => {
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},key=req.headers['idempotency-key'];
       if(u.pathname==='/api/v1/missions'&&req.method==='POST')return json(res,201,missions.create(ctx,await body(req),key));
       if(u.pathname==='/api/v1/missions'&&req.method==='GET')return json(res,200,missions.list(ctx,{cursor:u.searchParams.get('cursor'),limit:Number(u.searchParams.get('limit')??50)}));
-      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|diagnose|criteria|manual-evidence|validate|results|strategy|handoff|compensations))?$/);
+      const match=u.pathname.match(/^\/api\/v1\/missions\/([a-zA-Z0-9._:-]{1,128})(?:\/(plans|bindings|branches|transitions|resume|diagnose|criteria|manual-evidence|task-acceptance|validate|results|strategy|handoff|compensations))?$/);
       if(match){
        const [,mid,action]=match;
        if(req.method==='GET'){
@@ -597,6 +597,7 @@ const server = createServer(async (req, res) => {
         if(action==='transitions')return json(res,200,missions.transition(ctx,mid,a,key));
         if(action==='criteria')return json(res,200,missions.checkCriterion(ctx,mid,a,key));
         if(action==='manual-evidence')return json(res,201,missions.recordManualEvidence(ctx,mid,a,key));
+        if(action==='task-acceptance')return json(res,201,missions.acceptTask(ctx,mid,a,key));
         if(action==='validate')return json(res,200,missions.validate(ctx,mid,a,key));
         if(action==='compensations')return json(res,200,dagCoordination.releaseReservation(ctx,mid,a,{missions,delegations}));
        }
@@ -845,7 +846,8 @@ const server = createServer(async (req, res) => {
       const d=JSON.parse(row.body);
       if(d.projectId!==project||d.missionId!==mid||d.delegationId!==did||d.taskId!==row.task_id||d.specialistId!==row.specialist_id||d.state!==row.state||d.planVersion!==row.plan_version)throw new CommandError('INTEGRITY_FAILED','Reservation binding changed',422);
       if(d.planVersion!==m.planVersion||d.leaseId!==a.leaseId||d.fencingEpoch!==a.fencingEpoch||d.revision!==a.expectedRevision||!['reserved','running_declared','waiting'].includes(d.state)||!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt<=Date.now())throw new CommandError('REVISION_CONFLICT','Current live reservation required',409);
-      if(!m.plan.tasks.some(t=>t.id===d.taskId)||resume.blockingTaskIds.includes(d.taskId)||!Array.isArray(d.writeScope)||d.writeScope.length!==0)throw new CommandError('POLICY_DENIED','Task blocked or write execution not authorized',403);
+      const task=m.plan.tasks.find(t=>t.id===d.taskId);
+      if(!task||resume.acceptedTaskIds.includes(d.taskId)||task.dependsOn.some(x=>!resume.acceptedTaskIds.includes(x))||resume.blockingTaskIds.includes(d.taskId)||!Array.isArray(d.writeScope)||d.writeScope.length!==0)throw new CommandError('POLICY_DENIED','Task blocked or write execution not authorized',403);
       if(!store.db.prepare("SELECT 1 FROM session_bindings WHERE project_id=? AND mission_id=? AND session_id=? AND state='active' AND is_primary=1").get(project,mid,session)||!store.db.prepare('SELECT 1 FROM mission_run_links WHERE project_id=? AND mission_id=? AND session_id=? AND run_id=?').get(project,mid,session,run)||(d.parentRunId&&d.parentRunId!==run))throw new CommandError('SCOPE_DENIED','Explicit current mission/session/run binding required',403);
       if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.missionId!==mid||d.policyReceipt?.planVersion!==m.planVersion||d.policyReceipt?.targetHash!==m.plan.hash)throw new CommandError('POLICY_DENIED','Reservation has no current plan-bound policy receipt; release and reserve again',403);
       requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.writeScope,missionId:mid,planVersion:m.planVersion,targetHash:m.plan.hash});
@@ -873,7 +875,8 @@ const server = createServer(async (req, res) => {
         const resume=missions.resume(ctx,d.missionId),m=resume.mission;
         if(m.state!=='executing'||m.planVersion!==d.planVersion||!m.plan)throw new CommandError('REVISION_CONFLICT','Current executing plan required',409);
         if(resume.baselineChanged)throw new CommandError('STALE_BASELINE','Workspace changed; release or reconcile lease before replanning',409);
-        if(resume.blockingTaskIds.includes(d.taskId))throw new CommandError('POLICY_DENIED','Task awaits a blocking decision',403);
+        const task=m.plan.tasks.find(t=>t.id===d.taskId);
+        if(!task||resume.acceptedTaskIds.includes(d.taskId)||task.dependsOn.some(x=>!resume.acceptedTaskIds.includes(x))||resume.blockingTaskIds.includes(d.taskId))throw new CommandError('POLICY_DENIED','Task or predecessor acceptance blocks continuation',403);
         const receipt=d.policyReceipt;
         if(receipt?.policyDigest!==corePolicyDigest||receipt?.policyVersion!==corePolicyVersion||receipt?.missionId!==m.missionId||receipt?.planVersion!==m.planVersion||receipt?.targetHash!==m.plan.hash)throw new CommandError('POLICY_DENIED','Current plan-bound policy receipt required',403);
         requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:d.writeScope,missionId:m.missionId,planVersion:m.planVersion,targetHash:m.plan.hash});

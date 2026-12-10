@@ -154,3 +154,33 @@ test('O03/O10/O11: replan retains failed attempt, refuses live leases, records s
   assert(svc.strategyHistory(ctx('p'),mid).items.some(x=>x.eventId===record.eventId));assert.throws(()=>svc.strategyHistory(ctx('q'),mid),error('NOT_FOUND'));
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('CLOSE-11/13: exact creator task acceptance releases only current DAG predecessors and survives restart',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-task-acceptance-'));let st=openStore(join(dir,'db'));
+ let live=baseline,observed=hash('good');
+ const opts={baselineFor:()=>live,inspectFile:()=>({path:'Assets/Player.cs',sha256:observed})};
+ const agent=ctx('p'),user={projectId:'p',kind:'local_user',principalId:'local-user'};
+ try{
+  let svc=openMissions(st.db,opts),m=svc.create(agent,create,'create'),mid=m.missionId;
+  m=svc.revise(agent,mid,{expectedRevision:m.revision,expectedVersion:0,reason:'DAG',plan:{tasks:[{...plan.tasks[0],weight:.5},{id:'dependent',title:'Dependent',weight:.5,dependsOn:['t'],criteria:[{id:'manual',type:'human',description:'Review'}]}]}},'plan');
+  m=svc.transition(agent,mid,{expectedRevision:m.revision,targetState:'executing',reason:'Start'},'exec');
+  m=svc.transition(agent,mid,{expectedRevision:m.revision,targetState:'review',reason:'Review'},'review');
+  const input={expectedRevision:m.revision,expectedPlanVersion:1,expectedPlanHash:m.plan.hash,taskId:'t',reason:'Verify exact predecessor'};
+  assert.throws(()=>svc.acceptTask(agent,mid,input,'agent'),error('POLICY_DENIED'));
+  assert.throws(()=>svc.acceptTask(user,mid,input,'missing'),error('INTEGRITY_FAILED'));
+  assert.throws(()=>svc.acceptTask(user,mid,{...input,taskId:'dependent'},'dependency'),error('POLICY_DENIED'));
+  assert.equal(svc.checkCriterion(agent,mid,{expectedRevision:m.revision,planVersion:1,taskId:'t',criterionId:'exact'},'check').accepted,true);
+  const accepted=svc.acceptTask(user,mid,input,'accept');
+  assert.equal(accepted.receipt.nativeIndependentReviewVerified,false);assert.equal(accepted.receipt.writeAuthorized,false);
+  assert.deepEqual(svc.acceptTask(user,mid,input,'accept'),accepted);
+  m=accepted.mission;
+  st.close();st=openStore(join(dir,'db'));svc=openMissions(st.db,opts);
+  let resume=svc.resume(agent,mid);assert.deepEqual(resume.acceptedTaskIds,['t']);
+  let strategy=planStrategy(resume,svc.results(agent,mid));assert.equal(strategy.tasks.find(x=>x.taskId==='t').state,'creator_accepted');assert.equal(strategy.tasks.find(x=>x.taskId==='dependent').state,'available_for_preparation');
+  observed=hash('changed');assert.deepEqual(svc.resume(agent,mid).acceptedTaskIds,[]);
+  observed=hash('good');live={...baseline,dirtyDigest:'c'.repeat(64)};assert.deepEqual(svc.resume(agent,mid).acceptedTaskIds,[]);
+  live=baseline;
+  const question=svc.openQuestion(agent,{missionId:mid,planVersion:1,taskId:'t',context:'Reopen predecessor decision',options:[{id:'a',label:'A',impact:'A'},{id:'b',label:'B',impact:'B'}],recommendation:'a',blocking:true},'question');
+  assert.ok(question.questionId);assert.deepEqual(svc.resume(agent,mid).acceptedTaskIds,[]);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:50})}
+});

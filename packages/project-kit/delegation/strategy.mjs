@@ -7,18 +7,18 @@ import {expandCompoundAssetPaths} from './index.mjs';
 export function planStrategy(resume,results=[],delegations=[]){
  const m=resume.mission,plan=m.plan;
  if(!plan)return {missionId:m.missionId,strategy:'investigate',tasks:[],executionAuthorized:false,reason:'No current plan'};
- const blocked=new Set(resume.blockingTaskIds),tasks=plan.tasks.map(t=>{
+ const blocked=new Set(resume.blockingTaskIds),accepted=new Set(resume.acceptedTaskIds??[]),tasks=plan.tasks.map(t=>{
   const attempts=results.filter(r=>r.planVersion===plan.version&&r.taskId===t.id);
   const latest=t.criteria.map(c=>({criterionId:c.id,result:attempts.find(a=>a.criterionId===c.id)??null}));
   const active=delegations.filter(d=>d.planVersion===plan.version&&d.taskId===t.id&&['reserved','running_declared','waiting'].includes(d.state));
   const failed=attempts.filter(a=>a.accepted===false).length;
   const exhausted=delegations.some(d=>d.planVersion===plan.version&&d.taskId===t.id&&d.correctionCount>=2&&['failed','review','expired','expired_observed'].includes(d.state));
   const staleLease=delegations.some(d=>d.taskId===t.id&&['stale_plan_live_lease','reconciliation_required'].includes(d.state));
-  const state=resume.baselineChanged?'stale_baseline':staleLease?'reconciliation_required':blocked.has(t.id)?'awaiting_decision':active.length?'already_reserved':exhausted?'replan_required':t.dependsOn.length?'awaiting_independent_predecessor_acceptance':latest.every(x=>x.result?.accepted===true)?'technical_matches_pending_review':'available_for_preparation';
+  const state=resume.baselineChanged?'stale_baseline':staleLease?'reconciliation_required':blocked.has(t.id)?'awaiting_decision':active.length?'already_reserved':accepted.has(t.id)?'creator_accepted':exhausted?'replan_required':t.dependsOn.some(d=>!accepted.has(d))?'awaiting_independent_predecessor_acceptance':latest.every(x=>x.result?.accepted===true)?'technical_matches_pending_review':'available_for_preparation';
   return {taskId:t.id,title:t.title,dependsOn:t.dependsOn,weight:t.weight,state,failedAttempts:failed,activeDelegations:active.map(d=>d.delegationId),criteria:latest.map(x=>({criterionId:x.criterionId,latestResultId:x.result?.resultId??null,technicalMatch:x.result?.accepted??null}))};
  });
  const strategy=resume.baselineChanged?'investigate':tasks.some(t=>t.state==='replan_required')?'replan':blocked.size?'council':tasks.length===1?'direct':'sequential';
- const preview={missionId:m.missionId,planVersion:plan.version,planHash:plan.hash,missionRevision:m.revision,strategy,tasks,hostParallelism:'not_verified',executionAuthorized:false,limitations:['No automatic dispatch, write permission, integration or acceptance.','Technical receipts alone do not release dependent tasks.','Sequential recommendation is conservative until host capability and policy are verified.']};
+ const preview={missionId:m.missionId,planVersion:plan.version,planHash:plan.hash,missionRevision:m.revision,strategy,tasks,hostParallelism:'not_verified',executionAuthorized:false,limitations:['No automatic dispatch, write permission, integration or acceptance.','Only current creator task acceptance over verified receipts releases dependent tasks; native reviewer identity and write permission remain separate.','Sequential recommendation is conservative until host capability and policy are verified.']};
  return {...preview,strategyHash:digest(preview)};
 }
 export function guardMissionLease(resume,contract,preview){
