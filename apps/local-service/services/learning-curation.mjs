@@ -372,13 +372,53 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
     return live;
   }
 
+  function allCurrent(p) {
+    const revisions=db.prepare('SELECT a.* FROM learning_curation_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM learning_curation_revisions b WHERE b.project_id=a.project_id AND b.proposal_id=a.proposal_id) ORDER BY a.proposal_id').all(p).map(view);
+    const experiences=db.prepare('SELECT * FROM learning_experience_proposals WHERE project_id=? ORDER BY created_at DESC, proposal_id ASC').all(p).map(r=>formatExpRow(r));
+    return [...revisions,...experiences];
+  }
+
+  function relationKey(item) {
+    const kind=item.targetKind??item.proposal?.destination;
+    const subject=item.title ? item.title.trim().toLowerCase().replace(/\s+/g,' ') : item.proposal?.path;
+    return subject?digest({kind,subject}):null;
+  }
+  function assess(item,all) {
+    const key=relationKey(item);
+    const related=key?all.filter(x=>x.proposalId!==item.proposalId&&relationKey(x)===key).map(x=>{
+      const differentCause=Boolean(item.rootCause&&x.rootCause&&item.rootCause.trim().toLowerCase()!==x.rootCause.trim().toLowerCase());
+      const differentFix=Boolean(item.fixApplied&&x.fixApplied&&item.fixApplied.trim().toLowerCase()!==x.fixApplied.trim().toLowerCase());
+      const relation=differentCause||differentFix?'potential_conflict':item.fingerprint&&x.fingerprint===item.fingerprint?'related_observation':'related_subject';
+      return {proposalId:x.proposalId,revision:x.revision,recordHash:x.recordHash,state:x.state,relation,missionId:x.missionId??x.source?.missionId??null};
+    }).sort((a,b)=>a.proposalId.localeCompare(b.proposalId)):[];
+    return {related,relatedHash:digest(related),potentialConflictCount:related.filter(x=>x.relation==='potential_conflict').length,validatedLearning:false,scope:'bounded_persisted_curation_not_semantic_or_causal_proof'};
+  }
+
+  function reviewDecision(ctx,item,input,reason) {
+    const explicit=['incorporate','replace','archive'].includes(input.decision);
+    const related=assess(item,allCurrent(ctx.projectId));
+    if(explicit&&hashValue(input.expectedRelatedHash)!==related.relatedHash)fail('REVISION_CONFLICT','Related learning changed; refresh curation before decision',409);
+    if(!explicit&&(input.expectedRelatedHash!==undefined||input.replaces!==undefined))fail('INVALID_INPUT','Explicit curatorial decision required for relationship fields');
+    if(input.decision!=='replace'&&input.replaces!==undefined)fail('INVALID_INPUT','Replacement target is only valid for replace');
+    let replaces=null;
+    if(input.decision==='replace'){
+      assertShape(input.replaces,['proposalId','revision','recordHash']);
+      const selected=related.related.find(x=>x.proposalId===input.replaces.proposalId&&x.revision===input.replaces.revision&&x.recordHash===hashValue(input.replaces.recordHash));
+      if(!selected||!['accepted_for_staging','candidate_linked','tool_linked'].includes(selected.state))fail('REVISION_CONFLICT','Replacement requires a related exact reviewed proposal',409);
+      replaces={proposalId:selected.proposalId,revision:selected.revision,recordHash:selected.recordHash};
+    }
+    // No historical item is deleted or deactivated by a curatorial choice.
+    return {kind:input.decision,reason,at:now(),actor:'local-user',...(explicit?{relatedHash:related.relatedHash,replaces,activationAuthorized:false}:{}),...(item.decision?{previous:{revision:item.revision,recordHash:item.recordHash,decision:item.decision}}:{})};
+  }
+
   function review(ctx, input) {
     const p = user(ctx);
-    assertShape(input, ['proposalId', 'expectedRevision', 'expectedRecordHash', 'decision', 'reason']);
+    assertShape(input, ['proposalId', 'expectedRevision', 'expectedRecordHash', 'decision', 'reason','expectedRelatedHash','replaces'],['proposalId','expectedRevision','expectedRecordHash','decision','reason']);
     assertRevision(input.expectedRevision);
     hashValue(input.expectedRecordHash);
     const reason = shortText(input.reason, 1000);
-    if (!['accept_for_staging', 'reject', 'defer'].includes(input.decision)) fail('INVALID_INPUT', 'Unknown curation decision');
+    if (!['accept_for_staging', 'reject', 'defer','incorporate','replace','archive'].includes(input.decision)) fail('INVALID_INPUT', 'Unknown curation decision');
+    const state = {accept_for_staging:'accepted_for_staging',incorporate:'accepted_for_staging',replace:'accepted_for_staging',reject:'rejected',archive:'archived',defer:'deferred'}[input.decision];
 
     return tx(() => {
       const isHex64 = /^[a-f0-9]{64}$/.test(String(input.proposalId ?? ''));
@@ -387,18 +427,17 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
         const b = decode(row);
         if (row.revision !== input.expectedRevision || row.body_hash !== input.expectedRecordHash) fail('REVISION_CONFLICT', 'Curation revision changed', 409);
         if (!['awaiting_review', 'deferred'].includes(b.state)) fail('POLICY_DENIED', 'Curation already decided', 409);
-        if (input.decision === 'accept_for_staging') current(ctx, b);
-        const state = { accept_for_staging: 'accepted_for_staging', reject: 'rejected', defer: 'deferred' }[input.decision];
-        return put({ ...b, revision: b.revision + 1, state, decision: { kind: input.decision, reason, at: now(), actor: 'local-user' } });
+        if (state === 'accepted_for_staging') current(ctx, b);
+        const decision=reviewDecision(ctx,view(row),input,reason);
+        return put({ ...b, revision: b.revision + 1, state, decision });
       }
 
       const exp = getExp(p, input.proposalId);
       if (!exp) fail('NOT_FOUND', 'Curation item not found', 404);
       if (exp.revision !== input.expectedRevision || exp.body_hash !== input.expectedRecordHash) fail('REVISION_CONFLICT', 'Curation revision changed', 409);
       if (!['awaiting_review', 'deferred'].includes(exp.state)) fail('POLICY_DENIED', 'Curation already decided', 409);
-      const state = { accept_for_staging: 'accepted_for_staging', reject: 'rejected', defer: 'deferred' }[input.decision];
       const nextRevision = exp.revision + 1;
-      const decision = { kind: input.decision, reason, at: now(), actor: 'local-user' };
+      const decision = reviewDecision(ctx,formatExpRow(exp),input,reason);
       const updatedAt = now();
       formatExpRow(exp);
       const nextHash = digest(expCore({...exp,state,revision:nextRevision,decision_json:JSON.stringify(decision),updated_at:updatedAt}));
@@ -473,24 +512,14 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       fail('INVALID_INPUT', 'Invalid targetKind filter');
     }
 
-    const revRows = db.prepare('SELECT a.* FROM learning_curation_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM learning_curation_revisions b WHERE b.project_id=a.project_id AND b.proposal_id=a.proposal_id) ORDER BY a.proposal_id').all(p);
-    const revItems = revRows.map(view).filter(item => {
-      if (missionId && item.source?.missionId !== missionId) return false;
-      if (targetKind && item.proposal?.destination !== targetKind) return false;
-      if (state && item.state !== state) return false;
+    const all=allCurrent(p);
+    const combined=all.filter(item=>{
+      if(missionId&&(item.missionId??item.source?.missionId)!==missionId)return false;
+      if(targetKind&&(item.targetKind??item.proposal?.destination)!==targetKind)return false;
+      if(state&&item.state!==state)return false;
       return true;
     });
-
-    const expRows = db.prepare('SELECT * FROM learning_experience_proposals WHERE project_id=? ORDER BY created_at DESC, proposal_id ASC').all(p);
-    const expItems = expRows.map(r => formatExpRow(r)).filter(item => {
-      if (missionId && item.missionId !== missionId) return false;
-      if (targetKind && item.targetKind !== targetKind) return false;
-      if (state && item.state !== state) return false;
-      return true;
-    });
-
-    const combined = [...revItems, ...expItems];
-    const paged = combined.slice(offset, offset + limit);
+    const paged=combined.slice(offset,offset+limit).map(item=>({...item,curationAssessment:assess(item,all)}));
     return {
       items: paged,
       totalCount: combined.length,
@@ -508,10 +537,10 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
     const p = project(ctx);
     if (/^[a-f0-9]{64}$/.test(String(proposalId ?? ''))) {
       const r = latest(p, proposalId);
-      if (r) return view(r);
+      if (r) {const item=view(r);return {...item,curationAssessment:assess(item,allCurrent(p))};}
     }
     const exp = getExp(p, proposalId);
-    if (exp) return formatExpRow(exp);
+    if (exp) {const item=formatExpRow(exp);return {...item,curationAssessment:assess(item,allCurrent(p))};}
     fail('NOT_FOUND', 'Curation item not found', 404);
   }
 

@@ -277,7 +277,7 @@ export const defs = {
     offset: intGe0,
     missionId: idStr,
     targetKind: { type: 'string', enum: ['skill', 'grimoire', 'specialist', 'rule', 'workflow', 'decree'] },
-    state: { type: 'string', enum: ['awaiting_review', 'accepted_for_staging', 'candidate_linked', 'tool_linked', 'rejected', 'deferred'] }
+    state: { type: 'string', enum: ['awaiting_review', 'accepted_for_staging', 'candidate_linked', 'tool_linked', 'rejected', 'deferred', 'archived'] }
   }, []), 'List persisted learning proposals and review states (optionally filtered by missionId/targetKind/state), not active instructions.'],
   get_entity_genealogy: [object({}, []), 'Read exact archived entity-version ancestry graph; no inferred competency or activation.'],
   list_entity_history: [object({}, []), 'List explicitly archived entity versions and declared ancestry; no activation'],
