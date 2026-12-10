@@ -45,7 +45,7 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
  function domainSnapshot(ctx,a){
   if(a.operationKind.startsWith('native.')){
    if(!nativeExecution)fail('CAPABILITY_UNAVAILABLE','Native execution service unavailable',503);
-   const nativeRun=a.operationKind==='native.run'?nativeExecution.prepare(ctx,a.targetId).binding:a.operationKind==='native.cancel'?nativeExecution.cancelPreview(ctx,a.targetId):nativeExecution.reconcilePreview(ctx,a.targetId);
+   const nativeRun=a.operationKind==='native.run'?nativeExecution.prepare(ctx,a.targetId,a.reviewSpec??(a.nativeRun?.review?{requestId:a.nativeRun.review.requestId,revision:a.nativeRun.review.revision,evidenceRefs:a.nativeRun.review.evidenceRefs}:null)).binding:a.operationKind==='native.cancel'?nativeExecution.cancelPreview(ctx,a.targetId):nativeExecution.reconcilePreview(ctx,a.targetId);
    if(a.operationKind==='native.run'&&nativeRun.targetRevision!==a.targetRevision)fail('REVISION_CONFLICT','Reservation revision changed',409);
    return {operationKind:a.operationKind,targetId:a.targetId,targetRevision:a.targetRevision,targetHash:digest(nativeRun),nativeRun,missionId:nativeRun.missionId??null,computedRisk:'R3',policyVersion:corePolicyVersion,policyDigest:corePolicyDigest,reason:a.reason};
   }
@@ -79,10 +79,12 @@ export function openHumanIntents(db,{missions,policyApprovals,temporaryMages=nul
  function normalizedDomain(input){
   const mage=input.operationKind.startsWith('mage.')||input.operationKind.startsWith('native.'),review=input.operationKind==='council.review.attest';
   const common=['operationKind','targetId','targetRevision','reason','idempotencyKey'];
-  const fields=mage?common:review?[...common,'decision','evidenceRefs']:[...common,'outcome','decision','criteriaUsed','evidenceRefs'];
+  const nativeReview=input.operationKind==='native.run'&&['reviewRequestId','reviewRevision','evidenceRefs'].some(k=>Object.hasOwn(input,k));
+  const fields=nativeReview?[...common,'reviewRequestId','reviewRevision','evidenceRefs']:mage?common:review?[...common,'decision','evidenceRefs']:[...common,'outcome','decision','criteriaUsed','evidenceRefs'];
   assertShape(input,fields,fields);
   assertRevision(input.targetRevision);
   const a={operationKind:input.operationKind,targetId:identifier(input.targetId),targetRevision:input.targetRevision,reason:shortText(input.reason,500)};
+  if(nativeReview){assertRevision(input.reviewRevision);if(!Array.isArray(input.evidenceRefs)||!input.evidenceRefs.length||input.evidenceRefs.length>20)fail('INSUFFICIENT_EVIDENCE','Native review requires exact evidence IDs',422);return {...a,reviewSpec:{requestId:identifier(input.reviewRequestId),revision:input.reviewRevision,evidenceRefs:input.evidenceRefs.map(x=>shortText(x,300))}};}
   if(mage)return a;
   if(review){if(!Array.isArray(input.evidenceRefs)||!input.evidenceRefs.length||input.evidenceRefs.length>20)fail('INSUFFICIENT_EVIDENCE','Review evidence required',422);return {...a,decision:shortText(input.decision,1000),evidenceRefs:input.evidenceRefs.map(x=>shortText(x,300))};}
   if(!['resolved','blocked_insufficient_evidence','blocked_non_bypassable_gate','escalated_to_supreme'].includes(input.outcome))fail('INVALID_INPUT','Invalid Council outcome');
