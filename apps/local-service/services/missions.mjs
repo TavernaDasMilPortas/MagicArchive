@@ -4,7 +4,8 @@ import {normalizeScope,normalizeMissionPlan,normalizeMissionQuestion,identifier,
 import {ensureProjectScope} from './scopes.mjs';
 import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
 import {planStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
-export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString()}={}){
+import {buildMissionPlanningProjection} from './mission-planning.mjs';
+export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[]}={}){
  const get=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id=?');
  const current=db.prepare('SELECT * FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?');
  const event=db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)');
@@ -492,6 +493,15 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    return {...acceptance,resultId,planVersion:cp.version,missionId:mid,activation:'blocked_pending_independent_review'};
   });
  }
+ function previewPlanning(ctx,mid,observed=null){
+  const p=projectOf(ctx),r=mission(p,mid),snapshot=observed??resume(ctx,mid);
+  if(snapshot.mission.revision!==r.revision)fail('REVISION_CONFLICT','Mission changed during strategy preview',409,true);
+  const receipts=results(ctx,mid),leases=leaseView(p,r),base=planStrategy(snapshot,receipts,leases);
+  let entries=[],catalogAvailable=true;
+  try{entries=catalogFor(p);if(!Array.isArray(entries))throw Error('Catalog unavailable')}catch{catalogAvailable=false;}
+  const planning=buildMissionPlanningProjection(snapshot,receipts,leases,entries);
+  return {...base,planning,catalogAvailable};
+ }
  function recordStrategy(ctx,mid,input,key){
   assertShape(input,['expectedRevision','expectedStrategyHash','reason'],['expectedRevision','reason']);const p=projectOf(ctx),reason=shortText(input.reason,500),request={mid,...input,reason};
   const previous=retry(ctx,'strategy',key,request);if(previous)return previous;
@@ -500,7 +510,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const r=mission(pid,mid);checkRev(r,input.expectedRevision);
    if(r.state==='archived')fail('INVALID_TRANSITION','Archived mission is read-only',422);
    const priorStrategy=db.prepare("SELECT 1 FROM events WHERE project=? AND scope_id=? AND json_extract(body,'$.eventType')='mission.strategy_recorded' LIMIT 1").get(pid,r.scope_id);
-   const preview=planStrategy(observed,results(ctx,mid),leaseView(pid,r));
+   const preview=previewPlanning(ctx,mid,observed);
    if(!preview.strategyHash)fail('INVALID_TRANSITION','Mission has no current plan; register a plan via revise_mission_plan before recording a strategy',422);
    const providedHash=input.expectedStrategyHash??null;
    if(priorStrategy){
@@ -509,7 +519,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    }else if(providedHash!==null&&preview.strategyHash!==providedHash){
     fail('REVISION_CONFLICT','Strategy changed; prepare a fresh preview',409,true);
    }
-   const record={strategy:preview.strategy,strategyHash:preview.strategyHash,planVersion:preview.planVersion,planHash:preview.planHash,missionRevision:preview.missionRevision,reason,taskStates:preview.tasks.map(t=>({taskId:t.taskId,state:t.state,criteria:t.criteria})),executionAuthorized:false};
+   const record={strategy:preview.strategy,strategyHash:preview.strategyHash,planVersion:preview.planVersion,planHash:preview.planHash,missionRevision:preview.missionRevision,reason,taskStates:preview.tasks.map(t=>({taskId:t.taskId,state:t.state,criteria:t.criteria})),planning:preview.planning,catalogAvailable:preview.catalogAvailable,executionAuthorized:false};
    const e=journal(ctx,r,'strategy_recorded',record,events);return {...record,eventId:e.eventId,at:e.occurredAt};
   });
  }
@@ -542,5 +552,5 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   });
  }
  function results(ctx,mid){const p=projectOf(ctx),r=mission(p,mid);return db.prepare('SELECT plan_version AS planVersion,task_id AS taskId,criterion_id AS criterionId,result_id AS resultId,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? ORDER BY rowid DESC LIMIT 200').all(p,r.mission_id).map(x=>({...JSON.parse(x.body),planVersion:x.planVersion,taskId:x.taskId,criterionId:x.criterionId,resultId:x.resultId}));}
- return {create,revise,bind,transition,read,list,resume,diagnose,checkCriterion,recordManualEvidence,validate:validateMission,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
+ return {create,revise,bind,transition,read,list,resume,diagnose,previewPlanning,checkCriterion,recordManualEvidence,validate:validateMission,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
 }
