@@ -11,6 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Web.Script.Serialization;
 
 [assembly: AssemblyTitle("MagicArchive Setup")]
 [assembly: AssemblyProduct("MagicArchive")]
@@ -73,6 +74,7 @@ namespace MagicArchive.Setup
                 if (!string.IsNullOrEmpty(r.Stderr)) Console.Error.WriteLine(r.Stderr.TrimEnd());
                 return r.ExitCode;
             }
+            if (opts.ContainsKey("human-intent")) return RunHumanIntent(opts);
             if (opts.ContainsKey("consent"))
             {
                 return RunConsent(opts);
@@ -540,6 +542,23 @@ namespace MagicArchive.Setup
             };
         }
 
+        public static int RunHumanIntent(Dictionary<string, string> opts)
+        {
+            var allowed = new HashSet<string>(new string[] { "human-intent", "project-id", "intent-id", "data", "target" }, StringComparer.OrdinalIgnoreCase);
+            foreach (string key in opts.Keys) if (!allowed.Contains(key)) return 4;
+            if (!Environment.UserInteractive || !opts.ContainsKey("project-id") || !opts.ContainsKey("intent-id")) return 4;
+            string pid = opts["project-id"], intent = opts["intent-id"];
+            if (!System.Text.RegularExpressions.Regex.IsMatch(pid, "^project-[a-f0-9]{16}$") ||
+                !System.Text.RegularExpressions.Regex.IsMatch(intent, "^intent-[a-f0-9-]{36}$")) return 2;
+            string data = opts.ContainsKey("data") ? Path.GetFullPath(opts["data"]) : DefaultDataDir();
+            string runtime = opts.ContainsKey("target") ? Path.GetFullPath(opts["target"]) : DefaultRuntimeDir();
+            if (!File.Exists(Path.Combine(runtime,"scripts","human-intent-local.mjs"))) return 2;
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using (var dlg = new HumanIntentDialog(pid,intent,data,runtime))
+                return dlg.ShowDialog() == DialogResult.OK ? 0 : 1;
+        }
+
         public static int RunConsent(Dictionary<string, string> opts)
         {
             // Never allow declarative headless bypass flags to substitute human interactive confirmation.
@@ -925,6 +944,102 @@ namespace MagicArchive.Setup
             sb.Append('\\', backslashes * 2);
             sb.Append('"');
             return sb.ToString();
+        }
+    }
+
+    // The installer is the pre-existing trusted local desktop boundary.
+    // The agent/iframe never receives its credentials or a decision callback.
+    // This is not an OS sandbox against processes already controlling this account.
+    public sealed class HumanIntentDialog : Form
+    {
+        private readonly string pid, intent, data, runtime;
+        private readonly string challenge = Guid.NewGuid().ToString("N").Substring(0,8).ToUpperInvariant();
+        private readonly TextBox details = new TextBox { Multiline=true, ReadOnly=true, ScrollBars=ScrollBars.Vertical, Dock=DockStyle.Fill };
+        private readonly TextBox input = new TextBox { Width=160 };
+        private readonly Label status = new Label { AutoSize=true, MaximumSize=new Size(620,0) };
+        private readonly Button approve = new Button { Text="Autorizar tarefa", AutoSize=true, Enabled=false };
+        private readonly Button decline = new Button { Text="Recusar solicitação", AutoSize=true, Enabled=false };
+        private readonly Button reload = new Button { Text="Atualizar estado", AutoSize=true };
+        private readonly Button close = new Button { Text="Fechar", AutoSize=true };
+        private string previewHash;
+        private int revision;
+        private bool busy;
+        private bool pending;
+
+        public HumanIntentDialog(string projectId,string intentId,string dataDir,string runtimeDir)
+        {
+            pid=projectId;intent=intentId;data=dataDir;runtime=runtimeDir;
+            Text="MagicArchive · Autoridade humana"; Width=720; Height=610;
+            MinimumSize=new Size(520,440); StartPosition=FormStartPosition.CenterScreen;
+            var root=new TableLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(16), ColumnCount=1, RowCount=4 };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.Controls.Add(new Label{Text="Revise os dados do Core. Esta autorização não executa nem homologa a tarefa.", AutoSize=true, MaximumSize=new Size(640,0)},0,0);
+            details.Font=new Font("Consolas",10); root.Controls.Add(details,0,1);
+            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill, AutoSize=true, WrapContents=true};
+            actions.Controls.Add(new Label{Text="Digite "+challenge+" para autorizar:",AutoSize=true});
+            actions.Controls.Add(input); actions.Controls.Add(approve); actions.Controls.Add(decline); actions.Controls.Add(reload); actions.Controls.Add(close);
+            root.Controls.Add(actions,0,2); root.Controls.Add(status,0,3); Controls.Add(root);
+            input.TextChanged+=(s,e)=>UpdateButtons();
+            approve.Click+=async(s,e)=>{if(input.Text.Trim()!=challenge||!pending||busy)return;await Decide("approve");};
+            decline.Click+=async(s,e)=>{if(pending&&!busy)await Decide("decline");};
+            reload.Click+=async(s,e)=>await LoadPreview();
+            close.Click+=(s,e)=>{if(!busy)Close();};
+            Shown+=async(s,e)=>await LoadPreview();
+            FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
+        }
+        private void UpdateButtons()
+        {
+            approve.Enabled=!busy&&pending&&input.Text.Trim()==challenge;
+            decline.Enabled=!busy&&pending; reload.Enabled=!busy; close.Enabled=!busy;
+        }
+        private Dictionary<string,object> Call(string decision,string expected,int rev)
+        {
+            string module=new Uri(Path.Combine(runtime,"scripts","human-intent-local.mjs")).AbsoluteUri;
+            string code="import {localHumanIntent} from "+new JavaScriptSerializer().Serialize(module)+"; const [dataDir,projectId,intentId,decision,previewHash,revision]=process.argv.slice(1); try { console.log(JSON.stringify(await localHumanIntent({dataDir,projectId,intentId,decision:decision||null,previewHash,expectedRevision:Number(revision)}))); } catch { console.error('LOCAL_INTENT_FAILED'); process.exitCode=1; }";
+            var args=new List<string>{"--input-type=module","-e",Program.QuoteWin32Arg(code),"--",Program.QuoteWin32Arg(data),Program.QuoteWin32Arg(pid),Program.QuoteWin32Arg(intent),Program.QuoteWin32Arg(decision??""),Program.QuoteWin32Arg(expected??""),rev.ToString(System.Globalization.CultureInfo.InvariantCulture)};
+            var result=Program.RunNodeCommand(args);
+            if(result.ExitCode!=0)throw new InvalidOperationException("Core indisponível, autorização recusada ou versão alterada. Atualize o estado; não repita às cegas.");
+            return new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(result.Stdout);
+        }
+        private void Render(Dictionary<string,object> value)
+        {
+            if(!value.ContainsKey("projectId")||!value.ContainsKey("intentId")||Convert.ToString(value["projectId"])!=pid||Convert.ToString(value["intentId"])!=intent)throw new InvalidOperationException("Projeto ou intenção divergente.");
+            previewHash=Convert.ToString(value["previewHash"]); revision=Convert.ToInt32(value["revision"]);
+            pending=Convert.ToString(value["state"])=="pending"&&value.ContainsKey("decisionAllowed")&&Convert.ToBoolean(value["decisionAllowed"]);
+            var p=value["preview"] as Dictionary<string,object>;
+            if(p==null)throw new InvalidOperationException("Prévia indisponível.");
+            var text=new StringBuilder();
+            text.AppendLine("Projeto: "+pid);
+            text.AppendLine("Operação: autorizar reserva cooperativa de tarefa");
+            foreach(string key in new string[]{"missionId","taskId","planVersion","planHash","missionRevision","baselineHash","computedRisk","expectedCurrentApprovalId","currentApprovalHash","policyVersion","policyDigest","reason"})
+                if(p.ContainsKey(key))text.AppendLine(key+": "+Convert.ToString(p[key]));
+            text.AppendLine("Hash da prévia: "+previewHash);
+            text.AppendLine("Estado: "+Convert.ToString(value["state"]));
+            if(value.ContainsKey("receipt")&&value["receipt"]!=null)text.AppendLine("Recibo: "+new JavaScriptSerializer().Serialize(value["receipt"]));
+            details.Text=text.ToString();
+            status.Text=pending?"A decisão se aplica exclusivamente a esta versão e tarefa.":"Intenção encerrada ou expirada. Consulte o recibo.";
+            input.Clear(); UpdateButtons();
+        }
+        private async Task LoadPreview()
+        {
+            if(busy)return; busy=true;pending=false;UpdateButtons();status.Text="Consultando intenção real...";
+            try{Render(await Task.Run(()=>Call(null,null,0)));}
+            catch(Exception ex){status.Text=ex.Message;}
+            finally{busy=false;UpdateButtons();}
+        }
+        private async Task Decide(string choice)
+        {
+            busy=true;pending=false;UpdateButtons();status.Text="Registrando decisão no Core...";
+            string expected=previewHash;int rev=revision;
+            try{
+                var result=await Task.Run(()=>Call(choice,expected,rev));
+                Render(result);
+                if(Convert.ToString(result["state"])=="approved"||Convert.ToString(result["state"])=="declined"){DialogResult=DialogResult.OK;}
+            }catch(Exception ex){status.Text=ex.Message+" Use Atualizar estado para recuperar o recibo.";}
+            finally{busy=false;UpdateButtons();}
         }
     }
 

@@ -25,6 +25,11 @@ export function computeRuntimeFingerprint(runtimeDir) {
   const trackedFiles = [
     'package.json',
     'apps/local-service/server.mjs',
+    'apps/local-service/services/human-intents.mjs',
+    'apps/local-service/services/policy.mjs',
+    'apps/local-service/services/http-authority.mjs',
+    'apps/local-service/migrations.mjs',
+    'apps/local-service/migration-v42.mjs',
     'packages/project-kit/foundation/knowledge-model.mjs',
     'packages/project-kit/foundation/routing-simulator.mjs',
     'packages/project-kit/foundation/quality-gates.mjs',
