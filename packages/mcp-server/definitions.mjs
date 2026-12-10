@@ -77,7 +77,8 @@ const missionPlanTaskSchema = object({
   title: { ...nonEmptyStr, maxLength: 300 },
   weight: { type: 'number', minimum: 0.000001, maximum: 1, description: 'Positive weight in (0, 1]; sum of all task weights must equal 1.' },
   dependsOn: { type: 'array', items: idStr, maxItems: 100, description: 'IDs of prerequisite tasks (must be acyclic; use [] if none).' },
-  criteria: { type: 'array', items: missionCriterionSchema, minItems: 1, maxItems: 20 }
+  criteria: { type: 'array', items: missionCriterionSchema, minItems: 1, maxItems: 20 },
+  work: object({specialistId:idStr,mode:{type:'string',enum:['consultation','contribution','direct']},readScope:strArr({maxItems:32}),writeScope:strArr({maxItems:32})},['specialistId','mode','readScope','writeScope'])
 }, ['id', 'title', 'weight', 'dependsOn', 'criteria']);
 
 const v2MissionPlanSchema = object({

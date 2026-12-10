@@ -47,7 +47,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    definition=buildAgentDefinition({id:mage.temporaryId,scope:'project',projectId:p,role:'specialist',entityKind:'agent_definition',lifecycleKind:'temporary',executionMode:'specialist_definition',version:mage.revision,paths:mage.paths,competencies:mage.competencies,expectedPermissions:['read-only']},{projectId:p});
   }else definition=catalogFor(p).find(x=>x.id===d.specialistId&&(x.state??'active')==='active'&&x.routingEligible!==false)?.definition;
   if(!definition||definition.artifactKind!=='agent_definition'||!definition.executableMage||definition.scope!=='local'||definition.projectId!==p)fail('CAPABILITY_UNAVAILABLE','Native CLI requires an active scoped agent definition',503);
-  const scoped=inspection.validate({paths:d.readScope});
+  const scoped=inspection.validate({paths:d.canonicalReadScope??d.readScope});
   if(scoped.paths.some(x=>/(?:^|\/)(?:\.agents|\.agent|\.gemini|\.mcp|\.git)(?:\/|$)|(?:^|\/)(?:AGENTS|GEMINI)\.md$|(?:^|\/)mcp_config\.json$/i.test(x)))fail('POLICY_DENIED','Host control files may not be copied into isolated agent context',403);
   if(scoped.paths.some(x=>!scopeAllows(m.scope,x)||!definition.ownershipPaths.some(y=>x.toLowerCase()===y.toLowerCase()||x.toLowerCase().startsWith(y.toLowerCase()+'/'))))fail('SCOPE_DENIED','Exact files outside specialist or mission scope',403);
   const rootBinding=inspection.bind(ctx),observed=inspection.run(scoped,{...ctx,binding:rootBinding});

@@ -31,10 +31,19 @@ function criterion(c,scope){
 export function normalizeMissionPlan(input,scope,prior=null){
  assertShape(input,['tasks']);
  const tasks=array(input.tasks,100,1).map(t=>{
-  assertShape(t,['id','title','weight','dependsOn','criteria']);
+  assertShape(t,['id','title','weight','dependsOn','criteria','work'],['id','title','weight','dependsOn','criteria']);
   if(!Number.isFinite(t.weight)||t.weight<=0||t.weight>1)fail('INVALID_DAG','Task weight must be positive and <=1',422);
   const criteria=array(t.criteria,20,1).map(c=>criterion(c,scope));unique(criteria.map(c=>c.id));
-  return {id:identifier(t.id),title:shortText(t.title,300),weight:t.weight,dependsOn:unique(array(t.dependsOn,100).map(identifier)).sort(),criteria};
+  let work;
+  if(t.work!==undefined){
+   assertShape(t.work,['specialistId','mode','readScope','writeScope']);
+   if(!['consultation','contribution','direct'].includes(t.work.mode))fail('INVALID_INPUT','Unknown task work mode');
+   const readScope=unique(array(t.work.readScope,32).map(path)).sort(),writeScope=unique(array(t.work.writeScope,32).map(path)).sort();
+   if(t.work.mode==='contribution'?!writeScope.length:writeScope.length!==0)fail('INVALID_INPUT','Only contributions may declare write scope');
+   if([...readScope,...writeScope].some(p=>!scopeAllows(scope,p)||scope.excluded.some(e=>within(e,p))))fail('SCOPE_DENIED','Task work scope outside mission scope',403);
+   work={specialistId:identifier(t.work.specialistId),mode:t.work.mode,readScope,writeScope};
+  }
+  return {id:identifier(t.id),title:shortText(t.title,300),weight:t.weight,dependsOn:unique(array(t.dependsOn,100).map(identifier)).sort(),criteria,...(work?{work}:{})};
  });
  unique(tasks.map(t=>t.id));
  if(Math.abs(tasks.reduce((s,t)=>s+t.weight,0)-1)>1e-7)fail('INVALID_DAG','Task weights must sum to one',422);
