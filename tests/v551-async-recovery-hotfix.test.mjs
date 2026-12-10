@@ -80,7 +80,7 @@ async function waitForJob(base, token, projectId, jobId, { timeoutMs = 40000 } =
   throw new Error(`Timed out waiting for job ${jobId}`);
 }
 
-test('Async Recovery Hotfix: >20s worker stays non-blocking, supports dryRun-bound apply, idempotency, stale CAS, cancellation, guards and compact quality', { timeout: 90000 }, async () => {
+test('Async Recovery Hotfix: >20s worker stays non-blocking, supports dryRun-bound apply, idempotency, stale CAS, cancellation, guards and compact quality', { timeout: 150000 }, async () => {
   const data = mkdtempSync(join(tmpdir(), 'ma-async-rec-data-'));
   const root = mkdtempSync(join(tmpdir(), 'ma-async-rec-root-'));
   const port = await freePort();

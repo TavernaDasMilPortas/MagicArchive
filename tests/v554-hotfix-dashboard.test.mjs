@@ -76,8 +76,22 @@ test('V5.5.4 Hotfix: Core endpoints enforce auth/CAS for curation v2, candidate.
   srv.stderr.on('data', d => { out += d; });
 
   try {
-    for (let i = 0; i < 100 && !out.includes('http://'); i++) await delay(50);
-    assert.ok(out.includes('http://'), out);
+    // A slow CI worker may take longer than five seconds to boot. Poll
+    // the actual authenticated readiness endpoint, not a log substring.
+    const deadline=Date.now()+20000;
+    let ready=false,lastError='';
+    while(Date.now()<deadline){
+      if(srv.exitCode!==null||srv.signalCode!==null)throw Error('Core exited before readiness: '+out);
+      try{
+        const token=readFileSync(join(data,'token'),'utf8').trim();
+        const res=await fetch('http://127.0.0.1:'+port+'/api/health/fast',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(1000)});
+        const health=await res.json();
+        if(res.ok&&health.identityVerified===true){ready=true;break}
+        lastError='HTTP '+res.status;
+      }catch(e){lastError=e.code??e.name}
+      await delay(100);
+    }
+    assert.ok(ready,'Core readiness failed: '+lastError+'\n'+out);
     const adminToken = readFileSync(join(data, 'token'), 'utf8').trim();
     const baseUrl = `http://127.0.0.1:${port}`;
     const api = async (path, { token = adminToken, method = 'GET', body, idempotencyKey } = {}) => {
