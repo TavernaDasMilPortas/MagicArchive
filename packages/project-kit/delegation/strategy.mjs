@@ -33,7 +33,7 @@ export function guardMissionLease(resume,contract,preview){
  const paths=[...(contract.paths??[]),...contract.readScope,...contract.writeScope];
  for(const p of paths){
   let normalized;try{normalized=normalizeSafeRelPath(p)}catch{fail('INVALID_INPUT','Unsafe delegation path')}
-  if(expandCompoundAssetPaths(normalized).some(x=>!scopeAllows(m.scope,x)))fail('SCOPE_DENIED','Delegation or compound asset outside mission scope',403);
+  if(expandCompoundAssetPaths(normalized).some(x=>!scopeAllows(m.scope,x)||(m.scope.excluded??[]).some(ex=>ex.toLowerCase()===x.toLowerCase()||ex.toLowerCase().startsWith(x.toLowerCase()+'/'))))fail('SCOPE_DENIED','Delegation or compound asset outside mission scope',403);
  }
  // The independent review gate is not active. This route grants only a
  // cooperative reservation, not authorization to execute a write effect.

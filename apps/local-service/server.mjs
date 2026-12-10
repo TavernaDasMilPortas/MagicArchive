@@ -804,7 +804,7 @@ const server = createServer(async (req, res) => {
       // Risk is derived from the actual cooperative WRITE scope, not the
       // caller's risk label or claimed reviewer. Durable writes still have
       // the existing stronger independent-review gate below.
-      const writePaths=a.writeScope??[];
+      const writePaths=a.writeScope??a.paths??[];
       if(!Array.isArray(writePaths)||writePaths.length>100||writePaths.some(p=>typeof p!=='string'))throw new CommandError('INVALID_INPUT','Invalid delegation write scope',400);
       const policyReceipt=requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:writePaths});
       const durable=a.missionId?store.db.prepare('SELECT project_id FROM missions WHERE mission_id=?').get(a.missionId):null;
@@ -815,7 +815,10 @@ const server = createServer(async (req, res) => {
       }
       const isTemporary=typeof a.specialistId==='string'&&(a.specialistId.startsWith('temp-')||Boolean(store.db.prepare('SELECT 1 FROM temporary_mages WHERE project_id=? AND temporary_id=?').get(project,a.specialistId)));
       if(isTemporary&&!durable)throw new CommandError('POLICY_DENIED','Temporary definitions require a durable mission',403);
-      const beforePersist=isTemporary?record=>temporaryMages.bindReservation(ctx,record):undefined;
+      const beforePersist=record=>{
+        if(isTemporary)return temporaryMages.bindReservation(ctx,record);
+        return undefined;
+      };
       return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project, risk:['R3','R4'].includes(policyReceipt.computedRisk)?'high':a.risk },{policyReceipt,beforePersist}));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {

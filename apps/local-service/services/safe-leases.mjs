@@ -70,8 +70,8 @@ export function createSafeLeaseGuard({ db, projectRoot, now = () => Date.now(), 
     };
   }
 
-  function releaseSafeLease(projectId, delegationId, leaseId, nextState = 'validated', opts = {}) {
-    return store.releaseTask(projectId, delegationId, leaseId, nextState, opts);
+  function releaseSafeLease(projectId, delegationId, leaseId, nextState = 'cancelled', opts = {}) {
+    return store.releaseTask(projectId, delegationId, leaseId, {...opts,state:nextState});
   }
 
   return {
