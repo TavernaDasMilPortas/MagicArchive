@@ -49,6 +49,7 @@ export function selectAdaptiveStrategy({
  capabilities=null,
  efficiencyProfile='balanced',
  quotaState=null,
+ quotaManagementEnabled=true,
  manualOverride=null
 }={}){
  const base=planStrategy(resume,results,delegations);
@@ -60,6 +61,11 @@ export function selectAdaptiveStrategy({
  const quotaKnown=quotaState?.status==='reported_current'&&Number.isFinite(quotaState?.remainingPercent)&&quotaState.remainingPercent>=0&&quotaState.remainingPercent<=100;
  const quotaSufficient=quotaKnown&&quotaState.remainingPercent>20;
  const quotaExhausted=quotaState?.status==='expired'||(quotaKnown&&quotaState.remainingPercent<=10);
+ // V6 live planning no longer depends on provider quota. Existing callers
+ // retain legacy behavior; independent parallelism still requires proof and
+ // explicit policy authorization, not merely a declared capability.
+ const parallelPolicyAllows=quotaManagementEnabled?quotaSufficient:capabilities?.parallelAuthorized===true;
+ const parallelBlockedReason=!parallelCapable?'parallel_capability_unverified':!parallelPolicyAllows?(quotaManagementEnabled?(!quotaKnown?'quota_unknown':'quota_low_or_expired'):'parallel_policy_not_authorized'):null;
 
  let flow='planned_dag';
  if(base.strategy==='investigate')flow='investigate_stale_baseline';
@@ -72,13 +78,14 @@ export function selectAdaptiveStrategy({
  if(base.strategy==='council'||['R3','R4'].includes(risk)){
   topology='council_review';
  }else if(readyIndependent.length>=2){
-  if(parallelCapable&&quotaSufficient&&efficiencyProfile!=='economic'){
+  if(parallelCapable&&parallelPolicyAllows&&efficiencyProfile!=='economic'){
    topology='parallel_independent';
   }else{
    topology='specialist_sequential';
    if(!parallelCapable)degradedReason='Host parallel subagent capability not verified; conservative sequential fallback.';
-   else if(!quotaKnown)degradedReason='Account quota unknown; conservative sequential fallback avoids unbudgeted spend.';
-   else if(!quotaSufficient)degradedReason='Account quota low/expired; conservative sequential fallback.';
+   else if(!quotaManagementEnabled&&!parallelPolicyAllows)degradedReason='Parallel execution has not been authorized by Core policy.';
+   else if(quotaManagementEnabled&&!quotaKnown)degradedReason='Account quota unknown; conservative sequential fallback avoids unbudgeted spend.';
+   else if(quotaManagementEnabled&&!quotaSufficient)degradedReason='Account quota low/expired; conservative sequential fallback.';
    else if(efficiencyProfile==='economic')degradedReason='Economic efficiency profile prefers lowest-cost sequential execution.';
   }
  }else if((base.tasks??[]).length>1){
@@ -97,7 +104,7 @@ export function selectAdaptiveStrategy({
  const alternatives=[
   {topology:'single',reasoning:'deterministic_first',costTier:'lowest',eligible:(base.tasks??[]).length<=1&&!['R3','R4'].includes(risk),blockedReason:(base.tasks??[]).length>1?'Multiple tasks in DAG':null},
   {topology:'specialist_sequential',reasoning:'standard',costTier:'low',eligible:!['R3','R4'].includes(risk),blockedReason:null},
-  {topology:'parallel_independent',reasoning:'standard',costTier:'medium_high',eligible:readyIndependent.length>=2&&parallelCapable&&quotaSufficient,blockedReason:!parallelCapable?'parallel_capability_unverified':!quotaKnown?'quota_unknown':!quotaSufficient?'quota_low_or_expired':readyIndependent.length<2?'insufficient_independent_tasks':null},
+  {topology:'parallel_independent',reasoning:'standard',costTier:'medium_high',eligible:readyIndependent.length>=2&&parallelCapable&&parallelPolicyAllows&&efficiencyProfile!=='economic'&&!['R3','R4'].includes(risk),blockedReason:parallelBlockedReason??(efficiencyProfile==='economic'?'economic_profile': ['R3','R4'].includes(risk)?'critical_risk':readyIndependent.length<2?'insufficient_independent_tasks':null)},
   {topology:'council_review',reasoning:'deep_review',costTier:'governed',eligible:true,blockedReason:null}
  ];
 
@@ -107,7 +114,7 @@ export function selectAdaptiveStrategy({
   const permitted=alternatives.some(a=>a.topology===proposed&&a.eligible);
   const critical=['R3','R4'].includes(risk)||base.strategy==='council'||base.strategy==='replan'||base.strategy==='investigate';
   if(!permitted||(critical&&proposed!==topology)||!['standard','deterministic_first','deep_review'].includes(proposedReasoning)||(reasoning==='deep_review'&&proposedReasoning!=='deep_review')){
-   degradedReason='Manual override refused: current Core gates, risk or verified capability/quota do not permit the requested strategy.';
+   degradedReason='Manual override refused: current Core gates, risk or verified capabilities do not permit the requested strategy.';
   }else{
    topology=proposed;reasoning=proposedReasoning;
    appliedOverride={topology,reasoning,reason:String(manualOverride.reason??'User manual strategy override').slice(0,500)};
@@ -128,7 +135,8 @@ export function selectAdaptiveStrategy({
   risk,
   efficiencyProfile,
   deterministicFirst:true,
-  cacheEligible:Boolean(!resume?.baselineChanged&&!quotaExhausted),
+  cacheEligible:Boolean(!resume?.baselineChanged&&(!quotaManagementEnabled||!quotaExhausted)),
+  quotaManagementEnabled,
   selectiveContextRecommended:true,
   degradedReason,
   justification,
