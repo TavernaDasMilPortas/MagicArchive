@@ -18,6 +18,7 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
   function effectiveStatus(row,receipt){
     if(['intent_recorded','compensation_unverified','recovery_required'].includes(row.status))return 'recovery_required';
     if(row.status==='compensated'&&(receipt?.status!=='compensated'||receipt?.compensationId!==row.compensation_id||receipt?.actionKind!==row.action_kind||receipt?.result?.ok!==true||digest(receipt.result)!==receipt.digest))return 'recovery_required';
+    if(row.status==='reconciled_uncertain'){const {receiptHash,...body}=receipt??{};if(!receiptHash||digest(body)!==receiptHash||body.compensationId!==row.compensation_id||body.actionKind!==row.action_kind||body.authority!=='local-user')return 'recovery_required';}
     return row.status;
   }
   function executeCompensation({
@@ -79,6 +80,7 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
       resultPayload = {ok:false,reason:'handler_effect_uncertain'};
     }
 
+    try{digest(resultPayload??{});}catch{status='recovery_required';resultPayload={ok:false,reason:'noncanonical_effect_receipt'};}
     const receipt = {
       compensationId,
       actionKind,
@@ -170,7 +172,8 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
     }});
   }
   function unsettled(projectId,missionId){
-    return db.prepare('SELECT * FROM mission_compensations WHERE project_id=? AND mission_id=? ORDER BY created_at,compensation_id LIMIT 501').all(projectId,missionId).filter(r=>!active.has(r.compensation_id)&&effectiveStatus(r,JSON.parse(r.receipt_json??'null'))==='recovery_required').map(r=>({compensationId:r.compensation_id,taskId:r.task_id==='mission-control'?null:r.task_id,planVersion:r.plan_version,actionKind:r.action_kind,state:'recovery_required',kind:'compensation',revision:1}));
+    const records=db.prepare('SELECT * FROM mission_compensations WHERE project_id=? AND mission_id=? ORDER BY created_at,compensation_id LIMIT 10001').all(projectId,missionId);if(records.length>10000)fail('RECOVERY_REQUIRED','Compensation history exceeds verification limit',409);
+    return records.filter(r=>!active.has(r.compensation_id)&&effectiveStatus(r,JSON.parse(r.receipt_json??'null'))==='recovery_required').map(r=>({compensationId:r.compensation_id,taskId:r.task_id==='mission-control'?null:r.task_id,planVersion:r.plan_version,actionKind:r.action_kind,state:'recovery_required',kind:'compensation',revision:1}));
   }
   function recoveryRow(ctx,compensationId){
    if(!['project_agent','local_user'].includes(ctx?.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project required',403);
@@ -190,13 +193,14 @@ export function openDagCoordination(db, { now = () => new Date().toISOString() }
    if(current.recordHash!==input.recordHash)fail('REVISION_CONFLICT','Compensation changed',409);
    const r=recoveryRow(ctx,input.compensationId),reason=shortText(input.reason,500);
    const receipt={compensationId:r.compensation_id,actionKind:r.action_kind,status:'reconciled_uncertain',priorStatus:r.status,priorReceiptHash:digest(r.receipt_json),priorReceipt:JSON.parse(r.receipt_json??'null'),intentId:id(input.intentId,'intentId'),reason,authority:'local-user',workspaceReverted:false,replayed:false,at:now()};
+   receipt.receiptHash=digest(receipt);
    const update=db.prepare("UPDATE mission_compensations SET status='reconciled_uncertain',receipt_json=?,updated_at=? WHERE project_id=? AND compensation_id=? AND status=? AND updated_at=?").run(JSON.stringify(receipt),now(),ctx.projectId,r.compensation_id,r.status,r.updated_at);
    if(update.changes!==1)fail('REVISION_CONFLICT','Compensation changed during recovery',409);
    return {state:'reconciled_uncertain',compensationId:r.compensation_id,replayed:false};
   }
   function recoveryEffect(ctx,compensationId,intentId){
    const r=recoveryRow(ctx,compensationId),v=JSON.parse(r.receipt_json??'null');
-   return r.status==='reconciled_uncertain'&&v?.intentId===intentId&&v?.authority==='local-user'?{state:'reconciled_uncertain',compensationId:r.compensation_id,replayed:false}:{state:'approved_not_applied'};
+   return effectiveStatus(r,v)==='reconciled_uncertain'&&v?.intentId===intentId&&v?.authority==='local-user'?{state:'reconciled_uncertain',compensationId:r.compensation_id,replayed:false}:{state:'approved_not_applied'};
   }
   function listCompensations(ctx,mid,{missions}){
     const p=id(ctx.projectId,'projectId'),m=id(mid,'missionId');missions.read(ctx,m);

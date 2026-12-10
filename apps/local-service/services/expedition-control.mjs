@@ -1,11 +1,11 @@
 import {digest,fail} from '../../../packages/domain/commands.mjs';
 import {corePolicyVersion,corePolicyDigest} from './policy.mjs';
-const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.unity.compile','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive','expedition.reconcile']);
+const kinds=new Set(['expedition.resume','expedition.release','expedition.reject','expedition.preserve','expedition.replan','expedition.unity.editmode','expedition.unity.playmode','expedition.unity.compile','expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive','expedition.reconcile','expedition.publish']);
 export function openExpeditionControl(db,{expedition,missions,delegations,worktrees,dagCoordination,now=()=>Date.now()}){
  function preview(ctx,a){
   if(!kinds.has(a.operationKind))fail('INVALID_INPUT','Unknown expedition control operation');
   const reviewKinds=new Set(['expedition.accept','expedition.human.pass','expedition.human.fail','expedition.validate','expedition.archive']);
-  const control=a.operationKind==='expedition.reconcile'?dagCoordination.previewRecovery(ctx,a.targetId):reviewKinds.has(a.operationKind)?{...missions.previewExpeditionDecision(ctx,a.targetId,a.operationKind,a.taskId??a.control?.taskId??null,a.criterionId??a.control?.criterionId??null),targetId:a.targetId,targetRevision:a.targetRevision,operation:a.operationKind}:a.operationKind.startsWith('expedition.unity.')?(()=>{const u=worktrees.unityPreview(ctx,a.targetId,a.operationKind.endsWith('compile')?'Compile':a.operationKind.endsWith('editmode')?'EditMode':'PlayMode');return {...u,targetRevision:u.revision,targetId:u.resourceId,operation:a.operationKind};})():expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
+  const control=a.operationKind==='expedition.publish'?worktrees.previewExpeditionPublication(ctx,a.targetId):a.operationKind==='expedition.reconcile'?dagCoordination.previewRecovery(ctx,a.targetId):reviewKinds.has(a.operationKind)?{...missions.previewExpeditionDecision(ctx,a.targetId,a.operationKind,a.taskId??a.control?.taskId??null,a.criterionId??a.control?.criterionId??null),targetId:a.targetId,targetRevision:a.targetRevision,operation:a.operationKind}:a.operationKind.startsWith('expedition.unity.')?(()=>{const u=worktrees.unityPreview(ctx,a.targetId,a.operationKind.endsWith('compile')?'Compile':a.operationKind.endsWith('editmode')?'EditMode':'PlayMode');return {...u,targetRevision:u.revision,targetId:u.resourceId,operation:a.operationKind};})():expedition.controlPreview(ctx,a.operationKind,a.targetId,a.reason);
   if(control.targetRevision!==a.targetRevision||reviewKinds.has(a.operationKind)&&control.missionRevision!==a.targetRevision)fail('REVISION_CONFLICT','Control target changed',409);
   return control;
  }
@@ -45,6 +45,10 @@ export function openExpeditionControl(db,{expedition,missions,delegations,worktr
    return settled.then(()=>{if(failure)throw failure;return effect(ctx,intent)});
   }
   dagCoordination.executeCompensation({projectId:ctx.projectId,missionId:control.missionId,taskId:control.taskId??'mission-control',planVersion:control.planVersion,idempotencyKey:key(intent),actionKind:a.operationKind,compensateFn:()=>{
+   if(a.operationKind==='expedition.publish'){
+    const w=worktrees.publishExpeditionReview(ctx,control);
+    return {ok:w.state==='created'&&w.publishedReviewRef===control.reviewRef,resourceId:w.resourceId,commit:w.commit,reviewRef:w.publishedReviewRef??null,sourceMerged:false};
+   }
    if(a.operationKind==='expedition.accept'){
     const r=missions.acceptTask(ctx,control.missionId,{expectedRevision:control.missionRevision,expectedPlanVersion:control.planVersion,expectedPlanHash:control.planHash,taskId:control.taskId,reason:a.reason},key(intent));
     return {ok:!!r.receipt,missionId:control.missionId,taskId:control.taskId,receiptHash:r.receipt.receiptHash,revision:r.mission.revision};
