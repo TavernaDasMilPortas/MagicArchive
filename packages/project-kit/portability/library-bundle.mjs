@@ -12,14 +12,14 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createLibrarySnapshot } from '../../../scripts/library-snapshot.mjs';
 import { sha256File } from '../../../scripts/backup.mjs';
 import { assertServiceStopped, acquireServiceLock } from '../../../scripts/service-lock.mjs';
 import { LATEST_SCHEMA_VERSION } from '../../../apps/local-service/migrations.mjs';
-import { resolveSafeProjectPath } from '../safe-path.mjs';
+import { resolveSafeProjectPath, normalizeSafeRelPath, ensureSafeDirectory } from '../safe-path.mjs';
 import { readPortableProjectIdentity, rebindProjectRoot } from '../project-identity.mjs';
 
 const BUNDLE_FORMAT_VERSION = 1;
@@ -43,7 +43,126 @@ function validateRelativeSafe(rel) {
   if (FORBIDDEN_NAME_RE.test(rel.replace(/\\/g, '/'))) {
     bundleFail('BUNDLE_SECRET_FORBIDDEN', `Forbidden credential or lock entry in bundle: ${rel}`);
   }
-  return parts.join('/');
+  const normalized = parts.join('/');
+  try {
+    if (normalized !== rel || normalizeSafeRelPath(rel) !== rel) throw Error('Noncanonical path');
+  } catch {
+    bundleFail('BUNDLE_PATH_UNSAFE', 'Unsafe or noncanonical bundle path');
+  }
+  return normalized;
+}
+
+const DATABASE_NAMES = new Set(['events.sqlite','knowledge.sqlite','demo.sqlite','demo-knowledge.sqlite']);
+const PROJECT_ID_RE = /^project-[a-f0-9]{16}$/;
+const HASH_RE = /^[a-f0-9]{64}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MAX_ENTRIES = 20000;
+const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
+
+function checkedFile(root, rel) {
+  let full;
+  try { full = resolveSafeProjectPath(root, rel, {allowMissingLeaf:false}).fullPath; }
+  catch (e) { bundleFail(e?.code === 'ENOENT' ? 'BUNDLE_INVALID' : 'BUNDLE_PATH_UNSAFE', 'Invalid bundle file: '+rel); }
+  const stat = lstatSync(full);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+    bundleFail('BUNDLE_PATH_UNSAFE', 'Bundle entry is not a standalone regular file: '+rel);
+  }
+  return {full, stat};
+}
+function readManifest(root, rel) {
+  const {full, stat} = checkedFile(root, rel);
+  if (stat.size > MAX_MANIFEST_BYTES) bundleFail('BUNDLE_INVALID', 'Manifest too large: '+rel);
+  try { return JSON.parse(readFileSync(full,'utf8')); }
+  catch { bundleFail('BUNDLE_INVALID','Malformed manifest: '+rel); }
+}
+function validateInventory(root, bundle, library) {
+  if (!bundle || !library || library.schemaVersion !== 2 ||
+      !Array.isArray(library.databases) || library.databases.length > DATABASE_NAMES.size ||
+      !Array.isArray(library.files) || library.files.length > MAX_ENTRIES ||
+      !Array.isArray(bundle.projectBindings) || bundle.projectBindings.length > MAX_ENTRIES ||
+      !Array.isArray(library.projects)) {
+    bundleFail('BUNDLE_INVALID','Invalid or unsupported library inventory');
+  }
+  const projectIds = new Set();
+  for (const b of bundle.projectBindings) {
+    if (!b || !PROJECT_ID_RE.test(b.projectId ?? '') || projectIds.has(b.projectId) ||
+        (b.projectUuid != null && !UUID_RE.test(b.projectUuid)) ||
+        (b.port != null && (!Number.isInteger(b.port) || b.port < 1 || b.port > 65535))) {
+      bundleFail('BUNDLE_INVALID','Invalid or duplicate project binding');
+    }
+    projectIds.add(b.projectId);
+  }
+  const manifestProjectIds = library.projects.map(p=>p?.projectId);
+  if (manifestProjectIds.length !== projectIds.size || new Set(manifestProjectIds).size !== projectIds.size ||
+      manifestProjectIds.some(p=>!projectIds.has(p))) {
+    bundleFail('BUNDLE_INVALID','Project inventory does not match project bindings');
+  }
+  // Backup metadata is recognized but never restored as executable/local config.
+  const allowed = new Set(['bundle-manifest.json','library-manifest.json','sqlite/manifest.json','sqlite/projects-metadata.json']);
+  const seen = new Set([...allowed].map(p=>p.toLowerCase()));
+  const claim = (rel, entry) => {
+    const key = rel.toLowerCase();
+    if (seen.has(key)) bundleFail('BUNDLE_PATH_UNSAFE','Duplicate or case-colliding bundle path: '+rel);
+    if (!HASH_RE.test(entry.sha256 ?? '') || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0) {
+      bundleFail('BUNDLE_INVALID','Invalid file digest or size: '+rel);
+    }
+    seen.add(key); allowed.add(rel);
+  };
+  for (const entry of library.databases) {
+    if (!entry || !DATABASE_NAMES.has(entry.name)) bundleFail('BUNDLE_PATH_UNSAFE','Unexpected database name in bundle');
+    claim('sqlite/'+entry.name,entry);
+  }
+  for (const entry of library.files) {
+    if (!entry) bundleFail('BUNDLE_INVALID','Invalid file record');
+    const dest=validateRelativeSafe(entry.destination);
+    const rel=validateRelativeSafe(entry.path);
+    if (entry.scope === 'local_data') {
+      if (!DATA_SUBDIRS.includes(rel.split('/')[0]) || dest !== 'local/'+rel) bundleFail('BUNDLE_PATH_UNSAFE','Unexpected local inventory destination');
+    } else if (!projectIds.has(entry.scope) || dest !== 'projects/'+entry.scope+'/'+rel) {
+      bundleFail('BUNDLE_PATH_UNSAFE','Unexpected project inventory destination');
+    }
+    claim(dest,entry);
+  }
+  if (projectIds.size && !allowed.has('sqlite/events.sqlite')) bundleFail('BUNDLE_INVALID','Project bindings require events.sqlite');
+  // Reject every extra file, symlink, junction, hardlink and case collision.
+  // No unmanifested payload can reach the copy stage.
+  let scanned=0;
+  function walk(dir,prefix='') {
+    for (const name of readdirSync(dir)) {
+      if (++scanned > MAX_ENTRIES*3+16) bundleFail('BUNDLE_INVALID','Bundle inventory exceeds safe entry limit');
+      const rel=prefix?prefix+'/'+name:name;
+      validateRelativeSafe(rel);
+      const full=join(dir,name),stat=lstatSync(full);
+      if (stat.isSymbolicLink()) bundleFail('BUNDLE_PATH_UNSAFE','Symbolic link or junction in bundle');
+      if (stat.isDirectory()) {
+        if (![...allowed].some(p=>p.startsWith(rel+'/'))) bundleFail('BUNDLE_UNLISTED_FILE','Unexpected directory in bundle: '+rel);
+        walk(full,rel);
+      } else if (!stat.isFile() || stat.nlink !== 1 || !allowed.has(rel)) {
+        bundleFail('BUNDLE_UNLISTED_FILE','Unexpected or unsafe file in bundle: '+rel);
+      }
+    }
+  }
+  walk(root);
+  for (const entry of library.databases) {
+    if (checkedFile(root,'sqlite/'+entry.name).stat.size !== entry.bytes) bundleFail('BUNDLE_TAMPERED','Database size mismatch: '+entry.name);
+  }
+  for (const entry of library.files) {
+    if (checkedFile(root,entry.destination).stat.size !== entry.bytes) bundleFail('BUNDLE_TAMPERED','File size mismatch: '+entry.destination);
+  }
+}
+
+function canonicalCandidate(path) {
+  let current=resolve(path),tail=[];
+  while (!existsSync(current)) {
+    const parent=dirname(current);
+    if (parent===current) bundleFail('BUNDLE_PATH_UNSAFE','Unable to resolve target parent');
+    tail.unshift(basename(current));current=parent;
+  }
+  return resolve(realpathSync(current),...tail);
+}
+function overlaps(a,b) {
+  const inside=(x,y)=>{const d=relative(x,y);return d===''||(!isAbsolute(d)&&d!=='..'&&!d.startsWith('..'+sep));};
+  return inside(a,b)||inside(b,a);
 }
 
 function countPendingQueue(dirPath) {
@@ -150,13 +269,18 @@ export function importLibraryBundle({
     bundleFail('BUNDLE_INVALID', 'Bundle missing bundle-manifest.json or library-manifest.json');
   }
 
-  const bundleManifest = JSON.parse(readFileSync(bundleManifestPath, 'utf8'));
-  const libManifest = JSON.parse(readFileSync(libManifestPath, 'utf8'));
+  const bundleManifest = readManifest(srcDir, 'bundle-manifest.json');
+  const libManifest = readManifest(srcDir, 'library-manifest.json');
   if (bundleManifest.bundleFormatVersion !== BUNDLE_FORMAT_VERSION) {
     bundleFail('BUNDLE_UNSUPPORTED', `Unsupported bundleFormatVersion: ${bundleManifest.bundleFormatVersion}`);
   }
   if (sha256File(libManifestPath) !== bundleManifest.libraryManifestSha256) {
     bundleFail('BUNDLE_TAMPERED', 'library-manifest.json checksum mismatch');
+  }
+
+  validateInventory(srcDir, bundleManifest, libManifest);
+  if (overlaps(realpathSync(srcDir), canonicalCandidate(dataDir))) {
+    bundleFail('BUNDLE_PATH_UNSAFE','Source bundle and destination data directory overlap');
   }
 
   // Validate all SQLite files and hashes
@@ -197,6 +321,7 @@ export function importLibraryBundle({
 
   // Check target dataDir occupation & downgrade protection
   const absData = resolve(dataDir);
+  if (existsSync(absData) && lstatSync(absData).isSymbolicLink()) bundleFail('BUNDLE_PATH_UNSAFE','Destination data directory cannot be a symlink');
   const targetEvents = join(absData, 'events.sqlite');
   const targetProjectsDir = join(absData, 'projects');
   const hasExistingProjects = existsSync(targetProjectsDir) && readdirSync(targetProjectsDir).some(n => /^project-[a-f0-9]{16}\.json$/.test(n));
@@ -305,14 +430,23 @@ export function importLibraryBundle({
       bundleFail('SIMULATED_MID_IMPORT_FAILURE', 'Simulated crash after DB copy');
     }
 
-    // 2. Copy local data subtrees (staging, journals, artifacts, queue, etc.)
-    const localSrc = join(srcDir, 'local');
-    if (existsSync(localSrc)) {
+    // 2. Restore only individually inventoried local files. Recheck every
+    // source and copied digest at the write boundary; never recurse-copy an
+    // untrusted source subtree.
+    if (existsSync(join(srcDir, 'local'))) {
       for (const sub of DATA_SUBDIRS) {
-        const subSrc = join(localSrc, sub);
-        const subDest = join(absData, sub);
-        if (existsSync(subDest)) rmSync(subDest, { recursive: true, force: true });
-        if (existsSync(subSrc)) cpSync(subSrc, subDest, { recursive: true });
+        const subDest=resolveSafeProjectPath(absData,sub).fullPath;
+        if (existsSync(subDest)) rmSync(subDest,{recursive:true,force:true});
+      }
+      for (const entry of libManifest.files.filter(e=>e.scope==='local_data')) {
+        const {full,stat}=checkedFile(srcDir,entry.destination);
+        if (stat.size!==entry.bytes || sha256File(full)!==entry.sha256) bundleFail('BUNDLE_TAMPERED','Source changed during transfer');
+        const rel=validateRelativeSafe(entry.path);
+        const parent=rel.includes('/')?rel.slice(0,rel.lastIndexOf('/')):null;
+        if(parent) ensureSafeDirectory(absData,parent);
+        const dest=resolveSafeProjectPath(absData,rel).fullPath;
+        copyFileSync(full,dest);
+        if (sha256File(dest)!==entry.sha256) bundleFail('IMPORT_VERIFY_FAILED','Local file checksum mismatch: '+rel);
       }
     }
 
