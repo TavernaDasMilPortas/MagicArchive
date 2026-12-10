@@ -8,7 +8,7 @@ import {
   authorizeOperation,
   computeRiskLevel,
   evaluateAuthorization,
-  openPolicyApprovals
+  openPolicyApprovals, requireCoreAction
 } from '../apps/local-service/services/policy.mjs';
 
 test('M2.1 / R-V6-06: Core computes R1-R4 risk independently and ignores clientDeclaredRisk escalation bypass', () => {
@@ -155,6 +155,10 @@ test('M2.1 / R-V6-06: versioned approvals bind targetHash/planVersion, reject ag
     });
     assert.equal(afterRevoke.authorized, false);
     assert.equal(approvals.evaluate(agentCtx,req,{approvalId:granted.approvalId}).authorized,false);
+    assert.equal(approvals.evaluate(userCtx,req,{approvalId:granted.approvalId}).authorized,false,'revoked grant cannot be reused even by creator');
+    assert.equal(requireCoreAction(agentCtx,{operationKind:'delegation.reserve',targetPaths:['Assets/Scripts/Combat.cs']}).computedRisk,'R2');
+    assert.throws(()=>requireCoreAction(agentCtx,{operationKind:'delegation.reserve',targetPaths:['Assets/Player.prefab']}),{code:'POLICY_DENIED'});
+    assert.throws(()=>requireCoreAction(userCtx,{operationKind:'delegation.reserve',targetPaths:['.github/workflows/ci.yml']}),{code:'POLICY_DENIED'});
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });

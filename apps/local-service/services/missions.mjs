@@ -5,6 +5,7 @@ import {ensureProjectScope} from './scopes.mjs';
 import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
 import {planStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
 import {buildMissionPlanningProjection} from './mission-planning.mjs';
+import {requireCoreAction} from './policy.mjs';
 export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[]}={}){
  const get=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id=?');
  const current=db.prepare('SELECT * FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?');
@@ -298,7 +299,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const fallbackResume=!body.resumeState?(r.current_plan_version?'planned':'preparing'):body.resumeState;
    const resume=['blocked','suspended'].includes(r.state)&&fallbackResume===target;
    const canUserArchive=target==='archived'&&['preparing','planned','review','implemented','awaiting_creator','blocked','suspended','validated'].includes(r.state);
-   if(target==='archived'&&ctx.kind!=='local_user')fail('POLICY_DENIED','Archive requires local user',403);
+   if(target==='archived'){if(ctx.kind!=='local_user')fail('POLICY_DENIED','Archive requires local user',403);requireCoreAction(ctx,{operationKind:'mission.archive',missionId:mid,planVersion:r.current_plan_version,targetHash:plan(r)?.hash??null});}
    if(!resume&&!canUserArchive&&!TRANSITIONS[r.state].includes(target))fail('INVALID_TRANSITION',`Transition from "${r.state}" to "${target}" not permitted (allowed: ${['blocked','suspended'].includes(r.state)?fallbackResume:TRANSITIONS[r.state].filter(s=>s!=='validated').join(', ')||'none'})`,422);
    if(target==='implemented'&&blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
    if(target==='executing'&&(!plan(r)||live.status!=='observed'||digest(live)!==digest(plan(r).baseline))){
@@ -348,6 +349,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    if(blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
    const cp=plan(r);
    if(!cp)fail('INVALID_TRANSITION','Cannot validate mission without a registered plan',422);
+   requireCoreAction(ctx,{operationKind:'mission.validate',missionId:mid,planVersion:cp.version,targetHash:cp.hash});
    if(input.expectedPlanVersion!==undefined&&input.expectedPlanVersion!==cp.version)fail('REVISION_CONFLICT','Plan version changed; review the current plan before validating',409,true);
    if(input.expectedPlanHash!==undefined&&input.expectedPlanHash!==cp.hash)fail('REVISION_CONFLICT','Plan hash changed; review the current plan before validating',409,true);
    const body=JSON.parse(r.body);

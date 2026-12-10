@@ -93,6 +93,8 @@ export function evaluateAuthorization({
 
  if(!authenticated){
   blockers.push('Authenticated project principal required');reason=blockers[0];
+ }else if(approval&&!hasValidApproval){
+  blockers.push('Supplied approval is revoked, stale or does not bind this operation');reason=blockers[0];
  }else if(!requiresApproval){
   authorized=true;
   reason=`${computedRisk} authorized under autonomy profile "${autonomyProfile}"`;
@@ -134,6 +136,14 @@ export function evaluateAuthorization({
  };
 }
 
+// Production boundary: arguments are assembled by Core from validated state.
+// Never pass client-provided profile, risk, grants or independent-review flags.
+export function requireCoreAction(ctx,{operationKind,targetPaths=[],targetHash=null,missionId=null,planVersion=null}={}){
+ const decision=evaluateAuthorization({actor:ctx,operationKind,targetPaths,targetHash,missionId,planVersion,autonomyProfile:'balanced',efficiencyProfile:'balanced',independentReviewSatisfied:false});
+ if(!decision.authorized)fail('POLICY_DENIED',decision.reason,403);
+ return {policyDigest,computedRisk:decision.computedRisk,authority:ctx.principalId,requiresApproval:decision.requiresApproval,requiresIndependentReview:decision.requiresIndependentReview,targetHash,missionId,planVersion};
+}
+
 export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
  ensureV6SchemaGroup(db, 'policyApprovals');
 
@@ -155,7 +165,7 @@ export function openPolicyApprovals(db,{now=()=>new Date().toISOString()}={}){
  function view(row){
   if(!row)fail('NOT_FOUND','Policy approval not found',404);
   const b=JSON.parse(row.body);
-  if(digest(b)!==row.body_hash||b.projectId!==row.project_id||b.approvalId!==row.approval_id)fail('INTEGRITY_FAILED','Policy approval tampered',422);
+  if(digest(b)!==row.body_hash||b.projectId!==row.project_id||b.approvalId!==row.approval_id||b.state!==row.state||b.revision!==row.revision||b.operationKind!==row.operation_kind||b.targetHash!==row.target_hash||(b.planVersion??null)!==(row.plan_version??null))fail('INTEGRITY_FAILED','Policy approval tampered',422);
   return {...b,approvalHash:row.body_hash};
  }
 

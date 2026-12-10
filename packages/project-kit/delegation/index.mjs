@@ -280,6 +280,7 @@ export function openDelegations(dbOrPath) {
         revision: 1,
         leaseExpiresAt: now + ttlMs,
         updatedAt: now,
+        ...(opts.policyReceipt?{policyReceipt:opts.policyReceipt}:{}),
         cooperativeNotice: COOPERATIVE_BOUNDARY_NOTE
       };
 

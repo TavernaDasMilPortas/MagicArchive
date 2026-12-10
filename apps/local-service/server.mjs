@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import {openOperations} from './services/operations.mjs';
 import {openMissions} from './services/missions.mjs';
+import {requireCoreAction} from './services/policy.mjs';
 import {openCouncil} from './services/council.mjs';
 import {openManagedWorktrees} from './services/managed-worktrees.mjs';
 import {openControlledExperiments} from './services/controlled-experiments.mjs';
@@ -703,6 +704,7 @@ const server = createServer(async (req, res) => {
       if(cand.successorOf&&(a.expectedCandidateRevision!==cand.revision||a.version!==cand.version||a.expectedHash!==cand.approvedHash))throw new CommandError('REVISION_CONFLICT','Successor install requires exact revision, version and approved hash',409);
       const staged=getCandidateDiff(data,project,conf.root,cid,a.version??cand.version??undefined);
       if(!staged.integrityOk||staged.computedHash!==cand.approvedHash)throw new CommandError('REVISION_CONFLICT','Staged package differs from approved hash',409);
+      requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'candidate.install',targetPaths:staged.diff.map(f=>f.path),targetHash:cand.approvedHash});
       const replacesExisting=Boolean(cand.successorOf)||staged.diff.some(f=>f.action==='modify');
       const gateProof=promotionGate.requireInstall({projectId:project,kind:'local_user',principalId:'local-user'},{candidateId:cid,packageHash:cand.approvedHash,gateId:a.gateId,gateHash:a.gateHash,replacesExisting});
       if(cand.successorOf&&(!gateProof||gateProof.version!==cand.version))throw new CommandError('POLICY_DENIED','Successor requires exact behavioral promotion gate',403);
@@ -779,14 +781,20 @@ const server = createServer(async (req, res) => {
       if (demo) return json(res, 403, { error: 'Demo cannot reserve real workspace leases' });
       if (!conf) throw Error('Project not registered');
       const a = await body(req);
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
+      // Risk is derived from the actual cooperative WRITE scope, not the
+      // caller's risk label or claimed reviewer. Durable writes still have
+      // the existing stronger independent-review gate below.
+      const writePaths=a.writeScope??[];
+      if(!Array.isArray(writePaths)||writePaths.length>100||writePaths.some(p=>typeof p!=='string'))throw new CommandError('INVALID_INPUT','Invalid delegation write scope',400);
+      const policyReceipt=requireCoreAction(ctx,{operationKind:'delegation.reserve',targetPaths:writePaths});
       const durable=a.missionId?store.db.prepare('SELECT project_id FROM missions WHERE mission_id=?').get(a.missionId):null;
       if(durable){
         if(durable.project_id!==project)throw new CommandError('SCOPE_DENIED','Mission belongs to another project',403);
-        const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
         const resume=missions.resume(ctx,a.missionId);
         guardMissionLease(resume,a,planStrategy(resume,missions.results(ctx,a.missionId),resume.leaseReconciliation));
       }
-      return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project }));
+      return json(res, 200, delegations.reserveTask(conf.root, { ...a, projectId: project, risk:['R3','R4'].includes(policyReceipt.computedRisk)?'high':a.risk },{policyReceipt}));
     }
     if (req.method === 'POST' && u.pathname === '/api/delegations/renew') {
       const a = await body(req);
