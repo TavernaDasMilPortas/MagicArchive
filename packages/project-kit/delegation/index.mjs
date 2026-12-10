@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, lstatSync, realpathSync, mkdirSync } from 'node:fs';
-import { dirname, join, resolve, relative, sep } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { id } from '../../domain/index.mjs';
 import {normalizeSafeRelPath,resolveSafeProjectPath} from '../safe-path.mjs';
@@ -42,9 +42,10 @@ export function normalizeScopedPath(rawPath, projectRoot = null) {
 
 export function expandCompoundAssetPaths(normalizedPath) {
   const out = new Set([normalizedPath]);
-  if (normalizedPath.endsWith('.meta')) {
+  const key=normalizedPath.toLowerCase();
+  if (key.endsWith('.meta')) {
     out.add(normalizedPath.slice(0, -5));
-  } else if (COMPOUND_ASSET_EXTS.some(ext => normalizedPath.endsWith(ext))) {
+  } else if (COMPOUND_ASSET_EXTS.some(ext => key.endsWith(ext))) {
     out.add(normalizedPath + '.meta');
   }
   return [...out];
@@ -209,6 +210,9 @@ export function openDelegations(dbOrPath) {
       throw new Error('Delegation contract requires goal and acceptance');
     }
 
+    for(const field of ['paths','readScope','writeScope']){
+      if(contract[field]!==undefined&&(!Array.isArray(contract[field])||contract[field].length>100||contract[field].some(p=>typeof p!=='string')))throw Error('Invalid bounded delegation '+field);
+    }
     const paths = (Array.isArray(contract.paths) ? contract.paths : []).map(p => normalizeScopedPath(p, projectRoot));
     const readScope = Array.isArray(contract.readScope) ? contract.readScope.map(p => normalizeScopedPath(p, projectRoot)) : [...paths];
     const writeScope = (Array.isArray(contract.writeScope) ? contract.writeScope : []).map(p => normalizeScopedPath(p, projectRoot));
