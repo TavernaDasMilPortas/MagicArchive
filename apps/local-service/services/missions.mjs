@@ -102,9 +102,9 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    }
   }
   const staleHomologation=Boolean(body.humanHomologation?.approved&&cp&&body.humanHomologation?.planVersion!==undefined&&body.humanHomologation.planVersion!==cp.version);
-  const canValidate=['implemented','review'].includes(r.state)&&Boolean(cp)&&blockingTasks.length===0&&failedHumanCriteria.length===0&&failedTechnicalCriteria.length===0;
+  const canValidate=['implemented','review'].includes(r.state)&&Boolean(cp)&&blockingTasks.length===0&&failedHumanCriteria.length===0&&failedTechnicalCriteria.length===0&&pendingTechnicalCriteria.length===0;
   const canArchive=r.state!=='archived'&&r.state!=='executing';
-  const nextAction=r.state==='archived'?'archived_read_only':!cp?'register_plan':blockingTasks.length?'acknowledge_blocking_questions':(failedHumanCriteria.length||failedTechnicalCriteria.length)?'resolve_failed_criteria':r.state==='validated'?'archive_mission':canValidate?'human_validate_mission':openRuns.length?'finish_open_runs':'continue_mission_lifecycle';
+  const nextAction=r.state==='archived'?'archived_read_only':!cp?'register_plan':blockingTasks.length?'acknowledge_blocking_questions':(failedHumanCriteria.length||failedTechnicalCriteria.length)?'resolve_failed_criteria':r.state==='validated'?'archive_mission':pendingTechnicalCriteria.length?'collect_technical_evidence':canValidate?'human_validate_mission':openRuns.length?'finish_open_runs':'continue_mission_lifecycle';
   return {
    runFinished:openRuns.length===0,
    openRunIds:openRuns.map(x=>x.runId),
@@ -380,6 +380,8 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    const gates=computeClosureGates(pid,r,body,cp,blockers(pid,r),[]);
    if(gates.failedHumanCriteria.length)fail('INVALID_TRANSITION',`Failed human criterion blocks validation: ${gates.failedHumanCriteria.map(x=>x.criterionId).join(', ')}`,422);
    if(gates.failedTechnicalCriteria.length)fail('INVALID_TRANSITION',`Failed technical criterion blocks validation: ${gates.failedTechnicalCriteria.map(x=>x.criterionId).join(', ')}`,422);
+   if(gates.pendingTechnicalCriteria.length)fail('INVALID_TRANSITION',`Missing technical evidence blocks validation: ${gates.pendingTechnicalCriteria.map(x=>x.criterionId).join(', ')}`,422);
+   if(gates.pendingHumanCriteria.length)fail('INVALID_TRANSITION',`Pending human criteria block validation: ${gates.pendingHumanCriteria.map(x=>x.criterionId).join(', ')}`,422);
    body.humanHomologation={approved:true,planVersion:cp.version,planHash:cp.hash,missionRevision:r.revision+1,reason,evidenceRefs:refs,groupedAcceptedCriteria,actor:'local-user',at:now()};
    const next=update(r,'validated',body);
    journal(ctx,next,'state_changed',{from:r.state,to:'validated',reason,planVersion:cp.version,planHash:cp.hash,actor:'local-user',revision:next.revision},events,refs);

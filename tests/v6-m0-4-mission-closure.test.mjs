@@ -67,6 +67,9 @@ test('M0.4: closure gates separate run finished, implemented, validated, archive
 
     m = missions.transition(agentCtx, m.missionId, { expectedRevision: m.revision, targetState: 'executing', reason: 'Start' }, 'm04-exec');
     m = missions.transition(agentCtx, m.missionId, { expectedRevision: m.revision, targetState: 'review', reason: 'Check' }, 'm04-rev');
+    assert.equal(missions.diagnose(userCtx,m.missionId).closureGates.canValidate,false);
+    assert.throws(()=>missions.validate(userCtx,m.missionId,{expectedRevision:m.revision,reason:'Missing technical result',acceptAllHumanCriteria:true},'m04-missing-tech'),e=>e.code==='INVALID_TRANSITION'&&/Missing technical evidence/.test(e.message));
+    assert.equal(missions.read(userCtx,m.missionId).state,'review');
     const chk = missions.checkCriterion(agentCtx, m.missionId, { expectedRevision: m.revision, planVersion: 1, taskId: 't1', criterionId: 'c-tech' }, 'm04-chk');
     assert.equal(chk.accepted, true);
     m = missions.transition(agentCtx, m.missionId, { expectedRevision: m.revision, targetState: 'implemented', reason: 'M2 implemented' }, 'm04-impl');
@@ -118,6 +121,7 @@ test('M0.4: closure gates separate run finished, implemented, validated, archive
       err => err.code === 'NOT_FOUND'
     );
 
+    assert.throws(()=>missions.validate(userCtx,m.missionId,{expectedRevision:m.revision,reason:'Missing human evidence'},'m04-missing-human'),e=>e.code==='INVALID_TRANSITION'&&/Pending human criteria/.test(e.message));
     // 5. Grouped human criteria acceptance + validation + idempotent retry + restart persistence
     const validated = missions.validate(userCtx, m.missionId, {
       expectedRevision: m.revision,

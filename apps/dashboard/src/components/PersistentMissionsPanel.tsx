@@ -139,7 +139,7 @@ export function PersistentMissionsPanel({project,token,onError}:{project:string;
     {details.mission.archive&&<p className="meta">Arquivo oficial: {details.mission.archive.closureKind} (origem: {details.mission.archive.archivedFromState})</p>}
     <div className="btn-row">
      <button disabled={busy} onClick={()=>void load(details.mission.missionId).catch(e=>onError(String(e)))}>Atualizar missão</button>
-     {canValidate&&<button disabled={busy} className="btn-gold" onClick={()=>void validateMission(false)}>Validar missão (Homologação humana)</button>}
+     {canValidate&&pendingHumanCount===0&&<button disabled={busy} className="btn-gold" onClick={()=>void validateMission(false)}>Validar missão (Homologação humana)</button>}
      {canValidate&&pendingHumanCount>0&&<button disabled={busy} onClick={()=>void validateMission(true)}>Homologar + aceitar {pendingHumanCount} critério(s) humano(s)</button>}
      {canArchive&&<button disabled={busy} onClick={()=>void archiveMission()}>Arquivar missão</button>}
     </div>
