@@ -153,6 +153,8 @@ test('V5.5.4 Hotfix: Core endpoints enforce auth/CAS for curation v2, candidate.
       reason: 'Pronto para revisão',
       idempotencyKey: 'hf-rev-1'
     });
+    const checked=await mcp.call('check_mission_criterion',{missionId:mission.missionId,expectedRevision:revMissionRes.revision,planVersion:1,taskId:'t1',criterionId:'c-tech',idempotencyKey:'hf-check-tech'});
+    assert.equal(checked.accepted,true);
     const implRes = await mcp.call('transition_mission', {
       missionId: mission.missionId,
       expectedRevision: revMissionRes.revision,

@@ -191,7 +191,7 @@ test('CLOSE-04: real mission store binds temporary reservations atomically, enfo
   assert.equal(used.budget.usedTasks,1);
   assert.equal(d.temporaryMage.hostInvoked,false);
   assert.throws(()=>delegations.reserveTask(root,{...base,delegationId:'temp-lease-2'},options),{code:'CAPACITY_EXCEEDED'});
-  assert.equal(delegations.listDelegations(projectId).length,1);
+  assert.equal(delegations.listDelegations(projectId,{now:clock}).length,1);
   assert.throws(()=>svc.archive(ctx,{temporaryId:used.temporaryId,expectedRevision:used.revision,reason:'Still live'}),{code:'POLICY_DENIED'});
   assert.throws(()=>svc.recordExperience(ctx,{temporaryId:used.temporaryId,summary:'Unproven',evidenceRefs:['invented']}),{code:'INSUFFICIENT_EVIDENCE'});
   clock+=11000;

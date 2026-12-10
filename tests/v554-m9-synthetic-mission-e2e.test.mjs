@@ -245,7 +245,7 @@ test('M9: full synthetic pilot mission over live MCP stdio + Core HTTP succeeds 
     const valRes = await fetch(`http://127.0.0.1:${port}/api/v1/missions/${m.missionId}/validate?project=${pid}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json', 'Idempotency-Key': 'e2e-val' },
-      body: JSON.stringify({ expectedRevision: m.revision, reason: 'E2E homologated', evidenceRefs: ['e2e-test'] })
+      body: JSON.stringify({ expectedRevision: m.revision, reason: 'E2E homologated (synthetic fixture)', acceptAllHumanCriteria:true, evidenceRefs: ['e2e-test'] })
     });
     assert.equal(valRes.status, 200);
     const valBody = await valRes.json();
