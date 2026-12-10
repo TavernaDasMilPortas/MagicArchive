@@ -32,3 +32,20 @@ test('Inline projection uses the mission/task scope and does not approve',async(
  assert.throws(()=>portalSnapshot({...args,expectedProjectId:'wrong'},projectId,call,'open_arcane_decision'),/INVALID/);
  assert.equal(portalTools(projectId).find(t=>t.name==='open_arcane_decision')._meta['com.google.antigravity/ui'].entrypoints[0].type,'inline');
 });
+
+test('N3 Guild and Council dossiers expose only allowlisted facts and pending ascensions',()=>{
+ const v=buildArcaneDesk({projectId},{...sources,
+  catalog:()=>({agents:[{id:'mage',title:'Mago',definition:{artifactKind:'agent_definition',version:2,ownershipPaths:['Assets/Combat'],secret:'SECRET'},projection:{hostDiscoveryStatus:'materialized_only'}}]}),
+  temporaryMages:()=>[{temporaryId:'temp-a',state:'ascension_proposed',missionId:'m1',genealogy:{parentDefinitionId:'mage'},ascensionProposal:{targetPermanentId:'mage-new',secret:'SECRET'}}],
+  council:()=>({items:[{requestId:'c1',tier:'technical',question:'Revisar',state:'open',opinions:[{secret:'SECRET'}],divergences:[],revision:2}]})
+ });
+ assert.equal(v.guild.items.length,2);
+ assert(v.guild.items[0].facts.some(f=>f.value==='materialized_only'));
+ assert(v.guild.items[1].facts.some(f=>f.value==='mage-new'));
+ assert(v.attention.items.some(x=>x.id==='temp-a'));
+ assert(v.council.items[0].facts.some(f=>f.value==='technical'));
+ assert(!JSON.stringify(v).includes('SECRET'));
+ const partial=buildArcaneDesk({projectId},{...sources,temporaryMages:()=>{throw Error('SECRET')}});
+ assert.equal(partial.guild.partial,true);
+ assert.equal(partial.attention.partial,true);
+});
