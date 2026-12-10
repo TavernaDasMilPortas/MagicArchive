@@ -291,6 +291,8 @@ export function rollbackAgentMaterialization({
   if(items.slice(idx+1).some(x=>x.definitionId===entry.definitionId&&x.hostProjectionSurface===entry.hostProjectionSurface&&x.state!=='rolled_back'))fail('REVISION_CONFLICT','Reconcile the latest projection first',409);
 
   const allowedPrefixes = ['docs/magicarchive/agents/', '.agents/agents/'];
+  const expected=[entry.hostProjectionSurface+'/'+entry.definitionId+'.md',entry.hostProjectionSurface+'/'+entry.definitionId+(entry.hostProjectionSurface==='.agents/agents'?'.manifest.json':'.json')];
+  if(!['docs/magicarchive/agents','.agents/agents'].includes(entry.hostProjectionSurface)||!Array.isArray(entry.files)||entry.files.length!==2||new Set(entry.files.map(f=>f.path)).size!==2||entry.files.some(f=>!expected.includes(f.path)||(f.priorContent===null?f.priorHash!==null:typeof f.priorContent!=='string'||sha256(f.priorContent)!==f.priorHash)))fail('INTEGRITY_FAILED','Invalid rollback journal artifact',422);
   for (const f of entry.files) {
     const { fullPath } = resolveSafeProjectPath(root, f.path, { allowedPrefixes });
     const liveHash = existsSync(fullPath) ? sha256(readFileSync(fullPath, 'utf8')) : null;
