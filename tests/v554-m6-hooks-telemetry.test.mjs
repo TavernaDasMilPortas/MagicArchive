@@ -237,6 +237,25 @@ test('M6: hooks resolve MAGICARCHIVE_PLUGIN_DATA & LOCALAPPDATA fallback, correl
     const listed=await callCouncil();
     assert.equal(listed.status,200);assert.equal(listed.body.items.length,1);
 
+    // Exercise the public MCP contracts as well as the HTTP boundary.
+    const requests=await caller.call('list_council_requests',{missionId:m.missionId});
+    assert.equal(requests.items.length,1);
+    const second=await caller.call('open_council_request',{...councilInput,requestId:'cnl-mcp'});
+    assert.equal(second.planHash,m.plan.hash);
+    const mcpOpinion=await caller.call('submit_council_opinion',{requestId:'cnl-mcp',expectedRevision:second.revision,authorId:'guild.archmage',recommendation:'Read-only fixture opinion',evidenceRefs:[]});
+    assert.equal(mcpOpinion.opinions[0].independentEvaluation,false);
+    const preview=await caller.call('plan_orchestration',{missionId:m.missionId});
+    assert.equal(preview.planning.planHash,m.plan.hash);
+    assert.equal(preview.planning.executionAuthorized,false);
+    assert.equal(preview.planning.hostConcurrency,null);
+    assert.equal(preview.planning.governor.quota.status,'unknown');
+    assert.deepEqual(preview.planning.team.unknownTaskIds,['t1']);
+    const recorded=await caller.call('record_mission_strategy',{missionId:m.missionId,expectedRevision:current.mission.revision,reason:'Persist Core planning fixture',idempotencyKey:'m6-oracle-record'});
+    assert.equal(recorded.planning.planningHash,preview.planning.planningHash);
+    assert.equal(recorded.executionAuthorized,false);
+    const timeline=await caller.call('list_mission_strategy',{missionId:m.missionId});
+    assert.ok(timeline.items.some(x=>x.eventId===recorded.eventId&&x.payload.planning.planningHash===recorded.planning.planningHash));
+
     const caps = await caller.call('get_companion_capabilities', {});
     assert.equal(caps.core.hookDiagnostics.eventsObserved, 1);
   } finally {
