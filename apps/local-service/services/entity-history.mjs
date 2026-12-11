@@ -10,7 +10,7 @@ import {buildGenealogy} from '../../../packages/project-kit/academy/genealogy.mj
 const compare=(a,b)=>a<b?-1:a>b?1:0;
 const version=v=>{if(!Number.isSafeInteger(v)||v<1)fail('INVALID_INPUT','Positive version required');return v};
 export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date().toISOString()}={}){
- function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind))fail('POLICY_DENIED','Project actor required',403);return identifier(ctx.projectId)}
+ function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project actor required',403);return identifier(ctx.projectId)}
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Local user review required',403);return project(ctx)}
  function row(p,id,v){const r=db.prepare('SELECT * FROM academy_entity_versions WHERE project_id=? AND entity_id=? AND version=?').get(p,id,v);if(!r)fail('NOT_FOUND','Entity version not found',404);return r}
  function decode(r){

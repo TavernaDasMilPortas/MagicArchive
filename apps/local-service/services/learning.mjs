@@ -22,7 +22,7 @@ function projectObservation(r,p){
  return {...record,sourceHash:digest(source),experienceHash:digest(record)};
 }
 export function openLearning(db){
- function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind))fail('POLICY_DENIED','Project actor required',403);return identifier(ctx.projectId)}
+ function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project actor required',403);return identifier(ctx.projectId)}
  function list(ctx,{missionId,limit=50,cursor=0}={}){
   const p=project(ctx);if(missionId!==undefined)identifier(missionId);
   if(!Number.isSafeInteger(limit)||limit<1||limit>200||!Number.isSafeInteger(cursor)||cursor<0)fail('INVALID_INPUT','Invalid learning page');

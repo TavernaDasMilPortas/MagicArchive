@@ -8,9 +8,10 @@ const id=v=>{identifier(v);if(!/^[a-z][a-z0-9-]{0,63}$/.test(v))fail('INVALID_IN
 const licenseSet=new Set(['CC0-1.0','CC-BY-4.0','MIT','Apache-2.0','BSD-2-Clause','BSD-3-Clause']);
 function sanitized(v,limit,privateIds){
  const s=shortText(v,limit),normalized=s.normalize('NFKC').toLowerCase();
+ // Reject invisible formatting rather than letting it split screened tokens.
  // Deliberately conservative review prefilter. Never a guarantee against
  // hidden identifiers, copyright issues, encoded secrets or semantic leakage.
- if(/[\\/<>@`{}\[\]\r\n]/.test(s)||/\b(?:https?:|file:|bearer\b|password\s*[:=]|api[_ -]?key\s*[:=]|token\s*[:=]|sk-[a-z0-9]{12,}|gh[pousr]_[a-z0-9]{12,}|[a-f0-9]{32,})/i.test(s)||privateIds.some(x=>x.length>=4&&normalized.includes(x.normalize('NFKC').toLowerCase())))fail('PRIVACY_REVIEW_REQUIRED','Possible private identifier, path, code or secret; revise generalized text',422);
+ if(/[\\/<>@`{}\[\]\r\n]/.test(normalized)||/\p{Cf}/u.test(s)||/\b(?:https?:|file:|bearer\b|password\s*[:=]|api[_ -]?key\s*[:=]|token\s*[:=]|sk-[a-z0-9]{12,}|gh[pousr]_[a-z0-9]{12,}|[a-f0-9]{32,})/i.test(normalized)||privateIds.some(x=>x.length>=4&&normalized.includes(x.normalize('NFKC').toLowerCase())))fail('PRIVACY_REVIEW_REQUIRED','Possible private identifier, path, code or secret; revise generalized text',422);
  return s;
 }
 function compatible(scope,observed){
@@ -43,7 +44,7 @@ export function openGlobalGuild(db,{entityHistory,rootFor,evaluations,now=()=>ne
   const scope=input.scope.kind==='universal'&&input.scope.version===undefined?{kind:'universal'}:input.scope.kind==='unity'&&typeof input.scope.version==='string'&&/^\d+\.\d+\.\d+[abfp]\d+$/.test(input.scope.version)?{kind:'unity',version:input.scope.version}:null;
   if(!scope)fail('INVALID_INPUT','Universal or exact Unity version scope required');
   if(!Array.isArray(input.competencies)||input.competencies.length<1||input.competencies.length>20)fail('INVALID_INPUT','Bounded competencies required');
-  const content={scope,title:sanitized(input.title,100,privateIds),summary:sanitized(input.summary,2000,privateIds),competencies:[...new Set(input.competencies.map(v=>sanitized(v,80,privateIds)))].sort(),license:input.license,kind:local.kind,role:local.role};
+  const content={scope,title:sanitized(input.title,100,privateIds),summary:sanitized(input.summary,2000,privateIds),competencies:[...new Set(input.competencies.map(v=>sanitized(v,80,privateIds)))].sort(),license:input.license,kind:sanitized(local.kind,80,privateIds),role:sanitized(local.role,80,privateIds)};
   // Source identity and hash never occur in shared rows. No source copying.
   const privateRef={entityId:local.entityId,version:local.version,snapshotHash:local.snapshotHash};
   const requestHash=digest({content,privateRef});
@@ -151,7 +152,7 @@ export function openGlobalGuild(db,{entityHistory,rootFor,evaluations,now=()=>ne
   return tx(()=>{if(adoptionRow(p,g,v)?.body_hash!==recordHash)fail('REVISION_CONFLICT','Adoption changed',409);db.prepare('INSERT INTO guild_summary_adoptions VALUES(?,?,?,?,?,?)').run(p,g,v,b.revision,JSON.stringify(b),digest(b));return {...record(adoptionRow(p,g,v),'adoption'),executionAuthorized:false}});
  }
  function readSummary(ctx,g,v){
-  if(!ctx||!['project_agent','local_user'].includes(ctx.kind))fail('POLICY_DENIED','Project actor required',403);
+  if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project actor required',403);
   const p=identifier(ctx.projectId),global=decode(row(g,v)),a=active(g,v,global),local=record(adoptionRow(p,g,v),'adoption');
   if(!local||local.state!=='adopted'||local.globalHash!==global.globalHash||local.approvalHash!==a.recordHash)fail('POLICY_DENIED','Explicit local adoption required',403);
   const comp=compatible(global.scope,unityVersion(rootFor(p)));if(!comp.startsWith('compatible'))fail('INCOMPATIBLE','Local scope no longer compatible',422);

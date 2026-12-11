@@ -23,7 +23,7 @@ test('G01/G02/G03/G05: explicit global identity and private provenance; local al
   const localA=archive(a),localB=archive(b),source={entityId,version:1,snapshotHash:localA.snapshotHash};
   const req={globalId:'inventory-principles',expectedVersion:0,source,scope:{kind:'unity',version:'6000.3.0f1'},title:'Inventory design',summary:'Keep ownership explicit and review item transitions.',competencies:['inventory'],license:'CC0-1.0',reviewedGeneralization:true};
   assert.throws(()=>guild.stage(agent,req),{code:'POLICY_DENIED'});
-  for(const summary of ['projectAlpha hidden','private-builder hidden','Assets/secret','token: secret'])assert.throws(()=>guild.stage(a,{...req,summary}),{code:'PRIVACY_REVIEW_REQUIRED'});
+  for(const summary of ['projectAlpha hidden','private-builder hidden','Assets/secret','token: secret','ｔｏｋｅｎ： secret','Assets／secret','to\u200bken: secret'])assert.throws(()=>guild.stage(a,{...req,summary}),{code:'PRIVACY_REVIEW_REQUIRED'});
   assert.throws(()=>guild.stage(a,{...req,globalId:'private-builder'}),{code:'PRIVACY_REVIEW_REQUIRED'});
   assert.throws(()=>guild.stage(a,{...req,license:'unknown'}),{code:'PRIVACY_REVIEW_REQUIRED'});
   const global=guild.stage(a,req);assert.equal(global.contextEligible,false);assert.equal(guild.stage(a,req).globalHash,global.globalHash);

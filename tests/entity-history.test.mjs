@@ -32,7 +32,9 @@ test('B05/B07/B09: immutable archived versions, project-local ancestry and hash-
   const child={entityId:'child',version:1,expectedLatestVersion:0,expectedHash:other.packageHash,parents:[parent],reason:'Declared derivation'};
   assert.equal(history.register(user,child).parents[0].entityId,'mage');
   assert.throws(()=>history.register({...user,projectId:'q'},child),{code:'NOT_FOUND'});
-  assert.equal(history.list({...agent,projectId:'q'}).items.length,0);
+  assert.throws(()=>history.list({...agent,projectId:'q'}),{code:'POLICY_DENIED'});
+  assert.equal(history.list({...agent,projectId:'q',principalId:'agent:q'}).items.length,0);
+  assert.throws(()=>history.read({...agent,principalId:'agent:q'},'mage',1),{code:'POLICY_DENIED'});
   assert.throws(()=>history.source(agent,'mage',1,'.agents/skills/mage/SKILL.md'),{code:'POLICY_DENIED'});
   const path='.agents/skills/mage/SKILL.md';mkdirSync(join(root,'.agents/skills/mage'),{recursive:true});writeFileSync(join(root,path),'Human edited');
   const req={entityId:'mage',version:1,expectedSnapshotHash:first.snapshotHash};

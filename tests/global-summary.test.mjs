@@ -27,6 +27,7 @@ test('G04: exact approved summary only, cross-project adoption and revocation wi
  const adopt={globalId:g.globalId,version:1,expectedGlobalHash:g.globalHash,expectedApprovalHash:approved.approvalHash,expectedRevision:0,confirmLocalUse:true};
  assert.throws(()=>guild.adoptSummary(agent,adopt),{code:'POLICY_DENIED'});assert.throws(()=>guild.readSummary(agent,g.globalId,1),{code:'POLICY_DENIED'});
  guild.adoptSummary(b,adopt);
+ for(const invalid of [{...agent,principalId:'agent:projectAlpha'},{...agent,principalId:undefined},{...b,principalId:'agent:projectBeta'}])assert.throws(()=>guild.readSummary(invalid,g.globalId,1),{code:'POLICY_DENIED'});
  const summary=guild.readSummary(agent,g.globalId,1),encoded=JSON.stringify(summary);
  for(const privateValue of [secret,'projectAlpha',id,e.snapshotHash,trial.trialId,manifest.packageHash])assert(!encoded.includes(privateValue));
  assert.equal(summary.summary,g.summary);assert.equal(summary.executionAuthorized,false);assert.equal(summary.competenceValidated,false);
