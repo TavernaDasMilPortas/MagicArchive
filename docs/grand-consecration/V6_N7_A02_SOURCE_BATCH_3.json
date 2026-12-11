@@ -1,0 +1,716 @@
+{
+  "baseline": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "batch": 3,
+  "files": [
+    {
+      "path": "apps/local-service/services/expedition-contributions.mjs",
+      "blob": "2684051f36fc867b9f43fa4f24dbcd7da0020c28",
+      "bytes": 14872,
+      "lineCount": 159,
+      "imports": [
+        "./scopes.mjs",
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/project-kit/safe-path.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertKey",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "shortText",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath",
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "corePolicyVersion",
+            "corePolicyDigest",
+            "requireCoreAction"
+          ]
+        }
+      ],
+      "exports": [
+        "openExpeditionContributions"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/expedition-control.mjs",
+      "blob": "424465ba061a328416888dfb568bc7d493edaaba",
+      "bytes": 10643,
+      "lineCount": 98,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "corePolicyVersion",
+            "corePolicyDigest"
+          ]
+        }
+      ],
+      "exports": [
+        "openExpeditionControl"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/expedition-desk.mjs",
+      "blob": "78090ab13b85911ad60333b2f10bd2fa3034bf5d",
+      "bytes": 4511,
+      "lineCount": 32,
+      "imports": [
+        "../../../packages/project-kit/checkers/expedition-static.mjs",
+        "../../../packages/domain/commands.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/project-kit/checkers/expedition-static.mjs",
+          "names": [
+            "expeditionGuardianContracts"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        }
+      ],
+      "exports": [
+        "expeditionDesk"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/expedition.mjs",
+      "blob": "215c0474837c22bd460885bd69cb31644a2b1312",
+      "bytes": 23243,
+      "lineCount": 195,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/project-kit/safe-path.mjs",
+        "../../../packages/project-kit/delegation/index.mjs",
+        "../../../packages/project-kit/delegation/dag-replan.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "assertKey",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "shortText",
+            "scopeAllows"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath",
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "packages/project-kit/delegation/index.mjs",
+          "names": [
+            "expandCompoundAssetPaths"
+          ]
+        },
+        {
+          "from": "packages/project-kit/delegation/dag-replan.mjs",
+          "names": [
+            "validateDagTopology"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "computeRiskLevel",
+            "requireCoreAction",
+            "corePolicyDigest",
+            "corePolicyVersion"
+          ]
+        }
+      ],
+      "exports": [
+        "openExpedition"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/forge-mission-use.mjs",
+      "blob": "8e6fccb4c86710f54d7d934053d45ce4f0b18178",
+      "bytes": 13087,
+      "lineCount": 112,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/tool-forge/rootless-sandbox.mjs",
+        "./scopes.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "shortText"
+          ]
+        },
+        {
+          "from": "packages/tool-forge/rootless-sandbox.mjs",
+          "names": [
+            "schemaMatches",
+            "sandboxEligible",
+            "openRootlessSandbox"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction",
+            "corePolicyDigest",
+            "corePolicyVersion"
+          ]
+        }
+      ],
+      "exports": [
+        "openForgeMissionUse"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/forge-trials.mjs",
+      "blob": "63e9786889b438e49101b97316b2fc8a3a6de96b",
+      "bytes": 10221,
+      "lineCount": 78,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/tool-forge/rootless-sandbox.mjs",
+        "./scopes.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "packages/tool-forge/rootless-sandbox.mjs",
+          "names": [
+            "schemaMatches",
+            "sandboxEligible",
+            "openRootlessSandbox"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction",
+            "corePolicyDigest",
+            "corePolicyVersion"
+          ]
+        }
+      ],
+      "exports": [
+        "openForgeTrials"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/foundation-job-authority.mjs",
+      "blob": "bbd7c5bb9891126f340bd26a3e2eccbfe6f286ba",
+      "bytes": 3065,
+      "lineCount": 32,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction",
+            "corePolicyDigest",
+            "corePolicyVersion"
+          ]
+        }
+      ],
+      "exports": [
+        "foundationJobProtection",
+        "authorizeFoundationJob",
+        "verifyFoundationJobAuthority"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/foundation-job-worker.mjs",
+      "blob": "aef74d2d6063a64c6d7938fd755b6523fbc62672",
+      "bytes": 12897,
+      "lineCount": 284,
+      "imports": [
+        "./foundation-job-authority.mjs",
+        "../../../packages/domain/index.mjs",
+        "../../../packages/project-kit/foundation/ritual.mjs",
+        "../../../packages/project-kit/foundation/guidance.mjs",
+        "../../../packages/project-kit/foundation/regeneration.mjs",
+        "../../../packages/project-kit/foundation/cache-telemetry.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/services/foundation-job-authority.mjs",
+          "names": [
+            "verifyFoundationJobAuthority"
+          ]
+        },
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "hash"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/ritual.mjs",
+          "names": [
+            "buildFoundationPreview",
+            "getFoundationStatus",
+            "materializeFoundation",
+            "recoverFoundationSession",
+            "reviseFoundationProposal",
+            "startOrResumeFoundation",
+            "submitPreviousFoundationReview"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/guidance.mjs",
+          "names": [
+            "openFoundationGuidance"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/regeneration.mjs",
+          "names": [
+            "planFoundationRegeneration"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/cache-telemetry.mjs",
+          "names": [
+            "recordFoundationTelemetry"
+          ]
+        }
+      ],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/foundation-jobs.mjs",
+      "blob": "73dc2c34120859a2b33b0289a1064c9705554157",
+      "bytes": 21132,
+      "lineCount": 403,
+      "imports": [
+        "../../../packages/domain/index.mjs",
+        "../../../packages/project-kit/foundation/revision-schema.mjs",
+        "../../../packages/project-kit/foundation/ritual.mjs",
+        "../../../packages/project-kit/foundation/guidance.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "id",
+            "hash"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/revision-schema.mjs",
+          "names": [
+            "assertRevisionSchema"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/ritual.mjs",
+          "names": [
+            "getFoundationStatus",
+            "assertRecoveryAllowed"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/guidance.mjs",
+          "names": [
+            "openFoundationGuidance"
+          ]
+        }
+      ],
+      "exports": [
+        "openFoundationJobs"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/foundation-revision-worker.mjs",
+      "blob": "004dae64277f041d65f3681e0ca428c2a3db9075",
+      "bytes": 2634,
+      "lineCount": 32,
+      "imports": [
+        "../../../packages/domain/index.mjs",
+        "./foundation-job-authority.mjs",
+        "../../../packages/project-kit/foundation/ritual.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "hash"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/foundation-job-authority.mjs",
+          "names": [
+            "verifyFoundationJobAuthority"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/ritual.mjs",
+          "names": [
+            "reviseFoundationProposal",
+            "getFoundationStatus"
+          ]
+        }
+      ],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/foundation-workbench.mjs",
+      "blob": "0bf01dc6d15c3134b9c0cda8dfe4877cb1ab40d0",
+      "bytes": 13834,
+      "lineCount": 95,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/project-kit/foundation/ritual.mjs",
+        "../../../packages/project-kit/foundation/quality-gates.mjs",
+        "../../../packages/project-kit/foundation/incremental-evolution.mjs",
+        "./foundation-job-authority.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "hashValue",
+            "identifier",
+            "shortText"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/ritual.mjs",
+          "names": [
+            "getFoundationStatus",
+            "buildFoundationPreview",
+            "approveFoundationProposal",
+            "confirmFoundationActivation",
+            "decideFoundationProposal",
+            "readPreviousFoundationReview"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/quality-gates.mjs",
+          "names": [
+            "evaluateFoundationQuality"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/incremental-evolution.mjs",
+          "names": [
+            "readIncrementalEvolution",
+            "previewIncrementalEvolution",
+            "applyIncrementalEvolution",
+            "rollbackIncrementalEvolution",
+            "rejectIncrementalEvolution"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/foundation-job-authority.mjs",
+          "names": [
+            "authorizeFoundationJob"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction",
+            "corePolicyVersion",
+            "corePolicyDigest"
+          ]
+        }
+      ],
+      "exports": [
+        "openFoundationWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/graduation-projection.mjs",
+      "blob": "7c308ec93ac875064befcc7e78a890e489708662",
+      "bytes": 2216,
+      "lineCount": 23,
+      "imports": [
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/domain/commands.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "fail"
+          ]
+        }
+      ],
+      "exports": [
+        "openGraduationProjection"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/http-authority.mjs",
+      "blob": "1311590211e516ddf46892707c9ad51f551cc1a8",
+      "bytes": 16346,
+      "lineCount": 401,
+      "imports": [
+        "../../../packages/domain/commands.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "fail"
+          ]
+        }
+      ],
+      "exports": [
+        "readRule",
+        "readInventory",
+        "mutationRule",
+        "mutationInventory",
+        "authorizeMutation",
+        "authenticateHttpPrincipal"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/human-intents.mjs",
+      "blob": "f021c876a2d30a8af305829cad215fed5f2341da",
+      "bytes": 28260,
+      "lineCount": 229,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertKey",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "shortText"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "corePolicyDigest",
+            "corePolicyVersion",
+            "requireCoreAction"
+          ]
+        }
+      ],
+      "exports": [
+        "HUMAN_INTENT_CONTRACT_VERSION",
+        "openHumanIntents"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/learning-curation.mjs",
+      "blob": "419dd50befa24624ac4f628234a7ea8025cb1abf",
+      "bytes": 35546,
+      "lineCount": 636,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "assertKey",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "shortText"
+          ]
+        }
+      ],
+      "exports": [
+        "openLearningCuration"
+      ],
+      "reexports": false,
+      "findings": []
+    }
+  ]
+}
