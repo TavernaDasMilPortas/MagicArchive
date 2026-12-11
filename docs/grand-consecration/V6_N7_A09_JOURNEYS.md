@@ -36,3 +36,7 @@ CI [48841283265](https://github.com/TavernaDasMilPortas/MagicArchive/actions/run
 ## Gates pendentes
 CI final Windows/Ubuntu/package. Consolidar cobertura comportamental de mutações, recuperação e projeções nativas. J01/J17/J19 têm gates transversais A.10/11; J18 real sem navegador exige fase B, não é demonstrado pelo fixture de missão. Flake CDP Windows A.12 permanece explícito. Nenhum requisito de host dispensado, nenhuma instalação/release/alteração de Fragmentos.
 
+
+## Gate A.09 encerrado — 11/12/2026
+
+SHA `ad6913765c7839c158f7011450b4f1863a23b091`, [CI 48844706790](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48844706790): Windows/Ubuntu success, package success, release skipped. Revisões 4663f64/03aba28/295d32d falharam no Windows por lock órfão após kill do processo de teste, não por perda de estado. A correção usa inspectOrphanLock + archiveOrphanLock com PID morto comprovado, hash e confirmação, testa negativas sem confirmação/hash divergente e conserva bytes originais. Jornadas M4 e M9 ampliadas e aprovadas. A.09 encerra a integração automatizada e índice das 19 jornadas; J01/J17/J19 manutenção/empacotamento A.10–11, estabilidade A.12, desempenho A.13, ledger final A.14 e RC A.15 continuam obrigatórios. J18 real sem navegador, dois PCs e aceite humano permanecem B. Sem prova de host inventada; sem instalação/release. A.10 liberado.
