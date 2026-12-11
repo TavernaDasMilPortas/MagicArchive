@@ -14,6 +14,20 @@ function safeTree(path){
  if(!s.isDirectory())throw Error('Unsupported file type in recovery tree');
  return {kind:'directory',children:readdirSync(path).sort().map(n=>[n,safeTree(join(path,n))])};
 }
+// An archived service lock is diagnostic metadata, never a library to merge.
+// Permit safe archives from a prior successful recovery when retrying into an otherwise empty root.
+export function assertFreshLibraryDestination(path,{ownLocks=false}={}){
+ const s=stat(path);if(!s)return;
+ if(!s.isDirectory()||s.isSymbolicLink())throw Error('Transfer destination must be a real new or empty data directory');
+ for(const name of readdirSync(path)){
+  if(ownLocks&&['service.lock','demo-service.lock'].includes(name))continue;
+  if(/^(?:demo-)?service\.lock\.orphan-[a-f0-9-]{36}$/.test(name)){
+   const file=join(path,name),entry=stat(file);
+   if(entry?.isFile()&&!entry.isSymbolicLink()&&entry.nlink===1&&entry.size<=65536)continue;
+  }
+  throw Error('Transfer destination must be a new or empty data directory; existing libraries are preserved');
+ }
+}
 function exactDir(path){const abs=resolve(path),s=stat(abs);if(!s?.isDirectory()||s.isSymbolicLink()||realpathSync(abs)!==abs)throw Error('Unsafe recovery directory');return abs}
 function inventory(root){return LIBRARY_IMPORT_PATHS.map(name=>({name,tree:safeTree(join(root,name))}))}
 function fingerprint(entries){return hash(JSON.stringify(entries))}
