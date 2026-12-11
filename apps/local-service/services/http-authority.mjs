@@ -174,6 +174,7 @@ const groups=[
     "paths": [
       "/api/delegations/suggest",
       "/api/v1/diagnostics/probe",
+      "/api/v1/portal/extras-action",
       "/api/v1/observatory/report",
       "/api/v1/chronicle/list",
       "/api/v1/chronicle/replay",
