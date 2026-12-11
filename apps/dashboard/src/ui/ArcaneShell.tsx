@@ -5,6 +5,7 @@ import {decodeDesk,groups,pages,pageForSurface,pageForItem,label,type Desk,type 
 import {ExpeditionPanel} from './ExpeditionPanel';
 import {FoundationWorkbench} from './FoundationWorkbench';
 import {LearningWorkbench} from './LearningWorkbench';
+import {ChronicleWorkbench} from './ChronicleWorkbench';
 import {LibraryWorkbench} from './LibraryWorkbench';
 import {DomainDecision} from './DomainDecision';
 import {Button,Panel,Notice,Metric,Status,ItemList,Dialog} from './components';
@@ -93,6 +94,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
     {active&&desk&&loc.page==='inbox'&&<Panel title="Decisões e pendências"><div className="aa-spread"><p className="aa-muted">Ordenação por bloqueio e prioridade. A página atual não representa todo o acervo.</p><label>Filtrar <select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Todas</option>{['intent','question','council','mission','learning','foundation','entity'].map(k=><option key={k} value={k}>{k}</option>)}</select></label></div>{desk.attention.partial&&<Notice kind="warn">Visão parcial: fontes indisponíveis.</Notice>}<ItemList section={{...filtered!,available:true}} onInspect={inspect}/></Panel>}
     {active&&desk&&!detail&&!learningPage&&pageItems[loc.page]&&<Panel title="Registros do Core">{pageItems[loc.page]?.partial&&<Notice kind="warn">Visão parcial: uma fonte de registros não respondeu.</Notice>}<ItemList section={pageItems[loc.page]} onInspect={inspect}/>{current.surface&&<Button onClick={()=>go({...loc,detail:true})}>Abrir inspeção detalhada</Button>}{loc.page==='tools'&&<p className="aa-muted">Unity: {desk.unity.available?label(desk.unity.status):'Indisponível'}. Execução não autorizada por esta consulta.</p>}</Panel>}
     {active&&desk&&loc.page==='tools'&&<Notice>Unity: {desk.unity.available?label(desk.unity.status):'Indisponível'}. Consultar a Forja não autoriza execução no Editor.</Notice>}
+    {active&&pin&&transport.current&&loc.page==='chronicle'&&<ChronicleWorkbench key={pin} projectId={pin} transport={transport.current}/>}
     {active&&pin&&transport.current&&loc.page==='library'&&<LibraryWorkbench key={pin} projectId={pin} transport={transport.current} refreshToken={stamp} initialQuery={loc.libraryQuery??''}/>}
     {active&&pin&&transport.current&&learningPage&&<LearningWorkbench key={pin+':'+loc.page} projectId={pin} transport={transport.current} section={loc.page==='tools'?'forge':'academy'} initialTab={loc.page==='evolution'?'curation':undefined} onChanged={()=>setStamp(n=>n+1)}/>}
     {active&&pin&&transport.current&&loc.page==='foundation'&&<FoundationWorkbench key={pin} projectId={pin} transport={transport.current}/>}

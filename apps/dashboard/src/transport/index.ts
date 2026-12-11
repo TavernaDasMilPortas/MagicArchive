@@ -266,6 +266,12 @@ export class LocalHttpTransport implements PortalTransport {
         const payload=post?{...v,dialog:{launched:false,reason:'local_http_no_gui'}}:v;
         return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
       }
+      if(name==='portal_chronicle_action'){
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        const action=String(args.action);if(!['list','replay','records'].includes(action))throw Error('INVALID_CHRONICLE_ACTION');
+        const res=await fetch(this.baseUrl+'/api/v1/chronicle/'+action+q,{headers,method:'POST',body:JSON.stringify(args.payload??{}),redirect:'error',signal:AbortSignal.timeout(30000)});
+        const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
+      }
       if(name==='portal_library_action'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const action=String(args.action),routes:Record<string,string>={catalog:'/api/v1/library/catalog',detail:'/api/v1/library/detail',search:'/api/v1/library/search',document:'/api/v1/library/document',context:'/api/v1/library/context'};

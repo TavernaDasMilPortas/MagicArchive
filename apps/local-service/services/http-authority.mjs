@@ -172,6 +172,9 @@ const groups=[
     "effect": "bounded_inspection_or_advice",
     "paths": [
       "/api/delegations/suggest",
+      "/api/v1/chronicle/list",
+      "/api/v1/chronicle/replay",
+      "/api/v1/chronicle/records",
       "/api/v1/library/catalog",
       "/api/v1/library/detail",
       "/api/v1/library/search",

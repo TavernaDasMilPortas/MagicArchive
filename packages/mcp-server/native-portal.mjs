@@ -26,6 +26,7 @@ export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_foundation_action',
   'portal_learning_action',
   'portal_library_action',
+  'portal_chronicle_action',
    'portal_request_task_authority',
   'portal_get_human_intent',
   'portal_get_current_task_intent',
@@ -65,6 +66,7 @@ export function appOnlyPortalTools(projectId) {
   const pin = { type: 'string', enum: [projectId], description: 'Pinned authorized project ID.' };
   const appMeta = { ui: { visibility: ['app'] } };
   return [
+    {name:'portal_chronicle_action',description:'Read project Chronicle, historical records and cursor replay only.',inputSchema:{type:'object',properties:{expectedProjectId:pin,action:{type:'string',enum:['list','replay','records']},payload:{type:'object'}},required:['expectedProjectId','action','payload'],additionalProperties:false},_meta:appMeta},
     {name:'portal_library_action',description:'Read-only project library, exact document inspection and selective Tear context. No installation or execution.',inputSchema:{type:'object',properties:{expectedProjectId:pin,action:{type:'string',enum:['catalog','detail','search','document','context']},payload:{type:'object'}},required:['expectedProjectId','action','payload'],additionalProperties:false},_meta:appMeta},
     {name:'portal_learning_action',description:'Read bounded Academy/Arsenal projections; stage only reviewable tool packages or request mission use. Never approves or executes.',inputSchema:{type:'object',properties:{expectedProjectId:pin,action:{type:'string',enum:['read','detail','stage','proposeUse']},payload:{type:'object'}},required:['expectedProjectId','action','payload'],additionalProperties:false},_meta:appMeta},
     {name:'portal_foundation_action',description:'Project-scoped Foundation workbench actions. No privileged approval or materialization.',inputSchema:{type:'object',properties:{expectedProjectId:pin,action:{type:'string',enum:["read","begin","scope","guildPrepare","guildSubmit","queue","job","cancel","preview","previewSelection","quality","reconcile","artifact","evolutionList","evolutionPropose","evolutionPreview"]},payload:{type:'object'}},required:['expectedProjectId','action','payload'],additionalProperties:false},_meta:appMeta},
