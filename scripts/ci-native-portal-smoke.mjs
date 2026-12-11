@@ -84,6 +84,13 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
         );
       }
       if(name==='portal_get_expedition'){const {expectedProjectId,...rest}=args;const v=mcp('get_expedition_desk',rest);return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]};}
+      if(name==='portal_observatory_report'||name==='portal_read_extras'||name==='portal_diagnostic_action'||name==='portal_chronicle_action'){
+        const {expectedProjectId,...rest}=args;
+        const tool=name==='portal_observatory_report'?'get_native_observatory':name==='portal_read_extras'?'read_arcane_extras':name==='portal_diagnostic_action'&&rest.action==='report'?'get_native_diagnostics':name==='portal_chronicle_action'&&rest.action==='list'?'list_arcane_chronicle':null;
+        if(!tool)throw Error('Fixture refuses action '+name);
+        const payload=name==='portal_diagnostic_action'?{}:name==='portal_chronicle_action'?rest.payload:rest;
+        const v=mcp(tool,payload);coreReads.push({tool,payload});return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]};
+      }
       if(name==='portal_get_desk'){const {expectedProjectId,...rest}=args;const v=mcp('get_arcane_desk',rest);return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]};}
       // The V6 workbenches use app-only routes. Forward only the exact
       // read-only actions exercised by this fixture to the real workspace MCP.
@@ -295,6 +302,22 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     assert(calls.includes('portal_get_expedition'));
     await frame.getByRole('button',{name:'Unity e Guardiões',exact:true}).click();
     await frame.getByRole('heading',{name:'Capacidades Unity',exact:true}).waitFor();
+    // Read actual canonical source receipts in the new operational workbenches.
+    await frame.locator('.aa-sidebar').getByRole('button',{name:'Observatório',exact:true}).click();
+    await frame.getByRole('heading',{name:'Observatório Arcano',exact:true}).waitFor();
+    await frame.getByRole('heading',{name:'Contexto e modelos',exact:true}).waitFor();
+    assert(coreReads.some(x=>x.tool==='get_native_observatory'));
+    await frame.locator('.aa-sidebar').getByRole('button',{name:'Acervo complementar',exact:true}).click();
+    await frame.getByLabel('Área',{exact:true}).selectOption('research');
+    await frame.getByRole('heading',{name:'Orçamento local de pesquisa',exact:true}).waitFor();
+    assert(coreReads.some(x=>x.tool==='read_arcane_extras'&&x.payload.section==='research'));
+    await frame.locator('.aa-sidebar').getByRole('button',{name:'Crônica',exact:true}).click();
+    await frame.getByRole('heading',{name:'Crônica Arcana',exact:true}).waitFor();
+    await frame.getByText(/Cursor fixado: \d+/).waitFor();
+    assert(coreReads.some(x=>x.tool==='list_arcane_chronicle'));
+    await frame.locator('.aa-sidebar').getByRole('button',{name:'Diagnóstico e recuperação',exact:true}).click();
+    await frame.getByRole('heading',{name:'Fontes de evidência',exact:true}).waitFor();
+    assert(coreReads.some(x=>x.tool==='get_native_diagnostics'));
     // Rooms & mission inspection
     // The Academy and Forge are now native workbenches, not detailed legacy rooms.
     for (const [label, heading] of [['Academia', 'Academia Arcana'], ['Forja e Unity', 'Arsenal e Forja']]) {
