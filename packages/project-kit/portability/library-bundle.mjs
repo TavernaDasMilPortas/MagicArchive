@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import {
+  constants,
   copyFileSync,
   cpSync,
   existsSync,
@@ -22,6 +23,7 @@ import { assertServiceStopped, acquireServiceLock } from '../../../scripts/servi
 import { inspectPortablePreferences } from './portable-preferences.mjs';
 import { LATEST_SCHEMA_VERSION } from '../../../apps/local-service/migrations.mjs';
 import { resolveSafeProjectPath, normalizeSafeRelPath, ensureSafeDirectory } from '../safe-path.mjs';
+import {digest} from '../../domain/commands.mjs';
 import { readPortableProjectIdentity, rebindProjectRoot } from '../project-identity.mjs';
 
 const BUNDLE_FORMAT_VERSION = 1;
@@ -238,6 +240,7 @@ export function importLibraryBundle({
   allowOverwrite = false,
   rotateTokens = true,
   requireEmptyDestination = false,
+  expectedManifestHash = null,
   _failAfterDbCopy = false
 } = {}) {
   if (!bundleDir || !dataDir) bundleFail('INVALID_INPUT', 'bundleDir and dataDir are required');
@@ -252,6 +255,8 @@ export function importLibraryBundle({
     bundleFail('BUNDLE_INVALID', 'Bundle missing bundle-manifest.json or library-manifest.json');
   }
 
+  const bundleManifestHash=sha256File(bundleManifestPath);
+  if(expectedManifestHash!==null&&expectedManifestHash!==bundleManifestHash)bundleFail('BUNDLE_TAMPERED','Bundle manifest changed after preview');
   const bundleManifest = readManifest(srcDir, 'bundle-manifest.json');
   const libManifest = readManifest(srcDir, 'library-manifest.json');
   if (!bundleManifest || bundleManifest.bundleFormatVersion !== BUNDLE_FORMAT_VERSION) {
@@ -390,6 +395,8 @@ export function importLibraryBundle({
   const preview = {
     projectFilesCount,
     projectFilesRestored:false,
+    bundleManifestHash,
+    libraryManifestHash:bundleManifest.libraryManifestSha256,
     imported: false,
     dryRun: true,
     ready: conflicts.length === 0,
@@ -519,10 +526,13 @@ export function importLibraryBundle({
       const db=new DatabaseSync(join(absData,name),{readOnly:true});
       try{if(JSON.stringify(inspectPortablePreferences(db))!==JSON.stringify(expected))bundleFail('IMPORT_VERIFY_FAILED','Preference revisions changed during rebind: '+name)}finally{db.close()}
     }
+    if(sha256File(bundleManifestPath)!==bundleManifestHash||sha256File(libManifestPath)!==bundleManifest.libraryManifestSha256)bundleFail('BUNDLE_TAMPERED','Manifest changed during import');
     // 5. Record non-secret transfer receipt
     const transferReceipt = {
       transferId: randomUUID(),
       direction: 'import',
+      bundleManifestHash,
+      libraryManifestHash:bundleManifest.libraryManifestSha256,
       importedAt: new Date().toISOString(),
       schemaVersion: bundleMaxSchema,
       operationalSettings,
@@ -568,4 +578,86 @@ export function importLibraryBundle({
     realLock.release();
     if(rollbackCreated&&!retainRollback&&!journalHash&&!existsSync(join(absData,IMPORT_RECOVERY_MARKER)))rmSync(rollbackDir,{recursive:true,force:true,maxRetries:10,retryDelay:50});
   }
+}
+
+
+// Compare the exact imported inventory against the currently bound clones.
+// Only read source/clone; reconciliation writes exclusively to a new review folder.
+function reconciliationState({bundleDir,dataDir}){
+ const src=realpathSync(resolve(bundleDir)),data=realpathSync(resolve(dataDir));
+ if(overlaps(src,data)||existsSync(join(data,IMPORT_RECOVERY_MARKER)))bundleFail('RECONCILIATION_BLOCKED','Complete offline recovery before reconciling');
+ const receipt=readManifest(data,'last-library-import.json');
+ const manifest=readManifest(src,'bundle-manifest.json'),library=readManifest(src,'library-manifest.json');
+ const bundleHash=sha256File(join(src,'bundle-manifest.json')),libraryHash=sha256File(join(src,'library-manifest.json'));
+ if(receipt.direction!=='import'||!HASH_RE.test(receipt.bundleManifestHash??'')||receipt.bundleManifestHash!==bundleHash||receipt.libraryManifestHash!==libraryHash||manifest.libraryManifestSha256!==libraryHash)bundleFail('RECONCILIATION_RECEIPT_MISMATCH','Select the exact bundle of the completed import (older receipts must be reconciled manually)');
+ validateInventory(src,manifest,library);
+ if(!Array.isArray(receipt.rebinds))bundleFail('RECONCILIATION_RECEIPT_MISMATCH','Missing imported project bindings');
+ const roots=new Map();
+ for(const b of manifest.projectBindings){
+  const match=receipt.rebinds.filter(x=>x.projectId===b.projectId);
+  if(match.length!==1||typeof match[0].root!=='string')bundleFail('RECONCILIATION_RECEIPT_MISMATCH','Missing exact imported project root');
+  const binding=match[0],root=resolve(binding.root),config=readManifest(data,'projects/'+b.projectId+'.json');
+  if(config.projectId!==b.projectId||typeof config.root!=='string'||resolve(config.root)!==root||config.projectUuid!==binding.projectUuid||binding.projectUuid!==b.projectUuid)bundleFail('RECONCILIATION_BINDING_CHANGED','Project binding changed since transfer: '+b.projectId);
+  if(!existsSync(root)||lstatSync(root).isSymbolicLink()||!lstatSync(root).isDirectory()||realpathSync(root)!==root||overlaps(root,src)||overlaps(root,data)||[...roots.values()].some(other=>overlaps(other,root)))bundleFail('RECONCILIATION_ROOT_UNSAFE','Clone missing, unsafe or overlapping: '+b.projectId);
+  const identity=readPortableProjectIdentity(root);
+  if(identity&&(identity.projectUuid!==b.projectUuid||(b.identityHash&&identity.identityHash!==b.identityHash)))bundleFail('PROJECT_IDENTITY_CONFLICT','Clone identity changed: '+b.projectId);
+  roots.set(b.projectId,root);
+ }
+ const files=[];
+ for(const entry of library.files.filter(e=>e.scope!=='local_data')){
+  const {full}=checkedFile(src,entry.destination);
+  if(sha256File(full)!==entry.sha256)bundleFail('BUNDLE_TAMPERED','Project artifact digest differs: '+entry.destination);
+  let status='missing',cloneHash=null;
+  try{
+   const path=resolveSafeProjectPath(roots.get(entry.scope),entry.path).fullPath;
+   if(existsSync(path)){
+    const st=lstatSync(path);
+    if(!st.isFile()||st.nlink!==1||st.size>32*1024*1024)status='unsafe_or_oversize';
+    else{cloneHash=sha256File(path);status=cloneHash===entry.sha256?'identical':'different';}
+   }
+  }catch{status='unsafe_or_oversize';}
+  files.push({id:entry.destination,projectId:entry.scope,path:entry.path,bundleHash:entry.sha256,cloneHash,status});
+ }
+ const counts={identical:0,missing:0,different:0,unsafe_or_oversize:0};
+ for(const file of files)counts[file.status]++;
+ const previewHash=digest({src,data,receiptHash:sha256File(join(data,'last-library-import.json')),bundleHash,libraryHash,roots:[...roots],files});
+ return {src,data,roots,files,counts,previewHash,transferId:receipt.transferId};
+}
+export function inspectLibraryReconciliation(input){
+ assertServiceStopped(input.dataDir,'library reconciliation');
+ const s=reconciliationState(input);
+ return {action:'reconcile-preview',transferId:s.transferId,previewHash:s.previewHash,files:s.files,counts:s.counts,cloneFilesModified:false};
+}
+export function stageLibraryReconciliation(input){
+ if(input.confirm!==true||!HASH_RE.test(input.expectedPreviewHash??'')||!Array.isArray(input.selection)||input.selection.length<1||input.selection.length>200||new Set(input.selection).size!==input.selection.length||typeof input.reviewDir!=='string'||!isAbsolute(input.reviewDir))bundleFail('INVALID_INPUT','Explicit selection, fresh review path and exact preview required');
+ assertServiceStopped(input.dataDir,'library reconciliation');
+ const lock=acquireServiceLock(input.dataDir,{port:null});let demo,staging=null,published=false;
+ try{
+  demo=acquireServiceLock(input.dataDir,{demo:true,port:null});
+  const s=reconciliationState(input);
+  if(s.previewHash!==input.expectedPreviewHash)bundleFail('RECONCILIATION_STALE','Bundle, receipt, bindings or clone files changed; review again');
+  const target=canonicalCandidate(input.reviewDir);
+  if(existsSync(target)||[s.src,s.data,...s.roots.values()].some(root=>overlaps(root,target)))bundleFail('RECONCILIATION_TARGET_UNSAFE','Review directory must be new and outside source, data and clones');
+  const chosen=input.selection.map(id=>s.files.find(x=>x.id===id));
+  if(chosen.some(x=>!x||!['different','missing'].includes(x.status)))bundleFail('INVALID_INPUT','Select only safe missing or different files');
+  mkdirSync(dirname(target),{recursive:true});staging=target+'.partial-'+randomUUID();mkdirSync(staging,{mode:0o700});
+  const copy=(source,rel,expected)=>{
+   if(sha256File(source)!==expected)bundleFail('RECONCILIATION_STALE','Selected bytes changed');
+   ensureSafeDirectory(staging,dirname(rel).split(sep).join('/'));
+   const dest=resolveSafeProjectPath(staging,rel).fullPath;
+   copyFileSync(source,dest,constants.COPYFILE_EXCL);
+   if(sha256File(dest)!==expected)bundleFail('RECONCILIATION_VERIFY_FAILED','Review copy digest differs');
+  };
+  for(const f of chosen){
+   copy(checkedFile(s.src,f.id).full,'from-bundle/'+f.projectId+'/'+f.path,f.bundleHash);
+   if(f.status==='different')copy(resolveSafeProjectPath(s.roots.get(f.projectId),f.path,{allowMissingLeaf:false}).fullPath,'from-clone/'+f.projectId+'/'+f.path,f.cloneHash);
+  }
+  if(reconciliationState(input).previewHash!==s.previewHash)bundleFail('RECONCILIATION_STALE','Source changed during staging');
+  const receipt={reviewId:randomUUID(),transferId:s.transferId,previewHash:s.previewHash,createdAt:new Date().toISOString(),files:chosen,cloneFilesModified:false};
+  const raw=JSON.stringify(receipt,null,2)+'\n';
+  writeFileSync(join(staging,'reconciliation-receipt.json'),raw,{flag:'wx',mode:0o600,flush:true});
+  if(existsSync(target))bundleFail('RECONCILIATION_TARGET_UNSAFE','Review destination appeared during staging');
+  renameSync(staging,target);published=true;
+  return {action:'reconcile-stage',staged:true,target,receipt,receiptPath:join(target,'reconciliation-receipt.json'),receiptHash:sha256File(join(target,'reconciliation-receipt.json')),cloneFilesModified:false};
+ }finally{if(staging&&!published)rmSync(staging,{recursive:true,force:true});demo?.release();lock.release();}
 }
