@@ -4,6 +4,7 @@ import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {openStore} from '../apps/local-service/store.mjs';
+import {openLearningCuration} from '../apps/local-service/services/learning-curation.mjs';
 import {openCreatorCodex} from '../packages/creator-codex/index.mjs';
 import {learningInventory} from '../packages/project-kit/foundation/learning-continuity.mjs';
 import {planFoundationRegeneration,applyFoundationRegeneration} from '../packages/project-kit/foundation/regeneration.mjs';
@@ -63,5 +64,39 @@ test('V5 curation and guidance history participate in project-local continuity',
   assert(!JSON.stringify(after).includes('PRIVATE_OWN'));
   st.db.prepare('INSERT INTO foundation_guidance_history VALUES(?,?,?,?)').run('p','g','h','PRIVATE_GUIDANCE');
   assert.notEqual(learningInventory(st.db,'p',dir).digest,after.digest);
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});
+
+
+test('N7.A.06 / B12: structured experiences and durable Academy/Arsenal learning bind regeneration previews',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-a06-learning-')),root=join(dir,'project'),data=join(dir,'data');mkdirSync(join(root,'src'),{recursive:true});mkdirSync(data);writeFileSync(join(root,'src','A.ts'),'export class A {}');
+ let st=openStore(join(data,'db'));
+ const user=p=>({projectId:p,kind:'local_user',principalId:'local-user'});
+ try{
+  let c=openLearningCuration(st.db,{});
+  const ids=['learning_experience_proposals','academy_graduations','arsenal_promotions','arsenal_reuse_reviews','temporary_mage_experiences','foundation_academy_links'];
+  const before=learningInventory(st.db,'p',root);
+  for(const id of ids)assert.equal(before.database.providers.find(x=>x.id===id)?.state,'preserve_in_place',id);
+  const exp={targetKind:'skill',epistemicStatus:'hypothesis',title:'Review candidate',summary:'PRIVATE_OWN_EXPERIENCE',evidenceRefs:[]};
+  c.capture(user('q'),{...exp,summary:'PRIVATE_OTHER_EXPERIENCE'});
+  assert.equal(learningInventory(st.db,'p',root).digest,before.digest);
+  const preview=planFoundationRegeneration(st.db,data,'p',root);
+  const captured=c.capture(user('p'),exp);
+  const after=learningInventory(st.db,'p',root);
+  assert.notEqual(after.digest,before.digest);
+  assert.equal(after.database.providers.find(x=>x.id==='learning_experience_proposals').rows,1);
+  assert(!JSON.stringify(after).includes('PRIVATE_OWN_EXPERIENCE'));
+  assert(!JSON.stringify(after).includes('PRIVATE_OTHER_EXPERIENCE'));
+  assert.throws(()=>applyFoundationRegeneration(st.db,data,'p',root,{planId:preview.planId}),/Learning changed since preview/);
+  const insert=st.db.prepare('INSERT INTO arsenal_reuse_reviews VALUES(?,?,?,?,?)');
+  insert.run('q','tool',1,'PRIVATE_OTHER_REVIEW','hash');
+  assert.equal(learningInventory(st.db,'p',root).digest,after.digest);
+  insert.run('p','tool',1,'PRIVATE_OWN_REVIEW','hash');
+  const latest=learningInventory(st.db,'p',root);
+  assert.notEqual(latest.digest,after.digest);
+  assert(!JSON.stringify(latest).includes('PRIVATE_OWN_REVIEW'));
+  st.close();st=openStore(join(data,'db'));c=openLearningCuration(st.db,{});
+  assert.equal(learningInventory(st.db,'p',root).digest,latest.digest);
+  assert.equal(c.read(user('p'),captured.proposalId).recordHash,captured.recordHash);
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });

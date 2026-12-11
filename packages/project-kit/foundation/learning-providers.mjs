@@ -18,6 +18,12 @@ const providers=[
  {id:'guild_summary_approvals',requires:['guild_summary_approvals'],sql:'SELECT * FROM guild_summary_approvals WHERE origin_project_id=? ORDER BY global_id,version,revision'},
  simple('foundation_learning_archives','archive_id'),
  simple('learning_curation_revisions','proposal_id,revision'),
+ // Durable learning records added after the original V5 inventory. Exclude
+ // transient effect journals so applying an authorized operation cannot
+ // invalidate itself solely by writing its own running receipt.
+ simple('learning_experience_proposals','proposal_id'),simple('academy_graduations','graduation_id'),
+ simple('arsenal_promotions','tool_id,version'),simple('arsenal_reuse_reviews','tool_id,version'),
+ simple('temporary_mage_experiences','experience_id'),simple('foundation_academy_links','link_id'),
  simple('foundation_guidance_history','guidance_id,body_hash'),
  {id:'criterion_receipts',requires:['evidence','mission_criterion_results'],sql:'SELECT e.* FROM evidence e WHERE e.evidence_id IN (SELECT evidence_id FROM mission_criterion_results WHERE project_id=?) ORDER BY e.evidence_id'},
  {id:'learning_events',requires:['events'],sql:`SELECT cursor,event_id,body FROM events WHERE project=? AND (json_extract(body,'$.eventType') LIKE 'candidate.%' OR json_extract(body,'$.eventType') LIKE 'decree.%' OR json_extract(body,'$.eventType') LIKE 'dossier.%' OR json_extract(body,'$.eventType') LIKE 'incident.%' OR json_extract(body,'$.eventType') LIKE 'entity.%' OR json_extract(body,'$.eventType') IN ('checker.completed','mission.criterion_evaluated')) ORDER BY cursor`}
