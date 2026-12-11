@@ -16,12 +16,12 @@ export function openAgentProjections({rootFor,catalogFor,dataDir}){
  function list(ctx){return listAgentMaterializations({dataDir,projectId:project(ctx)})}
  function prepare(ctx,targetId){
   const p=project(ctx),r=root(p),id=identifier(targetId);
-  const entry=catalogFor(p).find(x=>x.id===id&&(x.state??'active')==='active'&&x.routingEligible!==false);
+  const entry=catalogFor(p).find(x=>x.id===id&&(x.state??'active')==='active'&&!['retired','historical','superseded','quarantined'].includes(x.lifecycleState)&&x.routingEligible!==false);
   const d=entry?.definition;
   if(!d||d.scope!=='local'||d.projectId!==p||d.artifactKind!=='agent_definition'||!d.executableMage)fail('POLICY_DENIED','Active local agent definition required',403);
   const previous=list(ctx).filter(x=>x.definitionId===id&&x.hostProjectionSurface==='.agents/agents').at(-1);
   if(previous&&['materialization_intent','recovery_required','rollback_intent'].includes(previous.state))fail('RECOVERY_REQUIRED','Recover previous projection before writing',409);
-  const lastKnownHashes=previous?.state==='materialized'?Object.fromEntries(previous.files.map(f=>[f.path,f.nextHash])):{};
+  const lastKnownHashes=previous?.state==='materialized'&&previous.rootFingerprint===digest(r)?Object.fromEntries(previous.files.map(f=>[f.path,f.nextHash])):{};
   const preview=previewAgentMaterialization({root:r,definition:d,toolScope:['read_file'],hostContract:{syntaxVersion:'antigravity-documented-v1'},projectToHostAgentsDir:true,documentedCandidate:true,lastKnownHashes});
   if(!preview.ready||preview.files.some(f=>f.customizationConflict))fail('CUSTOMIZATION_CONFLICT','Projection conflicts with existing customization; preserve human changes',409);
   const binding={definitionId:id,definitionHash:digest(d),rootFingerprint:digest(r),previewHash:preview.previewHash,files:preview.files.map(({content,...f})=>f),hostDiscoveryStatus:'not_tested',executionAuthorized:false};
@@ -31,6 +31,7 @@ export function openAgentProjections({rootFor,catalogFor,dataDir}){
   const p=project(ctx),r=root(p),id=identifier(targetId);
   const record=list(ctx).find(x=>x.materializationId===id);
   if(!record||!['materialized','materialization_intent','recovery_required','rollback_intent'].includes(record.state))fail('INVALID_TRANSITION','Recoverable projection required',422);
+  if(record.rootFingerprint!==digest(r))fail('REVISION_CONFLICT','Projection belongs to a different workspace; rollback cannot cross a root rebind',409);
   return {definitionId:record.definitionId,materializationId:id,recordHash:digest(record),rootFingerprint:digest(r),files:record.files,hostDiscoveryStatus:'not_tested',executionAuthorized:false};
  }
  function apply(ctx,intent){
@@ -40,7 +41,7 @@ export function openAgentProjections({rootFor,catalogFor,dataDir}){
   if(v.operationKind==='mage.projection.install'){
    // An identical completed operation may be read again, but never replayed after rollback.
    const operationId='mat-'+digest(intent.intentId).slice(0,40),prior=list(ctx).find(x=>x.materializationId===operationId);
-   if(prior){if(prior.state==='materialized'&&prior.previewHash===v.projection.previewHash&&v.projection.rootFingerprint===digest(r))return prior;fail('RECOVERY_REQUIRED','Projection already applied or recovery required',409)}
+   if(prior){if(prior.state==='materialized'&&prior.previewHash===v.projection.previewHash&&v.projection.rootFingerprint===digest(r)){if(effect(ctx,intent)?.state!=='materialized')fail('CUSTOMIZATION_CONFLICT','Previously materialized projection has changed',409);return prior;}fail('RECOVERY_REQUIRED','Projection already applied or recovery required',409)}
    if(Date.now()>=intent.expiresAt||v.policyVersion!==corePolicyVersion||v.policyDigest!==corePolicyDigest)fail('REVISION_CONFLICT','Projection approval expired or policy changed',409);
    const fresh=prepare(ctx,v.targetId);
    if(digest(fresh.binding)!==digest(v.projection))fail('REVISION_CONFLICT','Catalog, workspace or preview changed; request new confirmation',409);

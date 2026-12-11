@@ -62,7 +62,7 @@ export function selectAdaptiveStrategy({
  const m=resume?.mission;
  const plan=m?.plan;
  const risk=impact?.risk??(resume?.blockingTaskIds?.length?'R2':'R1');
- const readyIndependent=(base.tasks??[]).filter(t=>(t.dependsOn??[]).length===0&&t.state==='available_for_preparation');
+ const readyIndependent=(base.tasks??[]).filter(t=>t.state==='available_for_preparation'&&(t.dependsOn??[]).every(d=>(resume.acceptedTaskIds??[]).includes(d)));
  const parallelCapable=capabilities?.parallelSupported===true;
  const quotaKnown=quotaState?.status==='reported_current'&&Number.isFinite(quotaState?.remainingPercent)&&quotaState.remainingPercent>=0&&quotaState.remainingPercent<=100;
  const quotaSufficient=quotaKnown&&quotaState.remainingPercent>20;

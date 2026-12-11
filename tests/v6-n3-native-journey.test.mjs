@@ -11,7 +11,7 @@ import {openNativeExecution} from '../apps/local-service/services/native-executi
 import {workspaceInspection} from '../apps/local-service/services/workspace-inspection.mjs';
 import {openCouncil} from '../apps/local-service/services/council.mjs';
 import {corePolicyDigest,corePolicyVersion} from '../apps/local-service/services/policy.mjs';
-import {buildAgentDefinition} from '../packages/domain/mages.mjs';
+import {buildAgentDefinition,selectContextualMages,detectCatalogCollisions} from '../packages/domain/mages.mjs';
 import {invokeDocumentedAgy,listingContains} from '../packages/adapter-antigravity/cli-transport.mjs';
 const projectId='project-2222333344445555',agent={projectId,kind:'project_agent',principalId:'agent:'+projectId},user={projectId,kind:'local_user',principalId:'local-user'};
 const approve=(broker,i)=>{const v=broker.readForDecision(user,i.intentId);return broker.decide(user,{intentId:v.intentId,expectedRevision:v.revision,previewHash:v.previewHash,decisionNonce:v.decisionNonce,decision:'approve'})};
@@ -46,6 +46,7 @@ test('N3: exact projection requires a local decision; candidate is not host disc
  assert.equal(f.agentProjections.apply(user,a).materializationId,effect.materializationId);
  const roll=approve(f.broker,f.broker.request(agent,{operationKind:'mage.projection.rollback',targetId:effect.materializationId,targetRevision:1,reason:'Rollback candidate',idempotencyKey:'rollback'}));
  writeFileSync(path,'# human customization');
+ assert.throws(()=>f.agentProjections.apply(user,a),{code:'CUSTOMIZATION_CONFLICT'});
  assert.throws(()=>f.agentProjections.apply(user,roll),{code:'CUSTOMIZATION_CONFLICT'});
  assert.equal(readFileSync(path,'utf8'),'# human customization');
  }finally{f.close()}
@@ -100,4 +101,14 @@ test('N7.A.03: discovery requires positive exact evidence and checks authority i
  assert.equal(started,1);assert(!calls.includes('-p'));
  await assert.rejects(()=>invokeDocumentedAgy({...input,agentName:'missing'}),{code:'CAPABILITY_UNAVAILABLE'});
  assert.equal(started,1);
+});
+
+test('N7.A.03: retired or foreign catalog entries cannot route; ownership collisions remain project-local',()=>{
+ const entry=(id,p,state='active')=>({id,projectId:p,scope:'project',state,paths:['Assets/Combat'],competencies:['combat']});
+ const active=entry('mage-active',projectId),foreign=entry('mage-foreign','project-1111222233334444'),retired=entry('mage-retired',projectId,'retired');
+ const unbound={...entry('mage-unbound',projectId),definition:buildAgentDefinition({id:'mage-unbound',scope:'project',paths:['Assets/Combat']})};
+ const selected=selectContextualMages({projectId,catalogEntries:[active,foreign,retired,unbound],targetPaths:['Assets/Combat/A.cs']});
+ assert.deepEqual(selected.all.map(x=>x.id),['mage-active']);
+ assert(!detectCatalogCollisions([active,foreign]).some(x=>x.type==='ownership_collision'));
+ assert(detectCatalogCollisions([active,entry('MAGE-ACTIVE',projectId)]).some(x=>x.type==='definition_id_collision'));
 });

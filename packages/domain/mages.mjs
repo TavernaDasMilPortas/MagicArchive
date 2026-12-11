@@ -129,7 +129,7 @@ export function detectCatalogCollisions(entries = []) {
   const byIdProject = new Map();
   for (const e of entries) {
     const def = e.definition ?? buildAgentDefinition(e);
-    const key = `${def.projectId ?? 'global'}::${def.id}`;
+    const key = `${def.projectId ?? 'global'}::${def.id.toLowerCase()}`;
     const prev = byIdProject.get(key);
     if (prev) {
       collisions.push({
@@ -162,15 +162,16 @@ export function detectCatalogCollisions(entries = []) {
     for (let j = i + 1; j < locals.length; j++) {
       const a = locals[i];
       const b = locals[j];
-      if ((a.definition?.projectId ?? null) !== (b.definition?.projectId ?? null)) continue;
-      if (a.id === b.id) continue;
-      const pathsA = a.paths ?? [];
-      const pathsB = b.paths ?? [];
+      const da=a.definition??buildAgentDefinition(a),db=b.definition??buildAgentDefinition(b);
+      if (da.projectId !== db.projectId) continue;
+      if (da.id.toLowerCase() === db.id.toLowerCase()) continue;
+      const pathsA = da.ownershipPaths;
+      const pathsB = db.ownershipPaths;
       const overlap = pathsA.find(pa => pathsB.some(pb => insidePath(pa, pb) || insidePath(pb, pa)));
       if (overlap) {
         collisions.push({
           type: 'ownership_collision',
-          projectId: a.definition?.projectId ?? null,
+          projectId: da.projectId,
           agentIds: [a.id, b.id],
           path: overlap,
           message: `Exclusive ownership overlap between "${a.id}" and "${b.id}" near "${overlap}"`
@@ -197,9 +198,9 @@ export function selectContextualMages({
   const ingest = (rawList, expectedScope) => {
     for (const raw of rawList) {
       const def = raw.definition ?? buildAgentDefinition(raw, { projectId: expectedScope === 'local' ? projectId : null });
-      if (def.scope === 'local' && def.projectId && projectId && def.projectId !== projectId) continue;
+      if (def.scope === 'local' && projectId && def.projectId !== projectId) continue;
       if (expectedScope === 'global' && def.scope !== 'global') continue;
-      if (['superseded', 'retired', 'historical'].includes(raw.lifecycleState) || raw.routingEligible === false) continue;
+      if (['superseded', 'retired', 'historical','quarantined','disabled'].includes(raw.lifecycleState) || ['superseded','retired','historical','quarantined','disabled','revoked'].includes(raw.state) || raw.routingEligible === false) continue;
 
       const existing = combined.get(def.id);
       // Local project definition takes precedence over global; higher version takes precedence within same scope
