@@ -48,7 +48,9 @@ jobs:
         shell: bash
         run: |
           npm install --prefix "$RUNNER_TEMP/ma-ui" --no-package-lock --no-audit --no-fund playwright@1.56.1
-          "$RUNNER_TEMP/ma-ui/node_modules/.bin/playwright" install --with-deps chromium
+          # Hosted Ubuntu runner already supplies browser system libraries. Avoid an unrelated apt repository outage.
+          # Missing runtime dependencies still fail the actual browser smoke; never skip the E2E gate.
+          "$RUNNER_TEMP/ma-ui/node_modules/.bin/playwright" install chromium
           MA_SCREENSHOT_DIR="$RUNNER_TEMP/ma-ui-screenshots" PLAYWRIGHT_MODULE="$RUNNER_TEMP/ma-ui/node_modules/playwright/index.mjs" node scripts/ci-dashboard-smoke.mjs
       - name: Archive synthetic dashboard screenshots
         if: always() && runner.os == 'Linux'
@@ -101,7 +103,7 @@ jobs:
           $dirty = git status --porcelain --untracked-files=no
           if ($LASTEXITCODE -ne 0 -or $dirty) { $dirty; throw 'Build changed tracked source files' }
       - name: Build tested portable ZIP
-        run: node scripts/release/build-release.mjs --out ./portable-release
+        run: node scripts/release/build-release.mjs --out ./portable-release --expected-commit ${{ github.sha }}
       - name: Verify extracted ZIP and exercise actual pilot preparation
         shell: pwsh
         run: |
@@ -122,7 +124,7 @@ jobs:
           $hl = & $soloExe --headless-test | Out-String | ConvertFrom-Json
           if (!$hl.ok -or !$hl.embeddedPayload -or $hl.peArch -ne 'x64') { throw 'Standalone Setup EXE headless/embedded check failed' }
           $emb = & $soloExe --verify-embedded | Out-String | ConvertFrom-Json
-          if (!$emb.ok -or !$emb.embeddedPayload) { throw 'Standalone Setup EXE embedded checksum failed' }
+          if (!$emb.ok -or !$emb.embeddedPayload -or $emb.sha256 -ne $zipExpected -or $emb.bytes -ne (Get-Item -LiteralPath $zip).Length) { throw 'Standalone Setup EXE embedded bytes differ from distributed ZIP' }
           $soloRt = Join-Path $soloDir 'runtime'
           $soloData = Join-Path $soloDir 'data'
           $soloHome = Join-Path $soloDir 'home'
@@ -138,6 +140,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Extracted ZIP rejected' }
           $proof = $verified | ConvertFrom-Json
           if ($proof.sourceCommit -ne $env:GITHUB_SHA) { throw 'Extracted ZIP source mismatch' }
+          $outerManifest = (Get-FileHash -LiteralPath './portable-release/RELEASE_MANIFEST.json' -Algorithm SHA256).Hash
+          $innerManifest = (Get-FileHash -LiteralPath (Join-Path $extract 'RELEASE_MANIFEST.json') -Algorithm SHA256).Hash
+          if ($outerManifest -ne $innerManifest) { throw 'Outer and extracted provenance manifest differ' }
+          if ($proof.versions.core -ne $version -or $proof.versions.companion -ne (Get-Content -Raw -LiteralPath './plugins/antigravity/plugin.json' | ConvertFrom-Json).version -or $proof.versions.upm -ne (Get-Content -Raw -LiteralPath './integrations/unity/com.taverna.magicarchive.editor/package.json' | ConvertFrom-Json).version) { throw 'Candidate component versions mismatch' }
           $oldLocal = $env:LOCALAPPDATA
           $oldProfile = $env:USERPROFILE
           $temp = Join-Path $env:RUNNER_TEMP 'ma-pilot-smoke'
@@ -204,6 +210,14 @@ jobs:
             } finally { Stop-Process -Id $owner.pid -ErrorAction SilentlyContinue }
             Write-Host 'Extracted candidate, Windows pilot start/resume, scoped terminal and native global App gateway stdio passed; real host not tested.'
           } finally { $env:LOCALAPPDATA = $oldLocal; $env:USERPROFILE = $oldProfile; Remove-Item Env:MAGICARCHIVE_PILOT_DATA_PARENT -ErrorAction SilentlyContinue }
+      - name: Record verified candidate receipt (not host acceptance)
+        shell: pwsh
+        run: |
+          $manifest = Get-Content -Raw -LiteralPath './portable-release/RELEASE_MANIFEST.json' | ConvertFrom-Json
+          $zip = Get-Item -LiteralPath "./portable-release/magicarchive-$($manifest.version)-win-portable.zip"
+          $exe = Get-Item -LiteralPath './portable-release/MagicArchive-Setup.exe'
+          $receipt = [ordered]@{schemaVersion=1; state='ci_candidate_verified'; sourceCommit=$env:GITHUB_SHA; runId=$env:GITHUB_RUN_ID; runAttempt=$env:GITHUB_RUN_ATTEMPT; versions=$manifest.versions; zipSha256=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); exeSha256=(Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); manifestSha256=(Get-FileHash -LiteralPath './portable-release/RELEASE_MANIFEST.json' -Algorithm SHA256).Hash.ToLowerInvariant(); embeddedZipMatches=$true; windowsAndUbuntuGatesPassed=$true; hostAcceptance=$false; publicationAuthorized=$false}
+          $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath './portable-release/CANDIDATE_RECEIPT.json' -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
           name: MagicArchive-Windows-portable
@@ -213,6 +227,7 @@ jobs:
             portable-release/SHA256SUMS.txt
             portable-release/RELEASE_NOTES.md
             portable-release/RELEASE_MANIFEST.json
+            portable-release/CANDIDATE_RECEIPT.json
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {releaseProvenance} from './provenance.mjs';
+import {verifiedSourceFilter} from './candidate-source.mjs';
 import {buildWindowsInstaller} from './build-installer.mjs';
 import {buildNativePortal} from '../build-native-portal.mjs';
 
@@ -117,7 +118,8 @@ export function buildRelease({
   outDir = join(repoRoot, 'dist-release'),
   dryRun = false,
   zip = !dryRun,
-  rootDir = repoRoot
+  rootDir = repoRoot,
+  expectedCommit = null
 } = {}) {
   for (const reqRel of REQUIRED_RELEASE_FILES) {
     const reqFull = join(rootDir, reqRel);
@@ -127,6 +129,7 @@ export function buildRelease({
   }
 
   const provenance=releaseProvenance(rootDir,{dryRun});
+  const sourceFilter=expectedCommit===null?null:verifiedSourceFilter(rootDir,provenance,expectedCommit);
   const version=provenance.version;
   const stageName = `magicarchive-${version}-win-portable`;
   const stageDir = join(outDir, stageName);
@@ -136,12 +139,12 @@ export function buildRelease({
 
   for (const rel of INCLUDE_PATHS) {
     const src = join(rootDir, rel);
-    if (!existsSync(src)) continue;
+    if (!existsSync(src) || (sourceFilter&&!sourceFilter(src))) continue;
     const dest = join(stageDir, rel);
     mkdirSync(join(dest, '..'), { recursive: true });
     copyDirSafe(src, dest, p => {
       const norm = p.replaceAll('\\', '/');
-      return !p.includes(`${sep}node_modules`) &&
+      return (!sourceFilter||sourceFilter(p)) && !p.includes(`${sep}node_modules`) &&
         !norm.endsWith('/packages/pixel-assets/source/extracted') &&
         !/\/packages\/portal-unity\/roslyn\/(?:bin|obj)(?:\/|$)/.test(norm) &&
         !p.endsWith('.sqlite') &&
@@ -218,6 +221,8 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
   const outIdx = args.indexOf('--out');
   const outDir = outIdx >= 0 ? resolve(args[outIdx + 1]) : undefined;
   const dryRun = args.includes('--dry-run');
-  const res = buildRelease({ outDir, dryRun, zip: !dryRun });
+  const commitIdx=args.indexOf('--expected-commit');
+  if(commitIdx>=0&&!args[commitIdx+1])throw Error('Missing --expected-commit value');
+  const res = buildRelease({ outDir, dryRun, zip: !dryRun, expectedCommit:commitIdx>=0?args[commitIdx+1]:null });
   console.log(JSON.stringify(res, null, 2));
 }

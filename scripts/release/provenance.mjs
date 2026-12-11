@@ -23,13 +23,13 @@ export function releaseProvenance(root,{dryRun=false,runner=spawnSync}={}){
  // requires the final local/independent gates, a separate explicit user decision
  // and a reviewed release workflow. Do not treat a build/test result as consent.
  return {
-  schemaVersion:1,version,postPilotRelease:'V5.5.4',sourceCommit,trackedClean,createdAt:new Date().toISOString(),
+  schemaVersion:1,version,postPilotRelease:'V6',sourceCommit,trackedClean,createdAt:new Date().toISOString(),
   versions:{core:version,companion,upm,storage:LATEST_SCHEMA_VERSION},
   compatibility:{node:'>=22.13',http:[1],eventRead:[1,2],legacyEventIngress:[1],maintenanceProtocol:1,hostDiscovery:'not_tested',upmEditor:'not_tested'},
   buildMode:dryRun?'dry_run':'candidate',
   channel:version.includes('-')?'experimental':'candidate',
   publication:{state:'blocked',authorization:null,reasonCodes:['CONSAGRACAO_NOT_VERIFIED','HOST_PROOF_PENDING','HUMAN_SECURITY_REVIEW_PENDING','EXPLICIT_PUBLICATION_AUTHORIZATION_PENDING']},
-  limitations:['Source commit is Git-observed when available; dirty/untracked files and CI provenance must be checked separately.','Integrity manifest is not a cryptographic author signature.']
+  limitations:['Source commit is Git-observed when available; tracked cleanliness is not an untracked-file check; verified CI candidates use the Git inventory and fresh generated dashboard output.','Integrity manifest is not a cryptographic author signature.']
  };
 }
 export function assertPublishable(manifest,{tag,commit}={}){
