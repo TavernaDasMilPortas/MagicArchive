@@ -639,6 +639,12 @@ export function createWindowsShortcuts({
       workdir: resolve(runtimeDir)
     },
     {
+      name: 'Transferir Biblioteca MagicArchive.lnk',
+      target: exe,
+      args: `--library-transfer --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
+      workdir: resolve(runtimeDir)
+    },
+    {
       name: 'Reparar MagicArchive.lnk',
       target: exe,
       args: `--repair --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
