@@ -245,10 +245,16 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
       const w=el.clientWidth,h=el.clientHeight,z=Math.max(.25,Math.min(1.3,w/720,h/480));
       return {x:w/2+(96-360)*z,y:h/2+(87-240)*z};
     });
+    // Delay only transport delivery; the catalog remains an actual Core read.
+    const readsBefore=coreReads.filter(x=>x.tool==='get_arcane_library'&&x.payload.category==='mages').length;
+    simulateDelayMs=600;
     await canvas.click({position:roomClick});
+    await frame.locator('[aria-label="Salas do Atlas"] button:disabled').first().waitFor({state:'visible'});
+    assert.equal(await frame.locator('[aria-label="Categorias do catálogo"] button').first().isEnabled(),false);
     const selectedRoom=frame.locator('[aria-label="Salas do Atlas"] button[aria-pressed="true"]').filter({hasText:'Guilda dos magos'});
     await selectedRoom.waitFor({state:'visible'});
-    assert(coreReads.some(x=>x.tool==='get_arcane_library'&&x.payload.category==='mages'));
+    simulateDelayMs=0;
+    assert.equal(coreReads.filter(x=>x.tool==='get_arcane_library'&&x.payload.category==='mages').length,readsBefore+1);
 
     // Measure real RAF FPS inside the iframe, not the outer fixture document.
     const opaqueSandbox=await page.evaluate(()=>{

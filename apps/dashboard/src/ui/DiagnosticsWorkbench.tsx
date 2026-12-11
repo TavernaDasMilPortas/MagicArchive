@@ -14,8 +14,8 @@ export function DiagnosticsWorkbench({projectId,transport,active,onNavigate,onCh
  const feedbackText=view?JSON.stringify({format:'magicarchive-diagnostic-summary-v1',scope:safeLabel(view.scope),partial:!!view.partial,sourceStates:(Array.isArray(view.sources)?view.sources:[]).map((s:R)=>({kind:safeLabel(s.id),status:safeLabel(s.status),available:s.available===true})),issueSeverities:(Array.isArray(view.issues)?view.issues:[]).map((s:R)=>safeLabel(s.severity)),recoveryStates:(Array.isArray(view.records)?view.records:[]).map((s:R)=>({kind:safeLabel(s.kind),state:safeLabel(s.state)}))},null,2):'';
  const request=async(name:string,args:R={})=>{const v=unwrap<R>(await transport.callTool(name,{expectedProjectId:projectId,...args}));if(v.projectId!==projectId)throw Error('Projeto divergente');return v};
  async function load(n:number){const v=await request('portal_diagnostic_action',{action:'report'});if(n===epoch.current)setView(v);}
- async function run(fn:(n:number)=>Promise<void>){if(lock.current)return;lock.current=true;const n=++epoch.current;setBusy(true);setError('');try{await fn(n)}catch(e){if(n===epoch.current)setError(String(e))}finally{lock.current=false;if(n===epoch.current)setBusy(false)}}
- useEffect(()=>{const n=++epoch.current;setBusy(true);void load(n).catch(e=>{if(n===epoch.current)setError(String(e))}).finally(()=>{if(n===epoch.current)setBusy(false)});return()=>{epoch.current++}},[projectId,transport,active]);
+ async function run(fn:(n:number)=>Promise<void>){if(lock.current)return;lock.current=true;const n=++epoch.current;setBusy(true);setError('');try{await fn(n)}catch(e){if(n===epoch.current)setError(String(e))}finally{if(n===epoch.current){lock.current=false;setBusy(false)}}}
+ useEffect(()=>{const n=++epoch.current;lock.current=true;setBusy(true);void load(n).catch(e=>{if(n===epoch.current)setError(String(e))}).finally(()=>{if(n===epoch.current){lock.current=false;setBusy(false)}});return()=>{epoch.current++;lock.current=false}},[projectId,transport,active]);
  const online=active&&view?.scope==='authorized_project_diagnostic';
  const records:R[]=view?.records??[];
  const filtered=records.filter(x=>filter==='all'||x.kind===filter);
@@ -23,7 +23,7 @@ export function DiagnosticsWorkbench({projectId,transport,active,onNavigate,onCh
  function decide(){if(!selected||!online||!reason.trim())return;const x=selected;void run(async n=>{
   if(x.action==='foundation.cancel_queued'){const v=await request('portal_foundation_action',{action:'cancel',payload:{jobId:x.id}});if(n===epoch.current)setIntent({state:v.state,jobId:x.id});}
   else {const v=await request('portal_request_domain_decision',{operationKind:x.action,targetId:x.id,targetRevision:x.action==='diagnostics.reconcile_readonly'?x.revision+1:x.revision,reason:reason.trim(),idempotencyKey:key(),...(x.action==='diagnostics.reconcile_readonly'?{learningInput:{expectedRevision:x.revision}}:{})});if(n===epoch.current)setIntent(v);}
-  if(n===epoch.current){setSelected(null);setReason('')}await load(n);onChanged();
+  if(n===epoch.current){setSelected(null);setReason('')}await load(n);if(n===epoch.current)onChanged();
  })}
  return <div className="aa-learn-workbench">
  <Panel className="aa-hero"><p className="aa-eyebrow">Saúde operacional</p><h2>Diagnóstico e recuperação</h2><p>Registros reais, evidências limitadas e ações específicas. Nenhum processo é reiniciado, journal apagado ou reparo executado automaticamente.</p><div className="aa-actions"><Button disabled={busy} onClick={()=>void run(n=>load(n))}>Atualizar diagnóstico</Button><Button disabled={!view||busy} onClick={()=>{setCopied(false);setFeedback(true)}}>Preparar relato sanitizado</Button></div></Panel>
