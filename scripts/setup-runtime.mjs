@@ -379,11 +379,11 @@ export async function requestCooperativeCoreStop({
 export async function runMaintenance({action,runtimeDir,dataDir,channel='stable',tag=null}={}){
   if(!runtimeDir||!dataDir||!['status','check','apply','stop','assert-stopped'].includes(action)||!['stable','experimental'].includes(channel))throw Error('INVALID_MAINTENANCE_REQUEST');
   const target=resolve(runtimeDir),data=resolve(dataDir);
-  if(action==='assert-stopped'){assertServiceStopped(data,'runtime mutation');return {ok:true,stopped:true};}
+  if(action==='assert-stopped'){assertServiceStopped(data,'runtime mutation');if(existsSync(join(data,'updates','update.lock')))throw Error('UPDATE_RECOVERY_REQUIRED');return {ok:true,stopped:true};}
   const {updateStatus,installedVersion,isUpdateActive}=await import('./auto-update.mjs');
   const job=updateStatus(data),lock=readLiveServiceLock(data);
   if(action==='status')return {ok:true,version:existsSync(join(target,'package.json'))?installedVersion(target):null,core:lock?.status??'stopped',demoCore:readLiveServiceLock(data,{demo:true})?.status??'stopped',job:job?{id:job.id,from:job.from,to:job.to,phase:job.phase,message:job.message??null}:null};
-  if(action==='stop'&&!lock){assertServiceStopped(data,'maintenance');if(isUpdateActive(job))throw Error('UPDATE_ACTIVE');return {ok:true,stopped:true};}
+  if(action==='stop'&&!lock){assertServiceStopped(data,'maintenance');if(isUpdateActive(job)||existsSync(join(data,'updates','update.lock')))throw Error('UPDATE_ACTIVE_OR_RECOVERY_REQUIRED');return {ok:true,stopped:true};}
   if(lock?.status!=='live'||!Number.isInteger(lock.port)||lock.port<1||lock.port>65535)throw Error('CORE_IDENTITY_UNVERIFIED: use safe repair or start the verified Core');
   if(readLiveServiceLock(data,{demo:true}))throw Error('DEMO_CORE_ACTIVE_OR_UNVERIFIED');
   const token=readFileSync(join(data,'token'),'utf8').trim();
