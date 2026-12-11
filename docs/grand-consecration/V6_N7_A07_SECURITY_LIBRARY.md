@@ -114,3 +114,7 @@ Regressões nomeadas observadas no runner Ubuntu (23 selecionadas):
 - PASS — N7.A.07: mission context excludes contracts with foreign or incomplete endpoint scope
 
 Estado: revisão dirigida de segurança/acervo e correções publicadas; A.07 não encerrado coletivamente até Windows e package aprovados no mesmo código. Não declarar BL01/BL06, host ou aceite normativo final como verificados. A.10 mantém retenção/portabilidade, A.11 build, A.12 regressões, A.14 rastreabilidade integral. Não há novo defeito reproduzido de A.07 sem correção até esta consulta. Nenhum teste humano exigido nesta fase.
+
+## Gate A.07 encerrado — 11/12/2026
+
+Código `f6710b474b20efbd565c51f6194ec8fa056f7808`, [CI 48825351197](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48825351197): Windows 478 PASS/0 FAIL/1 SKIP (Fragmentos real); Ubuntu 477 PASS/0 FAIL/2 SKIP (Fragmentos real e Setup Windows); package success; release skipped. A.07 encerrado para avanço técnico. Provas humanas BL01/BL06 permanecem fase B, retenção de backups A.10 e rastreabilidade normativa A.14. Revisão documental 8151310 não altera código e passou suite Ubuntu, mas Chromium não iniciou por HTTP 403 no apt packages.microsoft.com durante instalação de dependências; registrar fragilidade de infraestrutura em A.11/12, não ignorar E2E. A.08 liberado. Sem release/instalação real.
