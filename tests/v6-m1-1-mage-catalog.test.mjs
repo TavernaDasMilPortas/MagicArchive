@@ -189,3 +189,18 @@ test('M1.1: detects ownership collisions and resolves global vs local and versio
   assert.equal(selected.all[0].scope, 'local');
   assert.equal(selected.all[0].version, '2.1.0');
 });
+
+test('N7.A.03: project catalog cannot claim global scope, external manifest, ambiguous alias or second coordinator',()=>{
+ const root=mkdtempSync(join(tmpdir(),'ma-catalog-fence-'));try{
+ const dir=join(root,'docs','magicarchive');mkdirSync(dir,{recursive:true});
+ const entries=[{id:'bad-scope',scope:'global',paths:['Assets']},{id:'bad-path',agentPath:'../outside.md',paths:['Assets']},{id:'first',aliases:['shared'],paths:['Assets']},{id:'second',aliases:['SHARED'],paths:['Assets']}];
+ writeFileSync(join(dir,'guild-catalog.json'),JSON.stringify({agents:entries}));
+ writeFileSync(join(dir,'guild-extensions.json'),JSON.stringify({agents:[{id:'coordinator-a',role:'coordinator'},{id:'coordinator-b',role:'coordinator'}]}));
+ const projectId='project-1111111111111111',cat=loadCatalog(root,{projectId,hostDiscoveries:new Set(['bad-path'])});
+ for(const x of entries){const e=cat.agents.find(a=>a.id===x.id);assert.equal(e.routingEligible,false,x.id);assert.equal(e.definition.projectId,projectId);}
+ assert.equal(cat.agents.find(a=>a.id==='bad-path').projection.executableInHost,false);
+ assert.equal(cat.agents.filter(a=>a.role==='coordinator').length,1);
+ assert(cat.conflicts.some(c=>c.type==='ambiguous_identity'));
+ assert.equal(selectContextualMages({projectId,catalogEntries:cat.agents,targetPaths:['Assets/F.cs']}).all.length,0);
+ }finally{rmSync(root,{recursive:true,force:true})}
+});

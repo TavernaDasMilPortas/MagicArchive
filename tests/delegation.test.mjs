@@ -204,3 +204,9 @@ test('CLOSE-10: canonical reservation rejects unsafe aliases, paired links and i
   assert.equal(del.listDelegations(base.projectId).length,0);
  }finally{del.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:50});}
 });
+
+test('N7.A.03: legacy selector cannot bypass canonical routing exclusion',()=>{
+ const common={title:'Fixture',state:'active',paths:['Assets/Combat'],role:'builder'};
+ const result=suggestSpecialist([{...common,id:'a-quarantine',routingEligible:false},{...common,id:'b-retired',lifecycleState:'retired'},{...common,id:'c-skill',executionMode:'skill_reference_only'},{...common,id:'d-active'}],{paths:['Assets/Combat/A.cs']});
+ assert.equal(result.recommended.id,'d-active');assert.equal(result.alternatives.length,0);
+});

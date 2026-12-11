@@ -200,16 +200,16 @@ export function selectContextualMages({
       const def = raw.definition ?? buildAgentDefinition(raw, { projectId: expectedScope === 'local' ? projectId : null });
       if (def.scope === 'local' && projectId && def.projectId !== projectId) continue;
       if (expectedScope === 'global' && def.scope !== 'global') continue;
-      if (['superseded', 'retired', 'historical','quarantined','disabled'].includes(raw.lifecycleState) || ['superseded','retired','historical','quarantined','disabled','revoked'].includes(raw.state) || raw.routingEligible === false) continue;
+      if (['superseded', 'retired', 'historical','quarantined','disabled'].includes(raw.lifecycleState) || (raw.state??'active')!=='active' || raw.routingEligible === false) continue;
 
-      const existing = combined.get(def.id);
+      const key=def.id.toLowerCase(),existing=combined.get(key);
       // Local project definition takes precedence over global; higher version takes precedence within same scope
       if (!existing) {
-        combined.set(def.id, { entry: raw, def, proj: raw.projection ?? buildAgentProjection(def, raw) });
+        combined.set(key, { entry: raw, def, proj: raw.projection ?? buildAgentProjection(def, raw) });
       } else if (existing.def.scope === 'global' && def.scope === 'local') {
-        combined.set(def.id, { entry: raw, def, proj: raw.projection ?? buildAgentProjection(def, raw), overridesGlobal: existing.def.version });
+        combined.set(key, { entry: raw, def, proj: raw.projection ?? buildAgentProjection(def, raw), overridesGlobal: existing.def.version });
       } else if (existing.def.scope === def.scope && compareVersions(def.version, existing.def.version) > 0) {
-        combined.set(def.id, { entry: raw, def, proj: raw.projection ?? buildAgentProjection(def, raw), priorVersion: existing.def.version });
+        combined.set(key, { entry: raw, def, proj: raw.projection ?? buildAgentProjection(def, raw), priorVersion: existing.def.version });
       }
     }
   };

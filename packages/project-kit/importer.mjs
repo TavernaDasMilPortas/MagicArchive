@@ -1,6 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { safe } from './knowledge.mjs';
+import {resolveSafeProjectPath} from './safe-path.mjs';
 import { id, hash } from '../domain/index.mjs';
 import { buildAgentDefinition, buildAgentProjection, detectCatalogCollisions } from '../domain/mages.mjs';
 
@@ -57,8 +58,11 @@ function normalizeEntry(raw, { origin, scope, roleFallback, layer, projectId = n
     raw.hostAvailability ??
       (executionMode === 'primary_agent_role' ? 'primary_agent_role' : 'registered_not_confirmed_in_host')
   );
-  const diskSkillExists = Boolean(root && skillPath && existsSync(join(root, skillPath)));
-  const diskAgentExists = Boolean(root && agentPath && existsSync(join(root, agentPath)));
+  // Project files cannot grant themselves global scope or prove host discovery via an external path.
+  const invalidScope=Boolean(root&&raw.scope&&raw.scope!=='project'&&raw.scope!=='local');
+  let unsafeArtifact=false;
+  const existsLocal=path=>{if(!root||!path)return false;try{return existsSync(resolveSafeProjectPath(root,path).fullPath)}catch{unsafeArtifact=true;return false}};
+  const diskSkillExists=existsLocal(skillPath),diskAgentExists=existsLocal(agentPath);
   const effectiveExecutionMode = diskSkillExists && !diskAgentExists && executionMode === 'native_subagent'
     ? 'skill_reference_only'
     : executionMode;
@@ -68,7 +72,7 @@ function normalizeEntry(raw, { origin, scope, roleFallback, layer, projectId = n
     family: String(raw.family ?? role),
     role,
     title: defaultTitle(raw),
-    scope: raw.scope ?? scope,
+    scope: root?'project':(raw.scope??scope),
     origin,
     layer: raw.layer ?? layer ?? scope,
     entityKind,
@@ -76,7 +80,7 @@ function normalizeEntry(raw, { origin, scope, roleFallback, layer, projectId = n
     skillPath,
     ...(agentPath ? { agentPath } : {}),
     hostAvailability,
-    ...(projectId && (raw.scope ?? scope) === 'project' ? { projectId } : {}),
+    ...(projectId && root ? { projectId } : {}),
     ...(raw.lifecycleKind ? { lifecycleKind: String(raw.lifecycleKind) } : {}),
     ...(raw.ownershipMode ? { ownershipMode: String(raw.ownershipMode) } : {}),
     version: raw.version ?? 1,
@@ -100,7 +104,7 @@ function normalizeEntry(raw, { origin, scope, roleFallback, layer, projectId = n
     state: String(raw.state ?? raw.status ?? 'active'),
     ...(raw.lifecycleState ? { lifecycleState: String(raw.lifecycleState) } : {}),
     ...(raw.supersededBy ? { supersededBy: String(raw.supersededBy) } : {}),
-    ...(raw.routingEligible !== undefined ? { routingEligible: Boolean(raw.routingEligible) } : {}),
+    ...(invalidScope||unsafeArtifact?{routingEligible:false,catalogIssue:invalidScope?'project_scope_claim':'unsafe_artifact_path'}:raw.routingEligible!==undefined?{routingEligible:raw.routingEligible===true}:{}),
     ...(raw.grimoireLayers ? { grimoireLayers: raw.grimoireLayers } : {}),
     ...(Array.isArray(raw.skillBindings) ? { skillBindings: raw.skillBindings } : {}),
     aliases,
@@ -113,7 +117,7 @@ function normalizeEntry(raw, { origin, scope, roleFallback, layer, projectId = n
   const projection = buildAgentProjection(definition, normalized, {
     diskSkillExists,
     diskAgentExists,
-    hostDiscovered: hostDiscoveries ? Boolean(hostDiscoveries.has(entryId)) : null
+    hostDiscovered: !unsafeArtifact&&!invalidScope&&hostDiscoveries ? Boolean(hostDiscoveries.has(entryId)) : null
   });
   return {
     ...normalized,
@@ -181,18 +185,18 @@ export function loadCatalog(root, { projectId = null, hostDiscoveries = null } =
         root,
         hostDiscoveries
       });
-      if (seen.has(entry.id)) throw new Error('Duplicate imported agent ID');
-      seen.add(entry.id);
+      if (seen.has(entry.id.toLowerCase())) throw new Error('Duplicate imported agent ID');
+      seen.add(entry.id.toLowerCase());
       agents.push(entry);
       if (genericRoles[entry.family]) coveredRoles.add(genericRoles[entry.family]);
       if (entry.role) coveredRoles.add(entry.role);
       if (entry.id === 'escriva-cronista') coveredRoles.add('walkthrough');
       if (entry.id === 'escriva-cartografa') coveredRoles.add('gdd');
       for (const al of entry.aliases) {
-        if (coveredAliases.has(al)) {
+        if (coveredAliases.has(al.toLowerCase())) {
           conflicts.push({ type: 'alias_collision', alias: al, agentId: entry.id, message: `Duplicate alias ${al} on ${entry.id}` });
         }
-        coveredAliases.add(al);
+        coveredAliases.add(al.toLowerCase());
       }
     }
   }
@@ -201,7 +205,7 @@ export function loadCatalog(root, { projectId = null, hostDiscoveries = null } =
     const extDoc = JSON.parse(readFileSync(safe(root, extensionsPath), 'utf8'));
     if (!Array.isArray(extDoc.agents)) throw new Error('Invalid guild extensions catalog');
     composedLayers.push('extension');
-    const hasCoordinatorAlready = agents.some(a => a.role === 'coordinator' || a.aliases.includes('guild.archmage'));
+    const hasCoordinatorAlready = ()=>agents.some(a=>a.role==='coordinator'||a.id.toLowerCase()==='guild.archmage'||a.aliases.some(x=>x.toLowerCase()==='guild.archmage'));
 
     for (const rawExt of extDoc.agents) {
       const entry = normalizeEntry(rawExt, {
@@ -213,7 +217,7 @@ export function loadCatalog(root, { projectId = null, hostDiscoveries = null } =
         root,
         hostDiscoveries
       });
-      if (entry.role === 'coordinator' && hasCoordinatorAlready) {
+      if ((entry.role==='coordinator'||entry.id.toLowerCase()==='guild.archmage'||entry.aliases.some(x=>x.toLowerCase()==='guild.archmage')) && hasCoordinatorAlready()) {
         conflicts.push({
           type: 'duplicate_coordinator_blocked',
           agentId: entry.id,
@@ -222,7 +226,7 @@ export function loadCatalog(root, { projectId = null, hostDiscoveries = null } =
         });
         continue;
       }
-      if (seen.has(entry.id)) {
+      if (seen.has(entry.id.toLowerCase())) {
         conflicts.push({
           type: 'precedence_override',
           agentId: entry.id,
@@ -231,14 +235,14 @@ export function loadCatalog(root, { projectId = null, hostDiscoveries = null } =
         });
         continue;
       }
-      seen.add(entry.id);
+      seen.add(entry.id.toLowerCase());
       agents.push(entry);
       if (entry.role) coveredRoles.add(entry.role);
       for (const al of entry.aliases) {
-        if (coveredAliases.has(al)) {
+        if (coveredAliases.has(al.toLowerCase())) {
           conflicts.push({ type: 'alias_collision', alias: al, agentId: entry.id, message: `Duplicate alias ${al} on ${entry.id}` });
         }
-        coveredAliases.add(al);
+        coveredAliases.add(al.toLowerCase());
       }
     }
   }
@@ -273,9 +277,9 @@ export function loadCatalog(root, { projectId = null, hostDiscoveries = null } =
   const hasCoordinatorBase = agents.some(a => a.role === 'coordinator' || a.aliases.includes('guild.archmage'));
   const fallbackGenerals = [];
   for (const g of generalNormalized) {
-    const overriddenByAlias = coveredAliases.has(g.id);
+    const overriddenByAlias = coveredAliases.has(g.id.toLowerCase());
     const overriddenByRole = coveredRoles.has(g.role);
-    if (seen.has(g.id) || overriddenByAlias || (g.role === 'coordinator' && hasCoordinatorBase)) {
+    if (seen.has(g.id.toLowerCase()) || overriddenByAlias || (g.role === 'coordinator' && hasCoordinatorBase)) {
       if (overriddenByAlias && g.id !== 'guild.archmage') {
         conflicts.push({ type: 'precedence_override', generalId: g.id, resolution: 'project_precedence' });
       }
@@ -286,6 +290,13 @@ export function loadCatalog(root, { projectId = null, hostDiscoveries = null } =
   }
   composedLayers.push('general');
 
+  // Keep conflicting imported definitions visible, but do not route ambiguous identities.
+  const tokens=new Map();
+  for(const entry of agents){for(const key of new Set([entry.id,...entry.aliases].map(x=>x.toLowerCase()))){const list=tokens.get(key)??[];list.push(entry);tokens.set(key,list)}}
+  for(const [alias,owners] of tokens)if(owners.length>1){for(const entry of owners)entry.routingEligible=false;conflicts.push({type:'ambiguous_identity',alias,agentIds:owners.map(x=>x.id)})}
+  const coordinators=agents.filter(x=>x.role==='coordinator'||x.id.toLowerCase()==='guild.archmage'||x.aliases.some(a=>a.toLowerCase()==='guild.archmage'));
+  if(coordinators.length>1){for(const entry of coordinators)entry.routingEligible=false;conflicts.push({type:'ambiguous_coordinator',agentIds:coordinators.map(x=>x.id)})}
+  for(const entry of agents)if(entry.catalogIssue)conflicts.push({type:entry.catalogIssue,agentId:entry.id});
   const allAgents = [...agents, ...fallbackGenerals];
   const extraCollisions = detectCatalogCollisions(allAgents);
   for (const c of extraCollisions) {

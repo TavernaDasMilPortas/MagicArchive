@@ -70,7 +70,7 @@ export function suggestSpecialist(catalog, input = {}) {
   const history = input.history ?? {};
 
   const candidates = agents
-    .filter(a => (a.state ?? 'active') === 'active' && a.entityKind !== 'skill_only')
+    .filter(a => (a.state ?? 'active') === 'active' && a.routingEligible!==false && !['retired','superseded','historical','quarantined','disabled','revoked'].includes(a.lifecycleState) && a.entityKind !== 'skill_only' && a.definition?.artifactKind!=='skill_only' && a.executionMode!=='skill_reference_only' && (!input.projectId||!(a.projectId??a.definition?.projectId)||(a.projectId??a.definition?.projectId)===input.projectId))
     .map(a => {
       let score = 0;
       const reasons = [];
