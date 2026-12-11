@@ -10,6 +10,7 @@ import { openForgeTrials } from '../apps/local-service/services/forge-trials.mjs
 import { openForgeMissionUse } from '../apps/local-service/services/forge-mission-use.mjs';
 import { openArsenal } from '../apps/local-service/services/arsenal.mjs';
 import { digest } from '../packages/domain/commands.mjs';
+import { ensureProjectScope } from '../apps/local-service/services/scopes.mjs';
 
 test('M5.4 / P07-P11 / BL01 / R-V6-09: Tool Forge verifyPackageGate & recommendArsenalPromotion enforce hash/disposition/multi-mission evidence without automatic promotion', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-v6-m5-4-'));
@@ -179,6 +180,7 @@ test('M5.4 / P07-P11 / BL01 / R-V6-09: Tool Forge verifyPackageGate & recommendA
     await assert.rejects(()=>arsenal.promote(agent,promotion),{code:'POLICY_DENIED'});
     await assert.rejects(()=>arsenal.promote(user,{...promotion,expectedPreviewHash:'f'.repeat(64)}),{code:'POLICY_DENIED'});
     const busy={projectId:'other',trialId:'uncertain',status:'recovery_required'};
+    ensureProjectScope(st.db,busy.projectId);
     st.db.prepare('INSERT INTO forge_sandbox_trials VALUES(?,?,?,?)').run(busy.projectId,busy.trialId,JSON.stringify(busy),digest(busy));
     await assert.rejects(()=>arsenal.promote(user,promotion),{code:'RECOVERY_REQUIRED'});
     st.db.prepare('DELETE FROM forge_sandbox_trials WHERE project_id=? AND trial_id=?').run(busy.projectId,busy.trialId);
@@ -198,6 +200,7 @@ test('M5.4 / P07-P11 / BL01 / R-V6-09: Tool Forge verifyPackageGate & recommendA
     st.db.prepare('DELETE FROM forge_mission_uses WHERE project_id=? AND use_id=? AND revision=?').run(user.projectId,'u2',3);
     const broken=svc.recommendArsenalPromotion(user,{toolId:'pure_add',toolVersion:1,expectedPackageHash:t.packageHash});
     assert.equal(broken.distinctMissions,1);assert.equal(broken.unverifiedUses,1);assert.equal(broken.eligibleForHumanPromotion,false);
+    assert.equal(arsenal.status(user,key).state,'promotion_stale_or_inactive');
 
     // Quarantine blocks gate and Arsenal recommendation
     forge.setDisposition(user, {
