@@ -57,6 +57,12 @@ test('M1: >12 MiB fixture produces <=32 KiB compact summary and version-bound or
       versionHash: page1.versionHash
     });
     assert.equal(page2.offset, page1.returnedCount);
+    assert.equal(page2.items[0].index,page1.returnedCount);
+    assert.equal(new Set([...page1.items,...page2.items].map(x=>x.path)).size,page1.items.length+page2.items.length);
+    const empty=getFoundationSection(db,pid,{section:'artifacts',cursor:fx.artifactCount,limit:5});
+    assert.equal(empty.returnedCount,0);assert.equal(empty.nextCursor,null);
+    const mixed=getFoundationSection(db,pid,{section:'contracts',limit:3});
+    assert.equal(mixed.items[0].contractKind,'boundary_contract');
 
     assert.throws(
       () => getFoundationSection(db, pid, { section: 'artifacts', cursor: 'badhash:0' }),

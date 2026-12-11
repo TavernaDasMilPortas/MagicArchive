@@ -1,0 +1,5 @@
+# N7.A.13 — Performance (implementação; resultados novos pendentes)
+
+Reuso do benchmark V5.5 autorizado, apenas fixtures isoladas. O índice de paginação da Fundação deixa de executar json_extract do documento grande a cada item; percorre uma fatia limitada de json_each por origem, preservando offset/ordem/limite e IDs escalares de revisões. Regressões de paginação, cursor e contrato preservadas/ampliadas. Nenhuma alegação de ganho percentual antes de medição.
+
+Gates no script benchmark-v6-gate.mjs: fixture >12 MiB, resumo e página <=32 KiB, 15 amostras health com identidade verificada P95 <1000ms, cache imutável hit sem regeneração, portal <10 MiB, tokens indisponíveis (não estimados). Medidas de latência de resumo/página, qualidade e roteamento, cache cold/warm são registradas; browser FPS/concurrency/resize seguem testes existentes e CI Chromium. As metas e medições V5.5 são históricas, não baseline equivalente de hardware. Teste negativo da política de gates. Relatório JSON vinculado ao SHA/run e OS, artefato separado. A.15 exige CI cumulativa, incluindo esse gate; se falhar, otimizar e revalidar. Não executar benchmark no projeto real.

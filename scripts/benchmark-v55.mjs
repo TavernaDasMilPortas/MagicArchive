@@ -51,7 +51,7 @@ export async function runBenchmarks() {
   try {
     db = new DatabaseSync(join(data, 'events.sqlite'));
     applyMigrations(db);
-    createLargeScaleFoundationFixture(db, pid, root);
+    const fixture = createLargeScaleFoundationFixture(db, pid, root);
 
     // 1. Full vs compact summary size on >12 MiB fixture
     const tFull0 = performance.now();
@@ -106,11 +106,13 @@ export async function runBenchmarks() {
       if (srv.exitCode !== null) throw Error('Server exited: ' + out);
       await new Promise(r => setTimeout(r, 50));
     }
+    if(!out.includes('http://'))throw Error('Benchmark Core did not start');
     const healthLatencies = [];
     for (let i = 0; i < 15; i++) {
       const h0 = performance.now();
-      const r = await fetch(`http://127.0.0.1:${port}/api/health/fast`, { headers: { Authorization: `Bearer ${token}` } });
-      await r.json();
+      const r = await fetch(`http://127.0.0.1:${port}/api/health/fast`, { headers: { Authorization: `Bearer ${token}` }, signal:AbortSignal.timeout(5000) });
+      const result=await r.json();
+      if(!r.ok||result.identityVerified!==true)throw Error('Health benchmark did not verify project identity');
       healthLatencies.push(performance.now() - h0);
     }
 
@@ -131,6 +133,7 @@ export async function runBenchmarks() {
         node: process.versions.node
       },
       largeFixture: {
+        sourceFixtureBytes:fixture.serializedBytes,
         fullStatusBytes: fullBytes,
         fullStatusMs: fullMs,
         compactSummaryBytes: summaryBytes,
@@ -142,7 +145,9 @@ export async function runBenchmarks() {
       previewCache: {
         coldMs: prevColdMs,
         warmMs: prevWarmMs,
-        previewHashMatch
+        previewHashMatch,
+        warmCacheHit:prev2.cached===true,
+        warmRegenerated:prev2.regenerated!==false
       },
       healthFast: {
         samples: healthLatencies.length,

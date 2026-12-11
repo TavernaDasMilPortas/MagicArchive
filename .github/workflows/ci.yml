@@ -57,6 +57,15 @@ jobs:
           "MA_ACADEMY_CHROMIUM=$binary" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run full test suite
         run: node scripts/ci-run-tests.mjs
+      - name: V6 synthetic performance gate
+        run: node scripts/benchmark-v6-gate.mjs --out v6-benchmark.json
+      - name: Archive V6 performance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: V6-performance-${{ matrix.os }}
+          path: v6-benchmark.json
+          if-no-files-found: ignore
       - name: Real Chromium dashboard and Core/MCP/Git integration smoke (not host)
         if: runner.os == 'Linux'
         shell: bash
@@ -115,7 +124,17 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $binary)) { throw 'Pinned Chromium binary missing' }
           "MA_ACADEMY_CHROMIUM=$binary" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Targeted regression gates (not full acceptance)
-        run: node --test --test-concurrency=1 tests/v6-n7-a12-cdp.test.mjs tests/v554-academy-candidate-flow.test.mjs tests/release-provenance.test.mjs
+        run: node --test --test-concurrency=1 tests/v6-n7-a12-cdp.test.mjs tests/v554-academy-candidate-flow.test.mjs tests/release-provenance.test.mjs tests/v55-m1-compact-mcp-jobs.test.mjs tests/v6-n7-a13-performance.test.mjs
+      - name: Targeted performance gate
+        if: contains(github.event.head_commit.message, '[ma-benchmark]')
+        run: node scripts/benchmark-v6-gate.mjs --out v6-benchmark.json
+      - name: Archive targeted performance evidence
+        if: always() && contains(github.event.head_commit.message, '[ma-benchmark]')
+        uses: actions/upload-artifact@v4
+        with:
+          name: V6-targeted-performance
+          path: v6-benchmark.json
+          if-no-files-found: ignore
   package:
     # Never package a worktree used by tests. Build the exact tested SHA again
     # in a new checkout, independently verify the extracted ZIP and pilot.

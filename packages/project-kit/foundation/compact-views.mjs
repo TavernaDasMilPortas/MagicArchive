@@ -447,7 +447,14 @@ export function getFoundationSection(db, projectId, {
   }
 
   const lenStmt = db.prepare(`SELECT json_array_length(body, ?) AS len FROM foundation_sessions WHERE project_id = ?`);
-  const stmt = db.prepare(`SELECT json_extract(body, ?) AS itemJson FROM foundation_sessions WHERE project_id = ?`);
+  // Stream a bounded slice per source instead of reparsing the large JSON document
+  // once for every projected entity. JSON quoting preserves scalar review IDs.
+  const stmt = db.prepare(`
+    SELECT j.key AS itemIndex, CASE WHEN j.type IN ('object','array') THEN j.value ELSE json_quote(j.value) END AS itemJson
+    FROM foundation_sessions f, json_each(f.body, ?) j
+    WHERE f.project_id = ? AND j.key >= ? AND j.key < ?
+    ORDER BY j.key
+  `);
 
   // Resolve source JSON arrays without pulling the full session row.
   // For 'contracts', combine boundaryContracts (deduped) + serialized contracts; for other sections, pick first non-empty path.
@@ -468,25 +475,24 @@ export function getFoundationSection(db, projectId, {
   const items = [];
   let runningBytes = 256; // envelope overhead
 
-  const readAtGlobalIndex = globalIdx => {
-    let rem = globalIdx;
-    for (const src of sources) {
-      if (rem < src.len) {
-        const r = stmt.get(`${src.path}[${rem}]`, projectId);
-        return safeJsonParse(r?.itemJson, null);
+  let sourceBase=0;
+  page: for(const src of sources){
+    const first=Math.max(0,offset-sourceBase);
+    const remaining=boundedLimit-items.length;
+    if(remaining<=0)break;
+    if(first<src.len){
+      const stop=Math.min(src.len,first+remaining);
+      for(const row of stmt.iterate(src.path,projectId,first,stop)){
+        const i=sourceBase+Number(row.itemIndex);
+        const parsed=safeJsonParse(row.itemJson,null);
+        const projected=projectSectionItem(section,parsed,i);
+        const itemBytes=Buffer.byteLength(JSON.stringify(projected),'utf8')+2;
+        if(items.length>0&&runningBytes+itemBytes>boundedMaxBytes)break page;
+        items.push(projected);
+        runningBytes+=itemBytes;
       }
-      rem -= src.len;
     }
-    return null;
-  };
-
-  for (let i = offset; i < totalCount && items.length < boundedLimit; i++) {
-    const parsed = readAtGlobalIndex(i);
-    const projected = projectSectionItem(section, parsed, i);
-    const itemBytes = Buffer.byteLength(JSON.stringify(projected), 'utf8') + 2;
-    if (items.length > 0 && runningBytes + itemBytes > boundedMaxBytes) break;
-    items.push(projected);
-    runningBytes += itemBytes;
+    sourceBase+=src.len;
   }
 
   const nextIndex = offset + items.length;
