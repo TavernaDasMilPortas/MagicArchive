@@ -115,14 +115,14 @@ export class McpAppTransport implements PortalTransport {
     }
   }
 
-  private sendRequest<T>(method: string, params?: Record<string, unknown>): Promise<T> {
+  private sendRequest<T>(method: string, params?: Record<string, unknown>, timeoutMs=this.timeoutMs): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       if(this.disposed)return reject(new Error('Transport encerrado'));
       const id = ++this.nextId;
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Tempo esgotado aguardando ${method}`));
-      }, this.timeoutMs);
+      }, timeoutMs);
       this.pending.set(id, {
         resolve: v => resolve(v as T),
         reject,
@@ -174,7 +174,7 @@ export class McpAppTransport implements PortalTransport {
     const prevState = this._state;
     if (prevState === 'ready') this.setState('busy', name);
     try {
-      const res = await this.sendRequest<T>('tools/call', { name, arguments: args });
+      const res = await this.sendRequest<T>('tools/call', { name, arguments: args },name==='portal_diagnostic_action'&&args.action!=='report'?Math.max(this.timeoutMs,65000):this.timeoutMs);
       if (this._state === 'busy') this.setState('ready');
       return res;
     } catch (err) {

@@ -49,7 +49,7 @@ export function createCoreToolCaller(config, {
         activation = null;
       }
     }
-    const timeoutMs = /^\/api\/foundation\/(?:guidance(?:\/plan|\/investigate|\/guild\/(?:prepare|submit))?|discover|propose|revise|preview|quality|regenerate\/plan|reconnaissance|previous-review|simulate-routing|recover-session)(?:\?|$)/.test(path)
+    const timeoutMs = path.startsWith('/api/v1/diagnostics/probe?') ? 55000 : /^\/api\/foundation\/(?:guidance(?:\/plan|\/investigate|\/guild\/(?:prepare|submit))?|discover|propose|revise|preview|quality|regenerate\/plan|reconnaissance|previous-review|simulate-routing|recover-session)(?:\?|$)/.test(path)
       ? 90000
       : 10000;
     const r = await fetch(base + path, {
