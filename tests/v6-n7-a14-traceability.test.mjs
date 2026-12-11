@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -36,6 +36,12 @@ test('N7.A.15 regression: real Node auto-discovered module and test events recon
  const reporter=fileURLToPath(new URL('../scripts/test-support/traceability-reporter.mjs',import.meta.url));
  const receiptPath=join(root,'receipt.ndjson');
  try{
+  // Use the actual reporter bytes at a relative ESM specifier, just like CI.
+  // A native absolute path such as D:\\... is not a valid ESM URL on Windows,
+  // and the temporary fixture may live on a different drive from the checkout.
+  const fixtureReporter=join(root,'receipt-reporter.mjs');
+  copyFileSync(reporter,fixtureReporter);
+  assert.deepEqual(readFileSync(fixtureReporter),readFileSync(reporter));
   mkdirSync(join(root,'tests'));
   mkdirSync(join(root,'packages','portal-unity'),{recursive:true});
   writeFileSync(join(root,'packages','portal-unity','test-runner.mjs'),'export const probe = true;\n');
@@ -49,7 +55,7 @@ test('N7.A.15 regression: real Node auto-discovered module and test events recon
   // Node skips a recursive --test run with exit 0 if this marker is inherited.
   const env={...process.env,GITHUB_SHA:commit,GITHUB_RUN_ID:runId};
   delete env.NODE_TEST_CONTEXT;
-  const child=spawnSync(process.execPath,['--test','--test-concurrency=2','--test-reporter=spec','--test-reporter-destination=stdout','--test-reporter='+reporter,'--test-reporter-destination=receipt.ndjson'],{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true});
+  const child=spawnSync(process.execPath,['--test','--test-concurrency=2','--test-reporter=spec','--test-reporter-destination=stdout','--test-reporter=./receipt-reporter.mjs','--test-reporter-destination=receipt.ndjson'],{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true});
   assert.equal(child.status,0,child.error?.message??child.stderr);
   assert.doesNotMatch(child.stderr,/skipping running files/);
   assert.match(child.stdout,/ordinary/);
