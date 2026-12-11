@@ -24,3 +24,14 @@ Código até `2fa4c25fa627f33bffd3a48e8dd35c9a8c06adf0`. Estado: **aberto**, sem
 | A.05 | 39e28d7 restaura inspeção individual paginada de artefato e vínculo com hash de prévia/proposta corrente; leitura de artefatos limitada à prévia padrão, sem misturar seleção personalizada. 043ea7e e 5d8382b alinham confirmação de decretos tipo rule com a Fundação nativa; 341cb77 acrescenta regressão que verifica observação de arquivos e rejeita tipo subagent incompatível. | Validar a regressão nova, E2E e demais critérios técnicos; avaliação intelectual e host real permanecem B. |
 
 CI 48796084214: typecheck, build e smoke de portal single-file aprovados em Ubuntu e Windows; suíte completa Ubuntu aprovada, E2E Chromium falhou no seletor de tema; Windows ainda em execução quando consultado. CI 48796715050 (341cb77): typecheck, build e smoke single-file aprovados nos dois sistemas; suítes completas ainda em execução na consulta. Não extrapolar essas aprovações para o SHA posterior, nem contabilizar E2E como aprovado. Nenhum gate foi dispensado. Sem instalação real, alteração em main, publicação de release ou edição do Fragmentos.
+
+## Rodada de consolidação — 11/12/2026
+
+Baseline de código verificado: `a7faf1f4ea27ac2aab43f79a02c4794e55592bfc`.
+
+- A.01: `78b58fb` compara texto e identificadores de todas as tabelas normativas, incluindo X/F/BL/J/R; nenhuma divergência encontrada na comparação direta. Regressão aprovada. Matriz concluída como inventário normativo, sem converter referências em provas de aceite.
+- A.02: revisão complementar de fronteiras HTTP/MCP, intenção humana, autoridade da Fundação, execução nativa, projeção de agentes, identidade canônica, Conselho, Expedição, DAG e coordenação. `f2ead30`/`a7faf1f` corrigem o E2E da Expedição e verificam a interação com o Atlas e seu iframe. Integração Ubuntu aprovada; auditoria semântica integral de todo o inventário não demonstrada.
+- A.03/A.04: `64e5e5d` rejeita identidades canônicas desativadas, ambíguas ou incompatíveis e reserva gerenciada sem autoridade vigente; duas regressões aprovadas.
+- A.05: `91e4f76`/`6926b69` corrigem retenção de decretos, confirmação por tipo/hash, paginação, colisões de identidade e regeneração; suíte Ubuntu aprovada.
+
+[CI 48809320206](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48809320206), job Ubuntu 150068141592: concluído com sucesso, 472 testes (470 aprovados, zero falhas, dois skips), typecheck/build, smoke portal, E2E Chromium/Core/MCP/Git e dry-run de pacote aprovados. Job Windows 150068142310: PowerShell parse, Roslyn, build e smoke portal aprovados; suíte completa ainda em execução na consulta. Os skips e testes de host não são provas de homologação. Não iniciar A.06: falta aceite Windows e demonstrar fechamento semântico restante de A.02; não há aceite real do Antigravity/Unity/PC (fase B). Sem publicação de release, alteração em main ou Fragmentos.
