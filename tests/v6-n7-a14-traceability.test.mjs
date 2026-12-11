@@ -46,8 +46,13 @@ test('N7.A.15 regression: real Node auto-discovered module and test events recon
    "test('parent',async t=>{await t.test('child',()=>{});});",
    "describe('suite',()=>{it('inside suite',()=>{});});"
   ].join('\n'));
-  const child=spawnSync(process.execPath,['--test','--test-concurrency=2','--test-reporter=spec','--test-reporter-destination=stdout','--test-reporter='+reporter,'--test-reporter-destination='+receiptPath],{cwd:root,env:{...process.env,GITHUB_SHA:commit,GITHUB_RUN_ID:runId},encoding:'utf8',timeout:30000,windowsHide:true});
+  // Node skips a recursive --test run with exit 0 if this marker is inherited.
+  const env={...process.env,GITHUB_SHA:commit,GITHUB_RUN_ID:runId};
+  delete env.NODE_TEST_CONTEXT;
+  const child=spawnSync(process.execPath,['--test','--test-concurrency=2','--test-reporter=spec','--test-reporter-destination=stdout','--test-reporter='+reporter,'--test-reporter-destination=receipt.ndjson'],{cwd:root,env,encoding:'utf8',timeout:30000,windowsHide:true});
   assert.equal(child.status,0,child.error?.message??child.stderr);
+  assert.doesNotMatch(child.stderr,/skipping running files/);
+  assert.match(child.stdout,/ordinary/);
   const raw=readFileSync(receiptPath,'utf8');
   const receipt=parseReceipt(raw,{commit,runId});
   assert.equal(receipt.summary.counts.passed,5);

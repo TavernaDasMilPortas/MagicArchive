@@ -38,23 +38,22 @@ jobs:
           npm ci
           npm run typecheck
           npm run build
+      - name: Install pinned Chromium for portal and Academy checks
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/ma-ui"
+          npm install --prefix "$dir" --no-package-lock --no-audit --no-fund playwright@1.56.1
+          node "$dir/node_modules/playwright/cli.js" install chromium
+          binary=$(node -e "console.log(require(process.argv[1]).chromium.executablePath())" "$dir/node_modules/playwright")
+          node -e "if(!require('node:fs').existsSync(process.argv[1]))process.exit(1)" "$binary"
+          printf 'MA_PORTAL_CHROMIUM=%s\n' "$binary" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Windows ]; then
+            printf 'MA_ACADEMY_CHROMIUM=%s\n' "$binary" >> "$GITHUB_ENV"
+          fi
       - name: Build single-file native portal and run smoke check
         run: |
           node scripts/build-native-portal.mjs
           node scripts/ci-native-portal-smoke.mjs
-      - name: Install pinned Chromium for Windows Academy click-through
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'ma-academy-browser'
-          npm install --prefix $dir --no-package-lock --no-audit --no-fund playwright@1.56.1
-          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
-          $module = Join-Path $dir 'node_modules/playwright'
-          node (Join-Path $module 'cli.js') install chromium
-          if ($LASTEXITCODE -ne 0) { throw 'Chromium install failed' }
-          $binary = node -e "console.log(require(process.argv[1]).chromium.executablePath())" $module
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $binary)) { throw 'Pinned Chromium binary missing' }
-          "MA_ACADEMY_CHROMIUM=$binary" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run full test suite
         env:
           MA_CI_RECEIPT_PATH: ${{ github.workspace }}/ma-test-receipt.ndjson
@@ -83,10 +82,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/ma-ui" --no-package-lock --no-audit --no-fund playwright@1.56.1
-          # Hosted Ubuntu runner already supplies browser system libraries. Avoid an unrelated apt repository outage.
-          # Missing runtime dependencies still fail the actual browser smoke; never skip the E2E gate.
-          "$RUNNER_TEMP/ma-ui/node_modules/.bin/playwright" install chromium
+          # Reuse the pinned browser installed before the portal smoke.
           MA_SCREENSHOT_DIR="$RUNNER_TEMP/ma-ui-screenshots" PLAYWRIGHT_MODULE="$RUNNER_TEMP/ma-ui/node_modules/playwright/index.mjs" node scripts/ci-dashboard-smoke.mjs
       - name: Archive synthetic dashboard screenshots
         if: always() && runner.os == 'Linux'

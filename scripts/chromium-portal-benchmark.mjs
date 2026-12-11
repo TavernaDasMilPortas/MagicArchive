@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { portalRead, PORTAL_URI } from '../packages/mcp-server/native-portal.mjs';
 
 export function findChromiumBinary() {
+  const pinned=process.env.MA_PORTAL_CHROMIUM;
+  if(pinned){if(!existsSync(pinned))throw Error('Configured Chromium binary missing');return pinned;}
   const candidates = process.platform === 'win32'
     ? [
         'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
