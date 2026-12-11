@@ -253,8 +253,58 @@ export class LocalHttpTransport implements PortalTransport {
       if(args.expectedProjectId!==undefined&&args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
       const q = `?project=${encodeURIComponent(this.projectId)}`;
       const headers = { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' };
-      // Same read/request contract as MCP. The HTTP fallback never approves or
-      // launches a desktop process; legacy admin decisions remain separate.
+      // Same read/request contract as MCP; local browser never decides an
+      // intent or supplies a command/path/token to the trusted desktop launcher.
+      const wrapped=(v:unknown,ok=true)=>({isError:!ok,structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]} as T);
+      const localRequest=async(path:string,body?:Record<string,unknown>,key?:string,timeout=30000)=>{
+        const res=await fetch(this.baseUrl+path,{headers:{...headers,...(key?{'Idempotency-Key':key}:{})},method:body===undefined?'GET':'POST',...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(timeout)});
+        const v=await res.json();if(!res.ok)throw Error(v.error?.message??String(v.error??v.code??res.status));return v;
+      };
+      const launch=async(input:Record<string,unknown>)=>localRequest('/api/v1/portal/local-window'+q,input);
+      if(name==='portal_list_projects')return wrapped({items:[{projectId:this.projectId,label:this.projectId}],truncated:false});
+      if(name==='portal_open_maintenance'){
+        if(args.expectedProjectId!==this.projectId||!['maintenance','transfer','advanced'].includes(String(args.section??'maintenance')))throw Error('INVALID_LOCAL_WINDOW');
+        return wrapped(await launch({section:args.section??'maintenance'}));
+      }
+      if(name==='portal_open_human_intent'){
+        if(args.expectedProjectId!==this.projectId||typeof args.intentId!=='string')throw Error('INVALID_INTENT_BINDING');
+        const v=await localRequest('/api/v1/human-intents'+q+'&intentId='+encodeURIComponent(args.intentId));
+        if(v.projectId!==this.projectId||v.intentId!==args.intentId)throw Error('PORTAL_PROJECT_MISMATCH');
+        const dialog=v.state==='pending'?await launch({section:'intent',intentId:args.intentId}):{launched:false,reason:'status_only'};
+        return wrapped({...v,dialog,confirmationSurface:'trusted_local_gui',humanAuthorityVerified:false});
+      }
+      if(name==='portal_request_local_consent'){
+        if(args.expectedProjectId!==this.projectId||args.workspaceRoot!==undefined||!['activate_project','approve_foundation','materialize_foundation','open_repair','revoke_project'].includes(String(args.action)))throw Error('INVALID_CONSENT_BINDING');
+        const gui=await launch({section:'consent',action:args.action,...(args.proposalHash?{proposalHash:args.proposalHash}:{})});
+        return wrapped({accepted:false,consentRequired:true,status:'awaiting_local_consent',action:args.action,projectId:this.projectId,proposalHash:args.proposalHash??null,launchedConsentUi:gui.launched,setupUiAvailable:gui.reason!=='setup_unavailable',instruction:gui.launched?'Janela local solicitada; conclua a confirmação nela.':'Abra o Setup local para confirmação.'});
+      }
+      if(name==='portal_read_extras'){
+        if(args.expectedProjectId!==this.projectId||!['codex','research','operations','checkers','genealogy','incidents'].includes(String(args.section)))throw Error('INVALID_EXTRAS_SCOPE');
+        return wrapped(await localRequest('/api/v1/portal/extras'+q+'&section='+encodeURIComponent(String(args.section))+(args.cursor?'&cursor='+encodeURIComponent(String(args.cursor)):'')));
+      }
+      if(name==='portal_extras_action'){
+        if(args.expectedProjectId!==this.projectId||!args.payload||typeof args.payload!=='object'||Array.isArray(args.payload))throw Error('INVALID_EXTRAS_ACTION');
+        return wrapped(await localRequest('/api/v1/portal/extras-action'+q,{action:args.action,payload:args.payload},undefined,190000));
+      }
+      if(name==='portal_get_entity_detail'){
+        if(args.expectedProjectId!==this.projectId||typeof args.entityId!=='string')throw Error('INVALID_ENTITY_BINDING');
+        return wrapped(await localRequest('/api/foundation/entity'+q+'&entityId='+encodeURIComponent(args.entityId)+(args.entityKind?'&entityKind='+encodeURIComponent(String(args.entityKind)):'')));
+      }
+      if(name==='portal_get_job_status'){
+        if(args.expectedProjectId!==this.projectId||typeof args.jobId!=='string')throw Error('INVALID_JOB_BINDING');
+        return wrapped(await localRequest('/api/foundation/jobs'+q+'&jobId='+encodeURIComponent(args.jobId)+'&includeResult='+(args.includeResult===true)));
+      }
+      if(name==='portal_get_room_data'&&!(args.room==='foundation'&&args.section)){
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        const surfaces:Record<string,string>={library:'open_arcane_library',foundation:'open_arcane_foundation',missions:'open_arcane_missions',academy:'open_arcane_academy',forge:'open_arcane_forge'};
+        if(!Object.hasOwn(surfaces,String(args.room)))throw Error('INVALID_ROOM');
+        return this.callTool<T>(surfaces[String(args.room)],{expectedProjectId:this.projectId,...(args.room==='missions'&&args.missionId?{missionId:args.missionId}:{})});
+      }
+      if(name==='portal_get_summary'){
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        const [summary,catalog]=await Promise.all([localRequest('/api/foundation/status'+q+'&view=compact'),localRequest('/api/catalog'+q)]);
+        return wrapped({...summary,catalogCount:Array.isArray(catalog.agents)?catalog.agents.length:0,localDashboard:{url:this.baseUrl+'/',authentication:'local_contingency'}});
+      }
       if(['portal_get_current_task_intent','portal_get_human_intent','portal_request_task_authority','portal_request_domain_decision'].includes(name)){
         if(args.expectedProjectId!==this.projectId)throw new Error('PORTAL_PROJECT_MISMATCH');
         const post=name==='portal_request_task_authority'||name==='portal_request_domain_decision';
@@ -263,7 +313,10 @@ export class LocalHttpTransport implements PortalTransport {
         const res=await fetch(this.baseUrl+'/api/v1/human-intents'+q+query,{headers,method:post?'POST':'GET',...(post?{body:JSON.stringify(name==='portal_request_domain_decision'?domainArgs:{operationKind:'task.authorize',missionId:args.missionId,taskId:args.taskId,reason:args.reason,idempotencyKey:args.idempotencyKey})}:{}),signal:AbortSignal.timeout(15000),redirect:'error'});
         const v=await res.json();
         if(!res.ok)return {isError:true,structuredContent:{error:{code:v.error?.code??v.code??'HTTP_ERROR',message:v.error?.message??String(v.error??res.status),retryable:v.error?.retryable===true,correlationId:v.requestId??null}},content:[{type:'text',text:v.error?.message??String(v.error??res.status)}]} as T;
-        const payload=post?{...v,dialog:{launched:false,reason:'local_http_no_gui'}}:v;
+        if(post&&v.projectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        let dialog={launched:false,reason:'status_only'};
+        if(post&&v.state==='pending'&&typeof v.intentId==='string'){try{dialog=await launch({section:'intent',intentId:v.intentId})}catch{dialog={launched:false,reason:'local_window_unavailable'}}}
+        const payload=post?{...v,dialog,confirmationSurface:'trusted_local_gui',humanAuthorityVerified:false}:v;
         return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
       }
       if(name==='portal_diagnostic_action'){
@@ -340,26 +393,23 @@ export class LocalHttpTransport implements PortalTransport {
         portal_check_activation: `/api/activation/status${q}`
       };
       if (mapGet[name]) {
-        const res = await fetch(`${this.baseUrl}${mapGet[name]}`, { headers });
-        return { content: [{ type: 'text', text: await res.text() }] } as T;
+        return wrapped(await localRequest(mapGet[name]));
       }
       if (name === 'get_foundation_section' || name === 'portal_get_room_data') {
         const section = String(args.section || 'specialists');
         const cursor = encodeURIComponent(String(args.cursor ?? 0));
         const limit = encodeURIComponent(String(args.limit ?? 20));
-        const res = await fetch(`${this.baseUrl}/api/foundation/section${q}&section=${encodeURIComponent(section)}&cursor=${cursor}&limit=${limit}`, { headers });
-        return { content: [{ type: 'text', text: await res.text() }] } as T;
+        return wrapped(await localRequest('/api/foundation/section'+q+'&section='+encodeURIComponent(section)+'&cursor='+cursor+'&limit='+limit));
       }
-      if (name === 'read_foundation_preview_artifact') {
+      if (name === 'read_foundation_preview_artifact' || name === 'portal_get_preview_artifact') {
         const p = encodeURIComponent(String(args.path ?? ''));
         const ph = encodeURIComponent(String(args.expectedProposalHash ?? ''));
         const prh = encodeURIComponent(String(args.expectedPreviewHash ?? ''));
         const off = encodeURIComponent(String(args.offset ?? 0));
         const lim = encodeURIComponent(String(args.limit ?? 8000));
-        const res = await fetch(`${this.baseUrl}/api/foundation/preview/artifact${q}&path=${p}&expectedProposalHash=${ph}&expectedPreviewHash=${prh}&offset=${off}&limit=${lim}`, { headers });
-        return { content: [{ type: 'text', text: await res.text() }] } as T;
+        return wrapped(await localRequest('/api/foundation/preview/artifact'+q+'&path='+p+'&expectedProposalHash='+ph+'&expectedPreviewHash='+prh+'&offset='+off+'&limit='+lim));
       }
-      if(name==='portal_request_local_consent')throw Error('Use o painel administrativo local de contingência para esta decisão. O adaptador de leitura não confirma nem lança aprovação.');
+
       if (name.startsWith('open_arcane_')) {
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const mid=encodeURIComponent(String(args.missionId??''));
