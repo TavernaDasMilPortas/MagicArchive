@@ -130,6 +130,7 @@ const data = process.env.MAGICARCHIVE_DATA ?? join(process.env.LOCALAPPDATA ?? h
 mkdirSync(data, { recursive: true });
 const port = Number(process.env.MAGICARCHIVE_PORT ?? (demo ? 47832 : 47831));
 const installRoot=fileURLToPath(new URL('../..',import.meta.url));
+import {openPortalLocalWindow} from '../../scripts/portal-local-window.mjs';
 import { computeRuntimeFingerprint } from '../../scripts/setup-runtime.mjs';
 const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
@@ -673,6 +674,18 @@ const server = createServer(async (req, res) => {
     if(!actor.admin&&!conf)return json(res,403,{error:'Project registration unavailable',code:'SCOPE_DENIED'});
     if(!demo&&conf&&sharedPeerExists(data,project)&&((req.method!=='GET'&&!['/api/v1/shared-authority','/api/v1/project-identity','/api/knowledge/search','/api/knowledge/context'].includes(u.pathname))||/^\/api\/v1\/(?:missions|questions|learning|orchestration|council)(?:\/|$)/.test(u.pathname)||/^\/api\/foundation(?:\/|$)/.test(u.pathname)))return json(res,409,{error:'Shared project: use the paired MCP authority; no independent local mission or Foundation state',code:'SHARED_AUTHORITY_REQUIRED'});
 
+    if(req.method==='POST'&&u.pathname==='/api/v1/portal/local-window'){
+      if(demo||!conf||!actor.admin)return json(res,403,{error:'Trusted local creator required'});
+      const a=assertShape(await body(req),['section','intentId','action','proposalHash'],['section']);
+      if(!['maintenance','transfer','advanced','intent','consent'].includes(a.section))return json(res,400,{error:'Unsupported local window'});
+      if(a.section==='intent'){
+        const ctx={projectId:project,kind:'local_user',principalId:'local-user'},intent=humanIntents.read(ctx,a.intentId);
+        if(intent.projectId!==project||intent.state!=='pending')return json(res,409,{error:'Intent no longer pending'});
+      }
+      if(a.section!=='intent'&&a.intentId!==undefined||a.section!=='consent'&&(a.action!==undefined||a.proposalHash!==undefined))return json(res,400,{error:'Unexpected window parameters'});
+      const gui=await openPortalLocalWindow({installRoot,dataDir:data,projectId:project,section:a.section,intentId:a.intentId??null,rootPath:conf.root,action:a.action??null,proposalHash:a.proposalHash??null});
+      return json(res,200,{projectId:project,section:a.section,...gui,operationPerformed:false,scope:'local_confirmation_only'});
+    }
     if(req.method==='GET'&&u.pathname==='/api/v1/portal/extras'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
