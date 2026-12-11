@@ -1,3 +1,4 @@
+import {requireForgeExecutionIdle} from './forge-execution-fence.mjs';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue} from '../../../packages/domain/missions.mjs';
 import {schemaMatches,sandboxEligible,openRootlessSandbox} from '../../../packages/tool-forge/rootless-sandbox.mjs';
@@ -32,7 +33,7 @@ export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>ope
   const id=identifier(input.trialId),s=suite(p,input.suiteId,input.suiteVersion);
   if(digest(s)!==hashValue(input.expectedSuiteHash))fail('REVISION_CONFLICT','Suite hash mismatch',409);
   const existing=trialRow(p,id);if(existing){const old=view(existing);if(old.suiteHash!==digest(s))fail('IDEMPOTENCY_CONFLICT','Trial ID reused',409);return old}
-  if(db.prepare("SELECT 1 FROM forge_sandbox_trials WHERE json_extract(body,'$.status') IN ('running','recovery_required') LIMIT 1").get())fail('RECOVERY_REQUIRED','An active or uncertain sandbox trial must be resolved before another trial',409);
+  requireForgeExecutionIdle(db);
   const tool=forge.read(ctx,s.toolId,s.toolVersion);
   if(tool.state!=='staged_review_only'||tool.packageHash!==s.packageHash)fail('POLICY_DENIED','Package no longer eligible for trial',403);
   const pkg=forge.packageForTrial(ctx,s.toolId,s.toolVersion);
@@ -41,7 +42,7 @@ export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>ope
   const corePolicyReceipt=requireCoreAction(ctx,{operationKind:'tool.sandbox_trial',targetHash:digest(s)});
   const sandbox=sandboxFor(cfg);
   const pending={corePolicyReceipt,projectId:p,trialId:id,suiteId:s.suiteId,suiteVersion:s.version,suiteHash:digest(s),toolId:s.toolId,toolVersion:s.toolVersion,packageHash:s.packageHash,status:'running',at:now(),cases:[]};
-  tx(()=>{if(db.prepare('SELECT COUNT(*) AS n FROM forge_sandbox_trials WHERE project_id=?').get(p).n>=200)fail('CAPACITY_EXCEEDED','Trial capacity',409);db.prepare('INSERT INTO forge_sandbox_trials VALUES(?,?,?,?)').run(p,id,JSON.stringify(pending),digest(pending))});
+  tx(()=>{requireForgeExecutionIdle(db);if(db.prepare('SELECT COUNT(*) AS n FROM forge_sandbox_trials WHERE project_id=?').get(p).n>=200)fail('CAPACITY_EXCEEDED','Trial capacity',409);db.prepare('INSERT INTO forge_sandbox_trials VALUES(?,?,?,?)').run(p,id,JSON.stringify(pending),digest(pending))});
   let terminal='observed',environmentHash=null;const results=[];
   try{
    for(const c of s.cases){
@@ -51,12 +52,12 @@ export function openForgeTrials(db,{forge,configFor=()=>null,sandboxFor=cfg=>ope
     const env=result.evidence?.environmentHash??null;
     const sameEnvironment=environmentHash===null||environmentHash===env;
     if(env&&environmentHash===null)environmentHash=env;
-    const passed=result.status==='observed'&&result.isolationVerified===true&&sameEnvironment&&digest(result.output)===digest(c.expected);
+    const passed=result.status==='observed'&&result.isolationVerified===true&&typeof env==='string'&&env.length>0&&sameEnvironment&&schemaMatches(pkg.manifest.outputSchema,result.output)&&digest(result.output)===digest(c.expected);
     results.push({caseId:c.id,caseHash:digest(c),split:c.split,critical:c.critical,status:result.status,passed,environmentHash:env,evidence:result.evidence??null,reason:result.reason??null});
     if(result.status==='recovery_required'){terminal='recovery_required';break}
     const after=forge.read(ctx,s.toolId,s.toolVersion);
     if(after.state!=='staged_review_only'||after.packageHash!==s.packageHash||digest(configFor(p))!==digest(cfg)){terminal='not_executed';break}
-    if(!sameEnvironment||result.status==='not_executed'){terminal='not_executed';break}
+    if(!sameEnvironment||!env||result.status==='not_executed'){terminal='not_executed';break}
    }
   }catch{terminal='recovery_required'}
   const b={...pending,status:terminal,cases:results,environmentHash,finishedAt:now(),allCasesPassed:terminal==='observed'&&results.length===s.cases.length&&results.every(c=>c.passed),independentReviewRequired:true,authority:'core_sandbox_trial_local_user',limitations:['Only pure JSON Node tools, no project filesystem. Expected outputs remain outside the container.','No independent security certification, automatic promotion, host execution or Windows isolation proof.']};

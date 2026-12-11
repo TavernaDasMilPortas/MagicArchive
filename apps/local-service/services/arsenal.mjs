@@ -1,3 +1,4 @@
+import {requireForgeExecutionIdle} from './forge-execution-fence.mjs';
 import {randomUUID} from 'node:crypto';
 import {assertShape,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
@@ -39,7 +40,7 @@ export function openArsenal(db,{forge,uses,configFor,otherSandboxBusy=()=>false,
   if(!sandboxEligible(pkg))fail('POLICY_DENIED','No promotion without eligible isolated runtime',403);
   if(uses.hasUnsettled()||otherSandboxBusy()||hasUnsettled())fail('RECOVERY_REQUIRED','Unsettled sandbox operation',409);
   const journal={projectId:p,attemptId:randomUUID(),toolId:v.toolId,version:v.version,previewHash:v.previewHash,state:'running',startedAt:now()};
-  attempt(journal,true);let observed;
+  db.exec('BEGIN IMMEDIATE');try{requireForgeExecutionIdle(db);attempt(journal,true);db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}let observed;
   try{observed=await sandboxFor(cfg).probe(pkg.manifest.maxMemoryMiB);}catch{attempt({...journal,state:'recovery_required',reason:'uncertain_probe',finishedAt:now()});fail('RECOVERY_REQUIRED','Sandbox probe outcome uncertain',409)}
   if(observed.status==='recovery_required'){attempt({...journal,state:'recovery_required',reason:'uncertain_probe',finishedAt:now()});fail('RECOVERY_REQUIRED','Sandbox probe cleanup unresolved',409)}
   attempt({...journal,state:'probe_finished',observedHash:digest(observed),finishedAt:now()});

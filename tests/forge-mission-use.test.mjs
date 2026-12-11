@@ -8,6 +8,8 @@ import {openStore} from '../apps/local-service/store.mjs';
 import {openToolForge} from '../apps/local-service/services/tool-forge.mjs';
 import {openForgeTrials} from '../apps/local-service/services/forge-trials.mjs';
 import {openForgeMissionUse} from '../apps/local-service/services/forge-mission-use.mjs';
+import {requireForgeExecutionIdle} from '../apps/local-service/services/forge-execution-fence.mjs';
+import {digest} from '../packages/domain/commands.mjs';
 test('P11: exact trial, one-use independent approval, two mission receipts and quarantine',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'ma-forge-use-')),st=openStore(join(dir,'db'));
  try{
@@ -27,6 +29,14 @@ test('P11: exact trial, one-use independent approval, two mission receipts and q
  assert.throws(()=>svc.review(agent,review(one)),{code:'POLICY_DENIED'});
  await assert.rejects(()=>svc.execute(user,execute(one)),{code:'REVISION_CONFLICT'});
  const a=svc.review(user,review(one));await assert.rejects(()=>svc.execute(agent,execute(a)),{code:'POLICY_DENIED'});
+ // An unresolved promotion probe in another project fences direct service calls.
+ const probe={projectId:'q',attemptId:'probe',state:'recovery_required'};
+ st.db.prepare('INSERT INTO arsenal_promotion_attempts VALUES(?,?,?,?,?)').run('q','probe',probe.state,JSON.stringify(probe),digest(probe));
+ assert.throws(()=>requireForgeExecutionIdle(st.db),{code:'RECOVERY_REQUIRED'});
+ await assert.rejects(()=>svc.execute(user,execute(a)),{code:'RECOVERY_REQUIRED'});
+ await assert.rejects(()=>trials.run(user,{trialId:'blocked',suiteId:'s',suiteVersion:1,expectedSuiteHash:s.suiteHash,confirmLocalSandbox:true}),{code:'RECOVERY_REQUIRED'});
+ assert.equal(calls,2);assert.equal(svc.read(user,'one').state,'approved_once');
+ st.db.prepare('DELETE FROM arsenal_promotion_attempts WHERE project_id=? AND attempt_id=?').run('q','probe');
  const first=await svc.execute(user,execute(a));assert.equal(first.state,'completed');assert.equal(first.result.output.n,10);
  assert.equal((await svc.execute(user,execute(a))).useHash,first.useHash);
  const second=await svc.execute(user,execute(svc.review(user,review(propose('two','m2')))));assert.equal(second.state,'completed');

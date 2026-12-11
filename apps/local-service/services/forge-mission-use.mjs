@@ -1,3 +1,4 @@
+import {requireForgeExecutionIdle} from './forge-execution-fence.mjs';
 import {assertShape,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
 import {schemaMatches,sandboxEligible,openRootlessSandbox} from '../../../packages/tool-forge/rootless-sandbox.mjs';
@@ -11,7 +12,7 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
  const latest=(p,id)=>db.prepare('SELECT * FROM forge_mission_uses WHERE project_id=? AND use_id=? ORDER BY revision DESC LIMIT 1').get(p,identifier(id));
  function view(r){if(!r)fail('NOT_FOUND','Mission use not found',404);const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==r.project_id||b.useId!==r.use_id||b.revision!==r.revision)fail('INTEGRITY_FAILED','Mission use changed',422);return {...b,useHash:r.body_hash,promotionAuthorized:false,automaticExecutionAuthorized:false}}
  function put(b){db.prepare('INSERT INTO forge_mission_uses VALUES(?,?,?,?,?)').run(b.projectId,b.useId,b.revision,JSON.stringify(b),digest(b));return view(latest(b.projectId,b.useId))}
- function next(old,state,extra){return tx(()=>{const r=latest(old.projectId,old.useId);if(r.body_hash!==old.useHash)fail('REVISION_CONFLICT','Mission use changed',409);return put({...JSON.parse(r.body),...extra,state,revision:old.revision+1,previousHash:r.body_hash,updatedAt:now()})})}
+ function next(old,state,extra){return tx(()=>{if(state==='running')requireForgeExecutionIdle(db);const r=latest(old.projectId,old.useId);if(r.body_hash!==old.useHash)fail('REVISION_CONFLICT','Mission use changed',409);return put({...JSON.parse(r.body),...extra,state,revision:old.revision+1,previousHash:r.body_hash,updatedAt:now()})})}
  function current(ctx,b){
   const m=missions.read(ctx,b.missionId),plan=m.plan;
   if(!plan||plan.hash!==b.planHash||plan.version!==b.planVersion||plan.baseline?.commit!==b.commit||['archived','validated','cancelled'].includes(m.state))fail('REVISION_CONFLICT','Mission plan changed',409);
@@ -62,7 +63,7 @@ export function openForgeMissionUse(db,{forge,trials,missions,configFor=()=>null
   if(!a.corePolicyReceipt||digest(a.corePolicyReceipt)!==digest(corePolicyReceipt))fail('POLICY_DENIED','Core execution policy changed or approval lacks a current receipt',403);
   const {cfg,pkg}=evidence(ctx,old,a.trialId,a.trialHash);
   if(digest(cfg)!==a.configHash)fail('POLICY_DENIED','Sandbox configuration changed',403);
-  if(trials.hasUnsettled()||db.prepare("SELECT 1 FROM forge_mission_uses a WHERE a.revision=(SELECT MAX(b.revision) FROM forge_mission_uses b WHERE b.project_id=a.project_id AND b.use_id=a.use_id) AND json_extract(a.body,'$.state') IN ('running','recovery_required') LIMIT 1").get())fail('RECOVERY_REQUIRED','Other sandbox execution active or unresolved',409);
+  requireForgeExecutionIdle(db);
   const pending=next(old,'running',{executeHash:requestHash,corePolicyReceipt});
   try{
    const result=await sandboxFor(cfg).execute(pkg,old.input,{expectedEnvironmentHash:a.environmentHash});

@@ -48,3 +48,15 @@ test('P10: private immutable suites, exact expected results and no auto-promotio
  st.close();st=openStore(join(dir,'db'));forge=openToolForge(st.db);trials=openForgeTrials(st.db,{...opts,forge});assert.equal(trials.read(user,'t').trialHash,result.trialHash);
  }finally{st.close();rmSync(dir,{recursive:true,force:true})}
 });
+
+test('N7.A.06: observed output without isolation environment cannot pass a reserved suite',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-forge-env-')),st=openStore(join(dir,'db'));
+ try{
+  const user={projectId:'p',kind:'local_user',principalId:'local-user'},forge=openToolForge(st.db),tool=forge.stage(user,input);
+  const trials=openForgeTrials(st.db,{forge,configFor:()=>({enabled:true}),sandboxFor:()=>({execute:async(_pkg,x)=>({status:'observed',isolationVerified:true,evidence:{},output:{n:x.n+1}})})});
+  const s=trials.prepare(user,{suiteId:'s',expectedVersion:0,toolId:'pure',toolVersion:1,expectedPackageHash:tool.packageHash,cases:[{id:'d',split:'development',critical:false,input:{n:1},expected:{n:2}},{id:'h',split:'heldout',critical:true,input:{n:2},expected:{n:3}}]});
+  const t=await trials.run(user,{trialId:'t',suiteId:'s',suiteVersion:1,expectedSuiteHash:s.suiteHash,confirmLocalSandbox:true});
+  assert.equal(t.allCasesPassed,false);assert.equal(t.status,'not_executed');assert.equal(t.cases[0].passed,false);
+  assert.throws(()=>trials.verifyReceipt('p','t',t.trialHash),{code:'POLICY_DENIED'});
+ }finally{st.close();rmSync(dir,{recursive:true,force:true})}
+});

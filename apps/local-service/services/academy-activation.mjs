@@ -11,7 +11,15 @@ export function openAcademyActivation({data,rootFor,history,inspection,candidate
   const candidate=candidatesFor(p).find(x=>x.candidateId===id);
   const journal=listAcademyJournal(data,p),installs=journal.filter(x=>x.type==='install'&&x.candidateId===id&&!journal.some(y=>y.type==='rollback'&&y.targetOperationId===x.operationId));
   const install=installs.at(-1),rollback=journal.filter(x=>x.type==='rollback'&&x.candidateId===id).at(-1);
-  const check=files=>{try{const binding=inspection.bind(ctx),observed=inspection.run(inspection.validate({paths:files.map(f=>f.relativePath)}),{...ctx,binding});return observed.files.every(f=>files.find(x=>x.relativePath===f.path)?.sha256===f.sha256)}catch{return false}};
+  const check=files=>{try{
+   if(!Array.isArray(files)||!files.length||new Set(files.map(f=>f.relativePath)).size!==files.length)return false;
+   const binding=inspection.bind(ctx);
+   for(let i=0;i<files.length;i+=16){
+    const batch=files.slice(i,i+16),observed=inspection.run(inspection.validate({paths:batch.map(f=>f.relativePath)}),{...ctx,binding});
+    if(observed.complete!==true||observed.files.length!==batch.length||new Set(observed.files.map(f=>f.path)).size!==batch.length||!observed.files.every(f=>batch.find(x=>x.relativePath===f.path)?.sha256===f.sha256))return false;
+   }
+   return true;
+  }catch{return false}};
   let diskVersion=null,diskVerified=false,record=null,restored=null;
   if(install&&install.promotionGate?.snapshotHash){
    const a=history.read(ctx,id,install.version);
