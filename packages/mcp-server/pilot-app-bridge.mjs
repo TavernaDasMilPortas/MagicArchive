@@ -305,53 +305,8 @@ function findInstalledSetupExe(installRoot, dataDir) {
 // Only a pending Core intent may open this GUI. The bridge has project
 // credentials, not the admin secret, and has no decision tool.
 const openIntentDialogs=new Map();
-function launchHumanIntentGui({installRoot,dataDir,projectId,intentId}){
-  if(process.platform!=='win32')return {launched:false,reason:'non_windows'};
-  if(process.env.MAGICARCHIVE_NO_GUI_SPAWN==='1'||process.env.NODE_TEST_CONTEXT)return {launched:false,reason:'test_suppressed'};
-  const exe=findInstalledSetupExe(installRoot,dataDir);
-  if(!exe||!dataDir||!/^project-[a-f0-9]{16}$/.test(projectId)||!/^intent-[a-f0-9-]{36}$/.test(intentId))return {launched:false,reason:'setup_or_intent_unavailable'};
-  const key=projectId+':'+intentId;
-  if(openIntentDialogs.has(key))return {launched:true,reason:'dialog_already_requested'};
-  if(openIntentDialogs.size>=3)return {launched:false,reason:'too_many_dialogs'};
-  try{
-    const child=spawn(exe,['--human-intent','--project-id',projectId,'--intent-id',intentId,'--data',resolve(dataDir),'--target',installRoot],{detached:true,stdio:'ignore',windowsHide:false,shell:false});
-    openIntentDialogs.set(key,child);
-    child.once('error',()=>openIntentDialogs.delete(key));child.once('exit',()=>openIntentDialogs.delete(key));child.unref();
-    return {launched:true,reason:'dialog_requested_not_confirmed'};
-  }catch{return {launched:false,reason:'gui_spawn_failed'}}
-}
-function tryLaunchInteractiveConsentGui({ installRoot, dataDir, projectId, rootPath, action, proposalHash }) {
-  if (process.platform !== 'win32') return { launched: false, reason: 'non_windows' };
-  if (process.env.MAGICARCHIVE_NO_GUI_SPAWN === '1' || process.env.NODE_TEST_CONTEXT) {
-    return { launched: false, reason: 'test_suppressed' };
-  }
-  const setupExe = findInstalledSetupExe(installRoot, dataDir);
-  if (!setupExe || !projectId || !rootPath || !dataDir) {
-    return { launched: false, reason: 'setup_or_project_unavailable' };
-  }
-  try {
-    const cliArgs = [
-      '--consent',
-      '--project-id', projectId,
-      '--project', rootPath,
-      '--data', resolve(dataDir),
-      '--target', installRoot,
-      '--action', action || 'activate_project'
-    ];
-    if (proposalHash && typeof proposalHash === 'string') {
-      cliArgs.push('--proposal-hash', proposalHash);
-    }
-    const child = spawn(setupExe, cliArgs, {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: false
-    });
-    child.unref();
-    return { launched: true, setupExe };
-  } catch (err) {
-    return { launched: false, reason: err instanceof Error ? err.message : 'spawn_failed' };
-  }
-}
+async function launchHumanIntentGui({installRoot,dataDir,projectId,intentId}){return openPortalLocalWindow({installRoot,dataDir,projectId,section:'intent',intentId});}
+async function tryLaunchInteractiveConsentGui({installRoot,dataDir,projectId,rootPath,action,proposalHash}){return openPortalLocalWindow({installRoot,dataDir,projectId,section:'consent',rootPath,action:action||'activate_project',proposalHash});}
 
 function buildOnboardingPortalPayload({ surface = 'open_arcane_library', summary = null, installRoot = install, dataDir = null, defaultPort = 47831 } = {}) {
   const setupUiAvailable = Boolean(findInstalledSetupExe(installRoot, dataDir));
@@ -579,7 +534,7 @@ async function handleBootstrapOnboardingAppTool(name, args, opts) {
           action: args.action,
           proposalHash: args.proposalHash ?? null
         });
-    const gui = tryLaunchInteractiveConsentGui({
+    const gui = await tryLaunchInteractiveConsentGui({
       installRoot: opts.installRoot,
       dataDir,
       projectId: requested.projectId,
@@ -695,7 +650,7 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       const intent=JSON.parse(result.content[0].text);
       if(intent.projectId!==pinned||typeof intent.intentId!=='string')throw Error('PORTAL_PROJECT_MISMATCH');
       const gui=name!=='portal_get_human_intent'&&intent.state==='pending'
-        ? launchHumanIntentGui({installRoot:opts.installRoot,dataDir:verified.data??opts.bootstrapDataDir,projectId:pinned,intentId:intent.intentId})
+        ? await launchHumanIntentGui({installRoot:opts.installRoot,dataDir:verified.data??opts.bootstrapDataDir,projectId:pinned,intentId:intent.intentId})
         : {launched:false,reason:'status_only'};
       const payload={...intent,dialog:gui,confirmationSurface:'trusted_local_gui',humanAuthorityVerified:false};
       return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
@@ -790,7 +745,7 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       return { content: [{ type: 'text', text: JSON.stringify(parsed) }], structuredContent: parsed };
     }
     case 'portal_request_local_consent': {
-      const gui = tryLaunchInteractiveConsentGui({
+      const gui = await tryLaunchInteractiveConsentGui({
         installRoot: opts.installRoot,
         dataDir: verified.data ?? opts.bootstrapDataDir,
         projectId: pinned,
