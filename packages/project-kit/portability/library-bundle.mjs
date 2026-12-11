@@ -18,7 +18,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createLibrarySnapshot } from '../../../scripts/library-snapshot.mjs';
 import { sha256File } from '../../../scripts/backup.mjs';
-import {IMPORT_RECOVERY_MARKER,LIBRARY_IMPORT_PATHS,writeLibraryImportJournal,clearLibraryImportJournal,verifyLibraryImportRollback} from '../../../scripts/library-import-recovery.mjs';
+import {IMPORT_RECOVERY_MARKER,LIBRARY_IMPORT_PATHS,writeLibraryImportJournal,clearLibraryImportJournal,verifyLibraryImportRollback,assertFreshLibraryDestination} from '../../../scripts/library-import-recovery.mjs';
 import { assertServiceStopped, acquireServiceLock } from '../../../scripts/service-lock.mjs';
 import { inspectPortablePreferences } from './portable-preferences.mjs';
 import { LATEST_SCHEMA_VERSION } from '../../../apps/local-service/migrations.mjs';
@@ -444,7 +444,7 @@ export function importLibraryBundle({
 
   try {
     demoLock = acquireServiceLock(absData, { demo: true, port: null });
-    if(requireEmptyDestination&&readdirSync(absData).some(n=>!['service.lock','demo-service.lock'].includes(n)))bundleFail('TARGET_LIBRARY_OCCUPIED','Destination must remain empty until commit');
+    if(requireEmptyDestination)assertFreshLibraryDestination(absData,{ownLocks:true});
     // Snapshot every touched path before the first write. A failure during
     // snapshot creation must NOT enter the destructive restore path.
     if (!allowOverwrite && (existsSync(targetEvents) || (existsSync(targetProjectsDir)&&readdirSync(targetProjectsDir).some(n=>PROJECT_ID_RE.test(n.slice(0,-5)))))) bundleFail('TARGET_LIBRARY_OCCUPIED','Destination changed since preview');
