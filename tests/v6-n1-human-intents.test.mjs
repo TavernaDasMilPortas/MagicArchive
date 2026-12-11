@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {applyMigrations} from '../apps/local-service/migrations.mjs';
+import {applyMigrations,LATEST_SCHEMA_VERSION,listAppliedMigrations} from '../apps/local-service/migrations.mjs';
 import {openPolicyApprovals} from '../apps/local-service/services/policy.mjs';
 import {openHumanIntents} from '../apps/local-service/services/human-intents.mjs';
 const projectId='project-2222333344445555';
@@ -70,11 +70,15 @@ test('N1: stale mission, expired intent, decline and atomic rollback cannot gran
  assert.equal(f.intents.decide(user,decision(a)).state,'approved');
  }finally{f.db.close()}
 });
-test('N1: v41 to v42 preserves prior rows; schema corruption fails closed',()=>{
+test('N1: v41 upgrades through v42 to current schema, preserves prior rows; corruption fails closed',()=>{
  const f=fixture();
  try{
- f.db.exec('DROP TABLE human_intents; DELETE FROM schema_migrations WHERE version=42; PRAGMA user_version=41');
- assert.equal(applyMigrations(f.db),42);
+ const approved=f.intents.decide(user,decision(f.intents.readForDecision(user,f.intents.request(agent,{...input,idempotencyKey:'prior-grant'}).intentId)));
+ const prior=f.policyApprovals.read(user,approved.receipt.approvalId);
+ f.db.exec('DROP TABLE human_intents; DELETE FROM schema_migrations WHERE version>=42; PRAGMA user_version=41');
+ assert.equal(applyMigrations(f.db),LATEST_SCHEMA_VERSION);
+ assert.ok(listAppliedMigrations(f.db).some(m=>m.version===42));
+ assert.deepEqual(f.policyApprovals.read(user,approved.receipt.approvalId),prior);
  const i=f.intents.request(agent,input);
  assert.equal(f.intents.read(agent,i.intentId).state,'pending');
  f.db.exec("UPDATE human_intents SET body_hash='bad'");
