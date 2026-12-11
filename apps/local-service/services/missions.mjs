@@ -3,10 +3,10 @@ import {assertShape,assertKey,assertRevision,digest,fail} from '../../../package
 import {normalizeScope,normalizeMissionPlan,normalizeMissionQuestion,identifier,shortText,TRANSITIONS} from '../../../packages/domain/missions.mjs';
 import {ensureProjectScope} from './scopes.mjs';
 import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
-import {planStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
+import {planStrategy,selectAdaptiveStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
 import {buildMissionPlanningProjection} from './mission-planning.mjs';
 import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
-export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],taskAuthorityFor=null,expeditionArtifact=null,expeditionFile=null,expeditionReadFile=null,expeditionUnity=null,expeditionGuardian=null,expeditionFinal=null,unsettledCompensations=null}={}){
+export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],settingsFor=null,taskAuthorityFor=null,expeditionArtifact=null,expeditionFile=null,expeditionReadFile=null,expeditionUnity=null,expeditionGuardian=null,expeditionFinal=null,unsettledCompensations=null}={}){
  const get=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id=?');
  const current=db.prepare('SELECT * FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?');
  const event=db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)');
@@ -700,7 +700,8 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   let entries=[],catalogAvailable=true;
   try{entries=catalogFor(p);if(!Array.isArray(entries))throw Error('Catalog unavailable')}catch{catalogAvailable=false;}
   const planning=buildMissionPlanningProjection(snapshot,receipts,leases,entries);
-  return {...base,planning,catalogAvailable};
+  const settings=settingsFor?.(p);const guidance=settings?selectAdaptiveStrategy({resume:snapshot,results:receipts,delegations:leases,efficiencyProfile:settings.settings.efficiency,quotaManagementEnabled:false}):null;
+  return {...base,planning,catalogAvailable,...(settings?{preferences:{revision:settings.revision,recordHash:settings.recordHash,autonomy:settings.settings.autonomy,efficiency:settings.settings.efficiency,guidance},strategyHash:base.strategyHash?digest({base:base.strategyHash,settings:settings.recordHash}):null}:{})};
  }
  function recordStrategy(ctx,mid,input,key){
   assertShape(input,['expectedRevision','expectedStrategyHash','reason'],['expectedRevision','reason']);const p=projectOf(ctx),reason=shortText(input.reason,500),request={mid,...input,reason};
@@ -719,7 +720,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    }else if(providedHash!==null&&preview.strategyHash!==providedHash){
     fail('REVISION_CONFLICT','Strategy changed; prepare a fresh preview',409,true);
    }
-   const record={strategy:preview.strategy,strategyHash:preview.strategyHash,planVersion:preview.planVersion,planHash:preview.planHash,missionRevision:preview.missionRevision,reason,taskStates:preview.tasks.map(t=>({taskId:t.taskId,state:t.state,criteria:t.criteria})),planning:preview.planning,catalogAvailable:preview.catalogAvailable,executionAuthorized:false};
+   const record={strategy:preview.strategy,strategyHash:preview.strategyHash,planVersion:preview.planVersion,planHash:preview.planHash,missionRevision:preview.missionRevision,reason,taskStates:preview.tasks.map(t=>({taskId:t.taskId,state:t.state,criteria:t.criteria})),planning:preview.planning,catalogAvailable:preview.catalogAvailable,preferences:preview.preferences??null,executionAuthorized:false};
    const e=journal(ctx,r,'strategy_recorded',record,events);return {...record,eventId:e.eventId,at:e.occurredAt};
   });
  }

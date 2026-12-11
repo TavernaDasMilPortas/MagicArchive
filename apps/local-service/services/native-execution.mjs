@@ -15,7 +15,7 @@ import {findAgyExecutable,invokeDocumentedAgy} from '../../../packages/adapter-a
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const liveStates=['reserved','running_declared','waiting'];
 const inside=(root,path)=>{const r=relative(root,path);return r===''||(!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+(process.platform==='win32'?'\\':'/')))};
-export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalogFor,inspection,dataDir,temporaryMages=null,guardManaged=null,onManagedCompleted=null,councilFor=null,reviewEvidenceFor=null,onReviewCompleted=null,parallelWorkersFor=()=>1,findExecutable=findAgyExecutable,invoke=invokeDocumentedAgy,now=()=>Date.now()}){
+export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalogFor,inspection,dataDir,temporaryMages=null,guardManaged=null,onManagedCompleted=null,councilFor=null,reviewEvidenceFor=null,onReviewCompleted=null,parallelWorkersFor=()=>1,modelFor=(_p,_m,_t,_s,v)=>v,findExecutable=findAgyExecutable,invoke=invokeDocumentedAgy,now=()=>Date.now()}){
  const running=new Map(),clock=()=>new Date(now()).toISOString();
  function actor(ctx,admin=false){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId)||admin&&ctx.kind!=='local_user')fail('POLICY_DENIED','Local project authority required',403);return identifier(ctx.projectId)}
  function row(p,id){return db.prepare('SELECT * FROM adapter_dispatches WHERE project_id=? AND dispatch_id=? AND execution_mode=?').get(p,identifier(id),'native_cli_observed')}
@@ -27,11 +27,13 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
  }
  function prepare(ctx,targetId,reviewSpec=null,modelSelection={modelId:null,effort:null}){
   const p=actor(ctx),id=identifier(targetId);
-  const modelId=modelSelection?.modelId??null,effort=modelSelection?.effort??null;
+  if(modelSelection!==null&&typeof modelSelection!=='object')fail('INVALID_INPUT','Invalid model selection');
+  let modelId=modelSelection?.modelId??null,effort=modelSelection?.effort??null;
   if(modelId!==null&&(typeof modelId!=='string'||! /^[a-zA-Z0-9._-]{1,100}$/.test(modelId))||effort!==null&&!['low','medium','high','xhigh','max'].includes(effort))fail('INVALID_INPUT','Invalid explicit model or effort');
   const raw=db.prepare('SELECT * FROM delegations WHERE project_id=? AND delegation_id=?').get(p,id);
   if(!raw)fail('NOT_FOUND','Reservation not found',404);
   const d=JSON.parse(raw.body);
+  if(modelSelection?.pinned!==true){const chosen=modelFor(p,d.missionId,d.taskId,d.specialistId,{modelId,effort});modelId=chosen?.modelId??null;effort=chosen?.effort??null;}
   if(d.projectId!==p||d.delegationId!==id||d.missionId!==raw.mission_id||d.taskId!==raw.task_id||d.specialistId!==raw.specialist_id||d.planVersion!==raw.plan_version||d.state!==raw.state)fail('INTEGRITY_FAILED','Reservation identity changed',422);
   const resumed=missions.resume(ctx,d.missionId),m=resumed.mission;
   if(!m.plan||m.state!=='executing'||resumed.baselineChanged||d.planVersion!==m.planVersion||!liveStates.includes(d.state)||d.leaseExpiresAt<=now()||!Number.isFinite(d.leaseExpiresAt))fail('REVISION_CONFLICT','Live current mission and lease required',409);
@@ -64,7 +66,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    if(!refs.length||reviewSpec.evidenceRefs.some(x=>!refs.includes(x)))fail('INSUFFICIENT_EVIDENCE','Exact verified Council review evidence required',422);
    review={requestId:q.requestId,revision:q.revision,requestHash:q.requestHash,question:q.question,evidenceRefs:refs,requesterPrincipalId:q.requesterPrincipalId,requesterSessionId:q.requesterSessionId,requesterRunId:q.requesterRunId,requesterId:q.requesterId};
   }
-  const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,review,managedContribution:managed?.work.mode==='contribution'?{contractHash:d.managedBinding.contractHash,writeScope:managed.work.writeScope}:null,executionMode:'isolated_readonly_cli',parallelWorkerLimit:managed&&parallelWorkersFor(p)===2?2:1,hostProofRequired:true,modelSelection:{modelId,effort,observedModel:null},writeAuthorized:false,acceptanceAuthorized:false};
+  const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,review,managedContribution:managed?.work.mode==='contribution'?{contractHash:d.managedBinding.contractHash,writeScope:managed.work.writeScope}:null,executionMode:'isolated_readonly_cli',parallelWorkerLimit:managed&&parallelWorkersFor(p)===2?2:1,hostProofRequired:true,modelSelection:{modelId,effort,pinned:true,observedModel:null},writeAuthorized:false,acceptanceAuthorized:false};
   return {binding,definition,contextRoot:managed?.dependencyRoot??null};
  }
  function read(ctx,id){return view(row(actor(ctx),id))}

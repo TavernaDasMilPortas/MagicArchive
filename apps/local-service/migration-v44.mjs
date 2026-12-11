@@ -1,0 +1,5 @@
+import {DatabaseSync} from 'node:sqlite';
+const sql='CREATE TABLE IF NOT EXISTS project_operational_settings(project_id TEXT NOT NULL,revision INTEGER NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL,PRIMARY KEY(project_id,revision))';
+function signature(db){return JSON.stringify({cols:db.prepare("SELECT name,type,\"notnull\",pk FROM pragma_table_info('project_operational_settings') ORDER BY cid").all(),indexes:db.prepare("SELECT name,origin,partial FROM pragma_index_list('project_operational_settings') WHERE \"unique\"=1").all().map(x=>({origin:x.origin,partial:x.partial,columns:db.prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno').all(x.name).map(c=>c.name)}))});}
+export function verifyV44(db){const expected=new DatabaseSync(':memory:');try{expected.exec(sql);if(signature(db)!==signature(expected))throw Error('Operational settings schema damaged; preserve database for inspection');}finally{expected.close();}}
+export function migrateV44(db){db.exec(sql);verifyV44(db);}

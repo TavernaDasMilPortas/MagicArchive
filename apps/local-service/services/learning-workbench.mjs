@@ -1,8 +1,8 @@
 import {assertShape,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue,shortText} from '../../../packages/domain/missions.mjs';
 import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
-export const learningOperations=["academy.baseline","academy.suite.prepare","academy.eval.trial","academy.gate.prepare","academy.link.tool","forge.suite.prepare","academy.curate","academy.successor","academy.candidate.approve","academy.candidate.install","academy.candidate.rollback","academy.candidate.activate","academy.gate.review","academy.gate.variants","academy.gate.protocol","academy.gate.observe","academy.gate.final","forge.disposition","forge.promote","forge.trial","forge.use.review","forge.use.execute"];
-export function openLearningWorkbench(db,{curation,history,gate,activation,successors,evaluations,forge,trials,uses,arsenal,candidatesFor,prepareSuccessor,installAcademy,rollbackAcademy,approveCandidate,activateCandidate,rootFor,diffFor,blocked}){
+export const learningOperations=["settings.preferences","settings.metrics","settings.invocations","academy.baseline","academy.suite.prepare","academy.eval.trial","academy.gate.prepare","academy.link.tool","forge.suite.prepare","academy.curate","academy.successor","academy.candidate.approve","academy.candidate.install","academy.candidate.rollback","academy.candidate.activate","academy.gate.review","academy.gate.variants","academy.gate.protocol","academy.gate.observe","academy.gate.final","forge.disposition","forge.promote","forge.trial","forge.use.review","forge.use.execute"];
+export function openLearningWorkbench(db,{curation,history,gate,activation,successors,evaluations,forge,trials,uses,arsenal,candidatesFor,prepareSuccessor,installAcademy,rollbackAcademy,approveCandidate,activateCandidate,rootFor,diffFor,blocked,settings=null}){
  db.exec('CREATE TABLE IF NOT EXISTS learning_intent_effects(project_id TEXT NOT NULL,intent_id TEXT NOT NULL,state TEXT NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL,PRIMARY KEY(project_id,intent_id))');
  const principal=ctx=>{if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Project principal required',403);return identifier(ctx.projectId)};
  // Private creator-only services are consulted internally for bounded metadata.
@@ -28,7 +28,8 @@ export function openLearningWorkbench(db,{curation,history,gate,activation,succe
   const p=principal(ctx),u=local(p),v=a.learningInput,op=a.operationKind;identifier(a.targetId);
   if(!learningOperations.includes(op)||!v||typeof v!=='object'||Array.isArray(v)||Buffer.byteLength(JSON.stringify(v))>196608)fail('INVALID_INPUT','Invalid learning action');
   let proof;
-  if(op==='academy.baseline'){
+  if(op.startsWith('settings.')){if(!settings)fail('CAPABILITY_UNAVAILABLE','Settings unavailable',503);proof=settings.preview(ctx,a);}
+  else if(op==='academy.baseline'){
    assertShape(v,['kind','role']);const pr=history.baselinePreview(u,{entityId:a.targetId,...v});if(a.targetRevision!==pr.version)fail('REVISION_CONFLICT','Baseline version changed',409);proof=pr;
   }else if(op==='academy.suite.prepare'||op==='forge.suite.prepare'){
    assertShape(v,['suiteId','expectedVersion','version','packageHash'],['suiteId','expectedVersion','version','packageHash']);identifier(v.suiteId);
@@ -101,7 +102,8 @@ export function openLearningWorkbench(db,{curation,history,gate,activation,succe
   const audit={operationKind:op,...(authoring?{privateInputHash:digest(privateInput)}:{})};
   save(p,intent.intentId,'applying',audit);
   try{let result;
-   if(op==='academy.baseline')result=history.captureBaseline(ctx,{entityId:id,...v,expectedPreviewHash:a.learning.previewHash,reason,confirm:true});
+   if(op.startsWith('settings.'))result=settings.apply(ctx,a);
+   else if(op==='academy.baseline')result=history.captureBaseline(ctx,{entityId:id,...v,expectedPreviewHash:a.learning.previewHash,reason,confirm:true});
    else if(op==='academy.suite.prepare'){assertShape(privateInput,['description','cases']);result=evaluations.prepare(ctx,{expectedVersion:v.expectedVersion,suite:{suiteId:v.suiteId,entityId:id,description:privateInput.description,cases:privateInput.cases}});}
    else if(op==='forge.suite.prepare'){assertShape(privateInput,['cases']);result=trials.prepare(ctx,{suiteId:v.suiteId,expectedVersion:v.expectedVersion,toolId:id,toolVersion:v.version,expectedPackageHash:v.packageHash,cases:privateInput.cases});}
    else if(op==='academy.eval.trial')result=evaluations.trial(ctx,{suiteId:v.suiteId,suiteVersion:v.suiteVersion,candidateId:id,candidateVersion:rev,expectedHash:v.packageHash});

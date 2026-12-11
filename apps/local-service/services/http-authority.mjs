@@ -285,6 +285,7 @@ const fixedReads=new Set([
   "/api/v1/global-guild/version",
   "/api/v1/human-intents",
   "/api/v1/learning",
+  "/api/v1/settings/operational",
   "/api/v1/learning-workbench",
   "/api/v1/learning/classify",
   "/api/v1/learning/continuous-signals",
