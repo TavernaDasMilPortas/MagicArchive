@@ -1,0 +1,712 @@
+{
+  "schemaVersion": 1,
+  "candidateTrack": "V6-RC1",
+  "sourceCommit": null,
+  "zipSha256": null,
+  "exeSha256": null,
+  "ciRunId": null,
+  "environment": {
+    "os": null,
+    "architecture": null,
+    "node": null,
+    "git": null,
+    "core": null,
+    "companion": null,
+    "storage": null,
+    "upm": null,
+    "antigravityApp": null,
+    "antigravityCli": null,
+    "unityEditor": null,
+    "projectAlias": null
+  },
+  "phases": [
+    {
+      "id": "N7.B.01",
+      "title": "Instalação descartável e ativação",
+      "proofIds": [
+        "C01",
+        "C02",
+        "C04",
+        "C26"
+      ],
+      "blockerIds": [
+        "BL02",
+        "BL05"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.02",
+      "title": "Experiência visual e acessibilidade",
+      "proofIds": [
+        "C30"
+      ],
+      "blockerIds": [],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.03",
+      "title": "Fundação e qualidade intelectual",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09"
+      ],
+      "blockerIds": [],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.04",
+      "title": "Discovery, agents e hooks",
+      "proofIds": [
+        "C02",
+        "C06",
+        "C22"
+      ],
+      "blockerIds": [
+        "BL02"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.05",
+      "title": "Missão paralela e coordenação",
+      "proofIds": [
+        "C07",
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "blockerIds": [
+        "BL01",
+        "BL02"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.06",
+      "title": "Conselho e decisão",
+      "proofIds": [
+        "C29",
+        "C28"
+      ],
+      "blockerIds": [
+        "BL06"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.07",
+      "title": "Unity e Guardiões",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C28"
+      ],
+      "blockerIds": [
+        "BL04"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.08",
+      "title": "Aprendizagem e Academia",
+      "proofIds": [
+        "C05",
+        "C16",
+        "C17",
+        "C18",
+        "C19",
+        "C21"
+      ],
+      "blockerIds": [
+        "BL06"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.09",
+      "title": "Arsenal e Forja",
+      "proofIds": [
+        "C15",
+        "C27"
+      ],
+      "blockerIds": [
+        "BL01"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.10",
+      "title": "Observatório, Códice e pesquisa",
+      "proofIds": [
+        "C22",
+        "C23",
+        "C24",
+        "C25"
+      ],
+      "blockerIds": [
+        "BL03"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.11",
+      "title": "Continuidade, recuperação e acervo",
+      "proofIds": [
+        "C04",
+        "C05",
+        "C19",
+        "C20",
+        "C26",
+        "C27",
+        "C28"
+      ],
+      "blockerIds": [
+        "BL05"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.12",
+      "title": "Transferência entre dois PCs",
+      "proofIds": [
+        "C20",
+        "C26",
+        "C28"
+      ],
+      "blockerIds": [],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.13",
+      "title": "Jornada completa sem navegador",
+      "proofIds": [
+        "C02",
+        "C06",
+        "C07",
+        "C08",
+        "C09",
+        "C10",
+        "C29",
+        "C30"
+      ],
+      "blockerIds": [
+        "BL02"
+      ],
+      "status": "not_executed"
+    },
+    {
+      "id": "N7.B.14",
+      "title": "Aceite humano e revisão independente",
+      "proofIds": [
+        "C01",
+        "C02",
+        "C03",
+        "C04",
+        "C05",
+        "C06",
+        "C07",
+        "C08",
+        "C09",
+        "C10",
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C16",
+        "C17",
+        "C18",
+        "C19",
+        "C20",
+        "C21",
+        "C22",
+        "C23",
+        "C24",
+        "C25",
+        "C26",
+        "C27",
+        "C28",
+        "C29",
+        "C30"
+      ],
+      "blockerIds": [
+        "BL01",
+        "BL02",
+        "BL03",
+        "BL04",
+        "BL05",
+        "BL06"
+      ],
+      "status": "not_executed"
+    }
+  ],
+  "proofs": [
+    {
+      "id": "C01",
+      "procedure": "Instalar pacote em Windows limpo e projeto desconhecido; repetir instalação; comprovar versões/configs sem perda",
+      "requirementIds": "A01/A02/A05",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C02",
+      "procedure": "Host real descobre plugin, skill e MCP, executa leitura; desativar plugin e confirmar diagnóstico degradado",
+      "requirementIds": "A02/M01/M11",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C03",
+      "procedure": "Fundar projeto sem entrevista/GDD; revisar entidades e refs; fixture desconhecida não pode receber boilerplate genérico",
+      "requirementIds": "E01–E05/E09",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C04",
+      "procedure": "Atualizar pela UI com release autorizada e dados existentes; checksum inválido bloqueia; capturar antes/depois/reload",
+      "requirementIds": "A03/UI14",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C05",
+      "procedure": "Acrescentar aprendizado/customização e regenerar; alterar arquivo após preview para provar CAS; comparar manifests/histórico",
+      "requirementIds": "E12/B12",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C06",
+      "procedure": "Invocar comando real ou fallback aceito; registrar discovery/ack; prompt copiado sem execução não passa",
+      "requirementIds": "M02/UI12",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C07",
+      "procedure": "Continuar, ampliar com consulta pertinente e ramificar; ambiguidade fica explícita; conferir IDs/plans",
+      "requirementIds": "M04/M05",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C08",
+      "procedure": "Suspender e abrir outro chat; recuperar missão/contratos/checkpoint; sessão sem vínculo não se apropria do run",
+      "requirementIds": "M03/M05/O11",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C09",
+      "procedure": "Tarefa com dependências indiretas e orçamento baixo; contratos obrigatórios presentes ou erro explícito; manifesto/hash",
+      "requirementIds": "E06–E08/E11",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C10",
+      "procedure": "Três sistemas, falha injetada, replanejamento e integração; worker expirado não escreve; relatório cruzado",
+      "requirementIds": "O01–O12",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C11",
+      "procedure": "CLI instalado identificado por versão/help/probe; ausência/incompatibilidade distingue unknown/unsupported",
+      "requirementIds": "P01",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C12",
+      "procedure": "C# com erro real falha e correção compila; relatório/exit/baseline; inspeção estática nunca conta como compile",
+      "requirementIds": "P02/P03",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C13",
+      "procedure": "EditMode e PlayMode reais com XML; timeout e teste falho; cena humana suja protegida",
+      "requirementIds": "P05",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C14",
+      "procedure": "Prefab herdado, coleção vazia, GUID ausente e homônimo; cobertura de cenas abertas/fechadas e exclusões",
+      "requirementIds": "P04/P07/P08",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C15",
+      "procedure": "Criar tool pelo host, validar sandbox/gates e reutilizar em segunda missão; tentativa fora do escopo negada",
+      "requirementIds": "P09–P11",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C16",
+      "procedure": "Incidente real produz fixture que falha no baseline e passa corrigida; evidência ligada a versões",
+      "requirementIds": "B01/AC03",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C17",
+      "procedure": "Comparar skill baseline/candidata; regressão impede promoção; versão anterior restaurável",
+      "requirementIds": "B05/B08/AC04",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C18",
+      "procedure": "Fundir e dividir entidades em ciclo real; aliases e genealogia preservados, métricas não infladas",
+      "requirementIds": "B06/B07",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C19",
+      "procedure": "Marcar conhecimento obsoleto, buscar histórico e restaurar com revisão; busca normal não o trata como vigente",
+      "requirementIds": "B04/B09",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C20",
+      "procedure": "Generalizar competência e usar em projeto B; tentativa de ler fonte bruta A via B negada; licença e sanitização",
+      "requirementIds": "G01–G05",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C21",
+      "procedure": "Avaliação real controlada, negativos/reservados, com/sem skill/produto; registrar inconclusivos e confusores",
+      "requirementIds": "AC01–AC08/AC13",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C22",
+      "procedure": "Capturar modelo observado e IDs em host real; campo ausente fica desconhecido; dedup e versão não inventada",
+      "requirementIds": "M08/AC09",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C23",
+      "procedure": "Consulta real suportada de quota; grupo/instante/expiração e multichat; fallback manual requer limitação/aceite explícitos",
+      "requirementIds": "AC10/AC11",
+      "status": "excluded_provider_quota_only",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": [
+        "Approved V6 amendment excludes only provider quota acquisition/attribution; local risk, reservations and concurrency remain."
+      ]
+    },
+    {
+      "id": "C24",
+      "procedure": "Pesquisa em fonte real com licença, hipótese e experimento; comando malicioso de fonte não executado",
+      "requirementIds": "G09–G11",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C25",
+      "procedure": "Aprender preferência explícita e hipótese; corrigir/desativar; decisão local não vira global",
+      "requirementIds": "G06–G08",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C26",
+      "procedure": "Matar worker em fronteiras update/DB/files; recover offline com dados íntegros; hash antes/depois",
+      "requirementIds": "A04/A07/A10",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C27",
+      "procedure": "Injetar regressão de versão, quarentenar e rollback seletivo; histórico retido e seleção bloqueada",
+      "requirementIds": "A09/P12/B09",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C28",
+      "procedure": "Trabalho uncommitted/untracked/dirty scene, symlink e lease concorrente; nenhuma perda ou acesso cross-project",
+      "requirementIds": "A08/A09/O04/O05",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C29",
+      "procedure": "Responder Conselho pela UI, receber/ack no host; resposta obsoleta rejeitada por versão",
+      "requirementIds": "M10/UI02",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "C30",
+      "procedure": "Percorrer todas as salas com dados reais, vazio, erro, offline, reload e teclado; nenhum botão placeholder",
+      "requirementIds": "UI01–UI14",
+      "status": "not_executed",
+      "observedResult": null,
+      "executor": null,
+      "independentVerifier": null,
+      "observedAt": null,
+      "baseline": null,
+      "repeat": null,
+      "evidence": [],
+      "limitations": []
+    }
+  ],
+  "blockers": [
+    {
+      "id": "BL01",
+      "status": "pending",
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "BL02",
+      "status": "pending",
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "BL03",
+      "status": "excluded_provider_quota_only",
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "BL04",
+      "status": "pending",
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "BL05",
+      "status": "pending",
+      "evidence": [],
+      "limitations": []
+    },
+    {
+      "id": "BL06",
+      "status": "pending",
+      "evidence": [],
+      "limitations": []
+    }
+  ],
+  "humanAcceptance": false,
+  "publicationAuthorized": false,
+  "notes": "Template only. Do not paste tokens, real paths, SQLite, project code or private prompts. Hash sanitized evidence locally. Fill actual candidate SHA and observed facts; missing capability is blocked/not_executed, not pass."
+}

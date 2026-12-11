@@ -1,5 +1,10 @@
 # Changelog
 
+## V6-RC1 — candidato de homologação (versão nominal 0.9.1, schema 44)
+- N1–N6: autoridade local e Core canônico, Mesa do Arquimago e Biblioteca nativa, agentes/Conselho, Expedição/DAG/leases/worktrees, Fundação/Academia/Arsenal, acervo/transferência e manutenção com fallback explícito.
+- N7.A: hardening de autorização, qualidade, segurança, UI, jornadas, manutenção, distribuição vinculada ao Git, regressões CDP, paginação de Fundação, performance medida e rastreabilidade por recibo de teste.
+- RC1: candidato privado verificado somente se CI cumulativa Windows/Ubuntu/Chromium/package passar no SHA exato; runbook e template N7.B em docs/grand-consecration/V6_RC1_RUNBOOK.md. Sem release, merge, aprovação de host, revisão independente ou autorização de instalação real. Preservar backup antes de migração; rollback para schema anterior apenas com dados compatíveis.
+
 ## 0.9.1 (2026-12-09) — V5.5.4: A Continuidade Arcana (`magicarchive-post-pilot-v5.5.4`)
 - **Contratos MCP Completos & Validação Recursiva (M1):** Novo validador recursivo (`packages/mcp-server/schema-validator.mjs`), eliminação dos 26 parâmetros `object` opacos e 2 arrays opacos em `packages/mcp-server/definitions.mjs`, enums completos, exposição de `timeoutMs`/`batchMethod`/`testFilter`/`testMode` em `executar_verificador`, deduplicação de `get_project_activation`/`request_project_consent` em `pilot-app-bridge.mjs` e erros estruturados com `field`, `expected` e `hint`.
 - **Ciclo de Vida e Recuperação de Missões (M2):** Diagnóstico automático (`diagnostics` em `resume_mission` e `GET /api/v1/missions/:id/diagnose`), registro retrospectivo explícito (`retrospective: true`, `preRegistered: false` sem fabricar histórico), `manual-evidence` e gate humano `POST /api/v1/missions/:id/validate`, preservação de consultas já reconhecidas durante refresh de baseline e mensagens acionáveis em `STALE_BASELINE`.

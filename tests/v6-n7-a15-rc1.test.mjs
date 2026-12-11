@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {loadIndex} from '../scripts/traceability-v6.mjs';
+import {validatePerformanceReport} from '../scripts/release/verify-rc1-evidence.mjs';
+import {evaluatePerformance} from '../scripts/benchmark-v6-gate.mjs';
+test('N7.A.15: RC1 B template covers all proofs and blockers without manufactured acceptance',()=>{
+ const t=JSON.parse(readFileSync(new URL('../docs/grand-consecration/V6_RC1_B_EVIDENCE_TEMPLATE.json',import.meta.url),'utf8')),m=loadIndex().matrix;
+ assert.deepEqual(t.proofs.map(x=>x.id),m.proofs.map(x=>x.id));
+ assert.deepEqual(t.blockers.map(x=>x.id),m.blockers.map(x=>x.id));
+ assert.deepEqual(t.phases.map(x=>x.id),Array.from({length:14},(_,i)=>'N7.B.'+String(i+1).padStart(2,'0')));
+ assert.deepEqual([...new Set(t.phases.flatMap(x=>x.proofIds))].sort(),m.proofs.map(x=>x.id).sort());
+ assert.deepEqual([...new Set(t.phases.flatMap(x=>x.blockerIds))].sort(),m.blockers.map(x=>x.id).sort());
+ assert.ok(t.phases.every(x=>x.status==='not_executed'));
+ assert.deepEqual(t.proofs.filter(x=>x.status!=='not_executed').map(x=>x.id),['C23']);
+ assert.deepEqual(t.blockers.filter(x=>x.status!=='pending').map(x=>x.id),['BL03']);
+ assert.equal(t.humanAcceptance,false);assert.equal(t.publicationAuthorized,false);assert.equal(t.sourceCommit,null);
+});
+test('N7.A.15: RC1 performance evidence requires exact SHA, run, platform and recomputed passing gates',()=>{
+ const commit='a'.repeat(40),runId='123',os='linux';
+ const measured={environment:{os},largeFixture:{sourceFixtureBytes:13*1024*1024,compactSummaryBytes:2000,sectionPageBytes:5000},previewCache:{previewHashMatch:true,warmCacheHit:true,warmRegenerated:false},healthFast:{samples:15,p95Ms:42},nativePortalHtmlBytes:700000,hostTokenTelemetry:'unavailable (no official host token counter)'};
+ const good={schemaVersion:1,sourceCommit:commit,runId,scope:'synthetic_disposable_fixture_not_host',measured,gates:evaluatePerformance(measured)};
+ assert.equal(validatePerformanceReport(good,{commit,runId,os}).passed,true);
+ assert.throws(()=>validatePerformanceReport({...good,sourceCommit:'b'.repeat(40)},{commit,runId,os}),/SHA mismatch/);
+ assert.throws(()=>validatePerformanceReport({...good,runId:'124'},{commit,runId,os}),/run mismatch/);
+ assert.throws(()=>validatePerformanceReport(good,{commit,runId,os:'win32'}),/platform mismatch/);
+ const slow={...measured,healthFast:{samples:15,p95Ms:1000}};
+ assert.throws(()=>validatePerformanceReport({...good,measured:slow},{commit,runId,os}),/gates differ/);
+ assert.throws(()=>validatePerformanceReport({...good,measured:slow,gates:evaluatePerformance(slow)},{commit,runId,os}),/gates failed/);
+});

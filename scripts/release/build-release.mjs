@@ -165,11 +165,12 @@ export function buildRelease({
   }
 
   const notes = [
-    `# MagicArchive Release ${version}`,
+    `# MagicArchive V6-RC1 — candidato ${version}`,
     '',
     `- Data do empacotamento: ${new Date().toISOString()}`,
     `- Node requerido: >=22.13 (testado em Node ${process.versions.node})`,
     '- Conteúdo: serviço local, dashboard compilado (`apps/dashboard/dist`), MCP server, plugin nativo Antigravity, pacote Unity Editor opcional e scripts de instalação/backup/restauração.',
+    '- Candidato de homologação, não release: consultar docs/grand-consecration/V6_RC1_RUNBOOK.md e recibo externo da CI. O número nominal não é prova de identidade; conferir SHA do commit e do pacote.',
     '- Nota: distribuição privada local; assinaturas de código/marketplace e certificação em host real permanecem sob responsabilidade da validação local.',
     ''
   ].join('\n');
