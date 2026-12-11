@@ -34,7 +34,15 @@ export const REQUIRED_RELEASE_FILES = [
   'package.json',
   'apps/local-service/server.mjs',
   'apps/dashboard/dist/index.html',
-  'packages/mcp-server/index.mjs'
+  'packages/mcp-server/index.mjs',
+  'packages/mcp-server/native-portal.html',
+  'scripts/advanced-local.mjs',
+  'scripts/portal-local-window.mjs',
+  'scripts/library-transfer-native.mjs',
+  'scripts/library-transfer-request.mjs',
+  'scripts/library-import-recovery.mjs',
+  'packages/project-kit/portability/portable-preferences.mjs',
+  'Transfer-MagicArchive-Library.cmd'
 ];
 
 function walkFiles(dir, out = []) {
