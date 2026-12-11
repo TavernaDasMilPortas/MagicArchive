@@ -14,3 +14,6 @@ Baseline: `52adbfd81b28b3380d29e7a42d5cbe08819da1b5`. Cruzamento dos 108 requisi
 ## Estado
 
 Inventário e cruzamento normativo completos; aceite semântico de cada requisito ainda pendente. O arquivo é a base da auditoria de implementação, não uma certificação dos 108 requisitos. X01–24, F01–27, BL01–06 e J01–19 continuam obrigatórios conforme os documentos canônicos; não se reduz escopo por omissão de linha na matriz.
+
+## Complemento N7.A.01 (segunda rodada)
+A matriz passa a conter também X01–24, F01–27 (preservando grupos de correções), BL01–06, J01–19 e R-V6-01–12. Os 15 requisitos sem referência direta histórica receberam caminhos reais de fonte e teste, com foco de evidência explícito. Isso resolve lacuna de indexação, não certifica todos os comportamentos. O teste `tests/v6-n7-a01-normative-matrix.test.mjs` compara IDs e texto normativo e exige que referências existam; futuras alterações de escopo devem ser revisadas, não ocultadas.

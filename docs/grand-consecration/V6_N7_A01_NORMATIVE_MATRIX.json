@@ -33,7 +33,16 @@
         "N7.A.10"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "scripts/release/provenance.mjs",
+        "scripts/release/build-release.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/release-provenance.test.mjs"
+      ],
+      "testFocus": "T-A01-P/N: separate versions and Git provenance; publication denied without authority",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "A02",
@@ -64,7 +73,16 @@
         "N7.A.10"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "scripts/companion-install.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/companion-install.test.mjs",
+        "tests/install-smoke.ps1"
+      ],
+      "testFocus": "A02 native install once per observed CLI path and package; denied authority/ambiguous effects",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "A03",
@@ -95,7 +113,17 @@
         "N7.A.10"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "scripts/auto-update.mjs",
+        "scripts/release/build-release.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/v082-update-worker.test.mjs",
+        "tests/v082-update.test.mjs"
+      ],
+      "testFocus": "portable update restarts real service and preserves knowledge; failed next boot rolls back",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "A04",
@@ -202,7 +230,17 @@
         "N7.A.10"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/operations.mjs",
+        "apps/local-service/store.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/operations.test.mjs",
+        "tests/operations-service.test.mjs"
+      ],
+      "testFocus": "T-A06-P/N: durable outbox, scoped retry, CAS, receipt, replay; HTTP/MCP broker",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "A07",
@@ -594,7 +632,16 @@
         "N7.A.04"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/missions.mjs",
+        "apps/local-service/services/mission-baseline.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/missions.test.mjs"
+      ],
+      "testFocus": "T-M03/M04/M05/M06: identity, aliases, plans, CAS and scope across restart; real Git baseline",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "M06",
@@ -2312,7 +2359,15 @@
         "N7.A.07"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/evaluations.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/evaluations.test.mjs"
+      ],
+      "testFocus": "immutable suites and real staged bytes",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "AC02",
@@ -2343,7 +2398,15 @@
         "N7.A.07"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/evaluations.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/evaluations.test.mjs"
+      ],
+      "testFocus": "environment mismatch rejected",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "AC03",
@@ -2374,7 +2437,15 @@
         "N7.A.07"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/evaluations.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/evaluations.test.mjs"
+      ],
+      "testFocus": "static reproduction receipt; cause and behavior not established",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "AC04",
@@ -2405,7 +2476,16 @@
         "N7.A.07"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/evaluations.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/evaluations.test.mjs",
+        "tests/v081-evals.test.mjs"
+      ],
+      "testFocus": "heldout gain and critical regression dominance",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "AC05",
@@ -2436,7 +2516,15 @@
         "N7.A.07"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/controlled-experiments.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/controlled-experiments.test.mjs"
+      ],
+      "testFocus": "real separate Git baselines and inconclusive host/product evidence",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "AC06",
@@ -2467,7 +2555,17 @@
         "N7.A.07"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/evaluations.mjs",
+        "apps/local-service/services/chamber.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/evaluations.test.mjs",
+        "tests/v6-m5-2-chamber-evaluations.test.mjs"
+      ],
+      "testFocus": "heldout/negative and no simulated independence",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "AC07",
@@ -2498,7 +2596,17 @@
         "N7.A.07"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/academy-graduation.mjs",
+        "apps/local-service/services/graduation-projection.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/v6-m6-1-academy-graduation.test.mjs",
+        "tests/v6-n5-graduation-projection.test.mjs"
+      ],
+      "testFocus": "graduation is projection not activation; rejects self review and regressions",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "AC08",
@@ -2529,7 +2637,15 @@
         "N7.A.07"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/alchemist.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/evaluations.test.mjs"
+      ],
+      "testFocus": "maxComparisons and cancellation; static evidence only",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "AC09",
@@ -3633,7 +3749,18 @@
         "N7.A.04"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "apps/local-service/services/missions.mjs",
+        "apps/local-service/services/expedition.mjs",
+        "apps/local-service/services/dag-coordination.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/missions.test.mjs",
+        "tests/v6-n4-expedition-e2e.test.mjs"
+      ],
+      "testFocus": "replan refuses live leases; interrupted compensation persists across restart",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "O12",
@@ -3660,7 +3787,18 @@
         "N7.A.04"
       ],
       "hostProof": "see original C procedures",
-      "scopeException": null
+      "scopeException": null,
+      "auditSourceReferences": [
+        "packages/project-kit/delegation/index.mjs",
+        "packages/project-kit/delegation/strategy.mjs"
+      ],
+      "auditTestReferences": [
+        "tests/delegation.test.mjs",
+        "tests/orchestration-dag.test.mjs",
+        "tests/v6-m2-2-oracle-strategy.test.mjs"
+      ],
+      "testFocus": "deterministic specialist selector flags small tasks; no fake parallelism",
+      "referenceStatus": "mapped_not_full_acceptance"
     },
     {
       "id": "UI01",
@@ -5298,6 +5436,631 @@
       "work": "Reconciliar auditoria e documentos, changelog, runbook simples, compatibilidade, migração/rollback; empacotar ZIP e Setup EXE do mesmo SHA testado, verificar checksums e installer.",
       "gate": "RC local/candidato verificável; registrar todos os bloqueios e limitações. Não publicar release, merge main ou instalar sobre produção sem autorização explícita.",
       "status": "acceptance_pending"
+    }
+  ],
+  "crossCutting": [
+    {
+      "id": "X01",
+      "reference": "§§1,4",
+      "requirement": "Antigravity único executor; local-first; sem nova assinatura/inferência/vector DB",
+      "acceptance": "A05/M11/G09; inventário de deps e tráfego; nenhuma API de inferência externa",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X02",
+      "reference": "§1.1/D17",
+      "requirement": "I/II completos antes TCC; III não bloqueia",
+      "acceptance": "RC/V101; nenhum obrigatório omitido ou N/A sem justificativa compatível",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X03",
+      "reference": "§§4,12",
+      "requirement": "Materializado ≠ descoberto ≠ usado ≠ validado; idle não é execução",
+      "acceptance": "M01/M08/UI11/UI13; T-F01, C02/C22/C30",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X04",
+      "reference": "§§5,11",
+      "requirement": "Criativo/game feel humano; autorização única limitada",
+      "acceptance": "M07/M10/V105; C29, decisão humana vinculada a versão",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X05",
+      "reference": "§6",
+      "requirement": "Fundação sem docs/GDD, perfis e entrevista posterior",
+      "acceptance": "E01/E09; C03, hipótese separada de fato",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X06",
+      "reference": "§§6,13",
+      "requirement": "Preservar desconhecidos, personalizados, todos aprendizados",
+      "acceptance": "E12/B12/A07; C05, manifest/cursor e exclusões",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X07",
+      "reference": "§§6,10",
+      "requirement": "Contratos obrigatórios não descartados por orçamento",
+      "acceptance": "E07; C09, CONTEXT_BUDGET_INSUFFICIENT",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X08",
+      "reference": "§§7,10",
+      "requirement": "Reflexão/duas IAs não são independência; reservado fora de treino",
+      "acceptance": "AC06/B08; T-F01/F13, C17/C21",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X09",
+      "reference": "§§8,11",
+      "requirement": "Pesquisa externa não confiável, licença, sem execução de comandos da página",
+      "acceptance": "G10/P10; C24/C28, fonte+licença e sandbox",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X10",
+      "reference": "§§8,13",
+      "requirement": "Isolamento global/local, export/import explícito",
+      "acceptance": "G04/G05/A08; C20, teste canário cross-project",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X11",
+      "reference": "§§8,11",
+      "requirement": "Códice editável/desativável, sem PII irrelevante",
+      "acceptance": "G06/G07; T-F15, C25, purge/replay",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X12",
+      "reference": "§§9,11",
+      "requirement": "Leases ≠ sandbox; paths+meta compostos e trabalho humano",
+      "acceptance": "O04/P10/A09; T-F02/F04, C28",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X13",
+      "reference": "§9",
+      "requirement": "CLI-first; UPM/Roslyn complementares com cobertura",
+      "acceptance": "P01–P08; C11–C14, versão e unknown explícitos",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X14",
+      "reference": "§§10,13",
+      "requirement": "Quota grupo ≠ tokens/missão; métricas opt-in, sem ranking falso",
+      "acceptance": "AC09–AC13; T-F22, C22/C23",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X15",
+      "reference": "§10",
+      "requirement": "Reservas ajustáveis; 85/10/5 não decisão definitiva",
+      "acceptance": "AC11; concorrência de reserva e consulta para exceder",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X16",
+      "reference": "§11",
+      "requirement": "Checksum ≠ assinatura; update manual; Git checkout não recebe ZIP",
+      "acceptance": "A01/A03; C04/C26, procedência release e consentimento",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X17",
+      "reference": "§12",
+      "requirement": "Pixel art/assets/licenças, mapa e acessibilidade DOM",
+      "acceptance": "UI13; C30, credits/manifest e teclado/zoom",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X18",
+      "reference": "§§13,16",
+      "requirement": "Eventos idempotentes, CAS, API compatível, backup completo",
+      "acceptance": "A06/A07/M11; T-F05/F07/F20, C26",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X19",
+      "reference": "§§15,16",
+      "requirement": "Windows prioritário, Ubuntu CI, real ≠ mock, not_executed explícito",
+      "acceptance": "RC; C01–C30, relatório por ambiente/SHA",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X20",
+      "reference": "§§16,18",
+      "requirement": "Branches/checkpoints/main estável; sem force push/release/TCC implícitos",
+      "acceptance": "F00/V104/V105; diff/CI/autorizações",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X21",
+      "reference": "§16",
+      "requirement": "Retomada sem chat, progresso por ID, continuar independentes",
+      "acceptance": "PROGRESS/§13; teste tabletop de retomada após cada wave",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X22",
+      "reference": "§16",
+      "requirement": "Dogfooding separado, sem circularidade nem dados sintéticos no TCC",
+      "acceptance": "M03/B01/RC; biblioteca experimental, manifest separado",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X23",
+      "reference": "§§7,10",
+      "requirement": "Não exigir amostra histórica inexistente; mecanismos reais e avaliação controlada",
+      "acceptance": "AC13/RC; ao menos ensaio real, inconclusivos honestos",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "X24",
+      "reference": "§§11,16",
+      "requirement": "Ninguém altera próprio gate/política; revisão humana do Core",
+      "acceptance": "A09/G12; BL01/BL06, T-F03/F12",
+      "status": "audit_pending_behavior"
+    }
+  ],
+  "corrections": [
+    {
+      "id": "F01",
+      "group": "F01/F02/F12/F23",
+      "requirements": "A06/A09/M06/O04/B08",
+      "acceptance": "Nenhuma promoção com claims ou lease obsoleto",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F02",
+      "group": "F01/F02/F12/F23",
+      "requirements": "A06/A09/M06/O04/B08",
+      "acceptance": "Nenhuma promoção com claims ou lease obsoleto",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F03",
+      "group": "F03/F04",
+      "requirements": "A08/A09/P10/G12",
+      "acceptance": "BL01/BL06",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F04",
+      "group": "F03/F04",
+      "requirements": "A08/A09/P10/G12",
+      "acceptance": "BL01/BL06",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F05",
+      "group": "F05/F08/F20/F27",
+      "requirements": "A06/A07/A04/M08/M09/O04",
+      "acceptance": "Transação, writers e fencing",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F06",
+      "group": "F06/F07/F09",
+      "requirements": "A03/A04/A07/A10/E12/B12",
+      "acceptance": "Snapshot coerente, BL05",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F07",
+      "group": "F06/F07/F09",
+      "requirements": "A03/A04/A07/A10/E12/B12",
+      "acceptance": "Snapshot coerente, BL05",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F08",
+      "group": "F05/F08/F20/F27",
+      "requirements": "A06/A07/A04/M08/M09/O04",
+      "acceptance": "Transação, writers e fencing",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F09",
+      "group": "F06/F07/F09",
+      "requirements": "A03/A04/A07/A10/E12/B12",
+      "acceptance": "Snapshot coerente, BL05",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F10",
+      "group": "F10/F11",
+      "requirements": "M03/M05/M10/M11/O11",
+      "acceptance": "Chat/versão/DAG",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F11",
+      "group": "F10/F11",
+      "requirements": "M03/M05/M10/M11/O11",
+      "acceptance": "Chat/versão/DAG",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F12",
+      "group": "F01/F02/F12/F23",
+      "requirements": "A06/A09/M06/O04/B08",
+      "acceptance": "Nenhuma promoção com claims ou lease obsoleto",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F13",
+      "group": "F13/F14/F15/F22",
+      "requirements": "AC01–AC13/B06/B07/G01–G08",
+      "acceptance": "Comparabilidade, benefício, isolamento e retenção",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F14",
+      "group": "F13/F14/F15/F22",
+      "requirements": "AC01–AC13/B06/B07/G01–G08",
+      "acceptance": "Comparabilidade, benefício, isolamento e retenção",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F15",
+      "group": "F13/F14/F15/F22",
+      "requirements": "AC01–AC13/B06/B07/G01–G08",
+      "acceptance": "Comparabilidade, benefício, isolamento e retenção",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F16",
+      "group": "F16/F17/F18",
+      "requirements": "P02–P08",
+      "acceptance": "BL04, cobertura e Editor",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F17",
+      "group": "F16/F17/F18",
+      "requirements": "P02–P08",
+      "acceptance": "BL04, cobertura e Editor",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F18",
+      "group": "F16/F17/F18",
+      "requirements": "P02–P08",
+      "acceptance": "BL04, cobertura e Editor",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F19",
+      "group": "F19",
+      "requirements": "A05/M01/M11/AC10/P01",
+      "acceptance": "BL02/03/04",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F20",
+      "group": "F05/F08/F20/F27",
+      "requirements": "A06/A07/A04/M08/M09/O04",
+      "acceptance": "Transação, writers e fencing",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F21",
+      "group": "F21/F24/F25/F26",
+      "requirements": "F00/E10/UI13/UI14/RC01–RC06",
+      "acceptance": "Matriz/arquitetura/reconciliação/relatório",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F22",
+      "group": "F13/F14/F15/F22",
+      "requirements": "AC01–AC13/B06/B07/G01–G08",
+      "acceptance": "Comparabilidade, benefício, isolamento e retenção",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F23",
+      "group": "F01/F02/F12/F23",
+      "requirements": "A06/A09/M06/O04/B08",
+      "acceptance": "Nenhuma promoção com claims ou lease obsoleto",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F24",
+      "group": "F21/F24/F25/F26",
+      "requirements": "F00/E10/UI13/UI14/RC01–RC06",
+      "acceptance": "Matriz/arquitetura/reconciliação/relatório",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F25",
+      "group": "F21/F24/F25/F26",
+      "requirements": "F00/E10/UI13/UI14/RC01–RC06",
+      "acceptance": "Matriz/arquitetura/reconciliação/relatório",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F26",
+      "group": "F21/F24/F25/F26",
+      "requirements": "F00/E10/UI13/UI14/RC01–RC06",
+      "acceptance": "Matriz/arquitetura/reconciliação/relatório",
+      "status": "audit_pending_behavior"
+    },
+    {
+      "id": "F27",
+      "group": "F05/F08/F20/F27",
+      "requirements": "A06/A07/A04/M08/M09/O04",
+      "acceptance": "Transação, writers e fencing",
+      "status": "audit_pending_behavior"
+    }
+  ],
+  "blockers": [
+    {
+      "id": "BL01",
+      "requirement": "Autonomia com código candidato e garantia contra autoelevação (P10/B08/C15/C28)",
+      "procedure": "Provar sandbox e fronteira do ator no Windows; runtime alternativo local autorizado; perfil cooperativo exige limite de ameaça explícito, não elimina sandbox da Forja",
+      "acceptance": "T-F03/F04/F27 + relatório de permissões; nenhum canário lido/exfiltrado",
+      "originalStatus": "BLOCKED_LOCAL",
+      "status": "acceptance_pending"
+    },
+    {
+      "id": "BL02",
+      "requirement": "Discovery/comandos/correlação/subagentes/atualização Companion (C02/C06/C08/C22)",
+      "procedure": "Diagnóstico host real por variante; namespace/prompt suportado; sequencial para paralelo indisponível",
+      "acceptance": "Versão, discovery, bindings, receipt de hooks e aceite do fallback C06 se usado",
+      "originalStatus": "BLOCKED_LOCAL",
+      "status": "acceptance_pending"
+    },
+    {
+      "id": "BL03",
+      "requirement": "Consulta e atribuição de cota (C23)",
+      "procedure": "API oficial comprovada na versão; se só TUI, consulta assistida observada e aceite explícito da limitação",
+      "acceptance": "Snapshot fonte/grupo/instante/expiração, sem atribuição causal multichat",
+      "originalStatus": "BLOCKED_LOCAL",
+      "status": "excluded_provider_quota_only"
+    },
+    {
+      "id": "BL04",
+      "requirement": "Compilação/testes/captura/profiling Unity (C11–C14/P06)",
+      "procedure": "CLI/Pipeline/Editor reais; UPM complemento autorizado; investigar faltas sem simular",
+      "acceptance": "Command manifest, XML/relatórios/capture/profile, caso negativo real",
+      "originalStatus": "BLOCKED_LOCAL",
+      "status": "acceptance_pending"
+    },
+    {
+      "id": "BL05",
+      "requirement": "Atualização distribuída real/publicação (C04/C26/V104)",
+      "procedure": "Preparar releases/artefatos privados; obter autorização específica de publicação quando necessária; dry-run não encerra C04",
+      "acceptance": "Pacote SHA/manifest, instalação real, update/recovery e activation epoch",
+      "originalStatus": "BLOCKED_AUTH_OR_LOCAL",
+      "status": "acceptance_pending"
+    },
+    {
+      "id": "BL06",
+      "requirement": "Mudança no núcleo de segurança/avaliação e ativação da política (A09/G12)",
+      "procedure": "Preparar diff concreto e testes independentes, revisão humana exigida pelo contrato; autorização de produto não é autoaprovação pelo agente",
+      "acceptance": "Review vinculada a digest de política/suite, T-F01/F02/F12, registro da concessão",
+      "originalStatus": "BLOCKED_REVIEW",
+      "status": "acceptance_pending"
+    }
+  ],
+  "journeys": [
+    {
+      "id": "J01",
+      "title": "Instalar/ativar",
+      "source": "C/P: setup Windows --consent, portal_check_activation/request_local_consent, dashboard link",
+      "target": "L+A N1/N6",
+      "acceptance": "instalação descartável, plugin enabled, consent ativo, project bind, UI abre sem browser",
+      "status": "host_pending"
+    },
+    {
+      "id": "J02",
+      "title": "Iniciar/acomp. Fundação",
+      "source": "P/A/D: foundation jobs/guidance/discover, FoundationPanel",
+      "target": "A N5",
+      "acceptance": "job durável com estados, restart/status e progresso real",
+      "status": "host_pending"
+    },
+    {
+      "id": "J03",
+      "title": "Revisar/autorizar propostas",
+      "source": "P/C/D: preview artifact, approve e setup consent",
+      "target": "A+H N5",
+      "acceptance": "preview exato, CAS hash, negar agente e stale, receipt",
+      "status": "host_pending"
+    },
+    {
+      "id": "J04",
+      "title": "Materializar/verificar entidades",
+      "source": "C/D/F: /api/foundation/materialize/activate; agent-materializer",
+      "target": "A+H N5/N3",
+      "acceptance": "bytes/manifest, catálogo e descoberta separadas, rollback",
+      "status": "host_pending"
+    },
+    {
+      "id": "J05",
+      "title": "Consultar Guilda/Biblioteca",
+      "source": "P/A/D: portal rooms, /api/catalog, knowledge",
+      "target": "A N3/N6",
+      "acceptance": "ficha completa, busca, fonte/versão, projeto isolado",
+      "status": "host_pending"
+    },
+    {
+      "id": "J06",
+      "title": "Criar/planejar missões",
+      "source": "A/D/P: /api/v1/missions, plans, strategy, PersistentMissionsPanel",
+      "target": "A N4",
+      "acceptance": "plano durável prévio e scope, estratégia persistida",
+      "status": "host_pending"
+    },
+    {
+      "id": "J07",
+      "title": "Acompanhar execuções",
+      "source": "P/A/F: handoff/adapter, operations, events",
+      "target": "A N3/N4",
+      "acceptance": "run/tarefa correlacionados, receipt e fallback honesto",
+      "status": "host_pending"
+    },
+    {
+      "id": "J08",
+      "title": "Responder Conselho",
+      "source": "A/D/P: council, questions/answers, InboxPanel",
+      "target": "A+H N3",
+      "acceptance": "opinião/decisão tipadas, autoridade humana e evidência",
+      "status": "host_pending"
+    },
+    {
+      "id": "J09",
+      "title": "Resolver bloqueios",
+      "source": "D/A/F: resume, blockers, policy task grants",
+      "target": "A+H N3/N4",
+      "acceptance": "replan/revoke não contornam, dependentes aguardam, independentes elegíveis",
+      "status": "host_pending"
+    },
+    {
+      "id": "J10",
+      "title": "Homologar tarefas",
+      "source": "D: mission task-acceptance/manual-evidence",
+      "target": "A+H N4",
+      "acceptance": "critérios atuais, baseline, recibos e negativa técnica falha",
+      "status": "host_pending"
+    },
+    {
+      "id": "J11",
+      "title": "Validar e arquivar",
+      "source": "D: mission validate/transitions",
+      "target": "A+H N4",
+      "acceptance": "validação e arquivo distintos, história e CAS",
+      "status": "host_pending"
+    },
+    {
+      "id": "J12",
+      "title": "Criar/evoluir especialistas",
+      "source": "P/A/D/F: temporary-mages, evolution/approve, agent-materializer",
+      "target": "A+H N3/N5",
+      "acceptance": "sem duplicação, versão, ownership, materialização e descoberta",
+      "status": "host_pending"
+    },
+    {
+      "id": "J13",
+      "title": "Avaliar/ativar aprendizado",
+      "source": "P/A/D/F: AcademyPanel, /api/academy/install/rollback, evaluation/curation",
+      "target": "A+H N5",
+      "acceptance": "v1 ativa até v2 comprovada, rollback",
+      "status": "host_pending"
+    },
+    {
+      "id": "J14",
+      "title": "Consultar Guardiões/evidência",
+      "source": "A/D: checkers run/suggest, GuardiansPanel",
+      "target": "A N4",
+      "acceptance": "recibos e cobertura, distinção revisão independente/humana",
+      "status": "host_pending"
+    },
+    {
+      "id": "J15",
+      "title": "Acompanhar Observatório",
+      "source": "D/A: ObservatoryPanel/metrics",
+      "target": "A N6",
+      "acceptance": "correlação real ou indisponível, consent, sem tokens inferidos",
+      "status": "host_pending"
+    },
+    {
+      "id": "J16",
+      "title": "Preferências operacionais",
+      "source": "D/C/F: strategy/metrics settings, installer",
+      "target": "A+H N6",
+      "acceptance": "persistência por projeto, perfis independentes, gates preservados",
+      "status": "host_pending"
+    },
+    {
+      "id": "J17",
+      "title": "Atualizar/reparar",
+      "source": "C/D: Setup EXE, UpdateCenter",
+      "target": "A→L N6",
+      "acceptance": "preview/backup/compatibilidade, atualização/reparo GUI, recuperação",
+      "status": "host_pending"
+    },
+    {
+      "id": "J18",
+      "title": "Missão completa sem dashboard",
+      "source": "F: componentes e partes de lifecycle, não prova ponta a ponta",
+      "target": "A+H/L apenas quando genuinamente necessário N7",
+      "acceptance": "instalar→fundação→missão→evidências→homologar→arquivo→nova missão, sem browser/PowerShell",
+      "status": "host_pending"
+    },
+    {
+      "id": "J19",
+      "title": "Transferência offline",
+      "acceptance": "Complemento obrigatório J19 (transferência offline, não substitui J01–18): C/D hoje Transfer-MagicArchive-Library.cmd e scripts/library-transfer-portal.mjs abrem loopback web; engine offline existente. Alvo L N6: janela gráfica offline, Core e demo parados, export/preview/import/recover com confirmação hash, paths e UUID, origem intacta, reconciliação de clone/segredos/credenciais, destino ocupado, journal e recuperação. Verificação em dois PCs N7; não utilizar biblioteca real.",
+      "status": "host_pending"
+    }
+  ],
+  "regressions": [
+    {
+      "id": "R-V6-01",
+      "acceptance": "Upgrade de base 39/40, hotfixes, customizações e staging.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-02",
+      "acceptance": "Proposta hash 63, base alterada, v1 ativa→v2, rejeição/reproposta.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-03",
+      "acceptance": "Fundação concluída evolui sem regeneração.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-04",
+      "acceptance": "Plano/estratégia inicial, duas sessões, retries, homologação e arquivo.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-05",
+      "acceptance": "Agente/skill/instância, ausência de capability, falso receipt.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-06",
+      "acceptance": "Conselho, R3/R4, revisão independente, revogação.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-07",
+      "acceptance": "Lease/conflito/worktree suja/disco/Unity aberta.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-08",
+      "acceptance": "Checker stale, XML antigo, tentativa de forjar evidência.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-09",
+      "acceptance": "Forja candidata não confiável.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-10",
+      "acceptance": "Dashboard schema legado e cliques reais.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-11",
+      "acceptance": "Transferência offline, outro caminho, conteúdo alterado, destino ocupado.",
+      "status": "verification_pending"
+    },
+    {
+      "id": "R-V6-12",
+      "acceptance": "Métrica/cota indisponível, hooks ambíguos, experiência hipótese.",
+      "status": "verification_pending"
     }
   ]
 }
