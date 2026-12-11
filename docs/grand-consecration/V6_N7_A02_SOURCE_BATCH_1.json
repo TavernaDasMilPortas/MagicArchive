@@ -1,0 +1,689 @@
+{
+  "baseline": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "batch": 1,
+  "files": [
+    {
+      "path": "apps/dashboard/src/ui/FoundationWorkbench.tsx",
+      "blob": "bacc0ddc42d30062502fb5bc6eec47b09dad1b93",
+      "bytes": 11310,
+      "lineCount": 46,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components",
+        "./FoundationEvolutionPanel"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Panel",
+            "Notice"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/FoundationEvolutionPanel",
+          "names": [
+            "FoundationEvolutionPanel"
+          ]
+        }
+      ],
+      "exports": [
+        "FoundationWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/LearningWorkbench.tsx",
+      "blob": "afc20c2db1b2023ab35514610c2ccb5d26668b5b",
+      "bytes": 28490,
+      "lineCount": 70,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap",
+            "label"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Notice",
+            "Panel",
+            "Status"
+          ]
+        }
+      ],
+      "exports": [
+        "LearningWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/LibraryAtlas.tsx",
+      "blob": "2a252fe9b4a1b138430131ec995bfd05de3594e1",
+      "bytes": 8375,
+      "lineCount": 61,
+      "imports": [
+        "../world/atlasLoader",
+        "../world/camera",
+        "../world/model",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/world/atlasLoader",
+          "names": [
+            "loadForgeAtlases"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/world/camera",
+          "names": [
+            "computeWheelZoomFactor",
+            "worldToScreen",
+            "screenToWorld",
+            "zoomAtScreenPoint",
+            "panCameraByScreenDelta"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Notice"
+          ]
+        }
+      ],
+      "exports": [
+        "rooms",
+        "LibraryAtlas"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/LibraryWorkbench.tsx",
+      "blob": "769c09fc69a7ab91d0230863a20709c49f64e4fc",
+      "bytes": 12224,
+      "lineCount": 52,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components",
+        "./LibraryAtlas"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap",
+            "label"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Panel",
+            "Notice",
+            "Status"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/LibraryAtlas",
+          "names": [
+            "LibraryAtlas",
+            "rooms"
+          ]
+        }
+      ],
+      "exports": [
+        "LibraryWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/MaintenanceWorkbench.tsx",
+      "blob": "bc6f582f61c2c56f97cecfdcf7e12703fd2da2c7",
+      "bytes": 2246,
+      "lineCount": 11,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Panel",
+            "Notice"
+          ]
+        }
+      ],
+      "exports": [
+        "MaintenanceWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/ObservatoryWorkbench.tsx",
+      "blob": "5695bdb2bbf4745c596cc153240ff6f27e2a2e8a",
+      "bytes": 5710,
+      "lineCount": 28,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap",
+            "label"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Panel",
+            "Notice",
+            "Status"
+          ]
+        }
+      ],
+      "exports": [
+        "ObservatoryWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/SettingsWorkbench.tsx",
+      "blob": "a6784ea364f1242a31d70a22e6cd218770a1c2b8",
+      "bytes": 9962,
+      "lineCount": 36,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap",
+            "label"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Panel",
+            "Notice",
+            "Status"
+          ]
+        }
+      ],
+      "exports": [
+        "SettingsWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/components.tsx",
+      "blob": "d918db62bfb6d6559edc6fb335c4382189b46806",
+      "bytes": 2838,
+      "lineCount": 14,
+      "imports": [
+        "./model"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "label"
+          ]
+        }
+      ],
+      "exports": [
+        "Button",
+        "Panel",
+        "Notice",
+        "Metric",
+        "Status",
+        "ItemList",
+        "Dialog"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/model.ts",
+      "blob": "f09c71f73a5767f6f357ac1904be49b7e7a41a9d",
+      "bytes": 5805,
+      "lineCount": 20,
+      "imports": [
+        "../portal/portalApp"
+      ],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "PageId",
+        "ItemKind",
+        "Item",
+        "Section",
+        "Desk",
+        "groups",
+        "pages",
+        "pageForSurface",
+        "pageForItem",
+        "label",
+        "unwrap",
+        "decodeDesk"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/world/atlasLoader.ts",
+      "blob": "8c27e7ed41be51799a26be659b84f5f0cb74e405",
+      "bytes": 4129,
+      "lineCount": 106,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "ForgeSpriteEntry",
+        "ForgeAnimationEntry",
+        "ForgeManifest",
+        "LoadedForgeAtlases",
+        "loadForgeAtlases",
+        "drawForgeSprite"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/vite.config.portal-fixture.ts",
+      "blob": "582ffaca95787d7242f539f0cc5aacad076eea45",
+      "bytes": 380,
+      "lineCount": 4,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/vite.config.portal.ts",
+      "blob": "c0fdffed946cd94df5fa45bd016befa57e2f73d5",
+      "bytes": 666,
+      "lineCount": 26,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/migration-v43.mjs",
+      "blob": "b24e9d4b9db3e5995d79fcab8c2f02958e0fd71f",
+      "bytes": 1991,
+      "lineCount": 13,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "verifyV43",
+        "migrateV43"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/migration-v44.mjs",
+      "blob": "f5416846402116ef0156c4e897f989c25f39f1ea",
+      "bytes": 1001,
+      "lineCount": 6,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "verifyV44",
+        "migrateV44"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/migrations.mjs",
+      "blob": "bcbdd407d676c5663a508f87340fae35cb03df8c",
+      "bytes": 9842,
+      "lineCount": 252,
+      "imports": [
+        "./migration-v7.mjs",
+        "./migration-v8.mjs",
+        "./migration-v9.mjs",
+        "./migration-v10.mjs",
+        "./migration-v11.mjs",
+        "./migration-v12.mjs",
+        "./migration-v13.mjs",
+        "./migration-v14.mjs",
+        "./migration-v15.mjs",
+        "./migration-v16.mjs",
+        "./migration-v17.mjs",
+        "./migration-v18.mjs",
+        "./migration-v19.mjs",
+        "./migration-v20.mjs",
+        "./migration-v21.mjs",
+        "./migration-v22.mjs",
+        "./migration-v23.mjs",
+        "./migration-v24.mjs",
+        "./migration-v25.mjs",
+        "./migration-v26.mjs",
+        "./migration-v27.mjs",
+        "./migration-v28.mjs",
+        "./migration-v29.mjs",
+        "./migration-v30.mjs",
+        "./migration-v31.mjs",
+        "./migration-v32.mjs",
+        "./migration-v33.mjs",
+        "./migration-v34.mjs",
+        "./migration-v35.mjs",
+        "./migration-v36.mjs",
+        "./migration-v37.mjs",
+        "./migration-v38.mjs",
+        "./migration-v39.mjs",
+        "./migration-v40.mjs",
+        "./migration-v41.mjs",
+        "./migration-v42.mjs",
+        "./migration-v43.mjs",
+        "./migration-v44.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/migration-v7.mjs",
+          "names": [
+            "migrateV7"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v8.mjs",
+          "names": [
+            "migrateV8"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v9.mjs",
+          "names": [
+            "migrateV9"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v10.mjs",
+          "names": [
+            "migrateV10"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v11.mjs",
+          "names": [
+            "migrateV11"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v12.mjs",
+          "names": [
+            "migrateV12"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v13.mjs",
+          "names": [
+            "migrateV13"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v14.mjs",
+          "names": [
+            "migrateV14"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v15.mjs",
+          "names": [
+            "migrateV15"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v16.mjs",
+          "names": [
+            "migrateV16"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v17.mjs",
+          "names": [
+            "migrateV17"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v18.mjs",
+          "names": [
+            "migrateV18"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v19.mjs",
+          "names": [
+            "migrateV19"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v20.mjs",
+          "names": [
+            "migrateV20"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v21.mjs",
+          "names": [
+            "migrateV21"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v22.mjs",
+          "names": [
+            "migrateV22"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v23.mjs",
+          "names": [
+            "migrateV23"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v24.mjs",
+          "names": [
+            "migrateV24"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v25.mjs",
+          "names": [
+            "migrateV25"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v26.mjs",
+          "names": [
+            "migrateV26"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v27.mjs",
+          "names": [
+            "migrateV27"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v28.mjs",
+          "names": [
+            "migrateV28"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v29.mjs",
+          "names": [
+            "migrateV29"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v30.mjs",
+          "names": [
+            "migrateV30"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v31.mjs",
+          "names": [
+            "migrateV31"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v32.mjs",
+          "names": [
+            "migrateV32"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v33.mjs",
+          "names": [
+            "migrateV33"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v34.mjs",
+          "names": [
+            "migrateV34"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v35.mjs",
+          "names": [
+            "migrateV35"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v36.mjs",
+          "names": [
+            "migrateV36"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v37.mjs",
+          "names": [
+            "migrateV37"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v38.mjs",
+          "names": [
+            "migrateV38"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v39.mjs",
+          "names": [
+            "migrateV39"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v40.mjs",
+          "names": [
+            "migrateV40"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v41.mjs",
+          "names": [
+            "migrateV41",
+            "verifyV41"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v42.mjs",
+          "names": [
+            "migrateV42",
+            "verifyV42"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v43.mjs",
+          "names": [
+            "migrateV43",
+            "verifyV43"
+          ]
+        },
+        {
+          "from": "apps/local-service/migration-v44.mjs",
+          "names": [
+            "migrateV44",
+            "verifyV44"
+          ]
+        }
+      ],
+      "exports": [
+        "LATEST_SCHEMA_VERSION",
+        "getSchemaVersion",
+        "listAppliedMigrations",
+        "applyMigrations"
+      ],
+      "reexports": false,
+      "findings": []
+    }
+  ]
+}
