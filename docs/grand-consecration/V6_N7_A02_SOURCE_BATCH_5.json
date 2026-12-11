@@ -1,0 +1,553 @@
+{
+  "baseline": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "batch": 5,
+  "files": [
+    {
+      "path": "installer/windows/MagicArchiveSetup.cs",
+      "blob": "8c27177450d3c70728ab50c70c3fc709ee49cc61",
+      "bytes": 116188,
+      "lineCount": 1788,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "integrations/unity/com.taverna.magicarchive.editor/Editor/MagicArchiveBatchRunner.cs",
+      "blob": "dac5a4a40a3c71e006c34eb933aa7343932f440d",
+      "bytes": 3802,
+      "lineCount": 81,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "integrations/unity/com.taverna.magicarchive.editor/Editor/MagicArchiveContractSchema.cs",
+      "blob": "3e64d3f76ef74778a91557ca14f703daeff17789",
+      "bytes": 3958,
+      "lineCount": 116,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/adapter-antigravity/adapter.mjs",
+      "blob": "8c92983df0dbc31368283156eeca0238de49a94d",
+      "bytes": 10904,
+      "lineCount": 278,
+      "imports": [
+        "../../apps/local-service/migration-v41.mjs",
+        "../domain/commands.mjs",
+        "../domain/index.mjs",
+        "./queue.mjs",
+        "./dispatch.mjs",
+        "./swarm-gate.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/migration-v41.mjs",
+          "names": [
+            "ensureV6SchemaGroup"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "id"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/queue.mjs",
+          "names": [
+            "enqueue",
+            "drain",
+            "queueStats"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/dispatch.mjs",
+          "names": [
+            "createDispatchManager"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/swarm-gate.mjs",
+          "names": [
+            "createSwarmGate"
+          ]
+        }
+      ],
+      "exports": [
+        "HOOK_ALLOWLIST",
+        "createAntigravityAdapter"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/adapter-antigravity/agent-materializer.mjs",
+      "blob": "038745885d082fd25c45d36233c03145bde4f579",
+      "bytes": 15675,
+      "lineCount": 323,
+      "imports": [
+        "../domain/index.mjs",
+        "../domain/commands.mjs",
+        "../domain/mages.mjs",
+        "../project-kit/safe-path.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "id"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/mages.mjs",
+          "names": [
+            "buildAgentDefinition"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath",
+            "writeAtomicSafe"
+          ]
+        }
+      ],
+      "exports": [
+        "previewAgentMaterialization",
+        "applyAgentMaterialization",
+        "listAgentMaterializations",
+        "rollbackAgentMaterialization"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/adapter-antigravity/cli-transport.mjs",
+      "blob": "75fcbf95c032c51b3b30f52c96137b9eb7a39e2c",
+      "bytes": 5440,
+      "lineCount": 59,
+      "imports": [
+        "../domain/commands.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        }
+      ],
+      "exports": [
+        "findAgyExecutable",
+        "runBoundedProcess",
+        "invokeDocumentedAgy"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/domain/index.mjs",
+      "blob": "9f400c6fe7b4066706b9389c4c6e1e70b33c8379",
+      "bytes": 17641,
+      "lineCount": 66,
+      "imports": [
+        "./authority.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/authority.mjs",
+          "names": [
+            "isCoreReceipt",
+            "isHumanAcceptance",
+            "isAcceptedCheckpoint"
+          ]
+        }
+      ],
+      "exports": [
+        "TYPES",
+        "idPattern",
+        "id",
+        "normalize",
+        "validatePlan",
+        "progress",
+        "project",
+        "hash"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/domain/lifecycle.mjs",
+      "blob": "b101f66a81f1b687d107089e29dc46de713483a6",
+      "bytes": 10725,
+      "lineCount": 104,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "validateLifecycle"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/domain/missions.mjs",
+      "blob": "774807746071cba774b7e0404288e6268ed9248f",
+      "bytes": 7259,
+      "lineCount": 84,
+      "imports": [
+        "./commands.mjs",
+        "./index.mjs",
+        "../project-kit/safe-path.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "idPattern"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath"
+          ]
+        }
+      ],
+      "exports": [
+        "identifier",
+        "shortText",
+        "hashValue",
+        "normalizeScope",
+        "scopeAllows",
+        "normalizeMissionPlan",
+        "TRANSITIONS",
+        "normalizeMissionQuestion"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/mcp-server/core-client.mjs",
+      "blob": "156520bbd7bc4288b24d028be8f3f4e799f8ae63",
+      "bytes": 29686,
+      "lineCount": 338,
+      "imports": [
+        "../../scripts/pilot-workspace-autostart.mjs",
+        "./definitions.mjs",
+        "./schema-validator.mjs",
+        "../adapter-antigravity/shared-client.mjs",
+        "../project-kit/knowledge.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/pilot-workspace-autostart.mjs",
+          "names": [
+            "ensureWorkspacePilotCore"
+          ]
+        },
+        {
+          "from": "packages/mcp-server/definitions.mjs",
+          "names": [
+            "defs"
+          ]
+        },
+        {
+          "from": "packages/mcp-server/schema-validator.mjs",
+          "names": [
+            "validateToolInput",
+            "McpValidationError"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/shared-client.mjs",
+          "names": [
+            "readSharedPeer",
+            "requestShared",
+            "SHARED_METHODS"
+          ]
+        },
+        {
+          "from": "packages/project-kit/knowledge.mjs",
+          "names": [
+            "stale"
+          ]
+        }
+      ],
+      "exports": [
+        "createCoreToolCaller"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/mcp-server/definitions.mjs",
+      "blob": "0a4b0ab220c9c41a37aa339dddedd523f474adb3",
+      "bytes": 73089,
+      "lineCount": 959,
+      "imports": [
+        "../project-kit/foundation/revision-schema.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/project-kit/foundation/revision-schema.mjs",
+          "names": [
+            "revisionSchema"
+          ]
+        }
+      ],
+      "exports": [
+        "defs"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/mcp-server/native-portal.mjs",
+      "blob": "003a9eb13264a4a48b2c8a8e1dd0546c1ad52ec3",
+      "bytes": 17369,
+      "lineCount": 251,
+      "imports": [
+        "./portal-projection.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "PORTAL_URI",
+        "PORTAL_TOOL_NAMES",
+        "APP_ONLY_PORTAL_TOOL_NAMES",
+        "portalTools",
+        "appOnlyPortalTools",
+        "portalResource",
+        "portalRead",
+        "portalSnapshot",
+        "portalSnapshotAsync"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/mcp-server/pilot-app-bridge.mjs",
+      "blob": "f132f6cb7452a2210ac508b50ffaaf7c98326711",
+      "bytes": 56376,
+      "lineCount": 1029,
+      "imports": [
+        "../../scripts/service-lock.mjs",
+        "../../scripts/pilot-workspace-autostart.mjs",
+        "../../scripts/pilot-port.mjs",
+        "./definitions.mjs",
+        "./core-client.mjs",
+        "./schema-validator.mjs",
+        "../../scripts/pilot-app-mcp.mjs",
+        "../../scripts/pilot-resume.mjs",
+        "../../scripts/project-bootstrap.mjs",
+        "../../scripts/setup-runtime.mjs",
+        "./native-portal.mjs",
+        "../adapter-antigravity/native-handshake.mjs",
+        "../../scripts/portal-local-window.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/service-lock.mjs",
+          "names": [
+            "readLiveServiceLock",
+            "inspectOrphanLock",
+            "archiveOrphanLock"
+          ]
+        },
+        {
+          "from": "scripts/pilot-workspace-autostart.mjs",
+          "names": [
+            "verifyLocalPilotCore"
+          ]
+        },
+        {
+          "from": "scripts/pilot-port.mjs",
+          "names": [
+            "selectPilotPort"
+          ]
+        },
+        {
+          "from": "packages/mcp-server/definitions.mjs",
+          "names": [
+            "defs"
+          ]
+        },
+        {
+          "from": "packages/mcp-server/core-client.mjs",
+          "names": [
+            "createCoreToolCaller"
+          ]
+        },
+        {
+          "from": "packages/mcp-server/schema-validator.mjs",
+          "names": [
+            "formatMcpErrorText"
+          ]
+        },
+        {
+          "from": "scripts/pilot-app-mcp.mjs",
+          "names": [
+            "resolveAppBinding",
+            "resolvePersistentAppBinding"
+          ]
+        },
+        {
+          "from": "scripts/pilot-resume.mjs",
+          "names": [
+            "readPilotJson"
+          ]
+        },
+        {
+          "from": "scripts/project-bootstrap.mjs",
+          "names": [
+            "getProjectActivationSummary",
+            "listAuthorizedProjects",
+            "requestProjectConsentForWorkspace",
+            "resolveAuthorizedProject"
+          ]
+        },
+        {
+          "from": "scripts/setup-runtime.mjs",
+          "names": [
+            "computeRuntimeFingerprint"
+          ]
+        },
+        {
+          "from": "packages/mcp-server/native-portal.mjs",
+          "names": [
+            "portalTools",
+            "appOnlyPortalTools",
+            "portalResource",
+            "portalRead",
+            "portalSnapshot",
+            "portalSnapshotAsync",
+            "PORTAL_TOOL_NAMES",
+            "APP_ONLY_PORTAL_TOOL_NAMES"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/native-handshake.mjs",
+          "names": [
+            "validateNativeHandshake",
+            "negotiatePortalCapability"
+          ]
+        },
+        {
+          "from": "scripts/portal-local-window.mjs",
+          "names": [
+            "openPortalLocalWindow"
+          ]
+        }
+      ],
+      "exports": [
+        "bridgeTools",
+        "bridgeCall",
+        "bridgeCallAsync",
+        "dispatchBridgeJsonRpc"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/mcp-server/portal-projection.mjs",
+      "blob": "43c885d7aeb5b9ed86cb17d37d09d0e8d5449cf0",
+      "bytes": 23506,
+      "lineCount": 305,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "portalSnapshot",
+        "portalSnapshotAsync"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/portal-unity/capabilities.mjs",
+      "blob": "3234ab60b7ee65af0493a51bd3df2bdb45e667ce",
+      "bytes": 11535,
+      "lineCount": 131,
+      "imports": [
+        "../domain/commands.mjs",
+        "../project-kit/safe-path.mjs",
+        "./coordination.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "packages/portal-unity/coordination.mjs",
+          "names": [
+            "auditUnityMetaPairing",
+            "evaluateUnityVerificationState"
+          ]
+        }
+      ],
+      "exports": [
+        "portalProjectFingerprint",
+        "probeUnityPortal",
+        "planUnityOperation",
+        "getUnityPortalReadiness"
+      ],
+      "reexports": false,
+      "findings": []
+    }
+  ]
+}
