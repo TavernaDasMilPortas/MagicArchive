@@ -97,11 +97,22 @@ test('backup manifest excludes credentials, restore verifies SHA-256 and rejects
   try {
     const res = createBackup({ dataDir, targetDir: backupDir });
     assert.equal(res.manifest.credentialsIncluded, false);
+    assert.equal(res.manifest.consistency,'individual_sqlite_snapshots');
+    assert.throws(()=>createBackup({dataDir,targetDir:backupDir}),/Backup destination already occupied/);
     const manifestText = readFileSync(join(backupDir, 'manifest.json'), 'utf8');
     const metaText = readFileSync(join(backupDir, 'projects-metadata.json'), 'utf8');
     assert(!manifestText.includes('super-secret-token'));
     assert(!metaText.includes('super-secret-token'));
 
+    // Metadata-only or partial destinations cannot be silently reused.
+    const occupied=join(dir,'occupied-backup');mkdirSync(occupied);writeFileSync(join(occupied,'manifest.json'),'previous manifest');
+    assert.throws(()=>createBackup({dataDir,targetDir:occupied}),/Backup destination already occupied/);
+    assert.equal(readFileSync(join(occupied,'manifest.json'),'utf8'),'previous manifest');
+    const manifestPath=join(backupDir,'manifest.json');
+    const changed=JSON.parse(manifestText);changed.files.find(f=>f.name==='events.sqlite').schemaVersion+=1;
+    writeFileSync(manifestPath,JSON.stringify(changed));
+    assert.throws(()=>restoreBackup({backupDir,dataDir,confirm:false}),/Backup schema metadata mismatch/);
+    writeFileSync(manifestPath,manifestText);
     // Dry-run preview works without modifying DB
     const dry = restoreBackup({ backupDir, dataDir, confirm: false });
     assert.equal(dry.dryRun, true);

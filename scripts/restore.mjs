@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, copyFileSync, rmSync, readFileSync, renameSync,writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, copyFileSync, rmSync, readFileSync, renameSync,writeFileSync,lstatSync,statSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -28,6 +28,7 @@ export function restoreBackup({
   const srcDir = resolve(backupDir);
   const manifestPath = join(srcDir, 'manifest.json');
   if (!existsSync(manifestPath)) throw new Error('Missing manifest.json in backup directory');
+  if(existsSync(join(srcDir,'.backup-in-progress'))||!lstatSync(manifestPath).isFile())throw Error('Backup is incomplete or manifest is not a regular file');
 
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   if (!Array.isArray(manifest.files) || !manifest.files.length || new Set(manifest.files.map(e=>e?.name)).size!==manifest.files.length) {
@@ -49,10 +50,11 @@ export function restoreBackup({
       }
       const srcFile = join(srcDir, entry.name);
       if (!existsSync(srcFile)) throw new Error('Missing backup file: ' + entry.name);
+      if(!lstatSync(srcFile).isFile())throw Error('Backup entry is not a regular file: '+entry.name);
       const stagedFile = join(staging, entry.name);
       copyFileSync(srcFile, stagedFile);
       const actualHash = sha256File(stagedFile);
-      if (actualHash !== entry.sha256) {
+      if (actualHash !== entry.sha256||(entry.bytes!==undefined&&entry.bytes!==statSync(stagedFile).size)) {
         throw new Error(`Checksum mismatch for ${entry.name}: backup is corrupted or tampered`);
       }
 
@@ -64,6 +66,7 @@ export function restoreBackup({
             throw new Error(`SQLite integrity check failed for ${entry.name}`);
           }
           const ver = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
+          if(entry.schemaVersion!==undefined&&entry.schemaVersion!==ver)throw Error('Backup schema metadata mismatch for '+entry.name);
           if (ver > LATEST_SCHEMA_VERSION) {
             throw new Error(`Backup schema v${ver} exceeds supported v${LATEST_SCHEMA_VERSION}`);
           }
