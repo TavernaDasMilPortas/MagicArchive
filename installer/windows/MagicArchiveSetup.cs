@@ -40,7 +40,7 @@ namespace MagicArchive.Setup
             if (opts.ContainsKey("headless-test"))
             {
                 bool hasEmb = HasEmbeddedPayload();
-                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"embeddedPayload\":" + (hasEmb ? "true" : "false") + ",\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"recover-companion\",\"verify-manifest\",\"verify-embedded\",\"maintenance-center\",\"library-transfer\"]}");
+                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"embeddedPayload\":" + (hasEmb ? "true" : "false") + ",\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"recover-companion\",\"verify-manifest\",\"verify-embedded\",\"maintenance-center\",\"library-transfer\",\"advanced-workbench\",\"human-intent\"]}");
                 return 0;
             }
             if (opts.ContainsKey("verify-embedded"))
