@@ -1,0 +1,30 @@
+# N7.A.10 — Manutenção e portabilidade (checkpoint técnico)
+
+11/12/2026. A.01–09 encerrados. A.10 não encerrado até aprovação da revisão cumulativa. A.11–15 não iniciados.
+
+## Cobertura normativa compartilhada
+A01–10 são IDs dos requisitos de operação/manutenção, não marcos N7.A.01–10. As evidências abaixo são testes selecionados observados na CI Ubuntu 48852221659 (job 150220420896, SHA 21b0e2b, sucesso), não aceite integral de cada requisito. A.07 possui evidência complementar de autoridade e caminhos; A.11 verificará distribuição, A.12 regressões, A.14 rastreabilidade. Instalação real em Windows, release privada real, agy/Unity real, transferência em dois PCs e revisão independente são B.
+
+| ID | Requisito | Evidência selecionada |
+|---|---|---|
+| A01 | Manifesto de release com versões Core/Companion/UPM, canais, procedência e checklist de autorização em build-release/CI | release packager and updater verify SHA-256 and roll back on failed health check; RC pilot: verify exact package bytes, separate data, preserve unrelated workspace settings, deny overwrite |
+| A02 | Instaladores preservam configs, instalam Companion uma vez e registram descoberta por host | M6: Clean install differentiates complete vs partial on host_cli_not_found and enforces explicit consent & safe official handover without remote script dropper; M01: packaged Companion and workspace binding never imply host discovery |
+| A03 | UpdateCenter → check/download/stage/worker/restart/health/reload | portable update restarts a real service and preserves project knowledge; failed next boot rolls back; novo fence de worker pendente |
+| A04 | Recovery offline, lock com identidade de processo, journal monotônico | RC.2: retention preserves active run state, restore checks live lock and swaps atomically; T-F06/F07: failed restore preserves divergent bytes, explicit recovery restores only matching targets; CLOSE-17: interrupted import journal preserves destination and rolls back with explicit confirmed preview |
+| A05 | Diagnóstico Node/Git/host/CLI/UPM e permissões com estados verified/documented/unknown | T-A05: probe distinguishes absent, failed, timeout and advertised capabilities without inference; M0.5: incompatible agy version (< 1.0.0) and core/companion version mismatch are explicitly flagged; novos estados pendentes |
+| A06 | Envelope v2, evidence store, operações/outbox e IDs persistentes | T-A06/A08/F12: real HTTP/MCP broker, scoped idempotency, malformed nested input and v2 spoof denied; Durable Foundation worker: idempotency, isolation, dry run, atomic publication and interruption |
+| A07 | Migrações 7+, inventário de tabelas ad hoc, backup e compatibilidade | SQLite migrations upgrade v0.2 database transactionally while preserving existing events; backup manifest excludes credentials, restore verifies SHA-256 and rejects tampered backups; N6.10–12: schema 44 preferences are preserved and reconciliation stages exact selected file pairs without touching clones |
+| A08 | Centralizar scope e paths nas rotas novas e existentes sensíveis | T-A06/A08/F12: real HTTP/MCP broker, scoped idempotency, malformed nested input and v2 spoof denied; auditoria A.07 scope/path |
+| A09 | Política, approvals, checkpoints, quarentena e rollback seletivo | T-F06/F07: failed restore preserves divergent bytes, explicit recovery restores only matching targets; M2.1 / R-V6-06: Core computes R1-R4 risk independently and ignores clientDeclaredRisk escalation bypass |
+| A10 | Fixtures representativas de instalação antiga, personalizações e falha | RC pilot: verify exact package bytes, separate data, preserve unrelated workspace settings, deny overwrite; portable update restarts a real service and preserves project knowledge; failed next boot rolls back; CLOSE-17: offline transfer CLI requires every root and exact preview, preserves existing library |
+
+## Revisões implementadas
+- dfb71b2: retenção preserva bytes do evento, arquivo exclusivo, FK e scope, locks Core/demo, restauração com confirmação e SHA-256, idempotência e rejeição de divergência. Arquivos v1 permanecem legíveis com reconstrução semântica; v2 conserva bytes exatos. Retenção não é promessa de remoção física de dados de backups. CI 48850514087 falhou no teste RC.2 que chamava rollback sem confirmação.
+- 9b4c2e3: migração do teste RC.2 para preview/confirm/hash; preserva verificação dos três eventos e repetição exata.
+- a20c626: backup exclusivo, valida integridade SQLite, verifica metadados do manifesto, aponta omissões de configuração e diferencia snapshots individuais do snapshot coordenado. Credenciais de configuração não copiadas; conteúdo do banco não submetido a secret scan. Ubuntu 48851591588 aprovado.
+- 21b0e2b: updater registra before/incoming hashes no journal, verifica backup e rollback, conserva alterações divergentes, preserva recuperação. Teste de falha de saúde com edição humana e arquivo extra, além de rollback normal. Ubuntu 48852221659 aprovado. A proteção é cooperativa; não equivale a isolamento OS.
+- eca53a7: worker não altera status/lock de job substituto; checks antes de transições e depois de espera; diagnósticos distinguem ausência, timeout/falha de probe, ajuda indisponível e vocabulário parcial. Não invoca agente/Unity, não comprova operação por texto da ajuda. Testes de concorrência simulada e diagnóstico novos.
+- 8b9335b: J19 testa processo real do protocolo JSON da janela de transferência nativa (sem browser), confirma preview/hash, recusa importação repetida e conserva configurações/skill/fila da origem e arquivo humano no clone. Tokens rotacionados. Não é prova da janela GUI real ou dois PCs.
+
+## Gates finais
+CI cumulativa [48853095893](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48853095893) para SHA 8b9335b. Ainda em execução na consulta; não declarar sucesso antes dos jobs Windows, Ubuntu, Chromium e package. Não iniciar A.11 nesta rodada mesmo se A.10 concluir. Preservar toda evidência de falhas anteriores. Não alterar Fragmentos, instalar localmente, publicar release ou mesclar main. Sem testes humanos antes da fase B.
