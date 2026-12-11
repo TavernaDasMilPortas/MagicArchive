@@ -101,3 +101,41 @@ Novas regressões: `tests/v6-n7-a06-activation-observation.test.mjs`, `tests/for
 | B12 | learning-providers.mjs e learning-continuity.mjs; E12/B12 e novo teste de registros pós-V5. | Nova CI pendente; migração/transferência integral permanece A.10/11 e B. |
 
 Estado: A.06 implementações complementares publicadas, aguardando CI do SHA de código `a9e6a6d4ca05c4a03cbdf797c6fb1a421b25182e` ([run 48820522484](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48820522484)). Não liberar A.07 enquanto o gate técnico estiver pendente; não tratar B ou critérios compartilhados como aceitos por este documento.
+
+## Evidências verificadas da revisão final de código
+
+SHA `a9e6a6d4ca05c4a03cbdf797c6fb1a421b25182e`, [CI 48820522484](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48820522484). Ubuntu job 150107785118: success, 477 testes, 475 PASS, 0 FAIL, 2 SKIP (estudo real Fragmentos e Setup Windows). Build, smoke portal, Chromium Core/MCP/Git e dry-run aprovados. Windows job 150107784688: in_progress; pacote: aguarda jobs de teste. Não inferir aprovação de jobs em execução.
+
+Resultados nomeados, extraídos do log Ubuntu do SHA acima (29 regressões selecionadas de domínio, não prova de cobertura integral por requisito):
+
+- PASS — AC05/AC13: real separate Git baselines, declared skill treatment, fixed criteria and inconclusive product/host evidence
+- PASS — B05/B07/B09: immutable archived versions, project-local ancestry and hash-bound restore preview
+- PASS — B06: structural proposals bind exact ancestry, preserve archive and never activate successors
+- PASS — AC01/AC02/AC04/AC06: immutable suites, real staged bytes, negative/heldout, comparability and no promotion
+- PASS — P11: exact trial, one-use independent approval, two mission receipts and quarantine
+- PASS — P10: fixed rootless controls, local image, no mounts or host env, unavailable Windows
+- PASS — P10: private immutable suites, exact expected results and no auto-promotion
+- PASS — N7.A.06: observed output without isolation environment cannot pass a reserved suite
+- PASS — E12/B12: DB learning changes invalidate regeneration previews; other project stays isolated
+- PASS — E12/B12: schema 27-31 stores participate in project-local regeneration inventory
+- PASS — N7.A.06 / B12: structured experiences and durable Academy/Arsenal learning bind regeneration previews
+- PASS — B08: exact lineage, replay, heldout gain, conflict and human review cannot grant automatic activation
+- PASS — P09: immutable project-scoped tool staging verifies source and never grants execution
+- PASS — P12: local user quarantines or retires exact tool version with CAS; no artifact deletion or activation
+- PASS — genealogy is deterministic across order, preserves merge/split and never inherits metrics
+- PASS — accepted Forge lead links exact tool version only; CAS, stale source and permissions fail closed
+- PASS — curation trace resolves exact Forge evidence without promoting or inferring savings
+- PASS — N5.8: stale evidence rejects before writing and rollback preserves unrelated bytes
+- PASS — M5.4 / P07-P11 / BL01 / R-V6-09: Tool Forge verifyPackageGate & recommendArsenalPromotion enforce hash/disposition/multi-mission evidence without automatic promotion
+- PASS — M6.1 / B01-B12 / R-V6-02: Academy v1->v2 graduation blocks regressions & self-review, preserves genealogy, requires human approval and supports clean rollback
+- PASS — M6.2 / E01-E12 / B01-B12 / R-V6-03: collects operational compensation/learning signals and proposes Foundation evolution without auto-applying
+- PASS — N5.1: learning and history authority agrees with service boundaries
+- PASS — N5.3: related learning, CAS, creator incorporation, replacement, archive and preserved history
+- PASS — N5.2: exact replay, mission-specific evidence, claim status, CAS and tamper
+- PASS — N5.5: graduation is a live gate projection, not activation
+- PASS — N5.5: native and dossier evaluation bundles are exact, R4 denied and duplicate heldout check rejected
+- PASS — N5.4: exact reviewed successor, retry, genealogy, no workspace write
+- PASS — N5.4: native successor uses canonical read-only projection, preserves active bytes and blocks legacy installation
+- PASS — N7.A.06: Academy activation refuses incomplete, duplicate or missing byte observations
+
+Nenhuma nova falha de A.06 reproduzida no SHA de código até esta consulta. Não ampliar escopo nem criar alterações especulativas para repetir CI. Encerramento coletivo ainda condicionado ao Windows e pacote no mesmo SHA. A.07–10 não iniciados. Não há instalação em host, release ou merge main. As limitações BL01/BL06 e a rastreabilidade final A.14 permanecem explícitas.
