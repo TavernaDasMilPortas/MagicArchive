@@ -1,0 +1,851 @@
+{
+  "baseline": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "batch": 4,
+  "files": [
+    {
+      "path": "apps/local-service/services/learning-workbench.mjs",
+      "blob": "a73a4f8a56d5654628855e2c799bcfdc5ca94b9e",
+      "bytes": 25590,
+      "lineCount": 143,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "shortText"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction",
+            "corePolicyDigest",
+            "corePolicyVersion"
+          ]
+        }
+      ],
+      "exports": [
+        "learningOperations",
+        "openLearningWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/learning.mjs",
+      "blob": "caab59ed8c01eb96310b159686b7e7593b053812",
+      "bytes": 8301,
+      "lineCount": 74,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./acceptance.mjs",
+        "../../../packages/project-kit/academy/learning-classifier.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/acceptance.mjs",
+          "names": [
+            "evaluateAcceptance"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/learning-classifier.mjs",
+          "names": [
+            "classifyExperiences"
+          ]
+        }
+      ],
+      "exports": [
+        "openLearning"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/managed-worktrees.mjs",
+      "blob": "75311fd12234fae495cfa877867a4dd688e5107b",
+      "bytes": 81721,
+      "lineCount": 705,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./policy.mjs",
+        "../../../packages/project-kit/safe-path.mjs",
+        "./scopes.mjs",
+        "./workspace-inspection.mjs",
+        "../../../scripts/roslyn-inspect.mjs",
+        "../../../packages/project-kit/checkers/unity-bridge.mjs",
+        "../../../packages/portal-unity/test-runner.mjs",
+        "../../../packages/project-kit/checkers/expedition-static.mjs",
+        "../../../packages/portal-unity/coordination.mjs",
+        "../../../packages/project-kit/academy/promotion-paths.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "scopeAllows"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "ensureSafeDirectory",
+            "resolveSafeProjectPath",
+            "normalizeSafeRelPath",
+            "writeAtomicSafe"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/workspace-inspection.mjs",
+          "names": [
+            "workspaceInspection"
+          ]
+        },
+        {
+          "from": "scripts/roslyn-inspect.mjs",
+          "names": [
+            "inspectRoslyn"
+          ]
+        },
+        {
+          "from": "packages/project-kit/checkers/unity-bridge.mjs",
+          "names": [
+            "runUnityBatchBridge",
+            "inspectUnityEnvironment",
+            "validateBridgeReport"
+          ]
+        },
+        {
+          "from": "packages/portal-unity/test-runner.mjs",
+          "names": [
+            "runUnityTests",
+            "readNUnitSummary"
+          ]
+        },
+        {
+          "from": "packages/project-kit/checkers/expedition-static.mjs",
+          "names": [
+            "observeExpeditionGuardian"
+          ]
+        },
+        {
+          "from": "packages/portal-unity/coordination.mjs",
+          "names": [
+            "auditUnityMetaPairing"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/promotion-paths.mjs",
+          "names": [
+            "promotionBundle"
+          ]
+        }
+      ],
+      "exports": [
+        "openManagedWorktrees"
+      ],
+      "reexports": false,
+      "findings": [
+        {
+          "line": 547,
+          "excerpt": "if(c.check?.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Required integration checker not implemented: '+c.id,422);"
+        }
+      ]
+    },
+    {
+      "path": "apps/local-service/services/mission-planning.mjs",
+      "blob": "8be3d8d6ad1a41a6ff1c9ce49a17514b354369e8",
+      "bytes": 4340,
+      "lineCount": 54,
+      "imports": [
+        "../../../packages/project-kit/delegation/strategy.mjs",
+        "../../../packages/domain/mages.mjs",
+        "./policy.mjs",
+        "./assisted-quota.mjs",
+        "../../../packages/domain/commands.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/project-kit/delegation/strategy.mjs",
+          "names": [
+            "selectAdaptiveStrategy",
+            "COOPERATIVE_MISSION_MAX_RESERVATIONS"
+          ]
+        },
+        {
+          "from": "packages/domain/mages.mjs",
+          "names": [
+            "assembleDynamicTeam"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "computeRiskLevel"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/assisted-quota.mjs",
+          "names": [
+            "evaluateBudgetAndModelGovernor"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest"
+          ]
+        }
+      ],
+      "exports": [
+        "buildMissionPlanningProjection"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/missions.mjs",
+      "blob": "047ff0966ecff97d74ff53789d73caff49282d46",
+      "bytes": 72526,
+      "lineCount": 758,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./scopes.mjs",
+        "./acceptance.mjs",
+        "../../../packages/project-kit/delegation/strategy.mjs",
+        "./mission-planning.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertKey",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "normalizeScope",
+            "normalizeMissionPlan",
+            "normalizeMissionQuestion",
+            "identifier",
+            "shortText",
+            "TRANSITIONS"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/acceptance.mjs",
+          "names": [
+            "evaluateAcceptance",
+            "gateVersion"
+          ]
+        },
+        {
+          "from": "packages/project-kit/delegation/strategy.mjs",
+          "names": [
+            "planStrategy",
+            "selectAdaptiveStrategy"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/mission-planning.mjs",
+          "names": [
+            "buildMissionPlanningProjection"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction",
+            "corePolicyDigest",
+            "corePolicyVersion"
+          ]
+        }
+      ],
+      "exports": [
+        "openMissions"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/native-diagnostics.mjs",
+      "blob": "8808ccfe3299eb01077f5f8a403784232aa7cc5e",
+      "bytes": 13194,
+      "lineCount": 54,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/diagnostics/capabilities.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier"
+          ]
+        },
+        {
+          "from": "packages/diagnostics/capabilities.mjs",
+          "names": [
+            "inspectCompanionMaterialization"
+          ]
+        }
+      ],
+      "exports": [
+        "openNativeDiagnostics"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/native-execution.mjs",
+      "blob": "414eecbb601c95222b201fdb634598e76445dbc1",
+      "bytes": 25350,
+      "lineCount": 189,
+      "imports": [
+        "./workspace-inspection.mjs",
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/mages.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./policy.mjs",
+        "../../../packages/project-kit/safe-path.mjs",
+        "../../../packages/adapter-antigravity/agent-materializer.mjs",
+        "../../../packages/adapter-antigravity/cli-transport.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/services/workspace-inspection.mjs",
+          "names": [
+            "workspaceInspection"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/mages.mjs",
+          "names": [
+            "buildAgentDefinition"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "scopeAllows"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "corePolicyDigest",
+            "corePolicyVersion",
+            "requireCoreAction"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath",
+            "writeAtomicSafe",
+            "ensureSafeDirectory"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/agent-materializer.mjs",
+          "names": [
+            "previewAgentMaterialization"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/cli-transport.mjs",
+          "names": [
+            "findAgyExecutable",
+            "invokeDocumentedAgy"
+          ]
+        }
+      ],
+      "exports": [
+        "openNativeExecution"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/native-observatory.mjs",
+      "blob": "404b700f8a557c367e6e7a6c1d486a1475cd014f",
+      "bytes": 8209,
+      "lineCount": 48,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier"
+          ]
+        }
+      ],
+      "exports": [
+        "openNativeObservatory"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/operational-settings.mjs",
+      "blob": "d66c8cafdd0e4df761e0a2d960eed0f040372dd9",
+      "bytes": 6832,
+      "lineCount": 38,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./policy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "shortText"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "EFFICIENCY_PROFILES",
+            "corePolicyDigest",
+            "corePolicyVersion"
+          ]
+        }
+      ],
+      "exports": [
+        "validateOperationalSettings",
+        "openOperationalSettings"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/policy.mjs",
+      "blob": "c2060b3be9a3573be5fa8c0f9f4de9d79bd31fb0",
+      "bytes": 17262,
+      "lineCount": 268,
+      "imports": [
+        "../migration-v41.mjs",
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./scopes.mjs",
+        "../../../packages/project-kit/safe-path.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/migration-v41.mjs",
+          "names": [
+            "ensureV6SchemaGroup"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "shortText",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath"
+          ]
+        }
+      ],
+      "exports": [
+        "policyDigest",
+        "authorizeOperation",
+        "AUTONOMY_PROFILES",
+        "EFFICIENCY_PROFILES",
+        "corePolicyVersion",
+        "corePolicyDigest",
+        "computeRiskLevel",
+        "evaluateAuthorization",
+        "requireCoreAction",
+        "openPolicyApprovals"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/portal-capabilities.mjs",
+      "blob": "36ca342a9148d38b5ecd3705f8b322f8018037bd",
+      "bytes": 4028,
+      "lineCount": 42,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/portal-unity/capabilities.mjs",
+        "./scopes.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier"
+          ]
+        },
+        {
+          "from": "packages/portal-unity/capabilities.mjs",
+          "names": [
+            "probeUnityPortal",
+            "portalProjectFingerprint",
+            "planUnityOperation"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        }
+      ],
+      "exports": [
+        "openPortalCapabilities"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/promotion-gate.mjs",
+      "blob": "fd78889466edf1bf6c58074d8939c4e2776a22fd",
+      "bytes": 21371,
+      "lineCount": 181,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./scopes.mjs",
+        "../../../packages/project-kit/academy/promotion-paths.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "shortText"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/promotion-paths.mjs",
+          "names": [
+            "promotionPaths"
+          ]
+        }
+      ],
+      "exports": [
+        "openPromotionGate"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/shared-authority.mjs",
+      "blob": "e5fd0f1a04eeb0f0ba65f7b3b16c48676f765f9c",
+      "bytes": 8404,
+      "lineCount": 100,
+      "imports": [
+        "../../../packages/project-kit/safe-path.mjs",
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/adapter-antigravity/shared-client.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/shared-client.mjs",
+          "names": [
+            "SHARED_METHODS",
+            "validateSharedDescriptor"
+          ]
+        }
+      ],
+      "exports": [
+        "openSharedAuthority",
+        "readSharedListenerConfig",
+        "createSharedListener"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/temporary-mages.mjs",
+      "blob": "e3c5ba2fde4e8548742ea4f7f4eedd7727fbf51b",
+      "bytes": 25428,
+      "lineCount": 368,
+      "imports": [
+        "../migration-v41.mjs",
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./policy.mjs",
+        "../../../packages/project-kit/safe-path.mjs",
+        "./scopes.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/migration-v41.mjs",
+          "names": [
+            "ensureV6SchemaGroup"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "shortText",
+            "scopeAllows"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath",
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        }
+      ],
+      "exports": [
+        "openTemporaryMages"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/tool-forge.mjs",
+      "blob": "281adfc2a0366b182d5ac5bca7b3f74bb40591c4",
+      "bytes": 11746,
+      "lineCount": 113,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/tool-forge/manifest.mjs",
+        "./scopes.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "shortText"
+          ]
+        },
+        {
+          "from": "packages/tool-forge/manifest.mjs",
+          "names": [
+            "normalizeToolPackage",
+            "validateStoredPackage"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        }
+      ],
+      "exports": [
+        "openToolForge"
+      ],
+      "reexports": false,
+      "findings": []
+    }
+  ]
+}
