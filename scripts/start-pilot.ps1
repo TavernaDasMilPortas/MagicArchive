@@ -1,4 +1,4 @@
-param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$RegisterAppMcp,[switch]$ReplaceVerifiedPilot,[switch]$TransferAcervo,[switch]$UpgradeAppMcp,[switch]$EnableWorkspaceAutostart,[switch]$AuthorizePersistentPlugin)
+param([string]$ProjectRoot='', [int]$Port=47841,[switch]$ConfirmDisposable,[switch]$PrepareOnly,[string]$ResumeReceipt='', [switch]$NoBrowser,[switch]$OpenLegacyDashboard,[switch]$RegisterAppMcp,[switch]$ReplaceVerifiedPilot,[switch]$TransferAcervo,[switch]$UpgradeAppMcp,[switch]$EnableWorkspaceAutostart,[switch]$AuthorizePersistentPlugin)
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $node=(Get-Command node -ErrorAction Stop).Source
@@ -180,5 +180,5 @@ if($RegisterAppMcp){
  Write-Host "Private pilot prompt: $($bound.promptPath)"
  if(!$NoBrowser){Start-Process notepad.exe -ArgumentList ('"'+$bound.promptPath+'"')}
 }
-if(!$NoBrowser){Start-Process "http://127.0.0.1:$Port/#$tok"}
+if($OpenLegacyDashboard -and !$NoBrowser){Start-Process "http://127.0.0.1:$Port/#$tok"}else{Write-Host "Abra o MagicArchive no Antigravity. O painel HTTP permanece contingencia explicita."}
 Write-Host 'Pilot ready. Close the service console normally when finished. No global plugin installed; optional App MCP gateway is separate.'
