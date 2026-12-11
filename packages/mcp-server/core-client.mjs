@@ -49,7 +49,7 @@ export function createCoreToolCaller(config, {
         activation = null;
       }
     }
-    const timeoutMs = path.startsWith('/api/v1/diagnostics/probe?') ? 55000 : /^\/api\/foundation\/(?:guidance(?:\/plan|\/investigate|\/guild\/(?:prepare|submit))?|discover|propose|revise|preview|quality|regenerate\/plan|reconnaissance|previous-review|simulate-routing|recover-session)(?:\?|$)/.test(path)
+    const timeoutMs = path.startsWith('/api/v1/portal/extras-action?')&&body?.action==='checkerRun' ? 190000 : path.startsWith('/api/v1/diagnostics/probe?') ? 55000 : /^\/api\/foundation\/(?:guidance(?:\/plan|\/investigate|\/guild\/(?:prepare|submit))?|discover|propose|revise|preview|quality|regenerate\/plan|reconnaissance|previous-review|simulate-routing|recover-session)(?:\?|$)/.test(path)
       ? 90000
       : 10000;
     const r = await fetch(base + path, {
@@ -184,6 +184,7 @@ export function createCoreToolCaller(config, {
       case 'list_research': return api('/api/v1/research' + projectQuery);
       case 'request_research': return api('/api/v1/research' + projectQuery, a);
       case 'read_research': return api('/api/v1/research/' + encodeURIComponent(a.researchId) + projectQuery);
+      case 'command_arcane_extras': return api('/api/v1/portal/extras-action'+projectQuery,a);
       case 'read_arcane_extras': return api('/api/v1/portal/extras'+projectQuery+'&section='+encodeURIComponent(a.section)+(a.cursor?'&cursor='+encodeURIComponent(a.cursor):''));
       case 'get_creator_codex': return api('/api/v1/codex' + projectQuery);
       case 'list_learning': return api('/api/v1/learning' + projectQuery + (a.missionId ? '&missionId=' + encodeURIComponent(a.missionId) : '') + (a.limit !== undefined ? '&limit=' + encodeURIComponent(a.limit) : '') + (a.cursor !== undefined ? '&cursor=' + encodeURIComponent(a.cursor) : ''));
