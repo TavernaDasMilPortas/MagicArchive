@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
 import {loadIndex,buildTraceability,parseReceipt} from '../scripts/traceability-v6.mjs';
 test('N7.A.14: all canonical IDs preserve source/test/host links without claiming acceptance',()=>{
  const index=loadIndex(),report=buildTraceability(index);
@@ -23,4 +28,39 @@ test('N7.A.14: receipt binding rejects wrong SHA, missing tests and failed summa
  assert.throws(()=>parseReceipt(encode([header,summary])),/counts/);
  assert.throws(()=>parseReceipt(encode([header,event,{...summary,success:false}])),/not successful/);
  assert.throws(()=>buildTraceability(loadIndex(),parseReceipt(encode([header,event,summary]))),/No executed associated regression/);
+});
+
+test('N7.A.15 regression: real Node auto-discovered module and test events reconcile exactly without inflating behavioral coverage',()=>{
+ const root=mkdtempSync(join(tmpdir(),'ma-test-receipt-'));
+ const commit='a'.repeat(40),runId='123';
+ const reporter=fileURLToPath(new URL('../scripts/test-support/traceability-reporter.mjs',import.meta.url));
+ const receiptPath=join(root,'receipt.ndjson');
+ try{
+  mkdirSync(join(root,'tests'));
+  mkdirSync(join(root,'packages','portal-unity'),{recursive:true});
+  writeFileSync(join(root,'packages','portal-unity','test-runner.mjs'),'export const probe = true;\n');
+  writeFileSync(join(root,'tests','fixture.test.mjs'),[
+   "import test,{describe,it} from 'node:test';",
+   "test('ordinary',()=>{});",
+   "test('skipped',{skip:'fixture'},()=>{});",
+   "test('parent',async t=>{await t.test('child',()=>{});});",
+   "describe('suite',()=>{it('inside suite',()=>{});});"
+  ].join('\n'));
+  const child=spawnSync(process.execPath,['--test','--test-concurrency=2','--test-reporter=spec','--test-reporter-destination=stdout','--test-reporter='+reporter,'--test-reporter-destination='+receiptPath],{cwd:root,env:{...process.env,GITHUB_SHA:commit,GITHUB_RUN_ID:runId},encoding:'utf8',timeout:30000,windowsHide:true});
+  assert.equal(child.status,0,child.error?.message??child.stderr);
+  const raw=readFileSync(receiptPath,'utf8');
+  const receipt=parseReceipt(raw,{commit,runId});
+  assert.equal(receipt.summary.counts.passed,5);
+  assert.equal(receipt.summary.counts.skipped,1);
+  assert.equal(receipt.events.filter(x=>x.type==='test'&&x.status==='pass').length,4);
+  const probe=receipt.events.find(x=>x.type==='file_probe');
+  assert.equal(probe?.file,'packages/portal-unity/test-runner.mjs');
+  const encode=rows=>rows.map(x=>JSON.stringify(x)).join('\n');
+  const others=receipt.events.filter(x=>x!==probe);
+  assert.throws(()=>parseReceipt(encode([receipt.header,...others,receipt.summary])),/counts/);
+  assert.throws(()=>parseReceipt(encode([receipt.header,...others,{...probe,file:'packages/other/test-runner.mjs'},receipt.summary])),/unclassified/);
+  assert.throws(()=>parseReceipt(encode([receipt.header,...others,{...probe,status:'skip'},receipt.summary])),/unclassified/);
+  const fakeIndex={matrix:{requirements:[{id:'TEST',requirement:'probe cannot prove behavior',acceptance:'must fail',technicalOwner:['A'],proofIds:['C01'],historicalSourceReferences:[probe.file],historicalTestReferences:[probe.file]}]},links:{supplementalTestReferences:{},requirementLinks:{}},prior:{requirements:[]},blobs:new Map([[probe.file,'a'.repeat(40)]])};
+  assert.throws(()=>buildTraceability(fakeIndex,receipt),/No executed associated regression/);
+ }finally{rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:100});}
 });

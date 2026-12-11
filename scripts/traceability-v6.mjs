@@ -2,6 +2,7 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {isDiscoveryProbe} from './test-support/traceability-reporter.mjs';
 const docs='docs/grand-consecration/';
 const unique=xs=>[...new Set(xs)];
 export const groupKeys=['requirements','decisions','v6Decisions','proofs','close','crossCutting','corrections','blockers','journeys','regressions'];
@@ -26,8 +27,11 @@ export function parseReceipt(text,{commit,runId}={}){
  if(header?.type!=='header'||header.schemaVersion!==1||!['win32','linux'].includes(header.os)||!/^[a-f0-9]{40}$/.test(header.sourceCommit??'')||String(header.runId??'')===''||commit&&header.sourceCommit!==commit||runId&&header.runId!==String(runId))throw Error('Receipt identity mismatch');
  if(summary?.type!=='summary'||summary.success!==true||summary.counts?.failed!==0||summary.counts?.cancelled!==0||summary.counts?.todo!==0||!Number.isInteger(summary.counts?.passed)||summary.counts.passed<1)throw Error('Full suite summary is not successful');
  const events=rows.slice(1,-1);
- if(events.some(x=>x.type!=='test'||!['pass','skip'].includes(x.status)||typeof x.name!=='string'||!/^tests\//.test(x.file)))throw Error('Invalid or failing test receipt');
- if(events.filter(x=>x.status==='pass').length!==summary.counts.passed||events.filter(x=>x.status==='skip').length!==summary.counts.skipped)throw Error('Receipt counts do not match test events');
+ if(events.some(x=>typeof x.name!=='string'||!(x.type==='test'&&typeof x.file==='string'&&/^tests\//.test(x.file)&&!x.file.includes('/../')&&['pass','skip'].includes(x.status)||x.type==='file_probe'&&isDiscoveryProbe(x.file,x.name)&&x.status==='pass')))throw Error('Invalid, unclassified or failing test receipt');
+ const probes=events.filter(x=>x.type==='file_probe');
+ if(probes.length>1)throw Error('Duplicate module-load probe in test receipt');
+ const passed=events.filter(x=>x.status==='pass').length,skipped=events.filter(x=>x.status==='skip').length;
+ if(passed!==summary.counts.passed||skipped!==summary.counts.skipped||(summary.counts.tests!==undefined&&summary.counts.tests!==events.length))throw Error(`Receipt counts do not match test events: observed pass=${passed} skip=${skipped} total=${events.length}; summary pass=${summary.counts.passed} skip=${summary.counts.skipped} total=${summary.counts.tests??'unavailable'}`);
  return {header,summary,events};
 }
 function linkedText(text,known){
@@ -42,8 +46,9 @@ function linkedText(text,known){
 export function buildTraceability({matrix,links,prior,blobs},receipt=null){
  const known=new Set(matrix.requirements.map(x=>x.id)),priorRows=new Map(prior.requirements.map(x=>[x.id,x]));
  const eventsByFile=new Map();
- for(const event of receipt?.events??[]){const a=eventsByFile.get(event.file)??[];a.push(event);eventsByFile.set(event.file,a);}
+ for(const event of receipt?.events??[]){if(event.type!=='test')continue;const a=eventsByFile.get(event.file)??[];a.push(event);eventsByFile.set(event.file,a);}
  const requireBlob=path=>{const sha=blobs.get(path);if(!sha)throw Error('Untracked evidence reference: '+path);return sha;};
+ const discoveryProbes=(receipt?.events??[]).filter(x=>x.type==='file_probe').map(x=>({path:x.file,blob:requireBlob(x.file),status:x.status,scope:'module_load_only_not_behavioral_evidence'}));
  const rows=matrix.requirements.map(row=>{
   const historical=priorRows.get(row.id);
   const sourceRefs=unique([...row.historicalSourceReferences,...row.auditSourceReferences??[],...historical?.sourceReferences??[]]);
@@ -69,7 +74,7 @@ export function buildTraceability({matrix,links,prior,blobs},receipt=null){
  }
  const allIds=Object.values(groups).flatMap(x=>x.map(r=>r.id));
  if(new Set(allIds).size!==allIds.length)throw Error('Duplicate normative ID');
- return {schemaVersion:1,sourceCommit:receipt?.header.sourceCommit??null,runId:receipt?.header.runId??null,os:receipt?.header.os??null,summary:receipt?.summary.counts??null,counts:Object.fromEntries(groupKeys.map(k=>[k,groups[k].length])),requirementsWithObservedTest:rows.filter(r=>r.evidenceState==='associated_regression_observed').length,scope:'structural_and_associated_test_evidence_not_full_semantic_or_host_acceptance',priorEvidence:{sourceCommit:prior.codeSha,workflow:prior.workflow,scope:prior.scope},groups};
+ return {schemaVersion:1,sourceCommit:receipt?.header.sourceCommit??null,runId:receipt?.header.runId??null,os:receipt?.header.os??null,summary:receipt?.summary.counts??null,discoveryProbes,counts:Object.fromEntries(groupKeys.map(k=>[k,groups[k].length])),requirementsWithObservedTest:rows.filter(r=>r.evidenceState==='associated_regression_observed').length,scope:'structural_and_associated_test_evidence_not_full_semantic_or_host_acceptance',priorEvidence:{sourceCommit:prior.codeSha,workflow:prior.workflow,scope:prior.scope},groups};
 }
 if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))){
  const flag=name=>{const i=process.argv.indexOf(name);return i<0?null:process.argv[i+1];};
