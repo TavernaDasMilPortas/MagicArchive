@@ -5,6 +5,7 @@ import {decodeDesk,groups,pages,pageForSurface,pageForItem,label,type Desk,type 
 import {ExpeditionPanel} from './ExpeditionPanel';
 import {FoundationWorkbench} from './FoundationWorkbench';
 import {LearningWorkbench} from './LearningWorkbench';
+import {MaintenanceWorkbench} from './MaintenanceWorkbench';
 import {SettingsWorkbench} from './SettingsWorkbench';
 import {DiagnosticsWorkbench} from './DiagnosticsWorkbench';
 import {ObservatoryWorkbench} from './ObservatoryWorkbench';
@@ -104,6 +105,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
     {active&&pin&&transport.current&&loc.page==='foundation'&&<FoundationWorkbench key={pin} projectId={pin} transport={transport.current}/>}
     {active&&pin&&transport.current&&loc.page==='missions'&&!detail&&<ExpeditionPanel key={pin+':'+(loc.missionId??'new')} projectId={pin} missionId={loc.missionId} transport={transport.current} onChanged={()=>setStamp(n=>n+1)} onSelect={id=>go({page:'missions',missionId:id})}/>}
     {active&&desk&&(loc.page==='home'||loc.page==='inbox'||loc.page==='missions')&&<div className="aa-actions"><Button disabled={!cursors.length} onClick={()=>{const prev=cursors.at(-1)??null;setCursors(x=>x.slice(0,-1));setCursor(prev)}}>Página anterior</Button><Button disabled={!desk.missions.nextCursor||loading} onClick={()=>{setCursors(x=>[...x,cursor]);setCursor(desk.missions.nextCursor??null)}}>Próxima página de missões</Button></div>}
+    {pin&&transport.current&&(loc.page==='settings'||loc.page==='diagnostics')&&<MaintenanceWorkbench key={pin+':'+loc.page} projectId={pin} transport={transport.current}/>}
     {active&&pin&&transport.current&&loc.page==='settings'&&<SettingsWorkbench key={pin} projectId={pin} transport={transport.current} onTheme={setTheme} onChanged={()=>setStamp(n=>n+1)}/>}
     {!active&&loc.page==='settings'&&<Panel title="Aparência local"><label>Tema <select aria-label="Tema" value={theme} onChange={e=>setTheme(e.target.value as Theme)}>{themes.map(t=><option key={t} value={t}>{{arcane:'Arcano escuro',light:'Claro',host:'Host (quando fornecido)',contrast:'Alto contraste'}[t]}</option>)}</select></label><p className="aa-muted">O tema do host é usado somente quando fornece cores válidas; alto contraste e redução de movimento do sistema são respeitados. Vincule um projeto para carregar e salvar preferências operacionais.</p></Panel>}
     {loc.page==='diagnostics'&&<Panel title="Diagnóstico"><p>Transporte: {provided?.mode??(token?'HTTP local':'MCP Apps')}</p><p>Estado: {uiState} · {connection}</p><p>Core: {ctx?.activation?.coreOnline===false?'Offline':active?'Consulta autorizada':'Não verificado'}</p><p className="aa-muted">Nenhuma credencial é exibida. Se o Core não estiver consultável, use o Setup local; não inicie outra instância.</p><Button onClick={refresh}>Consultar conexão</Button></Panel>}
