@@ -1,4 +1,4 @@
-import React,{useCallback,useEffect,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useId,useRef,useState} from 'react';
 import {mountNativeArcanePortal,type PortalPayload,type PortalUiState,type PortalSurface} from '../portal/portalApp';
 import {LocalHttpTransport,McpAppTransport,type PortalTransport} from '../transport/index';
 import {decodeDesk,groups,pages,pageForSurface,pageForItem,label,type Desk,type Item,type PageId,type Section} from './model';
@@ -17,7 +17,7 @@ import {Button,Panel,Notice,Metric,Status,ItemList,Dialog} from './components';
 type Theme='arcane'|'light'|'host'|'contrast';
 type Location={page:PageId;missionId?:string;detail?:boolean;libraryQuery?:string};
 type Props={baseUrl?:string;token?:string;projectId?:string;transport?:PortalTransport;onLegacy?:(page:string)=>void};
-const ready=(s:PortalUiState)=>!['no_project','unregistered','awaiting_local_consent'].includes(s);
+const ready=(s:PortalUiState)=>['project_active_not_started','foundation_in_progress','library_ready'].includes(s);
 const defaultLocation:Location={page:'home'};
 const themes:Theme[]=['arcane','light','host','contrast'];
 function cleanTheme(v:Record<string,string>){const map:Record<string,string>={bg:'--aa-bg',panel:'--aa-panel',ink:'--aa-text',muted:'--aa-muted',gold:'--aa-accent','--color-background-primary':'--aa-bg','--color-background-secondary':'--aa-panel','--color-text-primary':'--aa-text','--color-text-secondary':'--aa-muted','--color-border-primary':'--aa-border'};const out:Record<string,string>={};for(const [k,target] of Object.entries(map)){const value=v[k];if(typeof value==='string'&&/^(#[a-fA-F0-9]{3,8}|rgba?\([0-9., %]+\)|hsla?\([0-9., %]+\))$/.test(value)&&CSS.supports('color',value))out[target]=value}return out}
@@ -26,6 +26,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
  const [ctx,setCtx]=useState<PortalPayload|null>(null),[uiState,setUiState]=useState<PortalUiState>('no_project'),[loc,setLoc]=useState<Location>(defaultLocation),[desk,setDesk]=useState<Desk|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[stamp,setStamp]=useState(0),[cursor,setCursor]=useState<string|null>(null),[cursors,setCursors]=useState<(string|null)[]>([]),[theme,setTheme]=useState<Theme>('arcane'),[hostTheme,setHostTheme]=useState<Record<string,string>>({}),[navOpen,setNavOpen]=useState(false),[searchOpen,setSearchOpen]=useState(false),[query,setQuery]=useState(''),[search,setSearch]=useState<Desk['search']>(null),[searchError,setSearchError]=useState(''),[searchBusy,setSearchBusy]=useState(false),[selected,setSelected]=useState<Item|null>(null),[filter,setFilter]=useState('all');
  const [connection,setConnection]=useState('connecting');
  const [projectPicker,setProjectPicker]=useState(false),[authorizedProjects,setAuthorizedProjects]=useState<{projectId:string;label:string}[]>([]),[projectError,setProjectError]=useState(''),[projectBusy,setProjectBusy]=useState(false),[projectTruncated,setProjectTruncated]=useState(false);
+ const navId=useId(),mainId=useId(),menuButton=useRef<HTMLButtonElement>(null),sidebar=useRef<HTMLElement>(null);
  const pin=ctx?.projectId??null,active=Boolean(pin&&ready(uiState)&&ctx?.activation?.coreOnline!==false);
  const go=useCallback((next:Location,back=false)=>{
   if(!back)navHistory.current.push(locationRef.current);
@@ -41,7 +42,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
   const unsub=t.onStateChange(s=>setConnection(s));
   const h=mountNativeArcanePortal(room.current,{transport:t,projectId,initialSurface:'open_arcane_desk',onTheme:v=>setHostTheme(cleanTheme(v)),onContext:(data,state,external)=>{
     const old=contextRef.current;
-    if(old?.projectId!==data?.projectId||!ready(state)){generation.current++;searchEpoch.current++;setDesk(null);setSelected(null);setSearch(null);setSearchOpen(false);setCursor(null);setCursors([]);navHistory.current=[];locationRef.current=defaultLocation;setLoc(defaultLocation);}
+    if(old?.projectId!==data?.projectId||!ready(state)){generation.current++;searchEpoch.current++;setDesk(null);setSelected(null);setSearch(null);setSearchOpen(false);setQuery('');setSearchError('');setFilter('all');setNavOpen(false);setProjectPicker(false);setCursor(null);setCursors([]);navHistory.current=[];locationRef.current=defaultLocation;setLoc(defaultLocation);}
     contextRef.current=data;setCtx(data);setUiState(state);
     if(external&&data?.surface&&ready(state)){const page=pageForSurface(data.surface);const next={page,missionId:data.selectedMission?.id,detail:page!=='home'};locationRef.current=next;setLoc(next);}
     setStamp(n=>n+1);
@@ -49,7 +50,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
   engine.current=h;
   return()=>{generation.current++;searchEpoch.current++;unsub();h.destroy();engine.current=null;transport.current=null;contextRef.current=null;};
  },[baseUrl,token,projectId,provided]);
- useEffect(()=>{if(!active||!pin||!transport.current){setTheme('arcane');return}let live=true;const t=transport.current;void t.callTool('portal_get_operational_settings',{expectedProjectId:pin}).then(raw=>{const v=raw as {structuredContent?:{projectId?:string;settings?:{theme?:Theme}},content?:{text?:string}[],isError?:boolean};const data=v.structuredContent??JSON.parse(v.content?.[0]?.text??'null');if(live&&!v.isError&&data?.projectId===pin&&themes.includes(data.settings?.theme))setTheme(data.settings.theme)}).catch(()=>{});return()=>{live=false}},[active,pin]);
+ useEffect(()=>{if(!active||!pin||!transport.current){setTheme('arcane');return}let live=true;const t=transport.current;void t.callTool('portal_get_operational_settings',{expectedProjectId:pin}).then(raw=>{const v=raw as {structuredContent?:{projectId?:string;settings?:{theme?:Theme}},content?:{text?:string}[],isError?:boolean};const data=v.structuredContent??JSON.parse(v.content?.[0]?.text??'null');if(live&&!v.isError&&data?.projectId===pin&&data.settings?.theme&&themes.includes(data.settings.theme))setTheme(data.settings.theme)}).catch(()=>{});return()=>{live=false}},[active,pin]);
  useEffect(()=>{
   if(!active||!pin||!transport.current){setLoading(false);setDesk(null);return;}
   const epoch=++generation.current,t=transport.current;setLoading(true);setDesk(null);setError('');
@@ -68,6 +69,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
   return()=>{clearTimeout(timer);searchEpoch.current++};
  },[query,searchOpen,active,pin,cursor]);
  async function pickProject(){if(!transport.current||transport.current.mode!=='mcp_app'||projectBusy)return;setProjectPicker(true);setProjectBusy(true);setProjectError('');setAuthorizedProjects([]);try{const raw=await transport.current.callTool('portal_list_projects',{});const v=raw as {structuredContent?:{items?:{projectId:string;label:string}[];truncated?:boolean};isError?:boolean};if(v.isError||!Array.isArray(v.structuredContent?.items))throw Error('Lista indisponível');setAuthorizedProjects(v.structuredContent.items.filter(x=>/^project-[a-f0-9]{16}$/.test(x.projectId)&&typeof x.label==='string'));setProjectTruncated(v.structuredContent.truncated===true);}catch(e){setProjectError(String(e));}finally{setProjectBusy(false);}}
+ useEffect(()=>{if(!navOpen)return;const node=sidebar.current;const handle=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')){e.preventDefault();setNavOpen(false);menuButton.current?.focus()}};document.addEventListener('keydown',handle);const frame=requestAnimationFrame(()=>{(node?.querySelector('button[aria-current="page"]:not(:disabled)')??node?.querySelector('button:not(:disabled)')) instanceof HTMLElement&&((node?.querySelector('button[aria-current="page"]:not(:disabled)')??node?.querySelector('button:not(:disabled)')) as HTMLElement).focus()});return()=>{document.removeEventListener('keydown',handle);cancelAnimationFrame(frame)}},[navOpen]);
  function inspect(item:Item){setSelected(item);setSearchOpen(false)}
  function openItem(item:Item){const page=pageForItem(item);if(page==='library'){go({page,libraryQuery:item.id});return;}go({page,missionId:item.missionId??undefined,detail:['mission','question','intent','foundation','tool'].includes(item.kind)})}
  const refresh=()=>{if(active){setStamp(n=>n+1);if(loc.page!=='library'&&(loc.detail||loc.page==='foundation')){const surface=pages.find(p=>p.id===loc.page)?.surface;if(surface)void engine.current?.openSurface(surface,loc.missionId??null)}}else if(engine.current){void engine.current.openSurface('open_arcane_desk')}};
@@ -78,15 +80,16 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
  const mission=desk?.missions.items.find(m=>m.id===desk.focus?.missionId);
  const filtered=desk?.attention?{...desk.attention,items:desk.attention.items.filter(x=>filter==='all'||x.kind===filter)}:undefined;
  return <div className="arcane-shell" data-aa-theme={theme} data-page={loc.page} data-presentation={ctx?.presentation==='inline'?'inline':'full'} data-room={detail||!active?'visible':'summary'} style={theme==='host'?hostTheme:undefined}>
-  <aside className={'aa-sidebar '+(navOpen?'open':'')} aria-label="Navegação principal">
+  <a className="aa-skip" href={'#'+mainId} onClick={e=>{e.preventDefault();heading.current?.focus()}}>Ir ao conteúdo</a>
+  <aside ref={sidebar} id={navId} className={'aa-sidebar '+(navOpen?'open':'')} aria-label="Navegação principal">
    <div className="aa-brand"><span className="aa-logo" aria-hidden="true">✧</span><div><strong>MagicArchive</strong><small>Conselho Supremo · V6</small></div></div>
    <div className="aa-project"><span aria-hidden="true">✦</span><div><strong>{pin??'Sem projeto vinculado'}</strong><small>{active?'Workspace autorizado':'Aguardando autorização'}</small>{!token&&<Button onClick={()=>void pickProject()} disabled={projectBusy}>Selecionar projeto</Button>}</div></div>
    {groups.map(g=><nav aria-label={g.title} key={g.title}><p className="aa-nav-label">{g.title}</p>{g.pages.map(p=><button key={p.id} data-page-target={p.id} type="button" aria-current={p.id===loc.page?'page':undefined} disabled={!active&&p.id!=='home'&&p.id!=='settings'&&p.id!=='diagnostics'} onClick={()=>go({page:p.id})}><span aria-hidden="true">{p.symbol}</span><span>{p.label}</span>{p.id==='inbox'&&desk&&<small>{desk.attention.items.length}{desk.attention.truncated?'+':''}</small>}</button>)}</nav>)}
-   <p className="aa-foot">{provided||!token?'Antigravity · MCP Apps':'Contingência HTTP local'}<br/>Autoridade humana separada</p>
+   <p className="aa-foot">{(provided?.mode??(token?'local_http':'mcp_app'))==='mcp_app'?'Antigravity · MCP Apps':'Contingência HTTP local'}<br/>Autoridade humana separada</p>
   </aside>
-  <main className="aa-main" aria-label="Mesa do Arquimago">
-   <header className="aa-top"><div className="aa-actions"><button type="button" className="aa-menu" aria-label="Abrir navegação" aria-expanded={navOpen} onClick={()=>setNavOpen(v=>!v)}>☰</button><button type="button" disabled={!navHistory.current.length} aria-label="Voltar" onClick={()=>{const prev=navHistory.current.pop();if(prev)go(prev,true)}}>←</button><span className="aa-crumb">MagicArchive / <strong>{current.label}</strong></span></div><div className="aa-actions"><Button onClick={()=>setSearchOpen(true)} disabled={!active}>Buscar <kbd>Ctrl K</kbd></Button><Button onClick={refresh}>Atualizar mesa</Button>{ctx?.presentation==='inline'&&<Button onClick={()=>go({page:'missions',missionId:loc.missionId,detail:true})}>Abrir missão completa</Button>}<span className="aa-connection" role="status">{connection==='ready'&&active?'Core consultável':connection==='busy'?'Consultando…':active?'Conexão degradada':'Sem confirmação de conexão'}</span></div></header>
-   <div className="aa-content" role="region" aria-label={current.label}>
+  <main id={mainId} className="aa-main" aria-label="Mesa do Arquimago">
+   <header className="aa-top"><div className="aa-actions"><button type="button" ref={menuButton} className="aa-menu" aria-label={navOpen?'Fechar navegação':'Abrir navegação'} aria-controls={navId} aria-expanded={navOpen} onClick={()=>setNavOpen(v=>!v)}>☰</button><button type="button" disabled={!navHistory.current.length} aria-label="Voltar" onClick={()=>{const prev=navHistory.current.pop();if(prev)go(prev,true)}}>←</button><span className="aa-crumb">MagicArchive / <strong>{current.label}</strong></span></div><div className="aa-actions"><Button onClick={()=>setSearchOpen(true)} disabled={!active}>Buscar <kbd>Ctrl K</kbd></Button><Button onClick={refresh}>Atualizar resumo</Button>{ctx?.presentation==='inline'&&<Button onClick={()=>go({page:'missions',missionId:loc.missionId,detail:true})}>Abrir missão completa</Button>}<span className="aa-connection" role="status">{connection==='ready'&&active?'Core consultável':connection==='busy'?'Consultando…':active?'Conexão degradada':'Sem confirmação de conexão'}</span></div></header>
+   <div className="aa-content" role="region" aria-label={current.label} aria-busy={loading}>
     <div className="aa-page-head"><p className="aa-eyebrow">{groups.find(g=>g.pages.some(p=>p.id===loc.page))?.title}</p><h1 ref={heading} tabIndex={-1}>{current.label}</h1><p className="aa-muted">Estado persistido no Core · {pin??'nenhum projeto selecionado'}</p></div>
     {!active&&<Notice kind="warn">Vincule um projeto autorizado ou recupere a conexão abaixo. Nenhuma operação de agente ou decisão humana é inferida desta tela.</Notice>}
     {active&&loading&&<Notice>Consultando dados reais do Core…</Notice>}
@@ -116,8 +119,8 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
     {loc.page==='diagnostics'&&<Panel title="Diagnóstico"><p>Transporte: {provided?.mode??(token?'HTTP local':'MCP Apps')}</p><p>Estado: {uiState} · {connection}</p><p>Core: {ctx?.activation?.coreOnline===false?'Offline':active?'Consulta autorizada':'Não verificado'}</p><p className="aa-muted">Nenhuma credencial é exibida. Se o Core não estiver consultável, use o Setup local; não inicie outra instância.</p><Button onClick={refresh}>Consultar conexão</Button></Panel>}
     {pin&&transport.current&&loc.page==='diagnostics'&&<DiagnosticsWorkbench key={pin} projectId={pin} transport={transport.current} active={active} onNavigate={(page,missionId)=>go({page,missionId,detail:!!missionId})} onChanged={()=>setStamp(n=>n+1)}/>}
     {active&&pin&&transport.current&&loc.page==='observatory'&&<ObservatoryWorkbench key={pin} projectId={pin} transport={transport.current}/>}
-    {active&&current.owner&&loc.page!=='missions'&&loc.page!=='library'&&!learningPage&&loc.page!=='foundation'&&loc.page!=='settings'&&loc.page!=='diagnostics'&&loc.page!=='observatory'&&<Notice>Fluxos administrativos completos deste ambiente pertencem ao {current.owner}. As consultas disponíveis usam registros reais; operações ainda não migradas não são simuladas.</Notice>}
-    {onLegacy&&current.owner&&<Button onClick={()=>onLegacy(loc.page)}>Abrir painel de contingência</Button>}
+    {active&&current.owner&&loc.page!=='missions'&&loc.page!=='library'&&!learningPage&&loc.page!=='foundation'&&loc.page!=='settings'&&loc.page!=='diagnostics'&&loc.page!=='observatory'&&<Notice>As consultas exibem registros reais. Decisões com efeito administrativo exigem a autoridade correspondente e recibo do Core.</Notice>}
+    {onLegacy&&current.owner&&<Button onClick={()=>onLegacy(loc.page)}>Abrir painel legado (contingência)</Button>}
     <div className="aa-room-host" ref={room}/>
    </div>
   </main>
