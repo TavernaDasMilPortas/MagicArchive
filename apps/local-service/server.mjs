@@ -992,7 +992,7 @@ const server = createServer(async (req, res) => {
       }
       if(x.eventType==='candidate.activated'&&conf){
         const cand=s.candidates.find(c=>c.candidateId===x.payload?.candidateId);
-        if(cand?.curatedSuccessor)academyActivation.requireInstalled({projectId:project,kind:'local_user',principalId:'local-user'},x.payload);
+        if(cand?.curatedSuccessor||cand?.promotionGate?.snapshotHash)academyActivation.requireInstalled({projectId:project,kind:'local_user',principalId:'local-user'},x.payload);
       }
       if (x.eventType === 'candidate.approved' && conf && x.payload?.candidateId) {
         const cand = s.candidates.find(c => c.candidateId === x.payload.candidateId);

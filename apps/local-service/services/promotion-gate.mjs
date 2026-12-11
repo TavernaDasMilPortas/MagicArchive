@@ -156,7 +156,7 @@ export function openPromotionGate(db,{history,evaluations,worktrees,missions,cur
   const a=archive(ctx,old.spec.candidate);
   if(a.packageHash!==h||!current(ctx,old).staticEligible)fail('POLICY_DENIED','Package or current evidence changed',403);
   for(const arm of ['baseline','candidate'])if(digest(variant(ctx,old,arm,false))!==digest(old.behavior.record.final[arm]))fail('STALE_BASELINE','Behavioral variant changed before installation',409);
-  return {gateId:old.gateId,gateHash:old.gateHash,version:a.version,packageHash:a.packageHash,receiptHash:old.behavior.receiptHash,...(a.reviewContext?{snapshotHash:a.snapshotHash,kind:a.kind,baseline:old.spec.baseline}: {})};
+  return {gateId:old.gateId,gateHash:old.gateHash,version:a.version,packageHash:a.packageHash,receiptHash:old.behavior.receiptHash,snapshotHash:a.snapshotHash,kind:a.kind,baseline:old.spec.baseline,rootFingerprint:old.evidence.rootFingerprint};
  }
  function prepare(ctx,input){
   const p=user(ctx);assertShape(input,['gateId','baseline','candidate','baselineTrialId','candidateTrialId']);

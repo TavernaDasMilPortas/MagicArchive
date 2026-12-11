@@ -11,6 +11,7 @@ import {openStore} from '../apps/local-service/store.mjs';
 import {openEvaluations} from '../apps/local-service/services/evaluations.mjs';
 import {openEntityHistory} from '../apps/local-service/services/entity-history.mjs';
 import {openPromotionGate} from '../apps/local-service/services/promotion-gate.mjs';
+import {openAcademyActivation} from '../apps/local-service/services/academy-activation.mjs';
 import {workspaceInspection} from '../apps/local-service/services/workspace-inspection.mjs';
 import {hash} from '../packages/domain/index.mjs';
 function stage(data,p,v,text){
@@ -65,9 +66,17 @@ test('B08: exact lineage, replay, heldout gain, conflict and human review cannot
  assert.equal(svc.requireInstall(user,{candidateId:'mage',packageHash:two,gateId:approved.gateId,gateHash:approved.gateHash}).version,2);
  writeFileSync(variantPath,'altered');assert.throws(()=>svc.requireInstall(user,{candidateId:'mage',packageHash:two,gateId:approved.gateId,gateHash:approved.gateHash}),{code:'TREATMENT_MISMATCH'});writeFileSync(variantPath,'good');
  const proof=svc.requireInstall(user,{candidateId:'mage',packageHash:two,gateId:approved.gateId,gateHash:approved.gateHash});
+ assert.equal(proof.snapshotHash,c.snapshotHash);assert.equal(proof.baseline.snapshotHash,b.snapshotHash);assert.equal(proof.rootFingerprint,workspaceInspection(()=>root).bind(user).rootFingerprint);
  const op=installCandidate(data,'p',root,'mage',{version:proof.version,expectedHash:proof.packageHash,promotionGate:proof});
  assert.equal(readFileSync(join(root,path),'utf8'),'good');assert.equal(op.promotionGate.gateHash,proof.gateHash);
+ const activation=openAcademyActivation({data,rootFor:()=>root,history,inspection:workspaceInspection(()=>root),candidatesFor:()=>[]});
+ const verified=activation.read(user,'mage');assert.equal(verified.installationVerified,true);assert.equal(verified.installedVersion,2);assert.equal(verified.hostDiscoveryVerified,false);
+ assert.equal(activation.requireInstalled(user,{candidateId:'mage',version:2,packageHash:two}).installedVersion,2);
+ const clone=join(dir,'clone');mkdirSync(join(clone,'.agents/skills/mage'),{recursive:true});writeFileSync(join(clone,path),'good');
+ const foreignRoot=openAcademyActivation({data,rootFor:()=>clone,history,inspection:workspaceInspection(()=>clone),candidatesFor:()=>[]});
+ assert.equal(foreignRoot.read(user,'mage').installationVerified,false);
  rollbackCandidate(data,'p',root,op.operationId);assert.equal(readFileSync(join(root,path),'utf8'),'baseline');
+ const restored=activation.read(user,'mage');assert.equal(restored.installationVerified,false);assert.equal(restored.restored.version,1);assert.equal(restored.activationVerified,false);
  const bad=archive(3,three,c),badTrial=trial(3,three);writeFileSync(join(root,path),'good');
  const rejected=svc.prepare(user,{...req,gateId:'bad',baseline:ref(c),candidate:ref(bad),baselineTrialId:ct.trialId,candidateTrialId:badTrial.trialId});
  assert(rejected.evidence.blockers.includes('critical_case_failed'));assert.equal(rejected.evidence.staticEligible,false);
