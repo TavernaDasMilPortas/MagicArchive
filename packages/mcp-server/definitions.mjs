@@ -234,6 +234,7 @@ export const defs = {
   list_research: [object({}, []), 'Read bounded Scriptorium queue and local reservation budget'],
   request_research: [object({ researchId: idStr, question: nonEmptyStr, impact: num, units: num, validUntil: nonEmptyStr }, ['researchId', 'question', 'impact', 'units', 'validUntil']), 'Queue research proposal; does not launch host or reserve resources'],
   read_research: [object({ researchId: idStr }, ['researchId']), 'Read reported research sources as unvalidated hypotheses'],
+  read_arcane_extras: [object({section:{type:'string',enum:['codex','research','operations','checkers','genealogy','incidents']},cursor:{type:'string',maxLength:128}},['section']), 'Read bounded project extras; no creator authority or execution granted'],
   get_creator_codex: [object({}, []), 'Read active project-local Creator Codex context; never execution permission'],
   list_learning: [object({ missionId: idStr, limit: { type: 'integer', minimum: 1, maximum: 200 }, cursor: intGe0 }, []), 'Read bounded Core criterion experience history; no promotion'],
   classify_learning: [object({ missionId: idStr, limit: { type: 'integer', minimum: 1, maximum: 200 }, cursor: intGe0 }, []), 'Review proposed learning destinations from Core receipts; no facts, promotion or execution granted'],
