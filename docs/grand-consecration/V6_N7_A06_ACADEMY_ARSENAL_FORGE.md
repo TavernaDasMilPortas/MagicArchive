@@ -139,3 +139,7 @@ Resultados nomeados, extraídos do log Ubuntu do SHA acima (29 regressões selec
 - PASS — N7.A.06: Academy activation refuses incomplete, duplicate or missing byte observations
 
 Nenhuma nova falha de A.06 reproduzida no SHA de código até esta consulta. Não ampliar escopo nem criar alterações especulativas para repetir CI. Encerramento coletivo ainda condicionado ao Windows e pacote no mesmo SHA. A.07–10 não iniciados. Não há instalação em host, release ou merge main. As limitações BL01/BL06 e a rastreabilidade final A.14 permanecem explícitas.
+
+## Gate A.06 encerrado — 11/12/2026
+
+Código `a9e6a6d4ca05c4a03cbdf797c6fb1a421b25182e`, [CI 48820522484](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48820522484): Windows 476 PASS/0 FAIL/1 SKIP (Fragmentos real); Ubuntu 475 PASS/0 FAIL/2 SKIP (Fragmentos real e Setup Windows); package success; release skipped. A.06 encerrado para avanço técnico. A CI 48820822180 em revisão exclusivamente documental registrou timeout intermitente do endpoint Chrome CDP no Windows no teste Academy candidate flow, não uma falha de efeito de instalação demonstrada; manter investigação explícita em A.08/A.12, sem suprimir testes. Testes reais de host, isolamento adversarial BL01, revisão humana independente BL06, aceite e publicação permanecem obrigatórios nas etapas correspondentes, não presumidos por CI. Usuário reafirmou que testes humanos ocorrerão após a fase A. Não há release ou instalação real. A.07 em andamento, A.08–10 aguardam seus gates.

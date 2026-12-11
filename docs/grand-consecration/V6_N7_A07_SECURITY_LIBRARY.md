@@ -71,3 +71,9 @@
 | G12 | N7.A.06, N7.A.07 | `tests/v6-m0-6-portability.test.mjs` |
 
 CI: [73df35f](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48822967468), [66d7f0b](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48823155943), SHA final de código desta rodada `5a104522726c09be5232350323c61a97bd9a890d` ([CI](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48823461982)). Não afirmar PASS de execução pendente. Não houve checkout local, alteração do Fragmentos, instalação real ou release. A.07 permanece em implementação/verificação; não iniciar A.08 antes de concluir os gates próprios. A.09/10 permanecem sequenciais.
+
+## Gate A.06 encerrado — 11/12/2026
+
+Código `a9e6a6d4ca05c4a03cbdf797c6fb1a421b25182e`, [CI 48820522484](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48820522484): Windows 476 PASS/0 FAIL/1 SKIP (Fragmentos real); Ubuntu 475 PASS/0 FAIL/2 SKIP (Fragmentos real e Setup Windows); package success; release skipped. A.06 encerrado para avanço técnico. A CI 48820822180 em revisão exclusivamente documental registrou timeout intermitente do endpoint Chrome CDP no Windows no teste Academy candidate flow, não uma falha de efeito de instalação demonstrada; manter investigação explícita em A.08/A.12, sem suprimir testes. Testes reais de host, isolamento adversarial BL01, revisão humana independente BL06, aceite e publicação permanecem obrigatórios nas etapas correspondentes, não presumidos por CI. Usuário reafirmou que testes humanos ocorrerão após a fase A. Não há release ou instalação real. A.07 em andamento, A.08–10 aguardam seus gates.
+
+CI 48823461982 Ubuntu falhou no fixture G12 por URL example.invalid, agora rejeitada intencionalmente pelo filtro Scriptorium. Corrigir fixture para example.org, sem buscar rede nem afrouxar regra; nova CI exigida.
