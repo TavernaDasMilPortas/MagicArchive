@@ -1216,7 +1216,7 @@ namespace MagicArchive.Setup
         private readonly Dictionary<string,string> opts;
         private readonly TextBox data,bundle,log;
         private readonly DataGridView roots;
-        private readonly Button export,preview,import,chooseRoot;
+        private readonly Button export,preview,import,chooseRoot,stop;
         private readonly Label status;
         private readonly TableLayoutPanel layout;
         private string previewHash;
@@ -1247,12 +1247,14 @@ namespace MagicArchive.Setup
             export=new Button{Text="Exportar",AutoSize=true};
             preview=new Button{Text="Prévia de importação",AutoSize=true};
             import=new Button{Text="Importar prévia confirmada",AutoSize=true,Enabled=false};
-            actions.Controls.AddRange(new Control[]{chooseRoot,export,preview,import});layout.Controls.Add(actions,0,4);
+            stop=new Button{Text="Parar Core ocioso",AutoSize=true};
+            actions.Controls.AddRange(new Control[]{chooseRoot,export,preview,import,stop});layout.Controls.Add(actions,0,4);
             status=new Label{Dock=DockStyle.Fill,Text="Nenhuma operação executada."};layout.Controls.Add(status,0,5);
             log=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false};layout.Controls.Add(log,0,6);
             data.TextChanged+=(s,e)=>InvalidatePreview();bundle.TextChanged+=(s,e)=>{if(!busy){filling=true;roots.Rows.Clear();filling=false;}InvalidatePreview();};
             roots.CellValueChanged+=(s,e)=>InvalidatePreview();roots.CurrentCellDirtyStateChanged+=(s,e)=>{if(roots.IsCurrentCellDirty)roots.CommitEdit(DataGridViewDataErrorContexts.Commit);};
             chooseRoot.Click+=(s,e)=>{if(roots.CurrentRow==null)return;using(var pick=new FolderBrowserDialog()){pick.Description="Selecione o clone correspondente ao projeto";if(pick.ShowDialog(this)==DialogResult.OK)roots.CurrentRow.Cells["root"].Value=pick.SelectedPath;}};
+            stop.Click+=async(s,e)=>await StopCore();
             export.Click+=async(s,e)=>await Execute("export");
             preview.Click+=async(s,e)=>await Execute("preview");
             import.Click+=async(s,e)=>await Execute("import");
@@ -1268,7 +1270,13 @@ namespace MagicArchive.Setup
             return row;
         }
         private void InvalidatePreview(){if(filling)return;previewHash=null;UpdateButtons();}
-        private void UpdateButtons(){data.Enabled=bundle.Enabled=roots.Enabled=chooseRoot.Enabled=export.Enabled=preview.Enabled=!busy;import.Enabled=!busy&&previewHash!=null;}
+        private void UpdateButtons(){data.Enabled=bundle.Enabled=roots.Enabled=chooseRoot.Enabled=export.Enabled=preview.Enabled=stop.Enabled=!busy;import.Enabled=!busy&&previewHash!=null;}
+        private async Task StopCore(){
+            if(busy||MessageBox.Show("Feche o Antigravity para evitar reinício. Parar o Core ocioso dos dados selecionados?","Confirmação local",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+            var selected=new Dictionary<string,string>(opts);selected["data"]=data.Text.Trim();
+            busy=true;InvalidatePreview();UpdateButtons();status.Text="Solicitando parada cooperativa...";
+            try{var result=await Task.Run(()=>Program.RunMaintenance(selected,"stop"));log.Text=result.ExitCode==0?result.Stdout:result.Stderr;status.Text=result.ExitCode==0?"Core parado no momento da verificação; a transferência verifica os locks novamente.":"Parada recusada; não transfira até resolver o bloqueio.";}catch(Exception ex){status.Text=ex.Message;}finally{busy=false;UpdateButtons();}
+        }
         private Dictionary<string,string> ReadRoots(){
             roots.EndEdit();var map=new Dictionary<string,string>();
             foreach(DataGridViewRow row in roots.Rows){string id=Convert.ToString(row.Cells["project"].Value),path=Convert.ToString(row.Cells["root"].Value).Trim();if(path.Length>0)map.Add(id,path);}
