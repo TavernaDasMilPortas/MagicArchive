@@ -19,7 +19,7 @@ async function freePort() {
   return p;
 }
 
-test('M4: Council tracks single-agent vs distinct-agent provenance, preserves divergences after resolution, and resumes blocking mission questions across sessions', { timeout: 60000 }, async () => {
+test('M4: Council tracks single-agent vs distinct-agent provenance, preserves divergences after resolution, and resumes blocking mission questions across sessions', { timeout: 120000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-m4-council-'));
   const data = join(dir, 'data');
   const root = join(dir, 'project');
@@ -44,16 +44,38 @@ test('M4: Council tracks single-agent vs distinct-agent provenance, preserves di
   writeFileSync(configPath, JSON.stringify({ projectId: pid, root, token, port, data }));
 
   const env = { ...process.env, MAGICARCHIVE_DATA: data, MAGICARCHIVE_PORT: String(port), MAGICARCHIVE_CONFIG: configPath, MAGICARCHIVE_UPDATE_BOOT: '' };
-  const srv = spawn(process.execPath, ['apps/local-service/server.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  let out = '';
-  srv.stdout.on('data', d => { out += d; });
-  srv.stderr.on('data', d => { out += d; });
-
+  let srv=null,caller=null,adminToken=null;
+  async function boot(){
+    const proc=spawn(process.execPath,['apps/local-service/server.mjs'],{env,stdio:['ignore','pipe','pipe'],windowsHide:true});
+    srv=proc;let out='',spawnError=null;
+    proc.on('error',e=>{spawnError=e});
+    for(const stream of [proc.stdout,proc.stderr])stream.on('data',d=>{out=(out+d).slice(-12000)});
+    const deadline=Date.now()+20000;
+    while(Date.now()<deadline){
+      if(spawnError||proc.exitCode!==null||proc.signalCode!==null)throw Error('Core exited before readiness: '+(spawnError?.message??out));
+      try{
+        const t=readFileSync(join(data,'token'),'utf8').trim();
+        const response=await fetch('http://127.0.0.1:'+port+'/api/health/fast',{headers:{Authorization:'Bearer '+t},signal:AbortSignal.timeout(1000)});
+        if(response.ok&&(await response.json()).identityVerified===true){
+          adminToken=t;
+          caller=createCoreToolCaller({projectId:pid,root,token,port,data},{configPath,skipCwdDiagnosticCheck:true});
+          return;
+        }
+      }catch{}
+      await delay(100);
+    }
+    throw Error('Core readiness failed: '+out);
+  }
+  async function stop(){
+    if(!srv)return;
+    const proc=srv;srv=null;
+    if(proc.exitCode!==null||proc.signalCode!==null)return;
+    const closed=once(proc,'close');
+    proc.kill();
+    await closed;
+  }
   try {
-    for (let i = 0; i < 100 && !out.includes('http://'); i++) await delay(50);
-    assert.ok(out.includes('http://'), out);
-    const adminToken = readFileSync(join(data, 'token'), 'utf8').trim();
-    const caller = createCoreToolCaller({ projectId: pid, root, token, port, data }, { configPath, skipCwdDiagnosticCheck: true });
+    await boot();
 
     // Create mission & plan
     let m = await caller.call('create_mission', {
@@ -175,7 +197,21 @@ test('M4: Council tracks single-agent vs distinct-agent provenance, preserves di
       /INVALID_TRANSITION/
     );
 
-    // Local user answers the question
+    // Restart a real Core process while a blocking question is outstanding.
+    const beforeRestart=await caller.call('resume_mission',{missionId:m.missionId});
+    await stop();await boot();
+    const afterRestart=await caller.call('resume_mission',{missionId:m.missionId});
+    assert.equal(afterRestart.mission.revision,beforeRestart.mission.revision);
+    assert.equal(afterRestart.mission.plan.hash,beforeRestart.mission.plan.hash);
+    assert.deepEqual(afterRestart.blockingTaskIds,['t1']);
+    assert.equal(afterRestart.questions.items.find(x=>x.questionId===q.questionId).revision,q.revision);
+    const retainedHelp=await caller.call('list_help_requests',{state:'resolved'});
+    assert.deepEqual(retainedHelp,helpList);
+    // Local user answers the question, and agent credentials cannot submit it.
+    const answerInput={expectedRevision:q.revision,planVersion:1,action:'choose',choiceId:'dedicated',notes:'Approved dedicated scope'};
+    const answerUrl=`http://127.0.0.1:${port}/api/v1/questions/${q.questionId}/answers?project=${pid}`;
+    const denied=await fetch(answerUrl,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Idempotency-Key':'agent-answer'},body:JSON.stringify(answerInput)});
+    assert.equal(denied.status,403);
     const ansRes = await fetch(`http://127.0.0.1:${port}/api/v1/questions/${q.questionId}/answers?project=${pid}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'application/json', 'Idempotency-Key': 'm4-ans' },
@@ -184,6 +220,14 @@ test('M4: Council tracks single-agent vs distinct-agent provenance, preserves di
     assert.equal(ansRes.status, 200);
     q = await ansRes.json();
 
+    // Restart again after the decision but before its acknowledgment.
+    const answered=q;
+    await stop();await boot();
+    const repeated=await fetch(answerUrl,{method:'POST',headers:{Authorization:'Bearer '+adminToken,'Content-Type':'application/json','Idempotency-Key':'m4-ans'},body:JSON.stringify(answerInput)});
+    assert.equal(repeated.status,200);
+    assert.deepEqual(await repeated.json(),answered);
+    const conflict=await fetch(answerUrl,{method:'POST',headers:{Authorization:'Bearer '+adminToken,'Content-Type':'application/json','Idempotency-Key':'m4-ans'},body:JSON.stringify({...answerInput,choiceId:'expand'})});
+    assert.equal(conflict.status,409);
     // New session resumes mission, binds primary session, lists & acknowledges answer, and marks implemented
     const resumed = await caller.call('resume_mission', { missionId: m.missionId });
     assert.deepEqual(resumed.blockingTaskIds, ['t1']);
@@ -198,6 +242,8 @@ test('M4: Council tracks single-agent vs distinct-agent provenance, preserves di
     });
     const answers = await caller.call('list_mission_answers', { missionId: m.missionId });
     assert.equal(answers.items.length, 1);
+    const ackInput={questionId:q.questionId,answerId:q.answer.answerId,sessionId:'sess-resumed',planVersion:1,expectedRevision:q.revision,idempotencyKey:'m4-ack'};
+    await assert.rejects(caller.call('acknowledge_mission_answer',{...ackInput,sessionId:'sess-1',idempotencyKey:'m4-stale-session'}),/SCOPE_DENIED/);
     await caller.call('acknowledge_mission_answer', {
       questionId: q.questionId,
       answerId: q.answer.answerId,
@@ -208,9 +254,15 @@ test('M4: Council tracks single-agent vs distinct-agent provenance, preserves di
     });
     m = await caller.call('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'implemented', reason: 'Decision acknowledged and implementation complete', idempotencyKey: 'm4-impl-ok' });
     assert.equal(m.state, 'implemented');
+    await stop();await boot();
+    const completed=await caller.call('resume_mission',{missionId:m.missionId});
+    assert.equal(completed.mission.state,'implemented');
+    assert.deepEqual(completed.blockingTaskIds,[]);
+    const ack=await caller.call('acknowledge_mission_answer',ackInput);
+    assert.equal(ack.state,'acknowledged');
+    assert.equal((await caller.call('resume_mission',{missionId:m.missionId})).mission.revision,completed.mission.revision);
   } finally {
-    srv.kill();
-    await once(srv, 'close').catch(() => {});
+    await stop();
     rmSync(dir, { recursive: true, force: true });
   }
 });
