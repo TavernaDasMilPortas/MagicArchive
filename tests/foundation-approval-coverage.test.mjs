@@ -5,6 +5,8 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations } from '../apps/local-service/migrations.mjs';
+import { openFoundationWorkbench } from '../apps/local-service/services/foundation-workbench.mjs';
+import { workspaceInspection } from '../apps/local-service/services/workspace-inspection.mjs';
 import {
   specialistCoversSystem,
   deriveOmittedSystems,
@@ -272,6 +274,7 @@ test('approveFoundationProposal and materializeFoundation succeed for explicit_f
 
     const session = {
       projectId: 'proj-cov-test',
+      sessionId: 'foundation-cov-fixture',
       projectRoot: root,
       stage: 'composition',
       discovery,
@@ -367,6 +370,19 @@ test('approveFoundationProposal and materializeFoundation succeed for explicit_f
     assert.equal(materialized.stage, 'awaiting_host_discovery');
     assert.equal(existsSync(join(root, '.agents/skills/artifice-combat-vitals/SKILL.md')), true);
     assert.equal(existsSync(join(root, '.agents/skills/artifice-camera-rig/SKILL.md')), true);
+
+    // The native decision broker must allow actual materialized decrees as
+    // rules, without mislabeling them as agents. Use real file inspection.
+    const rule = materialized.materialization.materializedDefinitions.find(d=>d.targetKind==='rule');
+    assert.ok(rule, 'Fixture must materialize a decree rule');
+    const workbench=openFoundationWorkbench(db,{rootFor:()=>root,guidance:{get:()=>({exists:false})},jobs:{hasActive:()=>false},inspection:workspaceInspection(()=>root)});
+    const actor={kind:'local_user',principalId:'local-user',projectId:session.projectId};
+    const decision={operationKind:'foundation.activate',targetId:session.sessionId,targetRevision:proposal.proposalVersion,reason:'Inspect materialized fixture rule',foundationInput:{proposalHash:proposal.proposalHash,confirmations:[{id:rule.id,hostType:'rule',evidence:'Fixture rule inspected'}]}};
+    const proof=workbench.preview(actor,decision);
+    assert.equal(proof.foundation.hostDiscoveryAuthority,'local_human_report_not_native_proof');
+    assert.equal(proof.foundation.confirmations[0].hostType,'rule');
+    assert.ok(proof.foundation.observedManagedFiles>0);
+    assert.throws(()=>workbench.preview(actor,{...decision,foundationInput:{...decision.foundationInput,confirmations:[{...decision.foundationInput.confirmations[0],hostType:'subagent'}]}}),{code:'HOST_TYPE_MISMATCH'});
 
     // 5. Materialization MUST also reject if a persisted approval has an incomplete specialist selection
     const tampered = {
