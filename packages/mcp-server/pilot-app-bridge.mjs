@@ -268,6 +268,7 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
   portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
+  portal_extras_action:new Set(['expectedProjectId','action','payload']),
   portal_read_extras:new Set(['expectedProjectId','section','cursor']),
   portal_open_maintenance:new Set(['expectedProjectId','section']),
   portal_diagnostic_action:new Set(['expectedProjectId','action']),
@@ -641,6 +642,14 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
     : resolvePersistentAppBinding(opts.persistentReceipt, pinned, opts);
   const callTool = (tool, params) => bridgeCallAsync(tool, { ...params, expectedProjectId: pinned }, opts);
   switch (name) {
+    case 'portal_extras_action': {
+      if(args.expectedProjectId!==pinned||!args.payload||typeof args.payload!=='object'||Array.isArray(args.payload))throw Error('INVALID_EXTRAS_ACTION');
+      const routes={researchRead:['read_research',['researchId']],researchRequest:['request_research',['researchId','question','impact','units','validUntil']],operationRead:['get_operation',['operationId']],operationInspect:['inspect_workspace',['paths','idempotencyKey']],operationCancel:['cancel_operation',['operationId','expectedRevision']],checkerSuggest:['sugerir_verificadores',['paths','detailed','risk','closing']],checkerRun:['executar_verificador',['id','scope','timeoutMs']]};
+      if(!Object.hasOwn(routes,args.action))throw Error('INVALID_EXTRAS_ACTION');
+      const [tool,keys]=routes[args.action];
+      if(Object.keys(args.payload).some(k=>!keys.includes(k)))throw Error('INVALID_EXTRAS_FIELDS');
+      return callTool(tool,args.payload);
+    }
     case 'portal_read_extras': {
       if(args.expectedProjectId!==pinned||!['codex','research','operations','checkers','genealogy','incidents'].includes(args.section))throw Error('INVALID_EXTRAS_SCOPE');
       return callTool('read_arcane_extras',{section:args.section,...(args.cursor?{cursor:args.cursor}:{})});
