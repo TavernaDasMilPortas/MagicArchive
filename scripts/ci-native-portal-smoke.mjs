@@ -52,6 +52,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
   await page.setViewportSize({width:1440,height:900});
   const errors = [];
   const calls = [];
+  const coreReads = [];
   let inFlight = 0;
   let peakInFlight = 0;
   let simulateDelayMs = 0;
@@ -84,6 +85,26 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
       }
       if(name==='portal_get_expedition'){const {expectedProjectId,...rest}=args;const v=mcp('get_expedition_desk',rest);return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]};}
       if(name==='portal_get_desk'){const {expectedProjectId,...rest}=args;const v=mcp('get_arcane_desk',rest);return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]};}
+      // The V6 workbenches use app-only routes. Forward only the exact
+      // read-only actions exercised by this fixture to the real workspace MCP.
+      // Do not use a fabricated view or allow generic pass-through mutations.
+      const readRoutes = {
+        portal_get_operational_settings: { read: 'get_operational_settings' },
+        portal_foundation_action: { read: 'get_foundation_workbench', preview: 'get_foundation_preview', artifact: 'read_foundation_preview_artifact', evolutionList: 'list_incremental_evolutions' },
+        portal_library_action: { catalog: 'get_arcane_library', detail: 'get_arcane_library_record', search: 'search_arcane_library', document: 'read_arcane_library_document', context: 'weave_arcane_context' },
+        portal_learning_action: { read: 'get_learning_workbench', detail: 'get_learning_workbench_detail' }
+      };
+      if (Object.hasOwn(readRoutes, name)) {
+        const action = name === 'portal_get_operational_settings' ? 'read' : args.action;
+        const routes = readRoutes[name];
+        if (!Object.hasOwn(routes, action)) throw Error('Fixture refuses non-read action: ' + name + '/' + action);
+        const payload = name === 'portal_get_operational_settings' ? {} : args.payload;
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw Error('Invalid fixture payload');
+        const tool = routes[action];
+        const value = mcp(tool, payload);
+        coreReads.push({ tool, payload });
+        return { structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value) }] };
+      }
       if (name === 'portal_request_local_consent') {
         const payload = {
           accepted: false,
@@ -152,18 +173,25 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     await frame.getByRole('heading',{name:'Mesa do Arquimago',exact:true}).waitFor();
     await frame.locator('.aa-hero').waitFor();
     await frame.getByRole('button', { name: 'Abrir dashboard local' }).click();
-    await frame.locator('#dashboard-status').filter({ hasText: 'Solicitação enviada' }).waitFor();
+    await frame.locator('#dashboard-status').filter({ hasText: 'Abertura da contingência solicitada' }).waitFor();
     assert.equal(await page.evaluate(() => window.openedDashboard), 'http://127.0.0.1:' + port + '/');
 
     // Foundation preview + paginated artifact read
     await frame.locator('.aa-sidebar').getByRole('button', { name: 'Fundação', exact: true }).click();
-    await frame.getByRole('heading', { name: 'Inspeção de artefatos propostos' }).waitFor();
-    await frame.getByRole('button', { name: 'Carregar lista de artefatos' }).click();
-    await frame.getByRole('button', { name: 'Ler', exact: true }).waitFor({ state: 'visible' });
-    await frame.locator('#artifact-select option').first().waitFor({ state: 'attached' });
-    await frame.getByRole('button', { name: 'Ler', exact: true }).click();
-    await frame.locator('#artifact-body').filter({ hasText: /\S/ }).waitFor();
-    assert(calls.includes('read_foundation_preview_artifact'));
+    const artifacts = frame.getByRole('region', { name: 'Inspeção de artefatos propostos' });
+    await artifacts.getByRole('heading', { name: 'Inspeção de artefatos propostos' }).waitFor();
+    await artifacts.getByRole('button', { name: 'Carregar lista de artefatos' }).click();
+    await artifacts.getByTestId('foundation-artifact-select').locator('option').first().waitFor({ state: 'attached' });
+    const artifactPath = await artifacts.getByTestId('foundation-artifact-select').inputValue();
+    assert(artifactPath);
+    await artifacts.getByRole('button', { name: 'Ler', exact: true }).click();
+    await artifacts.getByTestId('foundation-artifact-body').filter({ hasText: /\S/ }).waitFor();
+    const artifactRead = coreReads.find(x => x.tool === 'read_foundation_preview_artifact');
+    assert(artifactRead, 'Native workbench must read real Core artifact bytes');
+    assert.equal(artifactRead.payload.path, artifactPath);
+    assert.match(artifactRead.payload.expectedProposalHash, /^[a-f0-9]{64}$/);
+    assert.match(artifactRead.payload.expectedPreviewHash, /^[a-f0-9]{64}$/);
+    assert.equal(artifactRead.payload.offset, 0);
 
     // Cross-project unsolicited injection rejection
     await page.evaluate(() => window.fixtureNotify({ structuredContent: { projectId: 'project-ffffffffffffffff', scope: 'read_only', stage: 'completed' } }));
@@ -188,16 +216,24 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     assert(calls.includes('portal_get_desk'));
     // Map camera zoom, pan, hit-test and FPS measurement inside real Chromium
     await frame.locator('.aa-sidebar').getByRole('button', { name: 'Biblioteca Arcana', exact: true }).click();
-    await frame.getByRole('heading', { name: 'Mapa da Biblioteca' }).waitFor();
-    if (await frame.locator('#map-controls').isVisible()) {
-      await frame.getByRole('button', { name: 'Ampliar mapa' }).click();
-      await frame.locator('#zoom-level').filter({ hasText: '150%' }).waitFor();
-      await frame.getByRole('button', { name: 'Ajustar mapa' }).click();
-      await frame.locator('#zoom-level').filter({ hasText: '100%' }).waitFor();
-      await frame.locator('#pan-right').click();
-      await frame.locator('#room-status').filter({ hasText: 'Câmera movida' }).waitFor();
-      await frame.locator('#pan-left').click();
-    }
+    await frame.getByRole('button', { name: 'Atlas pixel art', exact: true }).click();
+    await frame.getByRole('heading', { name: 'Atlas da Biblioteca', exact: true }).waitFor();
+    const canvas = frame.locator('.aa-atlas canvas');
+    await canvas.waitFor();
+    const cameraFrame = async () => {
+      await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      return canvas.evaluate(el => el.toDataURL());
+    };
+    const initial = await cameraFrame();
+    await frame.getByRole('button', { name: '+ Zoom', exact: true }).click();
+    const zoomed = await cameraFrame();
+    assert.notEqual(zoomed, initial, 'Actual Atlas canvas must change after zoom');
+    await frame.locator('[aria-label="Mover câmera"]').getByRole('button', { name: '→', exact: true }).click();
+    const panned = await cameraFrame();
+    assert.notEqual(panned, zoomed, 'Actual Atlas canvas must change after pan');
+    await frame.getByRole('button', { name: 'Centralizar', exact: true }).click();
+    assert.notEqual(await cameraFrame(), panned);
+    assert(coreReads.some(x=>x.tool==='get_arcane_library'));
 
     // Measure real RAF FPS & click feedback latency in iframe
     const metrics = await page.evaluate(async () => {
@@ -235,11 +271,15 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     await frame.getByRole('button',{name:'Unity e Guardiões',exact:true}).click();
     await frame.getByRole('heading',{name:'Capacidades Unity',exact:true}).waitFor();
     // Rooms & mission inspection
-    for (const [label, heading] of [
-      ['Missões', 'Missões & Conselho'],
-      ['Academia', 'Academia & Genealogia'],
-      ['Forja e Unity', 'Forja Arcana']
-    ]) {
+    // The Academy and Forge are now native workbenches, not detailed legacy rooms.
+    for (const [label, heading] of [['Academia', 'Academia Arcana'], ['Forja e Unity', 'Arsenal e Forja']]) {
+      await frame.locator('.aa-sidebar').getByRole('button', { name: label, exact: true }).click();
+      await frame.getByRole('heading', { name: heading, exact: true }).waitFor();
+      await frame.getByRole('button', { name: 'Atualizar registros', exact: true }).click();
+      await frame.getByRole('button', { name: 'Atualizar registros', exact: true }).and(frame.locator('button:enabled')).waitFor();
+    }
+    assert(coreReads.some(x=>x.tool==='get_learning_workbench'));
+    for (const [label, heading] of [['Missões', 'Missões & Conselho']]) {
       await frame.locator('.aa-sidebar').getByRole('button', { name: label, exact: true }).click();
       await frame.getByRole('button',{name:'Abrir inspeção detalhada'}).click();
       await frame.getByRole('heading', { name: heading, exact: true }).waitFor();
