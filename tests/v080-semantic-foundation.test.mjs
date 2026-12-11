@@ -139,7 +139,8 @@ test('S4: Quality Gates detect blocking defects, distinguish deterministic check
     // Inject bad proposal defects and verify blocking detection
     const broken = JSON.parse(JSON.stringify(session));
     broken.proposal.proposedSpecialists[0].triggers = [];
-    broken.proposal.proposedSpecialists[0].paths = ['src/ghost/missing'];
+    broken.proposal.proposedSpecialists[0].paths = ['src/ghost/missing','../outside'];
+    broken.proposal.proposedSkills.push({...broken.proposal.proposedSkills[0],id:broken.proposal.proposedSkills[0].id.toUpperCase()});
     broken.proposal.proposedSpecialists[0].mandatoryCheckers = ['unregistered-fake-checker'];
     broken.proposal.proposedSkills[0].concreteScenarios = [
       { situation: 'x', validAction: 'Contrato completo com evidências independentes.', invalidAction: 'y' }
@@ -154,6 +155,8 @@ test('S4: Quality Gates detect blocking defects, distinguish deterministic check
     const codes = new Set(badReport.deterministicValidation.findings.map(f => f.code));
     assert.ok(codes.has('MISSING_TRIGGERS'));
     assert.ok(codes.has('NONEXISTENT_PATH'));
+    assert.ok(codes.has('UNSAFE_FOUNDATION_REFERENCE'));
+    assert.ok(codes.has('DUPLICATE_OR_INVALID_ENTITY_ID'));
     assert.ok(codes.has('UNREGISTERED_CHECKER'));
     assert.ok(codes.has('GENERIC_EXAMPLES'));
     assert.ok(codes.has('CONTRACT_WITHOUT_EVIDENCE'));

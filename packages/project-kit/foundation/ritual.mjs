@@ -2074,6 +2074,9 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
       throw err;
     }
     const hostType = String(raw.hostType ?? exp.targetKind ?? 'skill');
+    // A materialized skill is not a Custom Agent. Human report must match the
+    // exact artifact kind and must never be represented as observed execution.
+    if(['skill','subagent','primary_agent_role','rule'].includes(exp.targetKind)&&hostType!==exp.targetKind){const err=Error('Host type does not match materialized definition');err.code='HOST_TYPE_MISMATCH';throw err;}
     existingValid.set(cid, {
       id: cid,
       hostType,
@@ -2083,6 +2086,8 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
       confirmedVersion: exp.version,
       confirmedHash: exp.packageHash ?? null,
       evidence: ev,
+      evidenceAuthority:'human_report',
+      hostExecutionVerified:false,
       confirmedAt: new Date().toISOString()
     });
   }

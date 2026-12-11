@@ -509,6 +509,7 @@ test('Stage D1: host discovery confirmation rejects zero IDs, unknown IDs, missi
       err => err.code === 'VERSION_MISMATCH'
     );
 
+    assert.throws(()=>confirmFoundationActivation(db,'proj-act',{confirmations:[{id:invDef.id,version:invDef.version,hostType:'subagent',evidence:'Incorrect artifact kind'}]}),{code:'HOST_TYPE_MISMATCH'});
     // 5. Confirming 1 of 2 definitions transitions to partially_confirmed, separating skill confirmation from subagent
     const partial = confirmFoundationActivation(db, 'proj-act', {
       confirmations: [
@@ -520,6 +521,8 @@ test('Stage D1: host discovery confirmation rejects zero IDs, unknown IDs, missi
     const invConf = partial.activation.confirmations.find(c => c.id === 'artifice-inventory');
     assert.equal(invConf.skillConfirmedInHost, true);
     assert.equal(invConf.subagentConfirmed, false);
+    assert.equal(invConf.evidenceAuthority,'human_report');
+    assert.equal(invConf.hostExecutionVerified,false);
 
     // 6. Confirming remaining definitions reaches completed
     const remaining = mat.materialization.materializedDefinitions.filter(d => d.id !== 'artifice-inventory');

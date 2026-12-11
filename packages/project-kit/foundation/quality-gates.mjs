@@ -13,6 +13,7 @@ import {operationalEntityRubric} from './operational-rubric.mjs';
 import {previousProposalSummary} from './previous-proposal-review.mjs';
 import {validateOwnershipScopes} from './model/ownership-scope.mjs';
 import {simulateFoundationRouting} from './routing-simulator.mjs';
+import {normalizeSafeRelPath,resolveSafeProjectPath} from '../safe-path.mjs';
 
 const GENERIC_BOILERPLATE_PATTERNS = [
   /Contrato completo com evidências independentes\./i,
@@ -117,6 +118,29 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   const nodeIds = new Set(archNodes.map(n => n.id));
   const dossierIds = new Set(dossiers.map(d => d.id ?? `dossier-${d.slug}`));
   const skillById = new Map(skills.map(s => [s.id, s]));
+  // Case-fold per artifact namespace for portable Windows/Linux catalogs. A
+  // specialist and its linked skill may intentionally share a stable ID.
+  for(const [kind,items,key] of [
+    ['specialist',specialists,x=>x.id],['skill',skills,x=>x.id],
+    ['dossier',dossiers,x=>x.id??'dossier-'+x.slug],['decree',decrees,x=>x.id],
+    ['contract',contracts,x=>x.id],['architecture_node',archNodes,x=>x.id]
+  ]){
+    const seen=new Set();
+    for(const item of items){
+      const id=key(item),fold=typeof id==='string'?id.toLowerCase():null;
+      if(!fold||seen.has(fold))addFinding(findings,byEntity,id??'foundation',kind,{code:'DUPLICATE_OR_INVALID_ENTITY_ID',classification:'blocking',message:'Identidade ausente ou duplicada no mesmo tipo de artefato.'});
+      if(fold)seen.add(fold);
+    }
+  }
+  function safeArtifactPath(rel,entityId,kind){
+    try{
+      const normalized=normalizeSafeRelPath(rel);
+      return root?resolveSafeProjectPath(root,normalized).fullPath:normalized;
+    }catch{
+      addFinding(findings,byEntity,entityId,kind,{code:'UNSAFE_FOUNDATION_REFERENCE',classification:'blocking',message:'Referência de arquivo fora do escopo seguro ou com link simbólico: '+String(rel)});
+      return null;
+    }
+  }
 
   // 1. Specialists checks
   for (let i = 0; i < specialists.length; i++) {
@@ -134,7 +158,8 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
 
     // Nonexistent paths
     for (const p of sp.paths ?? []) {
-      if (root && !existsSync(join(root, p))) {
+      const full=safeArtifactPath(p,sp.id,'specialist');
+      if (root && full && !existsSync(full)) {
         addFinding(findings, byEntity, sp.id, 'specialist', {
           code: 'NONEXISTENT_PATH',
           classification: 'blocking',
@@ -181,7 +206,9 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     // Missing skill or dossier references
     for (const rsk of sp.relatedSkills ?? []) {
       const hasInProposal = skillById.has(rsk) || (proposal.reusedDefinitions ?? []).some(r => r.id === rsk);
-      const existsOnDisk = root ? existsSync(join(root, `.agents/skills/${rsk}/SKILL.md`)) : false;
+      const rel=typeof rsk==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(rsk)?safeArtifactPath(`.agents/skills/${rsk}/SKILL.md`,sp.id,'specialist'):null;
+      if(!rel)addFinding(findings,byEntity,sp.id,'specialist',{code:'UNSAFE_FOUNDATION_REFERENCE',classification:'blocking',message:'Identidade de skill inválida.'});
+      const existsOnDisk = Boolean(root&&rel&&existsSync(rel));
       if (!hasInProposal && !existsOnDisk) {
         addFinding(findings, byEntity, sp.id, 'specialist', {
           code: 'MISSING_SKILL_REF',
@@ -190,8 +217,9 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
         });
       }
     }
-    if (sp.dossier && !sp.dossier.endsWith('.json')) {
-      const dosMatched = dossiers.some(d => d.dossierPath === sp.dossier) || (root && existsSync(join(root, sp.dossier)));
+    if (sp.dossier) {
+      const full=safeArtifactPath(sp.dossier,sp.id,'specialist');
+      const dosMatched = dossiers.some(d => d.dossierPath === sp.dossier) || (root && full && existsSync(full));
       if (!dosMatched) {
         addFinding(findings, byEntity, sp.id, 'specialist', {
           code: 'MISSING_DOSSIER_REF',
@@ -404,7 +432,8 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
 
     if (materialization?.managedFileHashes) {
       for (const [relPath, expectedHash] of Object.entries(materialization.managedFileHashes)) {
-        const full = join(root, relPath);
+        const full = safeArtifactPath(relPath,relPath,'materialized_file');
+        if(!full)continue;
         if (!existsSync(full)) {
           addFinding(findings, byEntity, relPath, 'materialized_file', {
             code: 'PROPOSAL_MATERIALIZATION_DIVERGENCE',
@@ -519,7 +548,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
     'OWNERSHIP_PATH_TRAVERSAL', 'OWNERSHIP_SYMLINK_REJECTED', 'OWNERSHIP_SCOPE_INVALID',
     'UNKNOWN_SYSTEM_REF', 'ORPHAN_RELATION', 'INCONSISTENT_DEPENDENCIES',
     'MISSING_SKILL_REF', 'MISSING_DOSSIER_REF', 'INVALID_CHECKER_REFERENCE', 'UNREGISTERED_CHECKER',
-    'NONEXISTENT_PATH', 'V4_SYSTEM_WITHOUT_OWNER'
+    'NONEXISTENT_PATH', 'V4_SYSTEM_WITHOUT_OWNER','UNSAFE_FOUNDATION_REFERENCE','DUPLICATE_OR_INVALID_ENTITY_ID'
   ]);
   const referentialFindings = findings.filter(f => referentialCodes.has(f.code));
   const referentialBlockers = referentialFindings.filter(f => f.classification === 'blocking');
