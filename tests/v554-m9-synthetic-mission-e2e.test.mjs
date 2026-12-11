@@ -50,7 +50,7 @@ function createMcpClient(proc) {
   return { request, callTool, close: () => { rl.close(); proc.stdin.end(); } };
 }
 
-test('M9: full synthetic pilot mission over live MCP stdio + Core HTTP succeeds end-to-end using public contracts', { timeout: 60000 }, async () => {
+test('M9: full synthetic pilot mission over live MCP stdio + Core HTTP succeeds end-to-end using public contracts', { timeout: 90000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-m9-e2e-'));
   const data = join(dir, 'data');
   const root = join(dir, 'project');
@@ -156,6 +156,13 @@ test('M9: full synthetic pilot mission over live MCP stdio + Core HTTP succeeds 
     m = await mcp.callTool('revise_mission_plan', { missionId: m.missionId, expectedRevision: m.revision, expectedVersion: 0, reason: 'Pre-register synthetic plan', idempotencyKey: 'e2e-plan-1', plan });
     m = await mcp.callTool('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'executing', reason: 'Implement SynthTool', idempotencyKey: 'e2e-exec-1' });
 
+    // Persist a strategy without granting execution. Exact retries do not add journal events.
+    const strategyInput={missionId:m.missionId,expectedRevision:m.revision,reason:'Fixture orchestration strategy',idempotencyKey:'e2e-strategy'};
+    const strategy=await mcp.callTool('record_mission_strategy',strategyInput);
+    assert.equal(strategy.executionAuthorized,false);
+    assert.deepEqual(await mcp.callTool('record_mission_strategy',strategyInput),strategy);
+    const strategies=await mcp.callTool('list_mission_strategy',{missionId:m.missionId});
+    assert.equal(strategies.items.filter(x=>x.eventId===strategy.eventId).length,1);
     // Edit file in scope + verify with sugerir_verificadores + executar_verificador using recommendedScope
     writeFileSync(join(root, 'Assets', 'Tools', 'SynthTool', 'Editor', 'SynthWindow.cs'), finalWindow);
     const checks = await mcp.callTool('sugerir_verificadores', { paths: ['Assets/Tools/SynthTool/Editor/SynthWindow.cs'], detailed: true, closing: true });
@@ -266,7 +273,21 @@ test('M9: full synthetic pilot mission over live MCP stdio + Core HTTP succeeds 
       body: JSON.stringify({ expectedRevision: valBody.revision, targetState: 'archived', reason: 'E2E closed' })
     });
     assert.equal(archRes.status, 200);
-    assert.equal((await archRes.json()).state, 'archived');
+    const archived=await archRes.json();
+    assert.equal(archived.state,'archived');
+    const retained=await mcp.callTool('resume_mission',{missionId:m.missionId});
+    assert.equal(retained.mission.state,'archived');
+    assert.equal(retained.mission.plan.hash,archived.plan.hash);
+    const history=await mcp.callTool('list_mission_strategy',{missionId:m.missionId});
+    assert.equal(history.items.filter(x=>x.eventId===strategy.eventId).length,1);
+    assert.ok(history.items.some(x=>x.eventType==='mission.state_changed'&&x.payload.to==='archived'));
+    const chronicle=await mcp.callTool('list_arcane_chronicle',{missionId:m.missionId,limit:50});
+    assert.ok(chronicle.items.some(x=>x.eventType==='mission.state_changed'));
+    // A distinct next mission may start without reusing the archived mission or manufacturing execution.
+    const next=await mcp.callTool('create_mission',{objective:'Next independent fixture mission',scope:{included:['Assets/Tools/SynthTool'],excluded:[]},idempotencyKey:'e2e-next'});
+    assert.notEqual(next.missionId,m.missionId);
+    assert.equal((await mcp.callTool('resume_mission',{missionId:m.missionId})).mission.state,'archived');
+    assert.equal((await mcp.callTool('list_learning_curation',{missionId:m.missionId})).items.length,1);
   } finally {
     mcp?.close();
     mcpProc?.kill();
