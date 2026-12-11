@@ -79,6 +79,9 @@ test('N1: v41 upgrades through v42 to current schema, preserves prior rows; corr
  assert.equal(applyMigrations(f.db),LATEST_SCHEMA_VERSION);
  assert.ok(listAppliedMigrations(f.db).some(m=>m.version===42));
  assert.deepEqual(f.policyApprovals.read(user,approved.receipt.approvalId),prior);
+ // The migrated grant must still prevent another request until revoked.
+ assert.throws(()=>f.intents.request(agent,input),/Task already has an active explicit grant/);
+ f.policyApprovals.revoke(user,{approvalId:approved.receipt.approvalId,expectedRevision:prior.revision,reason:'Retest after preserved grant'});
  const i=f.intents.request(agent,input);
  assert.equal(f.intents.read(agent,i.intentId).state,'pending');
  f.db.exec("UPDATE human_intents SET body_hash='bad'");

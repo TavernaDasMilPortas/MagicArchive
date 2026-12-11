@@ -46,8 +46,8 @@ export function runNativePortalSmoke() {
         '--window-size=1440,900',
         '--dump-dom',
         fileUrl
-      ], { encoding: 'utf8', timeout: 60000, windowsHide: true });
-      const domOk = r.status === 0 && r.stdout.includes('Biblioteca Arcana') && r.stdout.includes('ma-portal-root');
+      ], { encoding: 'utf8', timeout: 60000, maxBuffer: 24 * 1024 * 1024, windowsHide: true });
+      const domOk = r.status === 0 && !r.error && /<[^>]+\bid="ma-portal-root"[^>]*>/.test(r.stdout??'') && /<[^>]+\bclass="arcane-shell"[^>]*>/.test(r.stdout??'');
       headlessEdge = {
         executed: true,
         exitCode: r.status,
@@ -55,7 +55,7 @@ export function runNativePortalSmoke() {
         viewportsCheckedCss: [360, 600, 1024, 1440]
       };
       if (!domOk) {
-        throw new Error(`Headless Edge failed to render ma-portal-root (status ${r.status}): ${r.stderr?.slice(0, 400)}`);
+        throw new Error(`Headless Edge failed to render ma-portal-root (status ${r.status}, signal ${r.signal}, error ${r.error?.code??'none'}): ${r.error?.message??''} ${r.stderr?.slice(0, 400)}`);
       }
     } finally {
       rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

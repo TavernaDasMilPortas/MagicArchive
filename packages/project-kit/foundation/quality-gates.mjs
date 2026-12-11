@@ -116,13 +116,14 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   const archNodes = proposal.architectureMap?.nodes ?? [];
   const archEdges = proposal.architectureMap?.edges ?? [];
   const nodeIds = new Set(archNodes.map(n => n.id));
-  const dossierIds = new Set(dossiers.map(d => d.id ?? `dossier-${d.slug}`));
+  const dossierIdentity=d=>d.id??(d.slug?`dossier-${d.slug}`:d.systemId?`dossier-${d.systemId}`:null);
+  const dossierIds = new Set(dossiers.map(dossierIdentity));
   const skillById = new Map(skills.map(s => [s.id, s]));
   // Case-fold per artifact namespace for portable Windows/Linux catalogs. A
   // specialist and its linked skill may intentionally share a stable ID.
   for(const [kind,items,key] of [
     ['specialist',specialists,x=>x.id],['skill',skills,x=>x.id],
-    ['dossier',dossiers,x=>x.id??'dossier-'+x.slug],['decree',decrees,x=>x.id],
+    ['dossier',dossiers,dossierIdentity],['decree',decrees,x=>x.id],
     ['contract',contracts,x=>x.id],['architecture_node',archNodes,x=>x.id]
   ]){
     const seen=new Set();
@@ -347,7 +348,7 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
   }
 
   for (const dos of dossiers) {
-    const dId = dos.id ?? `dossier-${dos.slug}`;
+    const dId = dossierIdentity(dos)??'foundation';
     ensureEntityBucket(byEntity, dId, 'dossier');
     const edgeOut = new Set(archEdges.filter(e => e.from === dos.systemId && e.kind !== 'inferred_unconfirmed').map(e => e.to));
     const dosOut = new Set(dos.dependencies?.outgoing ?? []);

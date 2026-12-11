@@ -359,6 +359,13 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
           }
         });
       }
+      if (m.params.name === 'portal_get_desk') {
+        const section={available:true,items:[],truncated:false};
+        return send({id:m.id,result:{structuredContent:{contractVersion:1,projectId:'${projectId}',scope:'read_only',availability:'available',generatedAt:new Date().toISOString(),missions:section,guild:section,council:section,learning:section,tools:section,guardians:section,attention:{...section,partial:false,scope:'fixture'},foundation:{available:true,stage:'completed'},unity:{available:true,status:'not_tested'},limitations:[]}}});
+      }
+      if(m.params.name==='portal_get_operational_settings')return send({id:m.id,result:{structuredContent:{projectId:'${projectId}',settings:{theme:'arcane'}}}});
+      if(m.params.name==='portal_foundation_action')return send({id:m.id,result:{structuredContent:{projectId:'${projectId}',stage:'completed',guidance:{},jobs:{items:[]}}}});
+      if(m.params.name==='portal_library_action')return send({id:m.id,result:{structuredContent:{projectId:'${projectId}',counts:{},sources:[],items:[],catalogHash:'fixture-catalog'}}}});
       if (m.params.name.startsWith('open_arcane_')) {
         return send({ id: m.id, result: { structuredContent: activePayload(m.params.name, window.__foundationCompleted ? 'completed' : 'composition', true) } });
       }
@@ -505,16 +512,22 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       window.pushActiveWorld();
       await waitFor(() => root.getAttribute('data-ui-state') === 'library_ready');
       doc.querySelector('[data-page-target="foundation"]').click();
-      await waitFor(() => doc.getElementById('room-title').textContent === 'Fundação');
+      const visible=el=>Boolean(el&&el.getClientRects().length&&win.getComputedStyle(el).visibility!=='hidden');
+      const title=text=>Array.from(doc.querySelectorAll('.aa-content h1,.aa-content h2')).find(h=>h.textContent===text&&visible(h));
+      const foundationVisible=await waitFor(()=>title('Fundação — jornada operacional'));
       const state5 = {
-        uiState: root.getAttribute('data-ui-state'),
-        mapStageHiddenOnFoundation: doc.getElementById('map-stage').hidden,
-        inspectVisibleOnFoundation: !doc.getElementById('inspect-panel').hidden,
-        zoomDisabledAfterBackToMap: null
+        uiState:root.getAttribute('data-ui-state'),
+        foundationVisible,
+        foundationSelected:doc.querySelector('[data-page-target="foundation"]').getAttribute('aria-current')==='page',
+        libraryVisible:false,atlasVisible:false,
+        legacyRoomHidden:!visible(doc.getElementById('map-stage'))
       };
       doc.querySelector('[data-page-target="library"]').click();
-      await waitFor(() => doc.getElementById('room-title').textContent === 'Mapa da Biblioteca');
-      state5.zoomDisabledAfterBackToMap = doc.getElementById('zoom-in').disabled;
+      state5.libraryVisible=await waitFor(()=>title('Acervo arcano'));
+      const atlas=Array.from(doc.querySelectorAll('button')).find(b=>b.textContent==='Atlas pixel art'&&visible(b));
+      if(atlas)atlas.click();
+      state5.atlasVisible=await waitFor(()=>title('Atlas da Biblioteca'));
+      state5.librarySelected=doc.querySelector('[data-page-target="library"]').getAttribute('aria-current')==='page';
 
       return { state1, invalidErr, state2, state3, state4, state5 };
     })()`);
@@ -545,9 +558,12 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
     assert.equal(flow.state4.canvasHasBlueprintArt, true);
 
     assert.equal(flow.state5.uiState, 'library_ready');
-    assert.equal(flow.state5.mapStageHiddenOnFoundation, true);
-    assert.equal(flow.state5.inspectVisibleOnFoundation, true);
-    assert.equal(flow.state5.zoomDisabledAfterBackToMap, false);
+    assert.equal(flow.state5.foundationVisible,true,JSON.stringify(flow.state5));
+    assert.equal(flow.state5.foundationSelected,true);
+    assert.equal(flow.state5.legacyRoomHidden,true);
+    assert.equal(flow.state5.libraryVisible,true);
+    assert.equal(flow.state5.librarySelected,true);
+    assert.equal(flow.state5.atlasVisible,true);
 
     // Responsive check in library_ready (zero horizontal overflow across viewports)
     for (const [w, h] of [[1440, 900], [1024, 768], [600, 800], [390, 844]]) {
