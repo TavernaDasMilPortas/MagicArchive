@@ -40,7 +40,7 @@ namespace MagicArchive.Setup
             if (opts.ContainsKey("headless-test"))
             {
                 bool hasEmb = HasEmbeddedPayload();
-                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"embeddedPayload\":" + (hasEmb ? "true" : "false") + ",\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"recover-companion\",\"verify-manifest\",\"verify-embedded\"]}");
+                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"embeddedPayload\":" + (hasEmb ? "true" : "false") + ",\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"recover-companion\",\"verify-manifest\",\"verify-embedded\",\"maintenance-center\",\"library-transfer\"]}");
                 return 0;
             }
             if (opts.ContainsKey("verify-embedded"))
@@ -752,7 +752,12 @@ namespace MagicArchive.Setup
                 proc.Start();
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
-                if (stdin != null) { proc.StandardInput.Write(stdin); proc.StandardInput.Close(); }
+                if (stdin != null) {
+                    // JSON protocols use ASCII escapes to avoid Windows code-page conversion.
+                    var ascii = new StringBuilder(stdin.Length);
+                    foreach(char ch in stdin) { if(ch>127)ascii.Append("\\u").Append(((int)ch).ToString("x4"));else ascii.Append(ch); }
+                    proc.StandardInput.Write(ascii.ToString()); proc.StandardInput.Close();
+                }
 
                 if (!proc.WaitForExit(timeoutMs))
                 {
@@ -936,15 +941,15 @@ namespace MagicArchive.Setup
 
             if (ambiguousFound)
             {
-                sb.AppendLine("→ Ação recomendada: feche execuções pendentes do Antigravity e clique em 'Recuperar / Migrar Plugin'.");
+                sb.AppendLine("→ Ação recomendada: feche execuções pendentes do Antigravity e clique em 'Recuperar registro do plugin'.");
             }
             else if (hasLegacyDb || hasLegacyProjects)
             {
-                sb.AppendLine("→ Pronto para migração segura para V5.5 preservando dados existentes.");
+                sb.AppendLine("→ Revise a migração antes de instalar a edição atual; o acervo não é alvo de remoção.");
             }
             else
             {
-                sb.AppendLine("→ Pronto para operação verificada.");
+                sb.AppendLine("→ Nenhum alerta identificado neste relatório preliminar.");
             }
             return sb.ToString();
         }
@@ -1301,7 +1306,7 @@ namespace MagicArchive.Setup
             bool mutates=action=="export"||action=="import"||action=="recover";
             if(action=="import"&&previewHash==null||action=="recover"&&recoveryHash==null){status.Text="Gere a prévia exata antes de confirmar.";return;}
             if(mutates&&MessageBox.Show("Confirmar "+(action=="export"?"exportação":action=="recover"?"recuperação da prévia exata, incluindo arquivamento de locks comprovadamente órfãos e preservação privada dos bytes interrompidos":"importação da prévia exata")+"?\r\nDados: "+data.Text+"\r\nPacote: "+bundle.Text,"Confirmação local",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
-            var request=new Dictionary<string,object>{{"action",action},{"data",data.Text.Trim()},{"bundle",bundle.Text.Trim()},{"roots",action=="export"?new Dictionary<string,string>():map},{"confirm",mutates}};
+            var request=new Dictionary<string,object>{{"action",action},{"data",data.Text.Trim()},{"bundle",bundle.Text.Trim()},{"roots",action=="export"||action.StartsWith("recover")?new Dictionary<string,string>():map},{"confirm",mutates}};
             if(action=="import")request["previewHash"]=previewHash;
             if(action=="recover")request["previewHash"]=recoveryHash;
             previewHash=recoveryHash=null;busy=true;UpdateButtons();status.Text="Executando "+action+"; mantenha a janela aberta.";
