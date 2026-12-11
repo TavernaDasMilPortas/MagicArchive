@@ -1428,11 +1428,11 @@ export function mountNativeArcanePortal(
     }
     try {
       await transport.openLink(localDashboardUrl);
-      statusDashboard.textContent = 'Solicitação enviada · dashboard local aberto em janela autenticada.';
-      onboardingStatus.textContent = 'Dashboard local aberto em nova aba autenticada.';
+      statusDashboard.textContent = 'Abertura da contingência solicitada. A autenticação deve ser confirmada no painel.';
+      onboardingStatus.textContent = 'Contingência solicitada; confirme a autenticação local.';
     } catch {
-      statusDashboard.textContent = 'Use Start-MagicArchive-Pilot.cmd para abrir o dashboard local.';
-      onboardingStatus.textContent = 'Abra o dashboard local pelo atalho Start-MagicArchive-Pilot.cmd.';
+      statusDashboard.textContent = 'Use o atalho Dashboard legado (Contingência), se necessário.';
+      onboardingStatus.textContent = 'Use o atalho Dashboard legado (Contingência), se necessário.';
     }
   };
   btnDashboard.addEventListener('click', () => { void openLocalDashHandler(); });
@@ -1512,10 +1512,9 @@ export function mountNativeArcanePortal(
     if (!options.onTheme&&variables?.bg) root.style.setProperty('--bg', variables.bg);
     if (!options.onTheme&&variables?.panel) root.style.setProperty('--panel', variables.panel);
     if (!options.onTheme&&variables?.ink) root.style.setProperty('--ink', variables.ink);
-    statusConnection.textContent = 'Host MCP Apps conectado · aguardando dados do projeto.';
+    statusConnection.textContent = transport.mode==='local_http'?'Contingência HTTP local · verificando projeto.':'Host MCP Apps conectado · aguardando dados do projeto.';
     if (pinnedProject && transport.mode === 'local_http') {
-      applyLayoutStateVisibility('project_active_not_started');
-      void openSurface(activeSurface);
+      void verifyConsentNow();
       return;
     }
     if (!receivedAnyResult && !pinnedProject) {
