@@ -1,0 +1,1442 @@
+{
+  "baseline": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "batch": 2,
+  "files": [
+    {
+      "path": "apps/local-service/server.mjs",
+      "blob": "e8180b8ab5186e73e17ac3cfa00856a17d4adaa4",
+      "bytes": 211084,
+      "lineCount": 2696,
+      "imports": [
+        "../../scripts/pilot-workspace-autostart.mjs",
+        "./services/foundation-jobs.mjs",
+        "../../packages/adapter-antigravity/shared-epoch.mjs",
+        "./services/shared-authority.mjs",
+        "../../packages/adapter-antigravity/shared-client.mjs",
+        "../../packages/project-kit/project-identity.mjs",
+        "../../packages/project-kit/foundation/guidance.mjs",
+        "../../packages/project-kit/foundation/incremental-evolution.mjs",
+        "./services/http-authority.mjs",
+        "./services/human-intents.mjs",
+        "./services/foundation-workbench.mjs",
+        "./services/expedition-desk.mjs",
+        "./services/expedition-control.mjs",
+        "./services/expedition-contributions.mjs",
+        "./services/expedition.mjs",
+        "./services/native-execution.mjs",
+        "./services/agent-projections.mjs",
+        "./services/arcane-desk.mjs",
+        "./services/foundation-job-authority.mjs",
+        "./store.mjs",
+        "./services/operations.mjs",
+        "./services/missions.mjs",
+        "./services/policy.mjs",
+        "./services/temporary-mages.mjs",
+        "./services/dag-coordination.mjs",
+        "./services/council.mjs",
+        "./services/managed-worktrees.mjs",
+        "./services/controlled-experiments.mjs",
+        "./services/chamber.mjs",
+        "./services/observatory.mjs",
+        "./services/assisted-quota.mjs",
+        "./services/evaluations.mjs",
+        "./services/alchemist.mjs",
+        "./services/learning.mjs",
+        "./services/continuous-improvement.mjs",
+        "./services/learning-curation.mjs",
+        "./services/academy-successors.mjs",
+        "./services/pilot-evidence.mjs",
+        "./services/contract-candidates.mjs",
+        "./services/entity-history.mjs",
+        "./services/promotion-gate.mjs",
+        "./services/graduation-projection.mjs",
+        "./services/academy-activation.mjs",
+        "./services/entity-evolution.mjs",
+        "./services/global-guild.mjs",
+        "./services/forge-mission-use.mjs",
+        "./services/forge-trials.mjs",
+        "./services/learning-workbench.mjs",
+        "./services/native-diagnostics.mjs",
+        "./services/operational-settings.mjs",
+        "./services/native-observatory.mjs",
+        "./services/chronicle.mjs",
+        "./services/arcane-library.mjs",
+        "./services/arsenal.mjs",
+        "./services/tool-forge.mjs",
+        "../../packages/creator-codex/index.mjs",
+        "../../packages/scriptorium/index.mjs",
+        "./services/core-improvements.mjs",
+        "./services/mission-baseline.mjs",
+        "./services/workspace-inspection.mjs",
+        "../../packages/domain/commands.mjs",
+        "../../packages/project-kit/knowledge.mjs",
+        "../../packages/project-kit/dossier-review.mjs",
+        "../../packages/adapter-antigravity/queue.mjs",
+        "../../packages/adapter-antigravity/adapter.mjs",
+        "../../packages/domain/mages.mjs",
+        "../../packages/domain/index.mjs",
+        "../../packages/domain/authority.mjs",
+        "../../packages/project-kit/importer.mjs",
+        "../../packages/project-kit/index-cache.mjs",
+        "../../packages/project-kit/checkers/registry.mjs",
+        "../../packages/project-kit/checkers/runner.mjs",
+        "../../packages/project-kit/checkers/unity-bridge.mjs",
+        "../../packages/project-kit/academy/staging.mjs",
+        "../../packages/project-kit/delegation/strategy.mjs",
+        "../../packages/project-kit/delegation/index.mjs",
+        "../../packages/project-kit/metrics/index.mjs",
+        "../../packages/project-kit/metrics/honest-observatory.mjs",
+        "../../packages/portal-unity/inspect.mjs",
+        "./services/portal-capabilities.mjs",
+        "../../packages/domain/missions.mjs",
+        "../../packages/project-kit/context/impact.mjs",
+        "../../packages/project-kit/context/select.mjs",
+        "../../packages/project-kit/foundation/discovery.mjs",
+        "../../packages/project-kit/foundation/ritual.mjs",
+        "../../packages/project-kit/foundation/compact-views.mjs",
+        "../../packages/project-kit/foundation/cache-telemetry.mjs",
+        "../../packages/project-kit/foundation/risk-registry.mjs",
+        "../../packages/project-kit/foundation/routing-simulator.mjs",
+        "./services/project-activation.mjs",
+        "../../scripts/project-bootstrap.mjs",
+        "../../packages/project-kit/foundation/quality-gates.mjs",
+        "../../packages/project-kit/foundation/semantic-review.mjs",
+        "../../packages/project-kit/foundation/regeneration.mjs",
+        "../../packages/project-kit/foundation/learning-continuity.mjs",
+        "../../packages/project-kit/foundation/reconnaissance.mjs",
+        "../../scripts/maintenance.mjs",
+        "../../scripts/service-lock.mjs",
+        "../../scripts/auto-update.mjs",
+        "../../scripts/portal-local-window.mjs",
+        "../../scripts/setup-runtime.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/pilot-workspace-autostart.mjs",
+          "names": [
+            "companionProof"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/foundation-jobs.mjs",
+          "names": [
+            "openFoundationJobs"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/shared-epoch.mjs",
+          "names": [
+            "readDeviceEpoch"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/shared-authority.mjs",
+          "names": [
+            "openSharedAuthority",
+            "readSharedListenerConfig",
+            "createSharedListener"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/shared-client.mjs",
+          "names": [
+            "sharedPeerExists",
+            "readSharedPeer",
+            "importSharedPeer",
+            "requestShared"
+          ]
+        },
+        {
+          "from": "packages/project-kit/project-identity.mjs",
+          "names": [
+            "openPortableProjectIdentities"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/guidance.mjs",
+          "names": [
+            "openFoundationGuidance"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/incremental-evolution.mjs",
+          "names": [
+            "proposeIncrementalEvolution",
+            "listIncrementalEvolutions",
+            "applyIncrementalEvolution",
+            "rejectIncrementalEvolution",
+            "previewIncrementalEvolution",
+            "rollbackIncrementalEvolution"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/http-authority.mjs",
+          "names": [
+            "authenticateHttpPrincipal",
+            "authorizeMutation"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/human-intents.mjs",
+          "names": [
+            "openHumanIntents"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/foundation-workbench.mjs",
+          "names": [
+            "openFoundationWorkbench"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/expedition-desk.mjs",
+          "names": [
+            "expeditionDesk"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/expedition-control.mjs",
+          "names": [
+            "openExpeditionControl"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/expedition-contributions.mjs",
+          "names": [
+            "openExpeditionContributions"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/expedition.mjs",
+          "names": [
+            "openExpedition"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/native-execution.mjs",
+          "names": [
+            "openNativeExecution"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/agent-projections.mjs",
+          "names": [
+            "openAgentProjections"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/arcane-desk.mjs",
+          "names": [
+            "buildArcaneDesk"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/foundation-job-authority.mjs",
+          "names": [
+            "authorizeFoundationJob"
+          ]
+        },
+        {
+          "from": "apps/local-service/store.mjs",
+          "names": [
+            "openStore"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/operations.mjs",
+          "names": [
+            "openOperations"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/missions.mjs",
+          "names": [
+            "openMissions"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction",
+            "corePolicyDigest",
+            "corePolicyVersion",
+            "openPolicyApprovals"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/temporary-mages.mjs",
+          "names": [
+            "openTemporaryMages"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/dag-coordination.mjs",
+          "names": [
+            "openDagCoordination"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/council.mjs",
+          "names": [
+            "openCouncil"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/managed-worktrees.mjs",
+          "names": [
+            "openManagedWorktrees"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/controlled-experiments.mjs",
+          "names": [
+            "openControlledExperiments"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/chamber.mjs",
+          "names": [
+            "openChamber"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/observatory.mjs",
+          "names": [
+            "openObservatory"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/assisted-quota.mjs",
+          "names": [
+            "openAssistedQuota",
+            "recommendTask"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/evaluations.mjs",
+          "names": [
+            "openEvaluations"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/alchemist.mjs",
+          "names": [
+            "openAlchemist"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/learning.mjs",
+          "names": [
+            "openLearning"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/continuous-improvement.mjs",
+          "names": [
+            "openContinuousImprovement"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/learning-curation.mjs",
+          "names": [
+            "openLearningCuration"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/academy-successors.mjs",
+          "names": [
+            "openAcademySuccessors"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/pilot-evidence.mjs",
+          "names": [
+            "buildPilotEvidence"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/contract-candidates.mjs",
+          "names": [
+            "openContractCandidates"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/entity-history.mjs",
+          "names": [
+            "openEntityHistory"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/promotion-gate.mjs",
+          "names": [
+            "openPromotionGate"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/graduation-projection.mjs",
+          "names": [
+            "openGraduationProjection"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/academy-activation.mjs",
+          "names": [
+            "openAcademyActivation"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/entity-evolution.mjs",
+          "names": [
+            "openEntityEvolution"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/global-guild.mjs",
+          "names": [
+            "openGlobalGuild"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/forge-mission-use.mjs",
+          "names": [
+            "openForgeMissionUse"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/forge-trials.mjs",
+          "names": [
+            "openForgeTrials"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/learning-workbench.mjs",
+          "names": [
+            "openLearningWorkbench"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/native-diagnostics.mjs",
+          "names": [
+            "openNativeDiagnostics"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/operational-settings.mjs",
+          "names": [
+            "openOperationalSettings"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/native-observatory.mjs",
+          "names": [
+            "openNativeObservatory"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/chronicle.mjs",
+          "names": [
+            "openChronicle"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/arcane-library.mjs",
+          "names": [
+            "openArcaneLibrary"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/arsenal.mjs",
+          "names": [
+            "openArsenal"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/tool-forge.mjs",
+          "names": [
+            "openToolForge"
+          ]
+        },
+        {
+          "from": "packages/creator-codex/index.mjs",
+          "names": [
+            "openCreatorCodex"
+          ]
+        },
+        {
+          "from": "packages/scriptorium/index.mjs",
+          "names": [
+            "openScriptorium"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/core-improvements.mjs",
+          "names": [
+            "openCoreImprovements"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/mission-baseline.mjs",
+          "names": [
+            "captureMissionBaseline"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/workspace-inspection.mjs",
+          "names": [
+            "workspaceInspection"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "CommandError",
+            "assertShape",
+            "digest"
+          ]
+        },
+        {
+          "from": "packages/project-kit/knowledge.mjs",
+          "names": [
+            "incident"
+          ]
+        },
+        {
+          "from": "packages/project-kit/dossier-review.mjs",
+          "names": [
+            "recordDossierReview"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/queue.mjs",
+          "names": [
+            "drain",
+            "queueStats"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/adapter.mjs",
+          "names": [
+            "createAntigravityAdapter"
+          ]
+        },
+        {
+          "from": "packages/domain/mages.mjs",
+          "names": [
+            "classifyArtifactKind",
+            "buildAgentDefinition",
+            "buildAgentProjection"
+          ]
+        },
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "id",
+            "hash"
+          ]
+        },
+        {
+          "from": "packages/domain/authority.mjs",
+          "names": [
+            "assertAgentIngress",
+            "assertHookIngress"
+          ]
+        },
+        {
+          "from": "packages/project-kit/importer.mjs",
+          "names": [
+            "loadCatalog"
+          ]
+        },
+        {
+          "from": "packages/project-kit/knowledge.mjs",
+          "names": [
+            "stale",
+            "searchIncidents",
+            "fingerprintAssociatedPaths"
+          ]
+        },
+        {
+          "from": "packages/project-kit/index-cache.mjs",
+          "names": [
+            "openKnowledge",
+            "suggestedCheckers"
+          ]
+        },
+        {
+          "from": "packages/project-kit/checkers/registry.mjs",
+          "names": [
+            "listCheckers",
+            "suggestCheckersWithReasons",
+            "getChecker"
+          ]
+        },
+        {
+          "from": "packages/project-kit/checkers/runner.mjs",
+          "names": [
+            "runChecker"
+          ]
+        },
+        {
+          "from": "packages/project-kit/checkers/unity-bridge.mjs",
+          "names": [
+            "registerUnityBridgeCheckers"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/staging.mjs",
+          "names": [
+            "prepareCandidate",
+            "getCandidateDiff",
+            "installCandidate",
+            "rollbackCandidate",
+            "listAcademyJournal"
+          ]
+        },
+        {
+          "from": "packages/project-kit/delegation/strategy.mjs",
+          "names": [
+            "planStrategy",
+            "guardMissionLease"
+          ]
+        },
+        {
+          "from": "packages/project-kit/delegation/index.mjs",
+          "names": [
+            "suggestSpecialist",
+            "openDelegations"
+          ]
+        },
+        {
+          "from": "packages/project-kit/metrics/index.mjs",
+          "names": [
+            "openMetrics"
+          ]
+        },
+        {
+          "from": "packages/project-kit/metrics/honest-observatory.mjs",
+          "names": [
+            "buildHonestObservatoryReport"
+          ]
+        },
+        {
+          "from": "packages/portal-unity/inspect.mjs",
+          "names": [
+            "inspectUnityAssets"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/portal-capabilities.mjs",
+          "names": [
+            "openPortalCapabilities"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "scopeAllows"
+          ]
+        },
+        {
+          "from": "packages/project-kit/context/impact.mjs",
+          "names": [
+            "analyzeImpact",
+            "rankSpecialists",
+            "impactPaths"
+          ]
+        },
+        {
+          "from": "packages/project-kit/context/select.mjs",
+          "names": [
+            "buildContextPack",
+            "verifyContextPack"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/discovery.mjs",
+          "names": [
+            "discoverProject",
+            "getDiscoveryStage"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/ritual.mjs",
+          "names": [
+            "getFoundationStatus",
+            "getFoundationSummary",
+            "getFoundationSection",
+            "getFoundationEntityDetail",
+            "getFoundationDiff",
+            "startOrResumeFoundation",
+            "buildFoundationPreview",
+            "readFoundationPreviewArtifact",
+            "reviseFoundationProposal",
+            "recoverFoundationSession",
+            "readPreviousFoundationReview",
+            "submitPreviousFoundationReview",
+            "approveFoundationProposal",
+            "decideFoundationProposal",
+            "materializeFoundation",
+            "confirmFoundationActivation",
+            "recoverPendingFoundationJournals"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/compact-views.mjs",
+          "names": [
+            "buildCompactQualityProjection"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/cache-telemetry.mjs",
+          "names": [
+            "readFoundationTelemetrySummary"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/risk-registry.mjs",
+          "names": [
+            "openRiskRegistry"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/routing-simulator.mjs",
+          "names": [
+            "simulateFoundationRouting"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/project-activation.mjs",
+          "names": [
+            "openProjectActivations"
+          ]
+        },
+        {
+          "from": "scripts/project-bootstrap.mjs",
+          "names": [
+            "computeProjectId",
+            "provisionActivatedProjectConfig"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/quality-gates.mjs",
+          "names": [
+            "evaluateFoundationQuality"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/semantic-review.mjs",
+          "names": [
+            "semanticReviewCoverage"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/regeneration.mjs",
+          "names": [
+            "planFoundationRegeneration",
+            "applyFoundationRegeneration",
+            "reviseRegenerationPlan",
+            "getRegenerationPlan",
+            "readRegenerationLearning",
+            "reviewRegenerationLearning"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/learning-continuity.mjs",
+          "names": [
+            "listLearningArchives",
+            "readLearningArchive",
+            "listLearningEvents"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/reconnaissance.mjs",
+          "names": [
+            "evaluateReconnaissance"
+          ]
+        },
+        {
+          "from": "scripts/maintenance.mjs",
+          "names": [
+            "maintenanceState",
+            "maintenanceHealth"
+          ]
+        },
+        {
+          "from": "scripts/service-lock.mjs",
+          "names": [
+            "acquireServiceLock",
+            "isProcessAlive",
+            "readLiveServiceLock"
+          ]
+        },
+        {
+          "from": "scripts/auto-update.mjs",
+          "names": [
+            "checkUpdates",
+            "beginUpdate",
+            "updateStatus",
+            "setUpdateStatus",
+            "installedVersion",
+            "updateEligibility",
+            "isUpdateActive"
+          ]
+        },
+        {
+          "from": "scripts/portal-local-window.mjs",
+          "names": [
+            "openPortalLocalWindow"
+          ]
+        },
+        {
+          "from": "scripts/setup-runtime.mjs",
+          "names": [
+            "computeRuntimeFingerprint"
+          ]
+        }
+      ],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/academy-activation.mjs",
+      "blob": "e094ab76d7a91238d86ef819a46eb2748770d825",
+      "bytes": 3395,
+      "lineCount": 36,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/project-kit/academy/staging.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/staging.mjs",
+          "names": [
+            "listAcademyJournal"
+          ]
+        }
+      ],
+      "exports": [
+        "openAcademyActivation"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/academy-successors.mjs",
+      "blob": "865b44be00d96caf3c0ba5f9fd4fcc68bff5c138",
+      "bytes": 9353,
+      "lineCount": 84,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/project-kit/academy/staging.mjs",
+        "../../../packages/domain/mages.mjs",
+        "../../../packages/adapter-antigravity/agent-materializer.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "digest",
+            "fail",
+            "assertRevision"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "shortText"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/staging.mjs",
+          "names": [
+            "planExactSuccessor",
+            "stageExactSuccessor"
+          ]
+        },
+        {
+          "from": "packages/domain/mages.mjs",
+          "names": [
+            "parseVersionTuple"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/agent-materializer.mjs",
+          "names": [
+            "previewAgentMaterialization"
+          ]
+        }
+      ],
+      "exports": [
+        "openAcademySuccessors"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/acceptance.mjs",
+      "blob": "18ce38674690adeeee586741526a0664c7e1ac3b",
+      "bytes": 3524,
+      "lineCount": 28,
+      "imports": [
+        "../../../packages/project-kit/checkers/expedition-static.mjs",
+        "../../../packages/domain/commands.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/project-kit/checkers/expedition-static.mjs",
+          "names": [
+            "guardianContract"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest"
+          ]
+        }
+      ],
+      "exports": [
+        "gateVersion",
+        "evaluateAcceptance"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/agent-projections.mjs",
+      "blob": "798cdd354b1d5ced4050bd410ea16330c6020d01",
+      "bytes": 6350,
+      "lineCount": 72,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/project-kit/safe-path.mjs",
+        "./policy.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/adapter-antigravity/agent-materializer.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "corePolicyVersion",
+            "corePolicyDigest"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier"
+          ]
+        },
+        {
+          "from": "packages/adapter-antigravity/agent-materializer.mjs",
+          "names": [
+            "previewAgentMaterialization",
+            "applyAgentMaterialization",
+            "rollbackAgentMaterialization",
+            "listAgentMaterializations"
+          ]
+        }
+      ],
+      "exports": [
+        "openAgentProjections"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/arcane-desk.mjs",
+      "blob": "99fb59dffb72d5d00a6f57e476230f8a1ae643c4",
+      "bytes": 14268,
+      "lineCount": 93,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "buildArcaneDesk"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/arcane-library.mjs",
+      "blob": "a68f1d0da4712832b708ae0d3ecfad6ec10e0089",
+      "bytes": 19657,
+      "lineCount": 141,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/project-kit/safe-path.mjs",
+        "../../../packages/project-kit/grimoires/registry.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath"
+          ]
+        },
+        {
+          "from": "packages/project-kit/grimoires/registry.mjs",
+          "names": [
+            "listCompetencies",
+            "readCompetency"
+          ]
+        }
+      ],
+      "exports": [
+        "libraryRooms",
+        "openArcaneLibrary"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/arsenal.mjs",
+      "blob": "582e65df4905dbe2c539967a84077c6792b42ebd",
+      "bytes": 8380,
+      "lineCount": 57,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./policy.mjs",
+        "../../../packages/tool-forge/rootless-sandbox.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "shortText"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/policy.mjs",
+          "names": [
+            "requireCoreAction",
+            "corePolicyDigest",
+            "corePolicyVersion"
+          ]
+        },
+        {
+          "from": "packages/tool-forge/rootless-sandbox.mjs",
+          "names": [
+            "sandboxEligible",
+            "openRootlessSandbox"
+          ]
+        }
+      ],
+      "exports": [
+        "openArsenal"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/chamber.mjs",
+      "blob": "3f8a3c949e724561d9b629ac5ddeaae8cecea060",
+      "bytes": 12941,
+      "lineCount": 104,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./scopes.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue",
+            "shortText"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        }
+      ],
+      "exports": [
+        "openChamber"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/chronicle.mjs",
+      "blob": "36d8323637f99274ca5e5815b1475958e257fc98",
+      "bytes": 8261,
+      "lineCount": 41,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier"
+          ]
+        }
+      ],
+      "exports": [
+        "openChronicle"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/council.mjs",
+      "blob": "e27be27f258f9fe69c19987a1e91b35a2ec369b4",
+      "bytes": 24543,
+      "lineCount": 441,
+      "imports": [
+        "../migration-v41.mjs",
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "./scopes.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/migration-v41.mjs",
+          "names": [
+            "ensureV6SchemaGroup"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision",
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "shortText"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        }
+      ],
+      "exports": [
+        "COUNCIL_TIERS",
+        "ensureCouncilTables",
+        "openCouncil"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/dag-coordination.mjs",
+      "blob": "768c2270806c2587bec3abccdba1210752e9f87e",
+      "bytes": 13455,
+      "lineCount": 219,
+      "imports": [
+        "../migration-v41.mjs",
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/index.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/project-kit/delegation/dag-replan.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/migration-v41.mjs",
+          "names": [
+            "ensureV6SchemaGroup"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "id"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "assertRevision"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "shortText"
+          ]
+        },
+        {
+          "from": "packages/project-kit/delegation/dag-replan.mjs",
+          "names": [
+            "replanDagOnFailure"
+          ]
+        }
+      ],
+      "exports": [
+        "ensureDagCoordinationTables",
+        "openDagCoordination"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/diagnostic-worker.mjs",
+      "blob": "580b5877e0422d346a6aaf0902e60ad5daec9fdd",
+      "bytes": 1325,
+      "lineCount": 12,
+      "imports": [
+        "../../../packages/diagnostics/capabilities.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/diagnostics/capabilities.mjs",
+          "names": [
+            "probeCapabilities"
+          ]
+        }
+      ],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/entity-history.mjs",
+      "blob": "5b59dac5eb527b33324690ed40343771a561e260",
+      "bytes": 11531,
+      "lineCount": 106,
+      "imports": [
+        "../../../packages/project-kit/academy/promotion-paths.mjs",
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/domain/index.mjs",
+        "../../../packages/project-kit/academy/staging.mjs",
+        "../../../packages/project-kit/safe-path.mjs",
+        "./scopes.mjs",
+        "../../../packages/project-kit/academy/genealogy.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/project-kit/academy/promotion-paths.mjs",
+          "names": [
+            "archivePaths",
+            "observedArchivePaths"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "assertShape",
+            "assertRevision",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "shortText",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "hash"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/staging.mjs",
+          "names": [
+            "readEvaluationPackage",
+            "stageObservedBaseline"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/genealogy.mjs",
+          "names": [
+            "buildGenealogy"
+          ]
+        }
+      ],
+      "exports": [
+        "openEntityHistory"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/local-service/services/evaluations.mjs",
+      "blob": "5607ec70966bcb6a58d79b94476a9025d7980869",
+      "bytes": 13684,
+      "lineCount": 132,
+      "imports": [
+        "../../../packages/domain/commands.mjs",
+        "../../../packages/domain/missions.mjs",
+        "../../../packages/project-kit/academy/evaluations.mjs",
+        "../../../packages/project-kit/academy/staging.mjs",
+        "./scopes.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "assertShape",
+            "assertRevision",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/evaluations.mjs",
+          "names": [
+            "normalizeSuite",
+            "runSuite",
+            "compareTrials",
+            "evaluatorVersion"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/staging.mjs",
+          "names": [
+            "readEvaluationPackage"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/scopes.mjs",
+          "names": [
+            "ensureProjectScope"
+          ]
+        }
+      ],
+      "exports": [
+        "openEvaluations"
+      ],
+      "reexports": false,
+      "findings": []
+    }
+  ]
+}
