@@ -308,7 +308,9 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     await frame.getByRole('heading',{name:'Contexto e modelos',exact:true}).waitFor();
     assert(coreReads.some(x=>x.tool==='get_native_observatory'));
     await frame.locator('.aa-sidebar').getByRole('button',{name:'Acervo complementar',exact:true}).click();
-    await frame.getByLabel('Área',{exact:true}).selectOption('research');
+    const area=frame.getByRole('combobox',{name:'Área',exact:true});
+    await area.selectOption('research');
+    assert.equal(await area.inputValue(),'research');
     await frame.getByRole('heading',{name:'Orçamento local de pesquisa',exact:true}).waitFor();
     assert(coreReads.some(x=>x.tool==='read_arcane_extras'&&x.payload.section==='research'));
     await frame.locator('.aa-sidebar').getByRole('button',{name:'Crônica',exact:true}).click();

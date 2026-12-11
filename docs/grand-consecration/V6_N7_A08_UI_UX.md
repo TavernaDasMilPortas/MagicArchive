@@ -44,3 +44,9 @@ As referências são índice, não aceite por requisito. Revisão dirigida dos w
 
 CI [48830402957](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48830402957) e [48830660405](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48830660405) em execução na consulta. Revisão documental A.07 48828270764 teve HTTP 403 de repositório apt Microsoft antes de executar Chromium, não regressão de aplicação; tratar fragilidade de instalação no A.11. Timeout intermitente CDP Windows observado antes de A.07 deve permanecer registrado e corrigido no A.12 (sem desabilitar testes). Sem checkout local/host real; testes via CI. A.08 ainda aberto. Não liberar A.09 até aprovação dos gates próprios e conclusão da revisão.
 
+
+## Revisões de UI05/UI07 e smoke ampliado
+
+- 739d919: amostras opcionais ausentes são unavailable, zero observado preservado; orçamento de pesquisa separado de quota de provedor e exposto no Scriptorium; smoke passa a navegar Observatório, Scriptorium, Crônica e Diagnóstico via MCP real.
+- 39a6aa9: corrigido fixture que não inicializava openMetrics, serviço responsável pela tabela metrics_context_keys. Teste real verifica zero observado, ausência de amostra, isolamento p/q, repetição, bytes e opt-out. CI 48833304340 Ubuntu suíte 480 testes, 478 PASS/0 FAIL/2 SKIP, mas E2E falhou ao localizar seletor Área por nome exato (timeout); sem aprovação do gate final. Correção: aria-label explícito e combobox com nome acessível, mantém seleção e verificação de leitura real do orçamento.
+- Revisão 0f7fce3, CI 48830660405, Windows/Ubuntu/package success; correções de navegação, foco, escopo e concorrência verificadas naquele SHA. Não usar resultado anterior como aprovação da revisão atual. Windows da última revisão ainda em execução.
