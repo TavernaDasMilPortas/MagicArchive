@@ -27,9 +27,9 @@ import {
   preflightWritableTarget,
   withBoundedFileRetry
 } from '../scripts/file-ops-hardening.mjs';
-import { inspectOrphanLock, archiveOrphanLock, processFingerprint } from '../scripts/service-lock.mjs';
+import { inspectOrphanLock, archiveOrphanLock, processFingerprint, isProcessAlive } from '../scripts/service-lock.mjs';
 import { installCompanion, inspectCompanionState } from '../scripts/companion-install.mjs';
-import { inspectEnvironment } from '../scripts/setup-runtime.mjs';
+import { inspectEnvironment, requestCooperativeCoreStop } from '../scripts/setup-runtime.mjs';
 import { buildWindowsInstaller, verifyWindowsPe64 } from '../scripts/release/build-installer.mjs';
 import { createZipArchive } from '../scripts/release/build-release.mjs';
 
@@ -226,11 +226,24 @@ test('M6: Antigravity plugin ships all 6 compact V5.5 slash skills (<24 KiB) and
 test('M6: self-contained MagicArchive-Setup.exe supports verified install, shortcuts, Core start, safe repair, real reversible theme, and rollback', { skip: process.platform !== 'win32' }, async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'v55-m6-exe-'));
   let startedCorePid = null;
+  const dataDir = join(tmp,'user-data');
+  async function stopFixtureCore(){
+    const lock=inspectOrphanLock(dataDir);
+    if(!lock.present)return;
+    if(lock.canArchive){archiveOrphanLock(dataDir,{expectedHash:lock.hash,confirm:true});return;}
+    const owner=lock.lock;
+    assert.ok(owner?.bootId&&owner.pid!==process.pid,'Expected isolated fixture Core owner');
+    const result=await requestCooperativeCoreStop({dataDir,port:owner.port,expectedBootId:owner.bootId,token:readFileSync(join(dataDir,'token'),'utf8').trim()});
+    assert.equal(result.stopped,true,JSON.stringify(result));
+    const deadline=Date.now()+15000;
+    while(isProcessAlive(owner.pid)&&Date.now()<deadline)await new Promise(r=>setTimeout(r,100));
+    assert.equal(isProcessAlive(owner.pid),false,'Core still owns runtime directory');
+    startedCorePid=null;
+  }
   try {
     // 1. Prepare minimal runnable runtime payload and zip it to embed into Setup.exe
     const src = join(tmp, 'src');
     const runtimeDst = join(tmp, 'installed-runtime');
-    const dataDir = join(tmp, 'user-data');
     const homeDir = join(tmp, 'fake-home');
     const shortcutsDir = join(tmp, 'start-menu-shortcuts');
     const soloDir = join(tmp, 'standalone-exe-dir');
@@ -341,12 +354,11 @@ test('M6: self-contained MagicArchive-Setup.exe supports verified install, short
     assert.equal(j2.copied, 0);
     assert.ok(j2.skippedUnchanged >= 50);
 
-    // Stop started Core before testing repair lock cases & uninstall
-    if (startedCorePid) {
-      try { process.kill(startedCorePid); } catch {}
-      startedCorePid = null;
-      await new Promise(r => setTimeout(r, 300));
-    }
+    // The second install cooperatively restarts Core even if bytes are unchanged.
+    // Stop the current boot, not the stale first-install PID.
+    assert.equal(j2.postInstall.steps.core.verified,true);
+    startedCorePid=j2.postInstall.steps.core.pid;
+    await stopFixtureCore();
 
     // Repair MUST REFUSE to move a lock owned by a live process with matching fingerprint!
     const lockPath = join(dataDir, 'service.lock');
@@ -418,9 +430,7 @@ test('M6: self-contained MagicArchive-Setup.exe supports verified install, short
     assert.equal(uj.knowledgePreserved, true);
     assert.equal(existsSync(join(dataDir, 'events.sqlite')), true);
   } finally {
-    if (startedCorePid) {
-      try { process.kill(startedCorePid); } catch {}
-    }
+    if(startedCorePid)await stopFixtureCore();
     rmSync(tmp, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 });
   }
 });

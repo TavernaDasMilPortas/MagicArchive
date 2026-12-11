@@ -106,9 +106,11 @@ try{
  await approveButton.waitFor({state:'visible'});
  await foundationPanel.getByText('Confira o resumo das consequências e aprove somente se estiver de acordo.',{exact:true}).waitFor({state:'visible',timeout:15000});
  const consequencesCheckbox=foundationPanel.getByRole('checkbox',{name:/Confirmo que examinei os diffs/});
+ await consequencesCheckbox.and(foundationPanel.locator('input:enabled')).waitFor({state:'visible',timeout:15000});
  assert.equal(await consequencesCheckbox.isEnabled(),true);
  assert.equal(await approveButton.isDisabled(),true,'Aprovar Proposta must stay disabled before explicit consequences confirmation');
  await consequencesCheckbox.check();
+ await approveButton.and(foundationPanel.locator('button:enabled')).waitFor({state:'visible',timeout:15000});
  assert.equal(await approveButton.isEnabled(),true,'Aprovar Proposta must enable after explicit consequences confirmation');
  await consequencesCheckbox.uncheck();
  assert.equal(await approveButton.isDisabled(),true,'Aprovar Proposta must return to disabled when confirmation is unchecked');
@@ -192,7 +194,9 @@ try{
  await reconPanel.getByRole('radio',{name:/Preservar existente/}).check();
  await reconPanel.getByText('Sem conflitos bloqueantes',{exact:true}).waitFor({state:'visible',timeout:15000});
  assert.equal(await reconApproveBtn.isDisabled(),true,'Aprovar Proposta must stay disabled until consequences are confirmed');
+ await reconConsequencesCheckbox.and(reconPanel.locator('input:enabled')).waitFor({state:'visible',timeout:15000});
  await reconConsequencesCheckbox.check();
+ await reconApproveBtn.and(reconPanel.locator('button:enabled')).waitFor({state:'visible',timeout:15000});
  assert.equal(await reconApproveBtn.isEnabled(),true);
  await reconApproveBtn.click();
  await reconPanel.getByText('2. Materialização Separada na Academia',{exact:true}).waitFor({state:'visible',timeout:15000});

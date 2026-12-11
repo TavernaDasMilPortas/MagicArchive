@@ -500,6 +500,7 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
     decisions: reconciliationDecisions,
     consequencesConfirmed
   });
+  const confirmationReady = evaluateApprovalEligibility({readOnly,busy,jobActive,guidancePending,session,proposal:proposal??null,preview:previewData,decisions:reconciliationDecisions,consequencesConfirmed:true}).allowed&&!previewUpdating;
   const materializeEligibility = evaluateMaterializationEligibility({
     readOnly,
     busy,
@@ -586,9 +587,9 @@ export const FoundationPanel: React.FC<FoundationPanelProps> = ({
               <label className="meta" style={{ display: 'flex', gap: 6, alignItems: 'center', margin: '6px 0' }}>
                 <input
                   type="checkbox"
-                  disabled={readOnly || Boolean(busy) || jobActive || previewUpdating || reconciliationSummary.blockingConflicts.length > 0}
+                  disabled={!confirmationReady}
                   checked={consequencesConfirmed}
-                  onChange={e => setConsequencesConfirmed(e.target.checked)}
+                  onChange={e => setConsequencesConfirmed(confirmationReady&&e.target.checked)}
                 />
                 <span>
                   Confirmo que examinei os diffs, o resumo das consequências e vinculo as decisões à proposta{' '}
