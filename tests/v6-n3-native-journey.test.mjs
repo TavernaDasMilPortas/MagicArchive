@@ -112,3 +112,12 @@ test('N7.A.03: retired or foreign catalog entries cannot route; ownership collis
  assert(!detectCatalogCollisions([active,foreign]).some(x=>x.type==='ownership_collision'));
  assert(detectCatalogCollisions([active,entry('MAGE-ACTIVE',projectId)]).some(x=>x.type==='definition_id_collision'));
 });
+
+test('N7.A.04: a different project cannot bypass the Core-wide executor fence',()=>{
+ const f=fixture();try{
+ const i=approve(f.broker,f.broker.request(agent,{operationKind:'native.run',targetId:'d1',targetRevision:1,reason:'Fixture worker',idempotencyKey:'global-fence'}));
+ const other='project-1111222233334444',at=new Date().toISOString();
+ f.db.prepare('INSERT INTO adapter_dispatches VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(other,'native-other','mission-other','run-other','task-other','inst-other','mage-other','custom_agent','native_cli_observed','recovery_required',0,'hash',JSON.stringify({}),null,null,at,at);
+ assert.throws(()=>f.nativeExecution.start(user,i),{code:'CAPACITY_EXCEEDED'});assert.equal(f.count(),0);
+ }finally{f.close()}
+});

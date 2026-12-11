@@ -99,15 +99,20 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   if(now()>=intent.expiresAt)fail('REVISION_CONFLICT','Native approval expired before execution',409);
   const fresh=prepare(ctx,v.targetId,v.nativeRun.review?{requestId:v.nativeRun.review.requestId,revision:v.nativeRun.review.revision,evidenceRefs:v.nativeRun.review.evidenceRefs}:null,v.nativeRun.modelSelection);
   if(digest(fresh.binding)!==digest(v.nativeRun))fail('REVISION_CONFLICT','Native task, scope, lease or baseline changed',409);
-  const active=db.prepare("SELECT * FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required') LIMIT 3").all(p);
+  const active=db.prepare("SELECT * FROM adapter_dispatches WHERE execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required') LIMIT 3").all();
+  // The Core owns one executor pool; project-scoped queries cannot multiply capacity.
+  if(active.some(r=>r.project_id!==p))fail('CAPACITY_EXCEEDED','Executor busy or awaiting reconciliation in another project',409);
   if(active.some(r=>r.status==='recovery_required'||!running.has(r.dispatch_id)))fail('RECOVERY_REQUIRED','Reconcile existing native execution before launching another',409);
   if(active.length){
-   if(fresh.binding.parallelWorkerLimit!==2||active.length>=2||!guardManaged)fail('CAPABILITY_UNAVAILABLE','Configured isolated worker capacity reached',409);
+   if(fresh.binding.parallelWorkerLimit!==2||active.length>=2||running.size>=2||!guardManaged)fail('CAPABILITY_UNAVAILABLE','Configured isolated worker capacity reached',409);
    for(const r of active){
     const prior=view(r).binding;
-    if(prior.parallelWorkerLimit!==2||prior.delegationId===fresh.binding.delegationId||prior.taskId===fresh.binding.taskId&&prior.missionId===fresh.binding.missionId)fail('POLICY_DENIED','Distinct live managed reservations required for parallel workers',403);
+    if(prior.parallelWorkerLimit!==2||prior.missionId!==fresh.binding.missionId||prior.planHash!==fresh.binding.planHash||prior.delegationId===fresh.binding.delegationId||prior.taskId===fresh.binding.taskId)fail('POLICY_DENIED','Distinct live managed reservations required for parallel workers',403);
     // Revalidate both reservations and canonical scope/lease fences, not merely process count.
-    guardManaged(ctx,prior.missionId,prior.delegationId);
+    const old=guardManaged(ctx,prior.missionId,prior.delegationId),next=guardManaged(ctx,fresh.binding.missionId,fresh.binding.delegationId);
+    const overlaps=(a,b)=>{a=a.toLowerCase();b=b.toLowerCase();return a===b||a.startsWith(b+'/')||b.startsWith(a+'/')};
+    const intersects=(a,b)=>a.some(x=>b.some(y=>overlaps(x,y)));
+    if(intersects(old.work.writeScope,[...next.work.readScope,...next.work.writeScope])||intersects(old.work.readScope,next.work.writeScope))fail('SCOPE_DENIED','Concurrent managed contracts overlap',403);
    }
   }
   if(db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' AND json_extract(acceptance_receipt_json,'$.binding.delegationId')=? AND json_extract(acceptance_receipt_json,'$.binding.leaseId')=? LIMIT 1").get(p,fresh.binding.delegationId,fresh.binding.leaseId))fail('REVISION_CONFLICT','A native attempt already exists for this lease; reserve a fresh lease',409);
@@ -150,7 +155,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    hostResult=await invoke({executable,workspace:scratch,agentName,prompt,signal:controller.signal,modelId:binding.modelSelection.modelId,effort:binding.modelSelection.effort,onInvocation:invoke===invokeDocumentedAgy?beginInvocation:()=>{}});
    if(hostResult.state==='completed'&&(hostResult.hostExecutionVerified!==true||invoke!==invokeDocumentedAgy)){settle(p,id,'mock_completed',{reason:'fixture_only',hostExecutionVerified:false});return}
    if(hostResult.state!=='completed'){settle(p,id,hostResult.state,{reason:hostResult.reason,hostExecutionVerified:false});return}
-   const duplicate=db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND dispatch_id<>? AND execution_mode='native_cli_observed' AND json_extract(completion_receipt_json,'$.externalRunRef')=? LIMIT 1").get(p,id,hostResult.externalRunRef);
+   const duplicate=db.prepare("SELECT 1 FROM adapter_dispatches WHERE dispatch_id<>? AND execution_mode='native_cli_observed' AND json_extract(completion_receipt_json,'$.externalRunRef')=? LIMIT 1").get(id,hostResult.externalRunRef);
    if(duplicate)fail('INTEGRITY_FAILED','Host conversation reused',422);
    const {missionRevision:priorRevision,...stable}=binding,{missionRevision:liveRevision,...live}=prepare(ctx,binding.delegationId,reviewSpec,binding.modelSelection).binding;
    if(digest(live)!==digest(stable))fail('REVISION_CONFLICT','Live authority changed during invocation',409);
@@ -165,6 +170,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   if(intent.projectId!==p||intent.state!=='approved'||intent.receipt?.kind!=='canonical_native_cancel_authorization')fail('POLICY_DENIED','Approved cancellation intent required',403);
   const current=read(ctx,v.targetId);
   if(['cancelled','completed','recovery_required'].includes(current.state))return current;
+  if(now()>=intent.expiresAt)fail('REVISION_CONFLICT','Cancellation approval expired',409);
   if(digest(cancelPreview(ctx,v.targetId))!==digest(v.nativeRun))fail('REVISION_CONFLICT','Native execution changed',409);
   const controller=running.get(v.targetId);
   if(!controller){settle(p,v.targetId,'recovery_required',{reason:'owned_process_unavailable',hostExecutionVerified:false});return read(ctx,v.targetId)}
@@ -178,6 +184,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   const p=actor(ctx,true),v=intent.preview;
   if(intent.projectId!==p||intent.state!=='approved'||intent.receipt?.kind!=='canonical_native_reconcile_authorization')fail('POLICY_DENIED','Approved reconciliation intent required',403);
   const current=read(ctx,v.targetId);if(current.state==='reconciled')return current;
+  if(now()>=intent.expiresAt)fail('REVISION_CONFLICT','Reconciliation approval expired',409);
   if(digest(reconcilePreview(ctx,v.targetId))!==digest(v.nativeRun))fail('REVISION_CONFLICT','Native recovery record changed',409);
   db.prepare("UPDATE adapter_dispatches SET status='reconciled',updated_at=?,cancel_receipt_json=? WHERE project_id=? AND dispatch_id=? AND status='recovery_required'").run(clock(),JSON.stringify({authority:'local-user',reason:v.reason,priorEffect:'unknown_not_retried',intentId:intent.intentId}),p,v.targetId);
   return read(ctx,v.targetId);

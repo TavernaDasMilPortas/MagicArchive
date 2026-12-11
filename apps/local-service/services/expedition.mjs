@@ -38,7 +38,7 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   let entry;
   if(w.specialistId.startsWith('temp-')){const e=temporaryMages.read(ctx,w.specialistId);if(e.effectiveState!=='active'||e.missionId!==m.missionId)fail('POLICY_DENIED','Temporary mage not available for this mission',403);entry={id:e.temporaryId,paths:e.paths,role:e.role,state:'active'};}
   else entry=catalogFor(p).find(e=>e.id===w.specialistId||e.aliases?.includes(w.specialistId));
-  if(!entry||(entry.state??'active')!=='active'||entry.routingEligible===false)fail('POLICY_DENIED','Active canonical specialist required',403);
+  if(!entry||(entry.state??'active')!=='active'||['retired','superseded','historical','quarantined','disabled'].includes(entry.lifecycleState)||entry.routingEligible===false)fail('POLICY_DENIED','Active canonical specialist required',403);
   const coordinator=entry.role==='coordinator'||entry.id==='guild.archmage'||entry.aliases?.includes('guild.archmage');
   if(w.mode==='direct'&&!coordinator||w.mode!=='direct'&&coordinator||!coordinator&&entry.definition?.artifactKind&&entry.definition.artifactKind!=='agent_definition')fail('POLICY_DENIED','Work mode and specialist artifact do not match',403);
   const r=rootFor(p),paths=[...w.readScope,...w.writeScope];
@@ -105,9 +105,11 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   if(!d||!m.plan||m.state!=='executing'||r.baselineChanged||d.planVersion!==m.planVersion||d.managedBinding?.planHash!==m.plan.hash||!active.has(d.state)||!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt<=now())fail('REVISION_CONFLICT','Current managed reservation and baseline required',409);
   if(dagCoordination?.unsettled?.(p,mid).some(x=>!x.taskId||x.taskId===d.taskId))fail('RECOVERY_REQUIRED','Interrupted compensation blocks reservation effects',409);
   const t=m.plan.tasks.find(x=>x.id===d.taskId);
-  if(!t||r.acceptedTaskIds.includes(t.id)||r.blockingTaskIds.includes(t.id)||t.dependsOn.some(x=>!r.acceptedTaskIds.includes(x)))fail('POLICY_DENIED','Task or predecessor blocked',403);
+  if(!t||r.acceptedTaskIds.includes(t.id)||r.blockingTaskIds.includes(t.id)||(r.authorityBlockedTaskIds??[]).includes(t.id)||t.dependsOn.some(x=>!r.acceptedTaskIds.includes(x)))fail('POLICY_DENIED','Task or predecessor blocked',403);
   const w=workContract(ctx,m,t);
   if(!w||contributionOnly&&w.mode!=='contribution'||digest(w)!==d.managedBinding.contractHash||!same(w.writeScope,d.canonicalWriteScope)||!same(w.readScope,d.canonicalReadScope))fail('REVISION_CONFLICT','Task ownership or contract changed',409);
+  const otherLive=records(p).filter(x=>x.delegationId!==d.delegationId&&active.has(x.state)&&(!Number.isFinite(x.leaseExpiresAt)||x.leaseExpiresAt>now()));
+  if(otherLive.some(x=>conflicts(w.writeScope,[...(x.canonicalReadScope??x.readScope??[]),...(x.canonicalWriteScope??x.writeScope??[])])||conflicts(w.readScope,x.canonicalWriteScope??x.writeScope??[])))fail('SCOPE_DENIED','Live task ownership conflict',403);
   if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.targetHash!==m.plan.hash)fail('POLICY_DENIED','Reservation policy changed',403);
   policyApprovals.guardTaskAuthority(ctx,{missionId:mid,planVersion:m.planVersion,planHash:m.plan.hash,taskId:t.id},d.policyReceipt.taskAuthority??{});
   if(d.temporaryMage)temporaryMages.guardLiveReservation(ctx,d);

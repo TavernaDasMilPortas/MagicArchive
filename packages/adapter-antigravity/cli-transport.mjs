@@ -20,10 +20,11 @@ export function runBoundedProcess(executable,args,{cwd,signal,timeoutMs=120000,m
   const allowed=new Set(['path','home','userprofile','appdata','localappdata','temp','tmp','tmpdir','systemroot','windir','comspec','lang','lc_all','xdg_config_home','xdg_cache_home','xdg_data_home']);
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>allowed.has(k.toLowerCase())));
   const child=spawn(executable,args,{cwd,env,shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
-  const stop=reason=>{if(!forced){forced=reason;child.kill();killTimer=setTimeout(()=>{if(!settled)child.kill('SIGKILL')},2000)}};
+  const stop=reason=>{if(!forced&&!settled){forced=reason;try{child.kill()}catch{}killTimer=setTimeout(()=>{if(!settled)try{child.kill('SIGKILL')}catch{}},2000)}};
   const onAbort=()=>stop('cancelled');
   signal?.addEventListener('abort',onAbort,{once:true});
   const timer=setTimeout(()=>stop('timeout'),timeoutMs);
+  if(signal?.aborted)onAbort();
   function finish(e,result){if(settled)return;settled=true;clearTimeout(timer);if(killTimer)clearTimeout(killTimer);signal?.removeEventListener('abort',onAbort);e?reject(e):resolve(result)}
   const collect=target=>chunk=>{size+=chunk.length;if(size>maxBytes){stop('output_limit');return}target.push(chunk)};
   child.stdout.on('data',collect(out));child.stderr.on('data',collect(err));
