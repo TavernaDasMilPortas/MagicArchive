@@ -174,7 +174,7 @@ export class McpAppTransport implements PortalTransport {
     const prevState = this._state;
     if (prevState === 'ready') this.setState('busy', name);
     try {
-      const res = await this.sendRequest<T>('tools/call', { name, arguments: args },name==='portal_diagnostic_action'&&args.action!=='report'?Math.max(this.timeoutMs,65000):this.timeoutMs);
+      const res = await this.sendRequest<T>('tools/call', { name, arguments: args },name==='portal_extras_action'&&args.action==='checkerRun'?Math.max(this.timeoutMs,200000):name==='portal_diagnostic_action'&&args.action!=='report'?Math.max(this.timeoutMs,65000):this.timeoutMs);
       if (this._state === 'busy') this.setState('ready');
       return res;
     } catch (err) {
@@ -186,7 +186,8 @@ export class McpAppTransport implements PortalTransport {
   }
 
   async openLink(url: string): Promise<void> {
-    if (!/^http:\/\/127\.0\.0\.1:[0-9]{4,5}(\/|$)/.test(url)) {
+    const target=new URL(url);
+    if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||!target.port||target.username||target.password||target.pathname!=='/'||target.search||target.hash) {
       throw new Error('Somente fallback loopback 127.0.0.1 é permitido');
     }
     await this.sendRequest('ui/open-link', { url });
@@ -212,6 +213,10 @@ export class LocalHttpTransport implements PortalTransport {
   readonly mode = 'local_http' as const;
   private _state: PortalSessionState = 'ready';
   private inFlight = 0;
+  private disposed=false;
+  private readonly abort=new AbortController();
+  private setState(s:PortalSessionState){if(this.disposed)return;this._state=s;for(const h of this.stateHandlers)h(s);}
+  private fetch(url:string,init:RequestInit={}){if(this.disposed)throw Error('Transport encerrado');return fetch(url,{...init,redirect:'error',signal:init.signal?AbortSignal.any([init.signal,this.abort.signal]):this.abort.signal});}
   private readonly baseUrl: string;
   private readonly token: string;
   private readonly projectId: string;
@@ -243,12 +248,13 @@ export class LocalHttpTransport implements PortalTransport {
   }
 
   async initialize() {
-    this._state = 'ready';
+    if(this.disposed)throw Error('Transport encerrado');this.setState('ready');
     return { hostInfo: { mode: 'local_http' } };
   }
 
   async callTool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-    this.inFlight += 1;
+    if(this.disposed)throw Error('Transport encerrado');this.inFlight += 1;this.setState('busy');
+    let failed=false;
     try {
       if(args.expectedProjectId!==undefined&&args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
       const q = `?project=${encodeURIComponent(this.projectId)}`;
@@ -257,7 +263,7 @@ export class LocalHttpTransport implements PortalTransport {
       // intent or supplies a command/path/token to the trusted desktop launcher.
       const wrapped=(v:unknown,ok=true)=>({isError:!ok,structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]} as T);
       const localRequest=async(path:string,body?:Record<string,unknown>,key?:string,timeout=30000)=>{
-        const res=await fetch(this.baseUrl+path,{headers:{...headers,...(key?{'Idempotency-Key':key}:{})},method:body===undefined?'GET':'POST',...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(timeout)});
+        const res=await this.fetch(this.baseUrl+path,{headers:{...headers,...(key?{'Idempotency-Key':key}:{})},method:body===undefined?'GET':'POST',...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'error',signal:AbortSignal.timeout(timeout)});
         const v=await res.json();if(!res.ok)throw Error(v.error?.message??String(v.error??v.code??res.status));return v;
       };
       const launch=async(input:Record<string,unknown>)=>localRequest('/api/v1/portal/local-window'+q,input);
@@ -274,7 +280,8 @@ export class LocalHttpTransport implements PortalTransport {
         return wrapped({...v,dialog,confirmationSurface:'trusted_local_gui',humanAuthorityVerified:false});
       }
       if(name==='portal_request_local_consent'){
-        if(args.expectedProjectId!==this.projectId||args.workspaceRoot!==undefined||!['activate_project','approve_foundation','materialize_foundation','open_repair','revoke_project'].includes(String(args.action)))throw Error('INVALID_CONSENT_BINDING');
+        if(args.expectedProjectId!==this.projectId||!['activate_project','approve_foundation','materialize_foundation','open_repair','revoke_project'].includes(String(args.action)))throw Error('INVALID_CONSENT_BINDING');
+        if(args.workspaceRoot!==undefined){const activation=await localRequest('/api/activation/status'+q);if(!activation.rootPath||activation.rootPath!==args.workspaceRoot)throw Error('PORTAL_PROJECT_MISMATCH');}
         const gui=await launch({section:'consent',action:args.action,...(args.proposalHash?{proposalHash:args.proposalHash}:{})});
         return wrapped({accepted:false,consentRequired:true,status:'awaiting_local_consent',action:args.action,projectId:this.projectId,proposalHash:args.proposalHash??null,launchedConsentUi:gui.launched,setupUiAvailable:gui.reason!=='setup_unavailable',instruction:gui.launched?'Janela local solicitada; conclua a confirmação nela.':'Abra o Setup local para confirmação.'});
       }
@@ -300,6 +307,15 @@ export class LocalHttpTransport implements PortalTransport {
         if(!Object.hasOwn(surfaces,String(args.room)))throw Error('INVALID_ROOM');
         return this.callTool<T>(surfaces[String(args.room)],{expectedProjectId:this.projectId,...(args.room==='missions'&&args.missionId?{missionId:args.missionId}:{})});
       }
+      if(name==='portal_check_activation'){
+        if(args.expectedProjectId!==undefined&&args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        const activation=await localRequest('/api/activation/status'+q);
+        if(activation.projectId!==this.projectId||(args.workspaceRoot!==undefined&&activation.rootPath!==args.workspaceRoot))throw Error('PORTAL_PROJECT_MISMATCH');
+        if(activation.status!=='consented_active')return wrapped({projectId:this.projectId,surface:'open_arcane_desk',activation,stage:'not_started'});
+        const snapshot=await this.callTool<{structuredContent?:Record<string,unknown>;isError?:boolean}>('open_arcane_desk',{expectedProjectId:this.projectId});
+        if(snapshot.isError||!snapshot.structuredContent)throw Error('PORTAL_PROJECTION_UNAVAILABLE');
+        return wrapped({...snapshot.structuredContent,activation});
+      }
       if(name==='portal_get_summary'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const [summary,catalog]=await Promise.all([localRequest('/api/foundation/status'+q+'&view=compact'),localRequest('/api/catalog'+q)]);
@@ -310,7 +326,7 @@ export class LocalHttpTransport implements PortalTransport {
         const post=name==='portal_request_task_authority'||name==='portal_request_domain_decision';
         const {expectedProjectId,...domainArgs}=args;
         const query=post?'':name==='portal_get_current_task_intent'?'&missionId='+encodeURIComponent(String(args.missionId??''))+'&taskId='+encodeURIComponent(String(args.taskId??'')):'&intentId='+encodeURIComponent(String(args.intentId??''));
-        const res=await fetch(this.baseUrl+'/api/v1/human-intents'+q+query,{headers,method:post?'POST':'GET',...(post?{body:JSON.stringify(name==='portal_request_domain_decision'?domainArgs:{operationKind:'task.authorize',missionId:args.missionId,taskId:args.taskId,reason:args.reason,idempotencyKey:args.idempotencyKey})}:{}),signal:AbortSignal.timeout(15000),redirect:'error'});
+        const res=await this.fetch(this.baseUrl+'/api/v1/human-intents'+q+query,{headers,method:post?'POST':'GET',...(post?{body:JSON.stringify(name==='portal_request_domain_decision'?domainArgs:{operationKind:'task.authorize',missionId:args.missionId,taskId:args.taskId,reason:args.reason,idempotencyKey:args.idempotencyKey})}:{}),signal:AbortSignal.timeout(15000),redirect:'error'});
         const v=await res.json();
         if(!res.ok)return {isError:true,structuredContent:{error:{code:v.error?.code??v.code??'HTTP_ERROR',message:v.error?.message??String(v.error??res.status),retryable:v.error?.retryable===true,correlationId:v.requestId??null}},content:[{type:'text',text:v.error?.message??String(v.error??res.status)}]} as T;
         if(post&&v.projectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
@@ -321,30 +337,30 @@ export class LocalHttpTransport implements PortalTransport {
       }
       if(name==='portal_diagnostic_action'){
         if(args.expectedProjectId!==this.projectId||!['report','host','database'].includes(String(args.action)))throw Error('INVALID_DIAGNOSTIC_ACTION');
-        const report=args.action==='report',res=await fetch(this.baseUrl+'/api/v1/diagnostics/'+(report?'report':'probe')+q,{headers,method:report?'GET':'POST',...(report?{}:{body:JSON.stringify({kind:args.action})}),redirect:'error',signal:AbortSignal.timeout(60000)});
+        const report=args.action==='report',res=await this.fetch(this.baseUrl+'/api/v1/diagnostics/'+(report?'report':'probe')+q,{headers,method:report?'GET':'POST',...(report?{}:{body:JSON.stringify({kind:args.action})}),redirect:'error',signal:AbortSignal.timeout(60000)});
         const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
       }
       if(name==='portal_get_operational_settings'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
-        const res=await fetch(this.baseUrl+'/api/v1/settings/operational'+q,{headers,redirect:'error',signal:AbortSignal.timeout(30000)});
+        const res=await this.fetch(this.baseUrl+'/api/v1/settings/operational'+q,{headers,redirect:'error',signal:AbortSignal.timeout(30000)});
         const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
       }
       if(name==='portal_observatory_report'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
-        const res=await fetch(this.baseUrl+'/api/v1/observatory/report'+q,{headers,method:'POST',body:JSON.stringify(args.missionId?{missionId:args.missionId}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
+        const res=await this.fetch(this.baseUrl+'/api/v1/observatory/report'+q,{headers,method:'POST',body:JSON.stringify(args.missionId?{missionId:args.missionId}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
         const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
       }
       if(name==='portal_chronicle_action'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const action=String(args.action);if(!['list','replay','records'].includes(action))throw Error('INVALID_CHRONICLE_ACTION');
-        const res=await fetch(this.baseUrl+'/api/v1/chronicle/'+action+q,{headers,method:'POST',body:JSON.stringify(args.payload??{}),redirect:'error',signal:AbortSignal.timeout(30000)});
+        const res=await this.fetch(this.baseUrl+'/api/v1/chronicle/'+action+q,{headers,method:'POST',body:JSON.stringify(args.payload??{}),redirect:'error',signal:AbortSignal.timeout(30000)});
         const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
       }
       if(name==='portal_library_action'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const action=String(args.action),routes:Record<string,string>={catalog:'/api/v1/library/catalog',detail:'/api/v1/library/detail',search:'/api/v1/library/search',document:'/api/v1/library/document',context:'/api/v1/library/context'};
         if(!Object.hasOwn(routes,action)||!args.payload||typeof args.payload!=='object'||Array.isArray(args.payload))throw Error('INVALID_LIBRARY_ACTION');
-        const res=await fetch(this.baseUrl+routes[action]+q,{headers,method:'POST',body:JSON.stringify(args.payload),redirect:'error',signal:AbortSignal.timeout(30000)});
+        const res=await this.fetch(this.baseUrl+routes[action]+q,{headers,method:'POST',body:JSON.stringify(args.payload),redirect:'error',signal:AbortSignal.timeout(30000)});
         const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
       }
       if(name==='portal_learning_action'){
@@ -352,11 +368,11 @@ export class LocalHttpTransport implements PortalTransport {
         const a=(args.payload??{}) as Record<string,unknown>,action=String(args.action),routes:Record<string,string>={read:'/api/v1/learning-workbench',detail:'/api/v1/learning-workbench/detail',stage:'/api/v1/tool-forge',proposeUse:'/api/v1/tool-forge/use'};
         if(!Object.hasOwn(routes,action)||action==='stage'&&!a.reuseReview)throw Error('INVALID_LEARNING_ACTION');
         const read=action==='read',query=read?Object.entries(a).map(([k,v])=>'&'+encodeURIComponent(k)+'='+encodeURIComponent(String(v))).join(''):'';
-        const res=await fetch(this.baseUrl+routes[action]+q+query,{headers,method:read?'GET':'POST',...(read?{}:{body:JSON.stringify(a)}),redirect:'error',signal:AbortSignal.timeout(30000)});
+        const res=await this.fetch(this.baseUrl+routes[action]+q+query,{headers,method:read?'GET':'POST',...(read?{}:{body:JSON.stringify(a)}),redirect:'error',signal:AbortSignal.timeout(30000)});
         const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
       }
       if(name==='portal_foundation_action'){
-        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');const a=(args.payload??{}) as Record<string,unknown>,action=String(args.action);const routes:Record<string,string>={read:'/api/foundation/workbench',begin:'/api/foundation/guidance',scope:'/api/foundation/guidance/plan',guildPrepare:'/api/foundation/guidance/guild/prepare',guildSubmit:'/api/foundation/guidance/guild/submit',queue:'/api/foundation/jobs',job:'/api/foundation/jobs',cancel:'/api/foundation/jobs/cancel',preview:'/api/foundation/preview',previewSelection:'/api/foundation/preview',quality:'/api/foundation/quality',reconcile:'/api/foundation/previous-review',artifact:'/api/foundation/preview/artifact',evolutionList:'/api/foundation/evolution/list',evolutionPropose:'/api/foundation/evolution/propose',evolutionPreview:'/api/foundation/evolution/preview'};if(!Object.hasOwn(routes,action))throw Error('INVALID_FOUNDATION_ACTION');const read=['read','job','preview','quality','artifact','evolutionList'].includes(action),query=read?Object.entries(a).map(([k,v])=>'&'+encodeURIComponent(k)+'='+encodeURIComponent(String(v))).join(''):'';const res=await fetch(this.baseUrl+routes[action]+q+query,{headers,method:read?'GET':'POST',...(read?{}:{body:JSON.stringify(a)}),redirect:'error',signal:AbortSignal.timeout(30000)});const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');const a=(args.payload??{}) as Record<string,unknown>,action=String(args.action);const routes:Record<string,string>={read:'/api/foundation/workbench',begin:'/api/foundation/guidance',scope:'/api/foundation/guidance/plan',guildPrepare:'/api/foundation/guidance/guild/prepare',guildSubmit:'/api/foundation/guidance/guild/submit',queue:'/api/foundation/jobs',job:'/api/foundation/jobs',cancel:'/api/foundation/jobs/cancel',preview:'/api/foundation/preview',previewSelection:'/api/foundation/preview',quality:'/api/foundation/quality',reconcile:'/api/foundation/previous-review',artifact:'/api/foundation/preview/artifact',evolutionList:'/api/foundation/evolution/list',evolutionPropose:'/api/foundation/evolution/propose',evolutionPreview:'/api/foundation/evolution/preview'};if(!Object.hasOwn(routes,action))throw Error('INVALID_FOUNDATION_ACTION');const read=['read','job','preview','quality','artifact','evolutionList'].includes(action),query=read?Object.entries(a).map(([k,v])=>'&'+encodeURIComponent(k)+'='+encodeURIComponent(String(v))).join(''):'';const res=await this.fetch(this.baseUrl+routes[action]+q+query,{headers,method:read?'GET':'POST',...(read?{}:{body:JSON.stringify(a)}),redirect:'error',signal:AbortSignal.timeout(30000)});const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
       }
       if(name==='portal_get_expedition'||name==='portal_expedition_action'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
@@ -376,12 +392,12 @@ export class LocalHttpTransport implements PortalTransport {
           else if(action==='pause'||action==='review'){path='/api/v1/expedition/checkpoint'+q;body={missionId,...rest,action}}
           else throw Error('INVALID_ACTION');
         }
-        const res=await fetch(this.baseUrl+path,{method,headers:{...headers,...(typeof key==='string'?{'Idempotency-Key':key}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
+        const res=await this.fetch(this.baseUrl+path,{method,headers:{...headers,...(typeof key==='string'?{'Idempotency-Key':key}:{})},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
         const v=await res.json();if(!res.ok)throw Error(v.error?.message??v.error??('Core HTTP '+res.status));return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]} as T;
       }
       if(name==='portal_get_desk'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
-        const res=await fetch(this.baseUrl+'/api/v1/portal/desk'+q+(args.cursor?'&cursor='+encodeURIComponent(String(args.cursor)):'')+(args.query?'&q='+encodeURIComponent(String(args.query)):''),{headers,redirect:'error',signal:AbortSignal.timeout(15000)});
+        const res=await this.fetch(this.baseUrl+'/api/v1/portal/desk'+q+(args.cursor?'&cursor='+encodeURIComponent(String(args.cursor)):'')+(args.query?'&q='+encodeURIComponent(String(args.query)):''),{headers,redirect:'error',signal:AbortSignal.timeout(15000)});
         if(!res.ok)throw Error('Core HTTP '+res.status);const v=await res.json();return {structuredContent:v,content:[{type:'text',text:JSON.stringify(v)}]} as T;
       }
       const mapGet: Record<string, string> = {
@@ -417,21 +433,21 @@ export class LocalHttpTransport implements PortalTransport {
         const result=await portalSnapshotAsync(args,this.projectId,async(tool,params)=>{
           const url=tool==='get_foundation_section'?'/api/foundation/section'+q+'&section='+encodeURIComponent(String(params.section))+'&limit='+encodeURIComponent(String(params.limit??20)):urls[tool];
           if(!url)throw Error('HTTP_PROJECTION_UNAVAILABLE');
-          const res=await fetch(this.baseUrl+url,{headers,redirect:'error',signal:AbortSignal.timeout(15000)});if(!res.ok)throw Error('Core HTTP '+res.status);
+          const res=await this.fetch(this.baseUrl+url,{headers,redirect:'error',signal:AbortSignal.timeout(15000)});if(!res.ok)throw Error('Core HTTP '+res.status);
           const v=await res.json();return {content:[{type:'text',text:JSON.stringify(tool==='list_open_questions'?(v.questions??[]).filter((x:{state:string})=>['open','deferred'].includes(x.state)):v)}]};
         },name,{port:Number(new URL(this.baseUrl).port)});
         return result as T;
       }
       throw new Error(`Ação ${name} indisponível no transporte local HTTP`);
-    } finally {
-      this.inFlight = Math.max(0, this.inFlight - 1);
+    } catch(e){failed=true;throw e;} finally {
+      this.inFlight = Math.max(0, this.inFlight - 1);this.setState(this.inFlight?'busy':failed?'degraded':'ready');
     }
   }
 
   async openLink(url: string): Promise<void> {
-    const target=new URL(url);if(target.origin!==new URL(this.baseUrl).origin)throw Error('Somente fallback local autorizado');
+    const target=new URL(url);if(target.origin!==new URL(this.baseUrl).origin||target.username||target.password||target.pathname!=='/'||target.search||target.hash)throw Error('Somente fallback local autorizado');
     window.open(target.href, '_blank', 'noopener');
   }
 
-  dispose() {}
+  dispose(){this.disposed=true;this.abort.abort();this.stateHandlers.clear();}
 }
