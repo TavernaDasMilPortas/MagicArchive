@@ -363,6 +363,15 @@ namespace MagicArchive.Setup
                     };
                 }
 
+                if (File.Exists(journalPath))
+                {
+                    var prior = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(journalPath));
+                    object state;
+                    if (!prior.TryGetValue("state", out state) || !new List<string>{"completed","partial","rolled_back"}.Contains(Convert.ToString(state)))
+                        return new ProcessResult { ExitCode = 2, Stdout = "", Stderr = "SETUP_RECOVERY_REQUIRED: preserve o journal e o backup antes de repetir." };
+                }
+                var stopped = RunMaintenance(opts, "stop", scriptRoot: source);
+                if (stopped.ExitCode != 0) return stopped;
                 Directory.CreateDirectory(dataDir);
                 WriteSetupJournal(journalPath, "staging", source, target);
 
@@ -462,6 +471,8 @@ namespace MagicArchive.Setup
                     bool restored = false;
                     try
                     {
+                        var safe = RunMaintenance(opts, "assert-stopped", scriptRoot: source);
+                        if (safe.ExitCode != 0) throw new InvalidOperationException("Core não comprovadamente parado; preservar backup.");
                         if (backupDir != null && Directory.Exists(backupDir))
                         {
                             if (Directory.Exists(target)) Directory.Delete(target, true);
@@ -500,6 +511,17 @@ namespace MagicArchive.Setup
             }
         }
 
+        public static ProcessResult RunMaintenance(Dictionary<string, string> opts, string action, string channel = "stable", string tag = null, string scriptRoot = null)
+        {
+            string target = opts.ContainsKey("target") ? Path.GetFullPath(opts["target"]) : DefaultRuntimeDir();
+            string data = opts.ContainsKey("data") ? Path.GetFullPath(opts["data"]) : DefaultDataDir();
+            string script = scriptRoot == null ? LocateRuntimeScript("setup-runtime.mjs", target) : Path.Combine(scriptRoot, "scripts", "setup-runtime.mjs");
+            if (script == null || !File.Exists(script)) return new ProcessResult { ExitCode = 2, Stdout = "", Stderr = "Runtime de manutenção indisponível." };
+            var args = new List<string> { QuoteWin32Arg(script), "maintenance", "--action", QuoteWin32Arg(action), "--target", QuoteWin32Arg(target), "--data", QuoteWin32Arg(data), "--channel", QuoteWin32Arg(channel) };
+            if (tag != null) { args.Add("--tag"); args.Add(QuoteWin32Arg(tag)); }
+            return RunNodeCommand(args);
+        }
+
         public static ProcessResult RunRepair(Dictionary<string, string> opts)
         {
             string target = opts.ContainsKey("target") && !string.IsNullOrEmpty(opts["target"])
@@ -534,6 +556,8 @@ namespace MagicArchive.Setup
             string dataDir = opts.ContainsKey("data") && !string.IsNullOrEmpty(opts["data"])
                 ? Path.GetFullPath(opts["data"])
                 : DefaultDataDir();
+            var stopped = RunMaintenance(opts, "stop");
+            if (stopped.ExitCode != 0) return stopped;
             bool purged = false;
             if (Directory.Exists(target))
             {
@@ -1178,6 +1202,59 @@ namespace MagicArchive.Setup
         }
     }
 
+    public sealed class UpdateMaintenanceForm : Form
+    {
+        private readonly Dictionary<string,string> opts;
+        private readonly TextBox log;
+        private readonly ComboBox channel;
+        private readonly Button apply, check, status;
+        private string checkedTag, checkedChannel;
+        private bool busy;
+        public UpdateMaintenanceForm(Dictionary<string,string> options)
+        {
+            opts=new Dictionary<string,string>(options);
+            Text="MagicArchive · Edições"; Width=680; Height=520; StartPosition=FormStartPosition.CenterParent;
+            var bar=new FlowLayoutPanel { Dock=DockStyle.Top, Height=70, AutoSize=false };
+            channel=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList, Width=120 };
+            channel.Items.AddRange(new object[]{"stable","experimental"}); channel.SelectedIndex=0;
+            check=new Button {Text="Consultar edições", AutoSize=true};
+            apply=new Button {Text="Instalar edição consultada", AutoSize=true,Enabled=false};
+            status=new Button {Text="Consultar recibo",AutoSize=true};
+            bar.Controls.AddRange(new Control[]{channel,check,apply,status});
+            log=new TextBox {Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false};
+            Controls.Add(log); Controls.Add(bar);
+            channel.SelectedIndexChanged+=(s,e)=>{checkedTag=null;UpdateButtons();};
+            check.Click+=async(s,e)=>await Execute("check");
+            status.Click+=async(s,e)=>await Execute("status");
+            apply.Click+=async(s,e)=>{
+                if(checkedTag==null||MessageBox.Show("Solicitar instalação da edição "+checkedTag+"? O Core verificará a versão e os trabalhos ativos novamente.","Confirmação",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+                await Execute("apply");
+            };
+            Shown+=async(s,e)=>await Execute("status");
+            FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
+        }
+        private void UpdateButtons(){check.Enabled=status.Enabled=channel.Enabled=!busy;apply.Enabled=!busy&&checkedTag!=null;}
+        private async Task Execute(string action){
+            if(busy)return;busy=true;UpdateButtons();
+            var selected=Convert.ToString(channel.SelectedItem);var tag=checkedTag;
+            if(action!="status")checkedTag=null;
+            try{
+                var result=await Task.Run(()=>Program.RunMaintenance(opts,action,action=="apply"?checkedChannel:selected,action=="apply"?tag:null));
+                log.Text=result.ExitCode==0?result.Stdout:result.Stderr;
+                if(action=="check"&&result.ExitCode==0){
+                    var response=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(result.Stdout);
+                    object release;
+                    if(response.TryGetValue("available",out release)&&release is Dictionary<string,object>){
+                        var row=(Dictionary<string,object>)release;object value;
+                        if(row.TryGetValue("tag",out value)){checkedTag=Convert.ToString(value);checkedChannel=selected;}
+                    }
+                }
+                if(action=="apply"&&result.ExitCode==0)log.AppendText("\r\nSolicitação registrada; consulte o recibo até uma fase terminal. Não presuma instalação concluída.");
+            }catch(Exception ex){log.Text=ex.Message;checkedTag=null;}
+            finally{busy=false;UpdateButtons();}
+        }
+    }
+
     public class SetupMainForm : Form
     {
         private readonly Dictionary<string, string> _opts;
@@ -1189,7 +1266,7 @@ namespace MagicArchive.Setup
             _opts = opts ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Text = "MagicArchive · Central de manutenção";
             Width = 580;
-            Height = 520;
+            Height = 630;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(20, 22, 34);
             ForeColor = Color.FromArgb(236, 226, 198);
@@ -1215,12 +1292,14 @@ namespace MagicArchive.Setup
             var btnUninstall = new Button { Text = "Desinstalar (Preserva Acervo)", Location = new Point(292, 150), Width = 248, Height = 38 };
             var btnRecover = new Button { Text = "Recuperar registro do plugin", Location = new Point(24, 198), Width = 516, Height = 36 };
 
+            var btnUpdates = new Button { Text = "Edições e estado da atualização", Location = new Point(24, 242), Width = 516, Height = 36 };
+            var btnStop = new Button { Text = "Parar Core com segurança", Location = new Point(24, 286), Width = 516, Height = 36 };
             _log = new TextBox
             {
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                Location = new Point(24, 246),
+                Location = new Point(24, 334),
                 Width = 516,
                 Height = 216,
                 BackColor = Color.FromArgb(14, 15, 24),
@@ -1266,7 +1345,12 @@ namespace MagicArchive.Setup
                 await RunActionAsync("Desinstalação", () => Program.RunUninstall(new Dictionary<string, string>(_opts)));
             };
 
-            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, btnRecover, _log });
+            btnStop.Click += async (s,e) => {
+                if (MessageBox.Show("Parar apenas o Core verificado, se estiver ocioso?", "Confirmação local", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                await RunActionAsync("Parada cooperativa", () => Program.RunMaintenance(_opts,"stop"));
+            };
+            btnUpdates.Click += (s,e) => { using(var editions = new UpdateMaintenanceForm(_opts)) editions.ShowDialog(this); };
+            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, btnRecover, btnUpdates, btnStop, _log });
         }
 
         private async Task RunActionAsync(string label, Func<ProcessResult> work)
