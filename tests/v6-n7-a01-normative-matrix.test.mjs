@@ -22,5 +22,23 @@ test('N7.A.01: complete normative matrix preserves canonical IDs and exact rows,
   assert.ok(row.historicalTestReferences.length||row.auditTestReferences?.length,row.id+' missing test');
  }
  assert.deepEqual(m.blockers.filter(b=>b.status.startsWith('excluded')).map(b=>b.id),['BL03']);
- assert.equal(m.journeys.length,19);assert.equal(m.decisions.length,17);assert.equal(m.v6Decisions.length,14);assert.equal(m.proofs.length,30);assert.equal(m.close.length,24);
+ // Counts alone do not detect a duplicated, substituted or silently weakened ID.
+ const canonicalTables=[
+  ['decisions',read('SPECIFICATION.md'),/^\|\s*(D\d\d)\s*\|/gm,['choice','text']],
+  ['v6Decisions',plan,/^\|\s*(D-V6-\d\d)\s+\(/gm,['text']],
+  ['proofs',checklist,/^\|\s*(C\d\d)\s*\|/gm,['requirements','procedure']],
+  ['close',read('V6_CLOSE_ROADMAP.md'),/^\|\s*(CLOSE-\d\d)\s*\|/gm,['origin','work','gate']]
+ ];
+ for(const [key,source,pattern,fields] of canonicalTables){
+  exact(key,ids(source,pattern));
+  const rows=new Map(source.split('\n').flatMap(line=>{const match=line.match(new RegExp(pattern.source));return match?[[match[1],line]]:[]}));
+  for(const row of m[key])for(const field of fields)assert.ok(typeof row[field]==='string'&&row[field].length&&rows.get(row.id)?.includes(row[field]),row.id+' canonical '+field+' drift');
+ }
+ assert.match(ux,/Complemento obrigatório J19\b/);
+ assert.equal(m.journeys.length,19);
+ const decisionIds=new Set(m.decisions.map(x=>x.id)),proofIds=new Set(m.proofs.map(x=>x.id));
+ for(const row of m.requirements){
+  assert.ok(row.decisions.every(id=>decisionIds.has(id)),row.id+' unknown decision');
+  assert.ok(row.proofIds.every(id=>proofIds.has(id)),row.id+' unknown proof');
+ }
 });
