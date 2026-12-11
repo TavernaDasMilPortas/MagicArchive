@@ -324,6 +324,7 @@ namespace MagicArchive.Setup
             string source = null;
             string backupDir = null;
             bool preserveRecovery = false;
+            FileStream maintenanceGuard = null;
             bool targetExistedBefore = Directory.Exists(target);
             string journalPath = Path.Combine(dataDir, "setup-journal.json");
 
@@ -364,6 +365,8 @@ namespace MagicArchive.Setup
                     };
                 }
 
+                Directory.CreateDirectory(dataDir);
+                maintenanceGuard = new FileStream(Path.Combine(dataDir,"setup-maintenance.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
                 if (File.Exists(journalPath))
                 {
                     var prior = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(journalPath));
@@ -375,11 +378,14 @@ namespace MagicArchive.Setup
                 if (stopped.ExitCode != 0) return stopped;
                 Directory.CreateDirectory(dataDir);
                 WriteSetupJournal(journalPath, "staging", source, target);
+                var offline = RunMaintenance(opts,"assert-stopped",scriptRoot:source);
+                if(offline.ExitCode!=0){WriteSetupJournal(journalPath,"rolled_back",source,target);return offline;}
 
                 // Backup previous runtime only when mutations will occur (keeps pure-unchanged rollback fast)
                 if (targetExistedBefore)
                 {
                     backupDir = target.TrimEnd(Path.DirectorySeparatorChar) + ".backup-" + DateTime.UtcNow.Ticks;
+                    WriteSetupJournal(journalPath,"staging",source,target,backupDir);
                 }
 
                 int copied = 0;
@@ -450,6 +456,7 @@ namespace MagicArchive.Setup
                     if (opts.ContainsKey("install-agy-cli")) cli.Add("--install-agy-cli");
                     if (opts.ContainsKey("confirm-consent")) cli.Add("--confirm-consent");
 
+                    WriteSetupJournal(journalPath,"runtime_ready",source,target,backupDir);
                     var post = RunNodeCommand(cli);
                     if (post.ExitCode != 0 && post.ExitCode != 10)
                     {
@@ -472,6 +479,7 @@ namespace MagicArchive.Setup
                     bool restored = false;
                     try
                     {
+                        WriteSetupJournal(journalPath,"staging",source,target,backupDir);
                         var safe = RunMaintenance(opts, "assert-stopped", scriptRoot: source);
                         if (safe.ExitCode != 0) throw new InvalidOperationException("Core não comprovadamente parado; preservar backup.");
                         if (backupDir != null && Directory.Exists(backupDir))
@@ -490,7 +498,7 @@ namespace MagicArchive.Setup
                     }
                     catch { restored = false; }
                     preserveRecovery = !restored;
-                    WriteSetupJournal(journalPath, restored ? "rolled_back" : "recovery_required", source, target);
+                    WriteSetupJournal(journalPath, restored ? "rolled_back" : "recovery_required", source, target, restored?null:backupDir);
                     return new ProcessResult
                     {
                         ExitCode = 1,
@@ -505,6 +513,7 @@ namespace MagicArchive.Setup
                 {
                     try { Directory.Delete(backupDir, true); } catch { }
                 }
+                if(maintenanceGuard!=null)maintenanceGuard.Dispose();
                 if (tempExtracted != null && Directory.Exists(tempExtracted))
                 {
                     try { Directory.Delete(tempExtracted, true); } catch { }
@@ -954,10 +963,17 @@ namespace MagicArchive.Setup
             return sb.ToString();
         }
 
-        private static void WriteSetupJournal(string path, string state, string source, string target)
+        private static void WriteSetupJournal(string path, string state, string source, string target, string backup = null)
         {
-            string body = "{\"state\":\"" + EscapeJson(state) + "\",\"source\":\"" + EscapeJson(source) + "\",\"target\":\"" + EscapeJson(target) + "\",\"updatedAt\":\"" + DateTime.UtcNow.ToString("o") + "\"}\n";
-            File.WriteAllText(path, body, Encoding.UTF8);
+            string body = new JavaScriptSerializer().Serialize(new {state=state,source=source,target=target,backup=backup,updatedAt=DateTime.UtcNow.ToString("o")});
+            string pending=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{
+                using(var fs=new FileStream(pending,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    byte[] bytes=new UTF8Encoding(false).GetBytes(body+"\n");
+                    fs.Write(bytes,0,bytes.Length);fs.Flush(true);
+                }
+                if(File.Exists(path))File.Replace(pending,path,null);else File.Move(pending,path);
+            }finally{if(File.Exists(pending))File.Delete(pending);}
         }
 
         internal static string EscapeJson(string s)
