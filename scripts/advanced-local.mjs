@@ -40,7 +40,7 @@ post('Câmara','chamber.prepare','Preparar duas alternativas','/api/v1/chambers'
 post('Câmara','chamber.action','Materializar, observar, comparar ou cancelar','/api/v1/chambers/action','chamberId:id expectedRevision:int action:enum=materialize,observe,compare,cancel alternativeId?:id');
 read('Experimentos','controlled.list','Consultar experimentos controlados','/api/v1/controlled-experiments');
 read('Experimentos','controlled.read','Inspecionar experimento controlado','/api/v1/controlled-experiments/read','experimentId:id');
-post('Experimentos','controlled.prepare','Preparar experimento controlado','/api/v1/controlled-experiments','experimentId:id missionId:id planVersion:int planHash:hash kind:text skill:json objective:text protocol:text permissionProfile:text hostVersion:text');
+post('Experimentos','controlled.prepare','Preparar experimento controlado','/api/v1/controlled-experiments','experimentId:id missionId:id planVersion:int planHash:hash kind:enum=skill,product skill:json objective:text protocol:text permissionProfile:text hostVersion:text');
 post('Experimentos','controlled.action','Avançar experimento controlado','/api/v1/controlled-experiments/action','experimentId:id expectedRevision:int action:enum=materialize,start,record,compare,cancel arm?:text sessionId?:text confirmProtocol?:bool');
 read('Experimentos','experiment.list','Consultar experimentos de avaliação','/api/v1/experiments');
 read('Experimentos','experiment.read','Inspecionar experimento de avaliação','/api/v1/experiments/read','experimentId:id');
@@ -60,8 +60,8 @@ post('Contratos','contract.stage','Preparar candidato de contrato','/api/v1/cont
 post('Contratos','contract.evaluate','Avaliar candidato sem ativação','/api/v1/contracts/evaluate','contractId:id version:int expectedHash:hash cases:json');
 read('Melhorias do Core','improvement.list','Consultar propostas do Core','/api/v1/core-improvements');
 read('Melhorias do Core','improvement.read','Inspecionar proposta','/api/v1/core-improvements/read','proposalId:id');
-post('Melhorias do Core','improvement.propose','Preparar proposta de melhoria','/api/v1/core-improvements','proposalId:id researchId:id branch:text baseCommit:text tipCommit:text objective:text riskReview:json');
-post('Melhorias do Core','improvement.review','Registrar revisão de melhoria','/api/v1/core-improvements/review','proposalId:id expectedRevision:int expectedHash:hash decision:text reason:text');
+post('Melhorias do Core','improvement.propose','Preparar proposta de melhoria','/api/v1/core-improvements','proposalId:id researchId:id branch:text baseCommit:text tipCommit:text objective:text riskReview:text');
+post('Melhorias do Core','improvement.review','Registrar revisão de melhoria','/api/v1/core-improvements/review','proposalId:id expectedRevision:int expectedHash:hash decision:enum=recommend_independent_review,reject reason:text');
 read('Identidade e dispositivos','identity.read','Consultar identidade portátil','/api/v1/project-identity');
 post('Identidade e dispositivos','identity.initialize','Criar identidade portátil','/api/v1/project-identity','',{action:'initialize',confirm:true});
 post('Identidade e dispositivos','identity.adopt','Adotar identidade versionada','/api/v1/project-identity','expectedIdentityHash:hash',{action:'adopt',confirm:true});
