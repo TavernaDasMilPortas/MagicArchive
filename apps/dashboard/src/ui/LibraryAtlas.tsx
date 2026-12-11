@@ -27,13 +27,13 @@ export function LibraryAtlas({counts,sources,selected,onRoom}:{counts:Record<str
  const [size,setSize]=useState({w:720,h:440}),[camera,setCamera]=useState(()=>initial(720,440)),[atlas,setAtlas]=useState<LoadedForgeAtlases|null>(null),[loaded,setLoaded]=useState(false);
  useEffect(()=>{let mounted=true;void loadForgeAtlases().then(a=>{if(mounted){setAtlas(a);setLoaded(true)}});return()=>{mounted=false}},[]);
  useEffect(()=>{if(!wrap.current)return;const el=wrap.current,ro=new ResizeObserver(()=>{const w=Math.max(200,Math.floor(el.clientWidth)),h=Math.max(220,Math.min(480,Math.round(w*.66)));setSize({w,h});setCamera(initial(w,h));});ro.observe(el);return()=>ro.disconnect()},[]);
- const availability=(source:string)=>sources.find(x=>x.source===source);
- const countLabel=(r:typeof rooms[number])=>{const src=availability(r.source);return !src?.available?'?':String(counts[r.id]??0)+(src.truncated?'+':'')};
+ const availability=(r:typeof rooms[number])=>{const names=r.id==='mages'?['guild','temporary_mages']:r.id==='skills'?['knowledge','guild','guild_spells']:r.id==='contracts'?['knowledge','boundary_contracts']: [r.source];const selected=sources.filter(x=>names.includes(x.source));return {available:selected.some(x=>x.available),truncated:selected.some(x=>!x.available||x.truncated)||selected.length<names.length};};
+ const countLabel=(r:typeof rooms[number])=>{const src=availability(r);return !src.available?'?':String(counts[r.id]??0)+(src.truncated?'+':'')};
  useEffect(()=>{
   const cv=canvas.current,c=cv?.getContext('2d');if(!cv||!c)return;
   cv.width=size.w;cv.height=size.h;c.imageSmoothingEnabled=false;c.fillStyle='#171321';c.fillRect(0,0,size.w,size.h);
   const origin=worldToScreen(camera,0,0,size.w,size.h);c.save();c.translate(Math.round(origin.sx),Math.round(origin.sy));c.scale(camera.zoom,camera.zoom);
-  for(let i=0;i<rooms.length;i++){const r=rooms[i],b=bounds(i),src=availability(r.source);
+  for(let i=0;i<rooms.length;i++){const r=rooms[i],b=bounds(i),src=availability(r);
    // Decorative architecture only; room counts come from the same catalog response.
    c.fillStyle='#342942';c.fillRect(b.x-3,b.y-3,b.w+6,b.h+6);c.fillStyle='#211b2d';c.fillRect(b.x,b.y,b.w,b.h);
    for(let yy=0;yy<5;yy++)for(let xx=0;xx<9;xx++)if(!sprite(c,atlas,r.floor,b.x+4+xx*16,b.y+8+yy*16,16,16)){c.fillStyle=(xx+yy)%2?'#342d43':'#3d344a';c.fillRect(b.x+4+xx*16,b.y+8+yy*16,16,16);}

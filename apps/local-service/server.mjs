@@ -359,7 +359,7 @@ const learningCuration=openLearningCuration(store.db,{learning,history:entityHis
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
 const academyActivation=openAcademyActivation({data,rootFor,history:entityHistory,inspection:missionInspection,candidatesFor:p=>store.replay(p).candidates});
-const arcaneLibrary=openArcaneLibrary({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p),history:entityHistory,curation:learningCuration,forge:toolForge,arsenal,knowledge:knowledgeIndex,guardiansFor:()=>listCheckers(),missionFor:(ctx,id)=>missions.read(ctx,id),scopeAllows});
+const arcaneLibrary=openArcaneLibrary({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p),history:entityHistory,curation:learningCuration,forge:toolForge,arsenal,knowledge:knowledgeIndex,guardiansFor:()=>listCheckers(),temporaryFor:ctx=>temporaryMages.listForDesk(ctx,{limit:60}),contractCandidatesFor:ctx=>contractCandidates.list(ctx),missionFor:(ctx,id)=>missions.read(ctx,id),scopeAllows});
 const academySuccessors=openAcademySuccessors({data,history:entityHistory,curation:learningCuration,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection});
 
 function prepareSuccessor(project,input){const ctx={projectId:project,kind:'local_user',principalId:'local-user'};      // Prepare and archive before submitting the lifecycle event. All effects

@@ -13,14 +13,30 @@ function row(category,source,id,version,title,state,description,provenance,metad
  const identity={category,source,id,version:str(version)},key=digest(identity),body={...identity,key,title:s(title,300)??id,state:s(state,100)??'unknown',description:s(description,600),provenance,metadata,executionAuthorized:false};
  return {...body,recordHash:digest(body)};
 }
-export function openArcaneLibrary({rootFor,catalogFor,history,curation,forge,arsenal,knowledge,guardiansFor,missionFor=null,scopeAllows=null}){
+export function openArcaneLibrary({rootFor,catalogFor,history,curation,forge,arsenal,knowledge,guardiansFor,temporaryFor=null,contractCandidatesFor=null,missionFor=null,scopeAllows=null}){
  const principal=ctx=>{if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Registered project principal required',403);return identifier(ctx.projectId)};
  function collect(ctx){
   const p=principal(ctx),root=rootFor(p);if(!root)fail('NOT_FOUND','Project unavailable',404);
   const records=[],sources=[];
   function add(name,get,format){try{const result=page(get()),items=result.items.map(format);records.push(...items);sources.push({source:name,available:true,count:items.length,truncated:result.truncated===true});}catch{sources.push({source:name,available:false,count:null,truncated:false,reason:'source_unavailable_or_integrity_failed'});}}
-  add('guild',()=>catalogFor(p).agents,a=>{const d=a.definition??{};return row('mages','guild',a.id,d.version??a.version,a.title??a.name,a.lifecycleState??a.state??'registered',a.role,{kind:'canonical_definition',hash:s(d.definitionHash??a.hash,128),scope:s(d.scope??a.scope),hostDiscovery:s(a.projection?.hostDiscoveryStatus??a.hostAvailability)},{role:s(d.role??a.role),entityKind:s(d.artifactKind??a.entityKind),ownership:arr(d.ownershipPaths??a.paths),competencies:arr(d.competencies??a.competencies),permissions:arr(d.permissions),systems:arr(a.systems),dossier:s(a.dossier),nativeExecutionVerified:false});});
-  add('knowledge',()=>knowledge.catalog(p,root),x=>row(room(x),'knowledge',x.id,x.version,x.title,x.status,x.description,{kind:'indexed_workspace_document',path:s(x.path),hash:s(x.hash,128),reviewedCommit:s(x.reviewedCommit,128),scope:s(x.scope)},{stableId:s(x.stableId),system:s(x.system),paths:arr(x.paths),tags:arr(x.tags),dependsOn:arr(x.dependsOn),sections:arr(x.sections,80)}));
+  let catalog=null;try{catalog=catalogFor(p)}catch{}
+  add('guild',()=>{if(!catalog)throw Error('Catalog unavailable');return catalog.agents},a=>{const d=a.definition??{},kind=d.artifactKind??a.entityKind,category=kind==='skill_only'||kind==='skill_reference'||kind==='spell'?'skills':'mages';return row(category,'guild',a.id,d.version??a.version,a.title??a.name,a.lifecycleState??a.state??'registered',a.description??a.role,{kind:'canonical_definition',hash:s(d.definitionHash??a.hash,128),scope:s(d.scope??a.scope),hostDiscovery:s(a.projection?.hostDiscoveryStatus??a.hostAvailability)},{role:s(d.role??a.role),entityKind:s(d.artifactKind??a.entityKind),ownership:arr(d.ownershipPaths??a.paths),competencies:arr(d.competencies??a.competencies),permissions:arr(d.permissions??a.expectedPermissions),systems:arr(a.systems),dossier:s(a.dossier),skillPath:s(a.skillPath),origin:s(a.origin),dependencies:arr(a.dependencies),responsibilities:arr(a.responsibilities),relatedSkills:arr(a.relatedSkills),relatedDecrees:arr(a.relatedDecrees),nativeExecutionVerified:false});});
+  add('guild_spells',()=>{if(!catalog)throw Error('Catalog unavailable');return catalog.spells??[]},a=>row('skills','guild_spells',a.id,a.version,a.title,'reference',null,{kind:'legacy_spell_reference',hash:s(a.hash),scope:s(a.scope),path:s(a.origin)},{nativeExecutionVerified:false}));
+  if(temporaryFor)add('temporary_mages',()=>temporaryFor(ctx),a=>row('mages','temporary_mages',a.temporaryId,a.revision,a.temporaryId,a.effectiveState??a.state,a.role,{kind:'temporary_mage_record',missionId:s(a.missionId),hash:s(a.recordHash??a.definitionHash)},{role:s(a.role),ownership:arr(a.paths),competencies:arr(a.competencies),nativeExecutionVerified:false}));
+  let indexed=null;try{indexed=knowledge.catalog(p,root)}catch{}
+  add('knowledge',()=>{if(!indexed)throw Error('Knowledge unavailable');return indexed},x=>row(room(x),'knowledge',x.id,x.version,x.title,x.status,x.description,{kind:'indexed_workspace_document',path:s(x.path),hash:s(x.hash,128),reviewedCommit:s(x.reviewedCommit,128),scope:s(x.scope)},{stableId:s(x.stableId),system:s(x.system),paths:arr(x.paths),associatedPathsComplete:!Array.isArray(x.paths)||x.paths.length<=40&&x.paths.every(a=>typeof a==='string'&&a.length<=500),tags:arr(x.tags),dependsOn:arr(x.dependsOn),sections:arr(x.sections,80)}));
+  add('boundary_contracts',()=>{
+   if(!indexed)throw Error('Knowledge unavailable');
+   const doc=indexed.items.find(x=>x.path==='docs/magicarchive/boundary-contracts.json');
+   if(!doc)return {items:[],truncated:indexed.truncated};
+   const full=knowledge.readExact(p,root,doc.id,doc.hash,doc.version,{maxBytes:128000});
+   if(full.truncated)throw Error('Contract document exceeds budget');
+   const parsed=JSON.parse(full.content);if(!Array.isArray(parsed.contracts))throw Error('Invalid contracts');
+   return {items:parsed.contracts.slice(0,2000).map(x=>({contract:x,documentHash:doc.hash,documentVersion:doc.version,documentPath:doc.path})),truncated:parsed.contracts.length>2000};
+  },x=>{const c=x.contract;return row('contracts','boundary_contracts',c.id,x.documentVersion,c.name??c.id,c.state??'declared',c.invariant,{kind:'materialized_boundary_contract',path:x.documentPath,hash:digest(c),documentHash:x.documentHash},{producer:{systemId:s(c.producer?.systemId),path:s(c.producer?.path),symbol:s(c.producer?.symbol)},consumer:{systemId:s(c.consumer?.systemId),path:s(c.consumer?.path),symbol:s(c.consumer?.symbol)},paths:arr([c.producer?.path,c.consumer?.path]),systems:arr([c.producer?.systemId,c.consumer?.systemId]),kind:s(c.kind),claimVerification:s(c.claimVerification),verificationKind:s(c.verification?.kind),evidenceRefs:arr(c.evidenceRefs),runtimeVerified:false});});
+  // Contract candidates are creator-only in their canonical API. Do not
+  // impersonate local_user to disclose them in the project-agent App.
+  if(contractCandidatesFor&&ctx.kind==='local_user')add('contract_candidates',()=>contractCandidatesFor(ctx),x=>row('contracts','contract_candidates',x.contractId,x.version,x.contractId,x.state,x.reason,{kind:'review_only_candidate',hash:x.contractHash},{contractCount:x.contractCount,parentHash:x.parentHash,activationAuthorized:false}));
   add('grimoire',()=>listCompetencies(),x=>row('grimoires','grimoire',x.id,x.version,x.title,'reference',x.summary,{kind:'packaged_reference',path:s(x.resolution?.uri),hash:s(x.contentHash,128),scope:s(x.layer)},{tags:arr(x.tags),appliesTo:arr(x.appliesTo),layer:s(x.layer)}));
   add('archive',()=>history.libraryRecords(ctx),x=>row('archive','archive',x.entityId,x.version,x.entityId,x.state,x.reason,{kind:'immutable_archive',hash:x.snapshotHash,packageHash:x.packageHash,createdAt:s(x.createdAt)},{kind:s(x.kind),parents:(x.parents??[]).slice(0,8).map(a=>({id:a.entityId,version:a.version,snapshotHash:a.snapshotHash})),files:(x.files??[]).slice(0,40).map(a=>({path:a.path,hash:a.sha256})),reviewContext:x.reviewContext?{proposalId:x.reviewContext.proposalId,recordHash:x.reviewContext.recordHash,impact:s(x.reviewContext.impact),risks:s(x.reviewContext.risks)}:null,activeVersionVerified:false}));
   add('curation',()=>curation.libraryRecords(ctx),x=>row('experiences','curation',x.proposalId,x.revision,x.title??x.proposal?.title??x.proposalId,x.state,x.summary??x.proposal?.summary,{kind:'curation_record',hash:x.recordHash,missionId:s(x.missionId??x.source?.missionId)},{targetKind:s(x.targetKind??x.proposal?.destination),knowledgeState:s(x.knowledgeState),evidenceAssessment:s(x.evidenceAssessment?.binding??x.epistemicStatus),candidate:x.candidate?{id:s(x.candidate.entityId??x.candidate.toolId),version:str(x.candidate.version),hash:s(x.candidate.snapshotHash??x.candidate.packageHash)}:null}));
@@ -47,8 +63,9 @@ export function openArcaneLibrary({rootFor,catalogFor,history,curation,forge,ars
  const intersects=(a,b)=>a===b||a.startsWith(b+'/')||b.startsWith(a+'/');
  function pathsFor(input){if(input===undefined)return [];if(!Array.isArray(input)||input.length>20)fail('INVALID_INPUT','At most 20 project-relative paths');return [...new Set(input.map(normalizeSafeRelPath))].sort();}
  function ranked(ctx,v,input){
-  const q=input.query??'',system=input.system??'',category=input.category??'all',paths=pathsFor(input.paths),terms=termsFor(q);
+  const q=input.query??'',system=input.system??'',category=input.category??'all',paths=pathsFor(input.paths);
   if(typeof q!=='string'||q.length>500||typeof system!=='string'||system.length>160||category!=='all'&&!libraryRooms.includes(category))fail('INVALID_INPUT','Invalid knowledge filters');
+  const terms=termsFor(q);
   if(!terms.length&&!system.trim()&&!paths.length)fail('INVALID_INPUT','Provide a query, system or paths');
   let contents={items:[],truncated:false},contentUnavailable=false;
   if(terms.length){try{contents=knowledge.contentMatches(v.projectId,v.root,terms);}catch{contentUnavailable=true;}}
@@ -107,7 +124,7 @@ export function openArcaneLibrary({rootFor,catalogFor,history,curation,forge,ars
   const entries=[],excluded=[];let bytesUsed=Buffer.byteLength('[]'),truncated=false;
   for(const x of r.results){
    if(entries.length>=maxEntries){truncated=true;break;}
-   if(mission&&x.source==='knowledge'&&(!(x.metadata.paths??[]).length||(x.metadata.paths??[]).some(path=>!scopeAllows(mission.scope,path)))){excluded.push({key:x.key,reason:'associated_scope_unverified'});continue;}
+   if(mission&&x.source==='knowledge'&&(!x.metadata.associatedPathsComplete||!(x.metadata.paths??[]).length||(x.metadata.paths??[]).some(path=>!scopeAllows(mission.scope,path)))){excluded.push({key:x.key,reason:'associated_scope_unverified'});continue;}
    let excerpt=null,readState='metadata_only';
    if(['knowledge','grimoire'].includes(x.source)){
     try{if(x.source==='knowledge')excerpt=knowledge.readExact(p,v.root,x.id,x.provenance.hash,x.version,{maxBytes:Math.min(2048,maxBytes)}).content;else{const d=readCompetency(x.id,{version:x.version,maxBytes:Math.min(2048,maxBytes)});if(d.hash!==x.provenance.hash)throw Error();excerpt=d.content;}readState='exact_bounded_excerpt';}

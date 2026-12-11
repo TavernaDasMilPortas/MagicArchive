@@ -143,3 +143,7 @@ Código publicado para avaliação/graduação, instalação/rollback, Fundaçã
 
 ## N5.9–N5.12 — checkpoint de desenvolvimento (10/12/2026)
 [Relatório N5 completo](V6_N5_IMPLEMENTATION_CLOSE.md). Arsenal, Forja, workbenches nativos, confirmação local, journals de recuperação e migração 43 publicados. CLOSE-14/15/16: implementação entregue, aceite pendente N7; nenhuma suíte executada nesta rodada por decisão do criador. BL01/BL06 e Chromium anterior permanecem pendentes. Próximo marco: N6; transportar novos recibos/journals no planejamento da biblioteca portátil, preservando a confidencialidade e a identidade de workspace. Não declarar PASS ou release.
+
+
+## N6.1–N6.4 — desenvolvimento (10/12/2026)
+[Relatório de implementação](V6_N6_1_4_IMPLEMENTATION_CHECKPOINT.md) e [inventário de paridade](V6_N6_1_PARITY_INVENTORY.md). Catálogo canônico, busca/Tear e Atlas nativo publicados; homologação integral N7. Próximo N6.5 Crônica/replay. Não declarar PASS nem encerrar CLOSE-17/19/20/21. Nenhum teste, build, release ou alteração de projeto real nesta rodada.

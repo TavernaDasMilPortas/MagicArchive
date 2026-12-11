@@ -164,7 +164,8 @@ function loadCatalogDossierMappings(root) {
     try {
       const p = join(root, rel);
       if (existsSync(p)) {
-        const doc = JSON.parse(readFileSync(safe(root, rel), 'utf8'));
+        const target=resolveSafeProjectPath(root,rel,{allowMissingLeaf:false}).fullPath,st=lstatSync(target);if(!st.isFile()||st.nlink!==1||st.size>1024*1024)continue;
+        const doc = JSON.parse(readFileSync(target, 'utf8'));
         if (Array.isArray(doc.agents)) mapped.push(...doc.agents);
       }
     } catch {
