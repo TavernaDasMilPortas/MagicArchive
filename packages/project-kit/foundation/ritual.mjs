@@ -1884,6 +1884,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       recordJournalAcademyOp(dataDir, projectId, journal.operationId, op);
       academyOps.push(op.operationId);
       nextManagedHashes[ruleRel] = hash(readFileSync(ruleTarget, 'utf8'));
+      materializedDefinitions.push({id:dec.id,title:dec.title,targetKind:'rule',skillPath:ruleRel,version:prep.manifest.version,packageHash:prep.manifest.packageHash});
     }
 
     if (materializedDefinitions.length === 0) {
