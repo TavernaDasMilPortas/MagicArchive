@@ -8,6 +8,8 @@ import { openStore } from '../apps/local-service/store.mjs';
 import { openToolForge } from '../apps/local-service/services/tool-forge.mjs';
 import { openForgeTrials } from '../apps/local-service/services/forge-trials.mjs';
 import { openForgeMissionUse } from '../apps/local-service/services/forge-mission-use.mjs';
+import { openArsenal } from '../apps/local-service/services/arsenal.mjs';
+import { digest } from '../packages/domain/commands.mjs';
 
 test('M5.4 / P07-P11 / BL01 / R-V6-09: Tool Forge verifyPackageGate & recommendArsenalPromotion enforce hash/disposition/multi-mission evidence without automatic promotion', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-v6-m5-4-'));
@@ -164,6 +166,33 @@ test('M5.4 / P07-P11 / BL01 / R-V6-09: Tool Forge verifyPackageGate & recommendA
     assert.equal(recTwo.promotionAuthorized, false);
     assert.equal(recTwo.automaticPromotionBlocked, true);
     assert.equal(recTwo.requiresLocalUserApproval, true);
+
+    // Exercise the actual Arsenal effect, not just the advisory recommendation.
+    let probeCount=0,releaseProbe;
+    const arsenal=openArsenal(st.db,{forge,uses:svc,configFor,sandboxFor:()=>({
+      probe:()=>{probeCount++;return new Promise(resolve=>{releaseProbe=resolve})}
+    })});
+    const key={toolId:'pure_add',version:1,packageHash:t.packageHash};
+    const preview=arsenal.preview(agent,key);
+    assert.equal(preview.eligibleForHumanReview,true);
+    const promotion={...key,expectedPreviewHash:preview.previewHash,reason:'Exact package and two mission receipts reviewed',confirmSourceLicensePermissions:true};
+    await assert.rejects(()=>arsenal.promote(agent,promotion),{code:'POLICY_DENIED'});
+    await assert.rejects(()=>arsenal.promote(user,{...promotion,expectedPreviewHash:'f'.repeat(64)}),{code:'POLICY_DENIED'});
+    const busy={projectId:'other',trialId:'uncertain',status:'recovery_required'};
+    st.db.prepare('INSERT INTO forge_sandbox_trials VALUES(?,?,?,?)').run(busy.projectId,busy.trialId,JSON.stringify(busy),digest(busy));
+    await assert.rejects(()=>arsenal.promote(user,promotion),{code:'RECOVERY_REQUIRED'});
+    st.db.prepare('DELETE FROM forge_sandbox_trials WHERE project_id=? AND trial_id=?').run(busy.projectId,busy.trialId);
+    const inFlight=arsenal.promote(user,promotion);
+    assert.equal(probeCount,1);
+    assert.equal(arsenal.pending(user)[0].state,'running');
+    await assert.rejects(()=>trials.run(user,{trialId:'concurrent',suiteId:s.suiteId,suiteVersion:1,expectedSuiteHash:s.suiteHash,confirmLocalSandbox:true}),{code:'RECOVERY_REQUIRED'});
+    await assert.rejects(()=>arsenal.promote(user,promotion),{code:'RECOVERY_REQUIRED'});
+    releaseProbe({status:'controls_observed',isolationVerified:true,environmentHash:'env'});
+    const registered=await inFlight;
+    assert.equal(registered.state,'arsenal_registered');assert.equal(registered.executionAuthorized,false);
+    assert.equal(registered.requiresFreshSandboxAndMissionApproval,true);
+    assert.equal((await arsenal.promote(user,promotion)).record.recordHash,registered.record.recordHash);
+    assert.equal(probeCount,1);
 
     // A missing intermediate receipt cannot count as verified reuse.
     st.db.prepare('DELETE FROM forge_mission_uses WHERE project_id=? AND use_id=? AND revision=?').run(user.projectId,'u2',3);
