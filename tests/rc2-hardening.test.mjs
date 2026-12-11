@@ -270,8 +270,14 @@ test('RC.2: retention preserves active run state, restore checks live lock and s
     reopen.close();
 
     // Rollback retention restores archived events
-    const rbRet = rollbackRetention({ archivePath: ret.archivePath, dataDir });
-    assert.equal(rbRet.restored, 3);
+    const rbPreview=rollbackRetention({archivePath:ret.archivePath,dataDir});
+    assert.equal(rbPreview.dryRun,true);
+    assert.equal(rbPreview.count,3);
+    assert.equal(rbPreview.archiveSha256,ret.archiveSha256);
+    const rbRet=rollbackRetention({archivePath:ret.archivePath,dataDir,confirm:true,expectedSha256:ret.archiveSha256});
+    assert.equal(rbRet.restored,3);
+    assert.equal(rbRet.dryRun,false);
+    assert.equal(rollbackRetention({archivePath:ret.archivePath,dataDir,confirm:true,expectedSha256:ret.archiveSha256}).alreadyPresent,3);
 
     // Backup & restore lock check + atomic failure rollback
     const bak = createBackup({ dataDir, targetDir: join(dir, 'bak') });
