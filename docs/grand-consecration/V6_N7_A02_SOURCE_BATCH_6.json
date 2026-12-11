@@ -1,0 +1,734 @@
+{
+  "baseline": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "batch": 6,
+  "files": [
+    {
+      "path": "packages/portal-unity/coordination.mjs",
+      "blob": "38758bdb330b6264c65f4587f6e980f5128ef28e",
+      "bytes": 9374,
+      "lineCount": 252,
+      "imports": [
+        "../../apps/local-service/migration-v41.mjs",
+        "../domain/commands.mjs",
+        "../domain/index.mjs",
+        "../project-kit/safe-path.mjs",
+        "../project-kit/delegation/index.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/migration-v41.mjs",
+          "names": [
+            "ensureV6SchemaGroup"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "id"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath",
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "packages/project-kit/delegation/index.mjs",
+          "names": [
+            "expandCompoundAssetPaths"
+          ]
+        }
+      ],
+      "exports": [
+        "UNITY_SERIALIZED_EXTS",
+        "ensureUnityCoordinationTables",
+        "createUnityCoordinationGuard",
+        "auditUnityMetaPairing",
+        "evaluateUnityVerificationState"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/portal-unity/test-runner.mjs",
+      "blob": "edb171b2971f13fc943040a26590944d83cc8e5c",
+      "bytes": 10458,
+      "lineCount": 125,
+      "imports": [
+        "../project-kit/safe-path.mjs",
+        "./execution-lock.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "packages/portal-unity/execution-lock.mjs",
+          "names": [
+            "acquireManagedUnityExecution"
+          ]
+        }
+      ],
+      "exports": [
+        "readNUnitSummary",
+        "runUnityTests"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/academy/evaluations.mjs",
+      "blob": "b533552c611a745ecac9e4b7c7d4c113510f82a0",
+      "bytes": 3517,
+      "lineCount": 39,
+      "imports": [
+        "../../domain/commands.mjs",
+        "../../domain/missions.mjs",
+        "../safe-path.mjs",
+        "../../../scripts/compare-evals.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "assertShape",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "shortText",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath"
+          ]
+        },
+        {
+          "from": "scripts/compare-evals.mjs",
+          "names": [
+            "compareEvals"
+          ]
+        }
+      ],
+      "exports": [
+        "evaluatorVersion",
+        "normalizeSuite",
+        "runSuite",
+        "compareTrials"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/academy/promotion-paths.mjs",
+      "blob": "a5cf6c5703a2ce6e2d5dc853f3559c11842a78a7",
+      "bytes": 2165,
+      "lineCount": 40,
+      "imports": [
+        "../../domain/missions.mjs",
+        "../../domain/commands.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "identifier",
+            "hashValue"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "assertShape",
+            "fail"
+          ]
+        }
+      ],
+      "exports": [
+        "promotionPaths",
+        "promotionBundle",
+        "archivePaths",
+        "observedArchivePaths"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/academy/staging.mjs",
+      "blob": "97fd2877c6d045924e8b8cfd67ee0f3085845af3",
+      "bytes": 26651,
+      "lineCount": 554,
+      "imports": [
+        "../../domain/index.mjs",
+        "../safe-path.mjs",
+        "./promotion-paths.mjs",
+        "./templates.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "hash",
+            "id"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath",
+            "ensureSafeDirectory"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/promotion-paths.mjs",
+          "names": [
+            "archivePaths",
+            "observedArchivePaths"
+          ]
+        },
+        {
+          "from": "packages/project-kit/academy/templates.mjs",
+          "names": [
+            "renderTemplate"
+          ]
+        }
+      ],
+      "exports": [
+        "findSimilarSpecialists",
+        "prepareCandidate",
+        "stageObservedBaseline",
+        "planExactSuccessor",
+        "stageExactSuccessor",
+        "readEvaluationPackage",
+        "getCandidateDiff",
+        "installCandidate",
+        "recoverPendingAcademyJournal",
+        "rollbackCandidate",
+        "listAcademyJournal"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/checkers/expedition-static.mjs",
+      "blob": "e4a0862a67e047d0d23c2071d914944f70833de9",
+      "bytes": 5761,
+      "lineCount": 69,
+      "imports": [
+        "../../domain/commands.mjs",
+        "../safe-path.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath"
+          ]
+        }
+      ],
+      "exports": [
+        "expeditionGuardianContracts",
+        "guardianContract",
+        "observeExpeditionGuardian"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/checkers/unity-bridge.mjs",
+      "blob": "3cb3cf5c86526a80d7e2d5cfc98c5060b8883146",
+      "bytes": 16390,
+      "lineCount": 381,
+      "imports": [
+        "../../portal-unity/execution-lock.mjs",
+        "../safe-path.mjs",
+        "./registry.mjs",
+        "./runner.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/portal-unity/execution-lock.mjs",
+          "names": [
+            "acquireManagedUnityExecution"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "packages/project-kit/checkers/registry.mjs",
+          "names": [
+            "registerChecker"
+          ]
+        },
+        {
+          "from": "packages/project-kit/checkers/runner.mjs",
+          "names": [
+            "registerExternalRunner"
+          ]
+        }
+      ],
+      "exports": [
+        "ALLOWLISTED_BATCH_METHODS",
+        "readProjectUnityVersion",
+        "inspectUnityEnvironment",
+        "checkVersionCompatibility",
+        "validateBridgeReport",
+        "runUnityBatchBridge",
+        "registerUnityBridgeCheckers"
+      ],
+      "reexports": false,
+      "findings": [
+        {
+          "line": 132,
+          "excerpt": "return {status:'not_executed',findings:[],limitations:['Existing UPM runner proves compilation only; Unity Test Runner execution is not implemented by this fallback.']};"
+        }
+      ]
+    },
+    {
+      "path": "packages/project-kit/delegation/index.mjs",
+      "blob": "b71a7bcc31231965af29c1fd1ce5f922df1051dc",
+      "bytes": 20936,
+      "lineCount": 449,
+      "imports": [
+        "../../domain/index.mjs",
+        "../safe-path.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "id"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath",
+            "resolveSafeProjectPath"
+          ]
+        }
+      ],
+      "exports": [
+        "DELEGATION_STATES",
+        "COOPERATIVE_BOUNDARY_NOTE",
+        "normalizeScopedPath",
+        "expandCompoundAssetPaths",
+        "suggestSpecialist",
+        "openDelegations"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/delegation/strategy.mjs",
+      "blob": "e117777cddad3cd9bbd0b30ff8a6eabbabb17d4d",
+      "bytes": 11561,
+      "lineCount": 156,
+      "imports": [
+        "../../domain/commands.mjs",
+        "../../domain/missions.mjs",
+        "../safe-path.mjs",
+        "./index.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/domain/missions.mjs",
+          "names": [
+            "scopeAllows"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath"
+          ]
+        },
+        {
+          "from": "packages/project-kit/delegation/index.mjs",
+          "names": [
+            "expandCompoundAssetPaths"
+          ]
+        }
+      ],
+      "exports": [
+        "COOPERATIVE_MISSION_MAX_RESERVATIONS",
+        "planStrategy",
+        "guardMissionLease",
+        "selectAdaptiveStrategy"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/foundation/incremental-evolution.mjs",
+      "blob": "8dc9859547e117150a571a20c9c6f58a07e46518",
+      "bytes": 45665,
+      "lineCount": 766,
+      "imports": [
+        "../../domain/index.mjs",
+        "../../domain/commands.mjs",
+        "../context/impact.mjs",
+        "../importer.mjs",
+        "../safe-path.mjs",
+        "./discovery.mjs",
+        "./ritual.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "hash",
+            "id"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest",
+            "fail"
+          ]
+        },
+        {
+          "from": "packages/project-kit/context/impact.mjs",
+          "names": [
+            "impactPaths",
+            "analyzeImpact"
+          ]
+        },
+        {
+          "from": "packages/project-kit/importer.mjs",
+          "names": [
+            "loadCatalog"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/discovery.mjs",
+          "names": [
+            "discoverProject"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/ritual.mjs",
+          "names": [
+            "getFoundationStatus"
+          ]
+        }
+      ],
+      "exports": [
+        "validateEntityCompositionQuality",
+        "proposeIncrementalEvolution",
+        "listIncrementalEvolutions",
+        "readIncrementalEvolution",
+        "previewIncrementalEvolution",
+        "applyIncrementalEvolution",
+        "rollbackIncrementalEvolution",
+        "rejectIncrementalEvolution"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/index-cache.mjs",
+      "blob": "83eedbe49f023ef6733b58956ebee1811b320a3f",
+      "bytes": 12330,
+      "lineCount": 258,
+      "imports": [
+        "../domain/index.mjs",
+        "./knowledge.mjs",
+        "./grimoires/registry.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "hash"
+          ]
+        },
+        {
+          "from": "packages/project-kit/knowledge.mjs",
+          "names": [
+            "index",
+            "readKnowledge",
+            "readExactIndexedDocument",
+            "stale",
+            "searchIncidents"
+          ]
+        },
+        {
+          "from": "packages/project-kit/grimoires/registry.mjs",
+          "names": [
+            "searchCompetencies",
+            "readCompetency"
+          ]
+        }
+      ],
+      "exports": [
+        "openKnowledge",
+        "suggestedCheckers"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/knowledge.mjs",
+      "blob": "df72aff7467308457203938eeebfe8e6066a8753",
+      "bytes": 27321,
+      "lineCount": 655,
+      "imports": [
+        "../domain/index.mjs",
+        "./safe-path.mjs",
+        "./grimoires/registry.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "hash",
+            "id"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath",
+            "ensureSafeDirectory",
+            "writeAtomicSafe"
+          ]
+        },
+        {
+          "from": "packages/project-kit/grimoires/registry.mjs",
+          "names": [
+            "readCompetency",
+            "searchCompetencies"
+          ]
+        }
+      ],
+      "exports": [
+        "safe",
+        "isExcludedRelPath",
+        "fingerprintAssociatedPaths",
+        "index",
+        "search",
+        "readExactIndexedDocument",
+        "readKnowledge",
+        "gitChanges",
+        "stale",
+        "check",
+        "incident",
+        "searchIncidents"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/portability/library-bundle.mjs",
+      "blob": "484526654fa377daa6a5afb8083b2b5590d3a0fb",
+      "bytes": 38690,
+      "lineCount": 672,
+      "imports": [
+        "../../../scripts/library-snapshot.mjs",
+        "../../../scripts/backup.mjs",
+        "../../../scripts/library-import-recovery.mjs",
+        "../../../scripts/service-lock.mjs",
+        "./portable-preferences.mjs",
+        "../../../apps/local-service/migrations.mjs",
+        "../safe-path.mjs",
+        "../../domain/commands.mjs",
+        "../project-identity.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/library-snapshot.mjs",
+          "names": [
+            "createLibrarySnapshot"
+          ]
+        },
+        {
+          "from": "scripts/backup.mjs",
+          "names": [
+            "sha256File"
+          ]
+        },
+        {
+          "from": "scripts/library-import-recovery.mjs",
+          "names": [
+            "IMPORT_RECOVERY_MARKER",
+            "LIBRARY_IMPORT_PATHS",
+            "writeLibraryImportJournal",
+            "clearLibraryImportJournal",
+            "verifyLibraryImportRollback",
+            "assertFreshLibraryDestination"
+          ]
+        },
+        {
+          "from": "scripts/service-lock.mjs",
+          "names": [
+            "assertServiceStopped",
+            "acquireServiceLock"
+          ]
+        },
+        {
+          "from": "packages/project-kit/portability/portable-preferences.mjs",
+          "names": [
+            "inspectPortablePreferences"
+          ]
+        },
+        {
+          "from": "apps/local-service/migrations.mjs",
+          "names": [
+            "LATEST_SCHEMA_VERSION"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath",
+            "normalizeSafeRelPath",
+            "ensureSafeDirectory"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest"
+          ]
+        },
+        {
+          "from": "packages/project-kit/project-identity.mjs",
+          "names": [
+            "readPortableProjectIdentity",
+            "rebindProjectRoot"
+          ]
+        }
+      ],
+      "exports": [
+        "exportLibraryBundle",
+        "importLibraryBundle",
+        "inspectLibraryReconciliation",
+        "stageLibraryReconciliation"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/portability/portable-preferences.mjs",
+      "blob": "e189188ec131ced216e9057426202c9ed9ac0901",
+      "bytes": 1317,
+      "lineCount": 20,
+      "imports": [
+        "../../../apps/local-service/migration-v44.mjs",
+        "../../../apps/local-service/services/operational-settings.mjs",
+        "../../domain/commands.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/migration-v44.mjs",
+          "names": [
+            "verifyV44"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/operational-settings.mjs",
+          "names": [
+            "validateOperationalSettings"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest"
+          ]
+        }
+      ],
+      "exports": [
+        "inspectPortablePreferences"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "packages/project-kit/project-identity.mjs",
+      "blob": "42a0e806e8e9cfc1dcd9d3219f5202b925627892",
+      "bytes": 10817,
+      "lineCount": 155,
+      "imports": [
+        "./safe-path.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "ensureSafeDirectory",
+            "resolveSafeProjectPath"
+          ]
+        }
+      ],
+      "exports": [
+        "PROJECT_IDENTITY_PATH",
+        "readPortableProjectIdentity",
+        "createPortableProjectIdentity",
+        "openPortableProjectIdentities",
+        "rebindProjectRoot"
+      ],
+      "reexports": false,
+      "findings": []
+    }
+  ]
+}
