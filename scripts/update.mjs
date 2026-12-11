@@ -125,7 +125,8 @@ function listRelativeFiles(rootDir) {
     for (const d of readdirSync(cur, { withFileTypes: true })) {
       const p = join(cur, d.name);
       if (d.isDirectory()) stack.push(p);
-      else if (d.isFile()) out.push(relative(rootDir, p).split(sep).join('/'));
+      else if (d.isFile()&&!lstatSync(p).isSymbolicLink()) out.push(relative(rootDir, p).split(sep).join('/'));
+      else throw Error('Non-regular installation entry: '+relative(rootDir,p));
     }
   }
   return out.sort();
@@ -305,16 +306,22 @@ export async function applyUpdate({
     const prevFileSet = new Set(prevFiles);
     const addedFiles = stagedFiles.filter(f => !prevFileSet.has(f));
 
+    const hashes=(root,files)=>Object.fromEntries(files.map(rel=>[rel,sha256File(join(root,rel))]));
+    const before=hashes(absTarget,prevFiles),incoming=hashes(staging,stagedFiles);
+    const exact=(root,expected)=>JSON.stringify(hashes(root,listRelativeFiles(root)))===JSON.stringify(expected);
     writeFileSync(journalPath, JSON.stringify({
-      opId,
+      schemaVersion:2,opId,
       targetDir: absTarget,
+      previousBackup:prevBackup,
       sha256: verifiedHash,
       prevFiles,
       addedFiles,
+      before,incoming,pruneManaged,
       startedAt: new Date().toISOString()
-    }, null, 2));
+    }, null, 2),{flag:'wx',mode:0o600});
 
     copyDirSafe(absTarget, prevBackup);
+    if(!exact(prevBackup,before)||!exact(absTarget,before))throw Error('Installation changed during backup; update not applied');
 
     try {
       copyDirSafe(staging, absTarget);
@@ -324,18 +331,25 @@ export async function applyUpdate({
       return { updated: true, rolledBack: false, sha256: verifiedHash, dataBackupDir, releaseNotes };
     } catch (err) {
       try {
-      // Remove all files newly introduced by the failed update before restoring previous files
-      for (const rel of addedFiles) {
-        rmSync(join(absTarget, rel), { force: true });
+      // A concurrent human edit or unexpected file is not part of this update.
+      // Inspect the complete target before touching any rollback path.
+      if(!exact(prevBackup,before))throw Error('Previous installation backup changed');
+      const current=hashes(absTarget,listRelativeFiles(absTarget));
+      const own=(obj,key)=>Object.hasOwn(obj,key);
+      const all=new Set([...Object.keys(before),...Object.keys(incoming),...Object.keys(current)]);
+      const conflicts=[];
+      for(const rel of all){
+        const actual=own(current,rel)?current[rel]:null;
+        const old=own(before,rel)?before[rel]:null;
+        const next=own(incoming,rel)?incoming[rel]:(pruneManaged?null:old);
+        if(actual!==old&&actual!==next)conflicts.push(rel);
       }
-      // Remove any empty directories left behind by deleted addedFiles
-      const currentAfterCopy = listRelativeFiles(absTarget);
-      for (const rel of currentAfterCopy) {
-        if (!prevFileSet.has(rel)) {
-          rmSync(join(absTarget, rel), { force: true });
-        }
+      if(conflicts.length)throw Error('Divergent installation files preserved; inspect journal: '+conflicts.slice(0,10).join(', '));
+      for (const rel of addedFiles) {
+        if(own(current,rel))rmSync(join(absTarget,rel));
       }
       copyDirSafe(prevBackup, absTarget);
+      if(!exact(absTarget,before))throw Error('Rollback verification failed');
       } catch (restoreError) { preserveRecovery=true; throw Error('Rollback incomplete; keep recovery at '+prevBackup+' / '+journalPath+': '+restoreError.message); }
       return { updated: false, rolledBack: true, error: err.message, sha256: verifiedHash, dataBackupDir };
     }

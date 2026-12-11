@@ -228,6 +228,26 @@ test('release packager and updater verify SHA-256 and roll back on failed health
     assert.equal(readFileSync(join(targetDir, 'apps/local-service/server.mjs'), 'utf8'), '// v0.2.0 sentinel');
     assert(!existsSync(join(targetDir, 'apps/dashboard/dist/index.html')), 'Rollback must delete newly introduced files');
 
+    // A divergent file created/edited during health check must survive a failed update.
+    const divergent=join(dir,'divergent-install');
+    mkdirSync(join(divergent,'apps/local-service'),{recursive:true});
+    writeFileSync(join(divergent,'package.json'),JSON.stringify({name:'magicarchive',version:'0.2.0'}));
+    writeFileSync(join(divergent,'apps/local-service/server.mjs'),'// original');
+    const humanFile=join(divergent,'apps/local-service/server.mjs');
+    const extra=join(divergent,'human-notes.txt');
+    await assert.rejects(()=>applyUpdate({
+      zipPath:built.zipPath,expectedSha256:built.zipSha256,targetDir:divergent,
+      healthCheck:()=>{writeFileSync(humanFile,'// concurrent human edit');writeFileSync(extra,'human notes');throw Error('Failed boot')}
+    }),/Rollback incomplete; keep recovery/);
+    assert.equal(readFileSync(humanFile,'utf8'),'// concurrent human edit');
+    assert.equal(readFileSync(extra,'utf8'),'human notes');
+    const {readdirSync}=await import('node:fs');
+    const journalName=readdirSync(dir).find(name=>name.startsWith('.ma-update-journal-'));
+    assert.ok(journalName);
+    const journal=JSON.parse(readFileSync(join(dir,journalName),'utf8'));
+    assert.equal(journal.schemaVersion,2);
+    assert.equal(journal.targetDir,divergent);
+    assert.equal(readFileSync(join(journal.previousBackup,'apps/local-service/server.mjs'),'utf8'),'// original');
     // Passing update upgrades cleanly and passes real live HTTP healthCheck
     const ok = await applyUpdate({ zipPath: built.zipPath, expectedSha256: built.zipSha256, targetDir });
     assert.equal(ok.updated, true);
