@@ -155,3 +155,7 @@ Código publicado para avaliação/graduação, instalação/rollback, Fundaçã
 
 ## N6.9–N6.12 — desenvolvimento
 [Checkpoint de implementação N6.9–12](V6_N6_9_12_IMPLEMENTATION_CHECKPOINT.md). Central local de manutenção, schema 44 e identidade portátil, transferência WinForms offline, recuperação e reconciliação por recibos/hashes integradas em ordem. 12/16 subetapas N6 com entrega de implementação; próxima N6.13. Estado homologation_pending; testes/builds/prova de host N7, sem PASS, release ou alteração real de dados. CLOSE-17/19/20/21 e J17/J19 aguardam aceite.
+
+
+## N6.13–N6.16 — encerramento de desenvolvimento (11/12/2026)
+[Checkpoint N6.13–16](V6_N6_13_16_IMPLEMENTATION_CHECKPOINT.md) e [matriz de jornadas N6.16](V6_N6_16_JOURNEY_AUDIT.md). 16/16 subetapas com entrega de implementação, **homologation_pending**. CLOSE-17/19/20/21, R-V6-01/10/11/12, UI01–14 e J01–19 aguardam prova e correções no N7. Nenhum teste, build, prova real ou release executado nesta rodada. Próxima etapa N7; nenhuma dispensa de requisitos.
