@@ -89,7 +89,8 @@ namespace MagicArchive.Setup
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new SetupMainForm(opts));
+            if (opts.ContainsKey("library-transfer")) Application.Run(new LibraryTransferForm(opts));
+            else Application.Run(new SetupMainForm(opts));
             return 0;
         }
 
@@ -511,6 +512,14 @@ namespace MagicArchive.Setup
             }
         }
 
+        internal static ProcessResult RunNativeTransfer(Dictionary<string,string> opts, Dictionary<string,object> request)
+        {
+            string target=opts.ContainsKey("target")?Path.GetFullPath(opts["target"]):DefaultRuntimeDir();
+            string script=LocateRuntimeScript("library-transfer-native.mjs",target);
+            if(script==null)return new ProcessResult{ExitCode=2,Stdout="",Stderr="Broker de transferência indisponível; instale o runtime V6."};
+            return RunNodeCommand(new List<string>{QuoteWin32Arg(script)},new JavaScriptSerializer().Serialize(request),Timeout.Infinite);
+        }
+
         public static ProcessResult RunMaintenance(Dictionary<string, string> opts, string action, string channel = "stable", string tag = null, string scriptRoot = null)
         {
             string target = opts.ContainsKey("target") ? Path.GetFullPath(opts["target"]) : DefaultRuntimeDir();
@@ -698,7 +707,7 @@ namespace MagicArchive.Setup
             }
         }
 
-        internal static ProcessResult RunNodeCommand(List<string> rawArgs, string stdin = null)
+        internal static ProcessResult RunNodeCommand(List<string> rawArgs, string stdin = null, int timeoutMs = 120000)
         {
             var psi = new ProcessStartInfo("node", string.Join(" ", rawArgs.ToArray()))
             {
@@ -745,7 +754,7 @@ namespace MagicArchive.Setup
                 proc.BeginErrorReadLine();
                 if (stdin != null) { proc.StandardInput.Write(stdin); proc.StandardInput.Close(); }
 
-                if (!proc.WaitForExit(120000))
+                if (!proc.WaitForExit(timeoutMs))
                 {
                     try { proc.Kill(); } catch { }
                     try { proc.CancelOutputRead(); } catch { }
@@ -1202,6 +1211,98 @@ namespace MagicArchive.Setup
         }
     }
 
+    public sealed class LibraryTransferForm : Form
+    {
+        private readonly Dictionary<string,string> opts;
+        private readonly TextBox data,bundle,log;
+        private readonly DataGridView roots;
+        private readonly Button export,preview,import,chooseRoot;
+        private readonly Label status;
+        private readonly TableLayoutPanel layout;
+        private string previewHash;
+        private bool busy,filling;
+        public LibraryTransferForm(Dictionary<string,string> options)
+        {
+            opts=new Dictionary<string,string>(options);
+            Text="MagicArchive · Transferência offline"; Width=850; Height=730; MinimumSize=new Size(720,600); StartPosition=FormStartPosition.CenterScreen;
+            layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=7,Padding=new Padding(12)};
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,74));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,40));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,78));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,30));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,60));
+            Controls.Add(layout);
+            layout.Controls.Add(new Label{Dock=DockStyle.Fill,Text="Feche o Core e a demonstração antes de transferir. Exportação: informe uma pasta de pacote que ainda não exista. Importação: escolha uma pasta de dados nova/vazia, nunca a Biblioteca existente. O pacote é privado e não deve ser compartilhado sem revisão."},0,0);
+            data=new TextBox{Dock=DockStyle.Fill,Text=opts.ContainsKey("data")?opts["data"]:Program.DefaultDataDir()};
+            bundle=new TextBox{Dock=DockStyle.Fill};
+            layout.Controls.Add(PathRow("Dados",data),0,1);layout.Controls.Add(PathRow("Pacote",bundle),0,2);
+            roots=new DataGridView{Dock=DockStyle.Fill,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.CellSelect};
+            roots.Columns.Add(new DataGridViewTextBoxColumn{Name="project",HeaderText="Projeto",ReadOnly=true,FillWeight=35});
+            roots.Columns.Add(new DataGridViewTextBoxColumn{Name="root",HeaderText="Pasta do clone (mapeie cada projeto)",FillWeight=65});
+            layout.Controls.Add(roots,0,3);
+            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};
+            chooseRoot=new Button{Text="Escolher pasta do clone",AutoSize=true};
+            export=new Button{Text="Exportar",AutoSize=true};
+            preview=new Button{Text="Prévia de importação",AutoSize=true};
+            import=new Button{Text="Importar prévia confirmada",AutoSize=true,Enabled=false};
+            actions.Controls.AddRange(new Control[]{chooseRoot,export,preview,import});layout.Controls.Add(actions,0,4);
+            status=new Label{Dock=DockStyle.Fill,Text="Nenhuma operação executada."};layout.Controls.Add(status,0,5);
+            log=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false};layout.Controls.Add(log,0,6);
+            data.TextChanged+=(s,e)=>InvalidatePreview();bundle.TextChanged+=(s,e)=>{if(!busy){filling=true;roots.Rows.Clear();filling=false;}InvalidatePreview();};
+            roots.CellValueChanged+=(s,e)=>InvalidatePreview();roots.CurrentCellDirtyStateChanged+=(s,e)=>{if(roots.IsCurrentCellDirty)roots.CommitEdit(DataGridViewDataErrorContexts.Commit);};
+            chooseRoot.Click+=(s,e)=>{if(roots.CurrentRow==null)return;using(var pick=new FolderBrowserDialog()){pick.Description="Selecione o clone correspondente ao projeto";if(pick.ShowDialog(this)==DialogResult.OK)roots.CurrentRow.Cells["root"].Value=pick.SelectedPath;}};
+            export.Click+=async(s,e)=>await Execute("export");
+            preview.Click+=async(s,e)=>await Execute("preview");
+            import.Click+=async(s,e)=>await Execute("import");
+            FormClosing+=(s,e)=>{if(busy){e.Cancel=true;status.Text="Operação ativa; não interrompa a escrita.";}};
+            UpdateButtons();
+        }
+        private Control PathRow(string label,TextBox field){
+            var row=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3};
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,76));row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));
+            row.Controls.Add(new Label{Text=label,Anchor=AnchorStyles.Left,AutoSize=true},0,0);row.Controls.Add(field,1,0);
+            var pick=new Button{Text="Selecionar…",Dock=DockStyle.Fill};row.Controls.Add(pick,2,0);
+            pick.Click+=(s,e)=>{if(busy)return;using(var dialog=new FolderBrowserDialog()){if(Directory.Exists(field.Text))dialog.SelectedPath=field.Text;if(dialog.ShowDialog(this)==DialogResult.OK)field.Text=dialog.SelectedPath;}};
+            return row;
+        }
+        private void InvalidatePreview(){if(filling)return;previewHash=null;UpdateButtons();}
+        private void UpdateButtons(){data.Enabled=bundle.Enabled=roots.Enabled=chooseRoot.Enabled=export.Enabled=preview.Enabled=!busy;import.Enabled=!busy&&previewHash!=null;}
+        private Dictionary<string,string> ReadRoots(){
+            roots.EndEdit();var map=new Dictionary<string,string>();
+            foreach(DataGridViewRow row in roots.Rows){string id=Convert.ToString(row.Cells["project"].Value),path=Convert.ToString(row.Cells["root"].Value).Trim();if(path.Length>0)map.Add(id,path);}
+            return map;
+        }
+        private void FillRoots(Dictionary<string,object> receipt,Dictionary<string,string> prior){
+            object value;if(!receipt.TryGetValue("projectBindings",out value))return;
+            var items=value as System.Collections.IEnumerable;if(items==null)return;
+            filling=true;
+            try{roots.Rows.Clear();foreach(object item in items){var binding=item as Dictionary<string,object>;if(binding==null||!binding.ContainsKey("projectId"))continue;string id=Convert.ToString(binding["projectId"]),path;prior.TryGetValue(id,out path);roots.Rows.Add(id,path??"");}}
+            finally{filling=false;}
+        }
+        private async Task Execute(string action){
+            if(busy)return;
+            Dictionary<string,string> map;try{map=ReadRoots();}catch(Exception ex){status.Text=ex.Message;return;}
+            bool mutates=action=="export"||action=="import";
+            if(action=="import"&&previewHash==null){status.Text="Gere uma prévia válida antes de importar.";return;}
+            if(mutates&&MessageBox.Show("Confirmar "+(action=="export"?"exportação":"importação da prévia exata")+"?\r\nDados: "+data.Text+"\r\nPacote: "+bundle.Text,"Confirmação local",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+            var request=new Dictionary<string,object>{{"action",action},{"data",data.Text.Trim()},{"bundle",bundle.Text.Trim()},{"roots",action=="export"?new Dictionary<string,string>():map},{"confirm",mutates}};
+            if(action=="import")request["previewHash"]=previewHash;
+            previewHash=null;busy=true;UpdateButtons();status.Text="Executando "+action+"; mantenha a janela aberta.";
+            try{
+                var result=await Task.Run(()=>Program.RunNativeTransfer(opts,request));
+                log.Text=result.ExitCode==0?result.Stdout:result.Stderr;
+                if(result.ExitCode!=0){status.Text="Operação recusada ou interrompida. Consulte os detalhes antes de repetir.";return;}
+                var serializer=new JavaScriptSerializer{MaxJsonLength=16*1024*1024};
+                var receipt=serializer.Deserialize<Dictionary<string,object>>(result.Stdout);
+                if(action=="preview"){FillRoots(receipt,map);object ready,hash;if(receipt.TryGetValue("ready",out ready)&&ready is bool&&(bool)ready&&receipt.TryGetValue("previewHash",out hash))previewHash=Convert.ToString(hash);status.Text=previewHash==null?"Mapeie os clones e resolva conflitos; gere nova prévia.":"Prévia válida. Revise os dados antes de confirmar.";}
+                else{status.Text="Recibo emitido; consulte os detalhes. Nenhum arquivo do clone é sobrescrito pela importação.";}
+            }catch(Exception ex){status.Text="Resultado não confirmado. "+ex.Message;}
+            finally{busy=false;UpdateButtons();}
+        }
+    }
+
     public sealed class UpdateMaintenanceForm : Form
     {
         private readonly Dictionary<string,string> opts;
@@ -1293,7 +1394,8 @@ namespace MagicArchive.Setup
             var btnRecover = new Button { Text = "Recuperar registro do plugin", Location = new Point(24, 198), Width = 516, Height = 36 };
 
             var btnUpdates = new Button { Text = "Edições e estado da atualização", Location = new Point(24, 242), Width = 516, Height = 36 };
-            var btnStop = new Button { Text = "Parar Core com segurança", Location = new Point(24, 286), Width = 516, Height = 36 };
+            var btnStop = new Button { Text = "Parar Core com segurança", Location = new Point(24, 286), Width = 248, Height = 36 };
+            var btnTransfer = new Button { Text = "Transferir biblioteca (offline)", Location = new Point(292, 286), Width = 248, Height = 36 };
             _log = new TextBox
             {
                 Multiline = true,
@@ -1350,7 +1452,8 @@ namespace MagicArchive.Setup
                 await RunActionAsync("Parada cooperativa", () => Program.RunMaintenance(_opts,"stop"));
             };
             btnUpdates.Click += (s,e) => { using(var editions = new UpdateMaintenanceForm(_opts)) editions.ShowDialog(this); };
-            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, btnRecover, btnUpdates, btnStop, _log });
+            btnTransfer.Click += (s,e)=>{using(var transfer=new LibraryTransferForm(_opts))transfer.ShowDialog(this);};
+            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, btnRecover, btnUpdates, btnStop, btnTransfer, _log });
         }
 
         private async Task RunActionAsync(string label, Func<ProcessResult> work)
