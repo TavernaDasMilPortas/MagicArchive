@@ -1538,8 +1538,8 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'POST' && u.pathname === '/api/metrics/settings') {
       if (!actor.admin) return json(res, 403, { error: 'Metrics opt-in settings require local user token' });
-      const a = await body(req);
-      return json(res, 200, metrics.setOptIn(project, a.optIn !== false));
+      const a = assertShape(await body(req),['optIn']);if(typeof a.optIn!=='boolean')throw new CommandError('INVALID_INPUT','Explicit boolean consent required',400);
+      return json(res, 200, metrics.setOptIn(project,a.optIn));
     }
     if (req.method === 'DELETE' && u.pathname === '/api/metrics/telemetry') {
       if (!actor.admin) return json(res, 403, { error: 'Purging telemetry requires local user token' });

@@ -5,6 +5,7 @@ import {decodeDesk,groups,pages,pageForSurface,pageForItem,label,type Desk,type 
 import {ExpeditionPanel} from './ExpeditionPanel';
 import {FoundationWorkbench} from './FoundationWorkbench';
 import {LearningWorkbench} from './LearningWorkbench';
+import {SettingsWorkbench} from './SettingsWorkbench';
 import {ObservatoryWorkbench} from './ObservatoryWorkbench';
 import {ChronicleWorkbench} from './ChronicleWorkbench';
 import {LibraryWorkbench} from './LibraryWorkbench';
@@ -45,6 +46,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
   engine.current=h;
   return()=>{generation.current++;searchEpoch.current++;unsub();h.destroy();engine.current=null;transport.current=null;contextRef.current=null;};
  },[baseUrl,token,projectId,provided]);
+ useEffect(()=>{if(!active||!pin||!transport.current){setTheme('arcane');return}let live=true;const t=transport.current;void t.callTool('portal_get_operational_settings',{expectedProjectId:pin}).then(raw=>{const v=raw as {structuredContent?:{projectId?:string;settings?:{theme?:Theme}},content?:{text?:string}[],isError?:boolean};const data=v.structuredContent??JSON.parse(v.content?.[0]?.text??'null');if(live&&!v.isError&&data?.projectId===pin&&themes.includes(data.settings?.theme))setTheme(data.settings.theme)}).catch(()=>{});return()=>{live=false}},[active,pin]);
  useEffect(()=>{
   if(!active||!pin||!transport.current){setLoading(false);setDesk(null);return;}
   const epoch=++generation.current,t=transport.current;setLoading(true);setDesk(null);setError('');
@@ -101,7 +103,8 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
     {active&&pin&&transport.current&&loc.page==='foundation'&&<FoundationWorkbench key={pin} projectId={pin} transport={transport.current}/>}
     {active&&pin&&transport.current&&loc.page==='missions'&&!detail&&<ExpeditionPanel key={pin+':'+(loc.missionId??'new')} projectId={pin} missionId={loc.missionId} transport={transport.current} onChanged={()=>setStamp(n=>n+1)} onSelect={id=>go({page:'missions',missionId:id})}/>}
     {active&&desk&&(loc.page==='home'||loc.page==='inbox'||loc.page==='missions')&&<div className="aa-actions"><Button disabled={!cursors.length} onClick={()=>{const prev=cursors.at(-1)??null;setCursors(x=>x.slice(0,-1));setCursor(prev)}}>Página anterior</Button><Button disabled={!desk.missions.nextCursor||loading} onClick={()=>{setCursors(x=>[...x,cursor]);setCursor(desk.missions.nextCursor??null)}}>Próxima página de missões</Button></div>}
-    {loc.page==='settings'&&<Panel title="Aparência"><label>Tema <select aria-label="Tema" value={theme} onChange={e=>setTheme(e.target.value as Theme)}>{themes.map(t=><option key={t} value={t}>{{arcane:'Arcano escuro',light:'Claro',host:'Host (quando fornecido)',contrast:'Alto contraste'}[t]}</option>)}</select></label><p className="aa-muted">O tema do host é usado somente quando fornece cores válidas; alto contraste e redução de movimento do sistema são respeitados. Configurações operacionais completas: N6.</p></Panel>}
+    {active&&pin&&transport.current&&loc.page==='settings'&&<SettingsWorkbench key={pin} projectId={pin} transport={transport.current} onTheme={setTheme} onChanged={()=>setStamp(n=>n+1)}/>}
+    {!active&&loc.page==='settings'&&<Panel title="Aparência local"><label>Tema <select aria-label="Tema" value={theme} onChange={e=>setTheme(e.target.value as Theme)}>{themes.map(t=><option key={t} value={t}>{{arcane:'Arcano escuro',light:'Claro',host:'Host (quando fornecido)',contrast:'Alto contraste'}[t]}</option>)}</select></label><p className="aa-muted">O tema do host é usado somente quando fornece cores válidas; alto contraste e redução de movimento do sistema são respeitados. Vincule um projeto para carregar e salvar preferências operacionais.</p></Panel>}
     {loc.page==='diagnostics'&&<Panel title="Diagnóstico"><p>Transporte: {provided?.mode??(token?'HTTP local':'MCP Apps')}</p><p>Estado: {uiState} · {connection}</p><p>Core: {ctx?.activation?.coreOnline===false?'Offline':active?'Consulta autorizada':'Não verificado'}</p><p className="aa-muted">Nenhuma credencial é exibida. Diagnóstico e recuperação completos serão integrados em N6.</p><Button onClick={refresh}>Consultar conexão</Button></Panel>}
     {active&&pin&&transport.current&&loc.page==='observatory'&&<ObservatoryWorkbench key={pin} projectId={pin} transport={transport.current}/>}
     {active&&current.owner&&loc.page!=='missions'&&loc.page!=='library'&&!learningPage&&loc.page!=='foundation'&&loc.page!=='settings'&&loc.page!=='diagnostics'&&loc.page!=='observatory'&&<Notice>Fluxos administrativos completos deste ambiente pertencem ao {current.owner}. As consultas disponíveis usam registros reais; operações ainda não migradas não são simuladas.</Notice>}
