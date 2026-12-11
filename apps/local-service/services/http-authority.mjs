@@ -172,6 +172,7 @@ const groups=[
     "effect": "bounded_inspection_or_advice",
     "paths": [
       "/api/delegations/suggest",
+      "/api/v1/diagnostics/probe",
       "/api/v1/observatory/report",
       "/api/v1/chronicle/list",
       "/api/v1/chronicle/replay",
@@ -285,6 +286,7 @@ const fixedReads=new Set([
   "/api/v1/global-guild/version",
   "/api/v1/human-intents",
   "/api/v1/learning",
+  "/api/v1/diagnostics/report",
   "/api/v1/settings/operational",
   "/api/v1/learning-workbench",
   "/api/v1/learning/classify",

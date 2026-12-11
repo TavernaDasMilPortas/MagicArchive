@@ -268,6 +268,7 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
   portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
+  portal_diagnostic_action:new Set(['expectedProjectId','action']),
   portal_get_operational_settings:new Set(['expectedProjectId']),
   portal_observatory_report:new Set(['expectedProjectId','missionId']),
   portal_chronicle_action:new Set(['expectedProjectId','action','payload']),
@@ -625,6 +626,15 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       const payload=JSON.parse(result.content[0].text);
       if(payload.intent&&(payload.intent.projectId!==pinned||payload.intent.preview.missionId!==args.missionId||payload.intent.preview.taskId!==args.taskId))throw Error('PORTAL_PROJECT_MISMATCH');
       return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
+    }
+    case 'portal_diagnostic_action': {
+      if(args.expectedProjectId!==pinned||!['report','host','database'].includes(args.action))throw Error('INVALID_DIAGNOSTIC_ACTION');
+      if(args.action!=='report')return callTool('probe_native_diagnostics',{kind:args.action});
+      try{return await callTool('get_native_diagnostics',{});}catch{
+        const lock=inspectOrphanLock(verified.data);
+        const payload={projectId:pinned,scope:'offline_local_metadata',coreOnline:false,sources:[{id:'core',available:false,status:'unreachable'},{id:'service_lock',available:true,status:lock.status??'missing',archiveEligible:lock.canArchive===true},{id:'setup',available:true,status:findInstalledSetupExe(opts.installRoot,verified.data)?'available':'unavailable'}],issues:[{id:'offline',severity:'blocking',title:'Core não consultável',hint:'Use o Setup local para revisar o serviço. Nenhuma instância ou journal foi alterado.'}],records:[],partial:true,executionAuthorized:false};
+        return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
+      }
     }
     case 'portal_get_operational_settings': {if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');return callTool('get_operational_settings',{});}
     case 'portal_observatory_report': {if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');return callTool('get_native_observatory',args.missionId?{missionId:args.missionId}:{});}

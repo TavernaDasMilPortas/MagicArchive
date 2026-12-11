@@ -266,6 +266,11 @@ export class LocalHttpTransport implements PortalTransport {
         const payload=post?{...v,dialog:{launched:false,reason:'local_http_no_gui'}}:v;
         return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
       }
+      if(name==='portal_diagnostic_action'){
+        if(args.expectedProjectId!==this.projectId||!['report','host','database'].includes(String(args.action)))throw Error('INVALID_DIAGNOSTIC_ACTION');
+        const report=args.action==='report',res=await fetch(this.baseUrl+'/api/v1/diagnostics/'+(report?'report':'probe')+q,{headers,method:report?'GET':'POST',...(report?{}:{body:JSON.stringify({kind:args.action})}),redirect:'error',signal:AbortSignal.timeout(60000)});
+        const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
+      }
       if(name==='portal_get_operational_settings'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const res=await fetch(this.baseUrl+'/api/v1/settings/operational'+q,{headers,redirect:'error',signal:AbortSignal.timeout(30000)});
