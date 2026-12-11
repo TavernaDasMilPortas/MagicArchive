@@ -305,6 +305,7 @@ const fixedReads=new Set([
   "/api/v1/expedition/desk",
   "/api/v1/pilot/evidence",
   "/api/v1/portal/desk",
+  "/api/v1/portal/extras",
   "/api/v1/policy/task-authorizations",
   "/api/v1/project-identity",
   "/api/v1/promotion-gates",
