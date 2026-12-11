@@ -630,7 +630,7 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       if(!Object.hasOwn(routes,args.action))throw Error('INVALID_EXTRAS_ACTION');
       const [tool,keys]=routes[args.action];
       if(Object.keys(args.payload).some(k=>!keys.includes(k)))throw Error('INVALID_EXTRAS_FIELDS');
-      return callTool(tool,args.payload);
+      return callTool('command_arcane_extras',{action:args.action,payload:args.payload});
     }
     case 'portal_read_extras': {
       if(args.expectedProjectId!==pinned||!['codex','research','operations','checkers','genealogy','incidents'].includes(args.section))throw Error('INVALID_EXTRAS_SCOPE');
