@@ -140,6 +140,7 @@ if(existsSync(join(data,'restore-recovery.json')))throw Error('Restore recovery 
 if(existsSync(join(data,'updates','update.lock'))&&(demo||!bootJob?.id||bootMaintenance.jobId!==bootJob.id||process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id))throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
 // Own the data directory before opening/migrating SQLite or creating tokens.
 const lockHandle = acquireServiceLock(data, { demo, port });
+if(existsSync(join(data,'library-import-recovery.json'))){lockHandle.release();throw Error('Library import recovery is pending; reconcile offline before starting the Core');}
 const cleanupLock = () => lockHandle.release();
 process.on('exit', cleanupLock);
 const tokenPath = join(data, demo ? 'demo-token' : 'token');
