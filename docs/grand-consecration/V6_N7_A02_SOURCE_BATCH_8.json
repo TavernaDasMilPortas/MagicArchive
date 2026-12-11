@@ -1,0 +1,176 @@
+{
+  "baseline": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "batch": 8,
+  "files": [
+    {
+      "path": "scripts/project-bootstrap.mjs",
+      "blob": "ecc169be2cb8762da8be37b5a9c8028208480902",
+      "bytes": 10063,
+      "lineCount": 270,
+      "imports": [
+        "../apps/local-service/migrations.mjs",
+        "../apps/local-service/services/project-activation.mjs",
+        "../packages/domain/index.mjs",
+        "../packages/project-kit/safe-path.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/local-service/migrations.mjs",
+          "names": [
+            "applyMigrations"
+          ]
+        },
+        {
+          "from": "apps/local-service/services/project-activation.mjs",
+          "names": [
+            "openProjectActivations",
+            "readLocalAdminSecret"
+          ]
+        },
+        {
+          "from": "packages/domain/index.mjs",
+          "names": [
+            "id"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "writeAtomicSafe"
+          ]
+        }
+      ],
+      "exports": [
+        "canonicalWorkspaceRoot",
+        "computeProjectId",
+        "detectLegacyProjectArtifacts",
+        "provisionActivatedProjectConfig",
+        "resolveAuthorizedProject",
+        "listAuthorizedProjects",
+        "getProjectActivationSummary",
+        "requestProjectConsentForWorkspace",
+        "confirmActivationFromTrustedLocalUi"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/release/build-release.mjs",
+      "blob": "db18ea809a5ff599d1785edc269d5a2e4a58b1b7",
+      "bytes": 8649,
+      "lineCount": 224,
+      "imports": [
+        "./provenance.mjs",
+        "./build-installer.mjs",
+        "../build-native-portal.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/release/provenance.mjs",
+          "names": [
+            "releaseProvenance"
+          ]
+        },
+        {
+          "from": "scripts/release/build-installer.mjs",
+          "names": [
+            "buildWindowsInstaller"
+          ]
+        },
+        {
+          "from": "scripts/build-native-portal.mjs",
+          "names": [
+            "buildNativePortal"
+          ]
+        }
+      ],
+      "exports": [
+        "REQUIRED_RELEASE_FILES",
+        "createZipArchive",
+        "buildRelease"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/setup-runtime.mjs",
+      "blob": "9319beabe8c9ce82edf9254455101f9cae9a8777",
+      "bytes": 41478,
+      "lineCount": 1051,
+      "imports": [
+        "./companion-install.mjs",
+        "./service-lock.mjs",
+        "./arcane-theme.mjs",
+        "../packages/project-kit/safe-path.mjs",
+        "./auto-update.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/companion-install.mjs",
+          "names": [
+            "installCompanion",
+            "inspectCompanionState"
+          ]
+        },
+        {
+          "from": "scripts/service-lock.mjs",
+          "names": [
+            "inspectOrphanLock",
+            "archiveOrphanLock",
+            "isProcessAlive",
+            "readLiveServiceLock",
+            "assertServiceStopped"
+          ]
+        },
+        {
+          "from": "scripts/arcane-theme.mjs",
+          "names": [
+            "applyArcaneTheme"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "normalizeSafeRelPath",
+            "resolveSafeProjectPath",
+            "ensureSafeDirectory"
+          ]
+        }
+      ],
+      "exports": [
+        "computeRuntimeFingerprint",
+        "verifyInstalledRuntime",
+        "OFFICIAL_AGY_ORIGIN",
+        "OFFICIAL_AGY_DOCS_URL",
+        "OFFICIAL_AGY_DOWNLOAD_URL",
+        "findAgyCli",
+        "installOfficialAgyCli",
+        "registerGlobalAntigravityMcp",
+        "requestCooperativeCoreStop",
+        "runMaintenance",
+        "ensureCoreStartedAndVerified",
+        "createWindowsShortcuts",
+        "runSafeRepair",
+        "inspectEnvironment",
+        "runPostInstall"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/start-pilot.ps1",
+      "blob": "c7ae482fb4cad7ab81374b08687c94acfaea5a96",
+      "bytes": 13555,
+      "lineCount": 185,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    }
+  ]
+}
