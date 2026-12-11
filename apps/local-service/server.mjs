@@ -360,7 +360,7 @@ const learningCuration=openLearningCuration(store.db,{learning,history:entityHis
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
 const academyActivation=openAcademyActivation({data,rootFor,history:entityHistory,inspection:missionInspection,candidatesFor:p=>store.replay(p).candidates});
-const chronicle=openChronicle(store.db,{store,history:entityHistory,curation:learningCuration,foundationFor:p=>getFoundationStatus(store.db,p,{recover:false}),evolutionFor:p=>{const v=listIncrementalEvolutions(store.db,p,{});return Array.isArray(v)?{items:v}:v}});
+const chronicle=openChronicle(store.db,{store,history:entityHistory,curation:learningCuration,foundationFor:p=>getFoundationStatus(store.db,p,{recover:false}),evolutionFor:p=>{const v=listIncrementalEvolutions(store.db,p,{});return Array.isArray(v)?{items:v}:{...v,truncated:v.nextOffset!==null}}});
 const arcaneLibrary=openArcaneLibrary({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p),history:entityHistory,curation:learningCuration,forge:toolForge,arsenal,knowledge:knowledgeIndex,guardiansFor:()=>listCheckers(),temporaryFor:ctx=>temporaryMages.listForDesk(ctx,{limit:60}),contractCandidatesFor:ctx=>contractCandidates.list(ctx),missionFor:(ctx,id)=>missions.read(ctx,id),scopeAllows});
 const academySuccessors=openAcademySuccessors({data,history:entityHistory,curation:learningCuration,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection});
 
