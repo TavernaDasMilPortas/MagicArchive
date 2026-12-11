@@ -168,7 +168,7 @@ $btnReview.Text = '4. Revisar proposta'
 $btnReview.Location = New-Object System.Drawing.Point(556, 552)
 $btnReview.Size = New-Object System.Drawing.Size(156, 34)
 $btnReview.Add_Click({
-  $txtPreview.Text = 'Abra o painel Fundação no dashboard do projeto correto. Confira os critérios de aceite e o diff. Aprovação e materialização são decisões separadas; este assistente não executa nenhuma delas.'
+  $txtPreview.Text = 'Abra a Fundação na Biblioteca Arcana do Antigravity, no projeto correto. Confira os critérios de aceite e o diff. Aprovação e materialização são decisões separadas; este assistente não executa nenhuma delas.'
 })
 $form.Controls.Add($btnReview)
 
