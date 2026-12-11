@@ -1803,9 +1803,10 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       let matVersion = 1;
       let matHash = null;
       if (existsSync(skillTarget) && !upgradeSkillSet.has(spec.id)) {
-        const actual=hash(readFileSync(skillTarget, 'utf8'));
-        const previous=session.materialization?.materializedDefinitions?.find(d=>d.id===spec.id);
-        const trusted=session.materialization?.managedFileHashes?.[skillRel]===actual;
+        const actual=hash(readFileSync(skillTarget));
+        const previous=session.materialization?.materializedDefinitions?.find(d=>d.id===spec.id&&d.targetKind==='skill');
+        const trusted=previous?.artifactHash===actual||session.materialization?.managedFileHashes?.[skillRel]===actual;
+        if(nextManagedHashes[skillRel]!==actual)delete nextManagedHashes[skillRel];
         matVersion=trusted&&previous?previous.version:1;
         matHash=trusted&&previous?previous.packageHash:actual;
       } else {
@@ -1846,6 +1847,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
         title: spec.title,
         targetKind: 'skill',
         skillPath: skillRel,
+        artifactHash: hash(readFileSync(skillTarget)),
         version: matVersion,
         packageHash: matHash
       });

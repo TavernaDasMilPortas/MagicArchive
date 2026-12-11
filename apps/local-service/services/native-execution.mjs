@@ -44,7 +44,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   const managed=d.managedBinding?.kind==='expedition_task_contract'?guardManaged?.(ctx,d.missionId,d.delegationId):null;
   if(d.managedBinding&&!managed)fail('POLICY_DENIED','Managed reservation requires the live expedition authority fence',403);
   const task=m.plan.tasks.find(t=>t.id===d.taskId);
-  if(!task||resumed.acceptedTaskIds.includes(d.taskId)||resumed.blockingTaskIds.includes(d.taskId)||task.dependsOn.some(x=>!resumed.acceptedTaskIds.includes(x))||!Array.isArray(d.writeScope)||(d.writeScope.length!==0&&!managed)||managed?.work.mode==='direct')fail('POLICY_DENIED','Only authorized unblocked read-only task can use CLI transport',403);
+  if(!task||resumed.acceptedTaskIds.includes(d.taskId)||resumed.blockingTaskIds.includes(d.taskId)||(resumed.authorityBlockedTaskIds??[]).includes(d.taskId)||task.dependsOn.some(x=>!resumed.acceptedTaskIds.includes(x))||!Array.isArray(d.writeScope)||(d.writeScope.length!==0&&!managed)||managed?.work.mode==='direct')fail('POLICY_DENIED','Only authorized unblocked read-only task can use CLI transport',403);
   if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.missionId!==d.missionId||d.policyReceipt?.planVersion!==m.planVersion||d.policyReceipt?.targetHash!==m.plan.hash)fail('POLICY_DENIED','Current policy receipt required',403);
   requireCoreAction(ctx,{operationKind:'delegation.reserve',missionId:d.missionId,planVersion:m.planVersion,targetHash:m.plan.hash});
   policyApprovals.guardTaskAuthority(ctx,{missionId:d.missionId,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId},d.policyReceipt.taskAuthority??{});
@@ -122,10 +122,10 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   const at=clock(),instanceId='inst-'+digest(id).slice(0,24),request={projectId:p,dispatchId:id,binding:fresh.binding,bindingHash:digest(fresh.binding),provenance:'core_native_dispatch_intent',hostExecutionVerified:false};
   db.prepare('INSERT INTO adapter_dispatches VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(p,id,fresh.binding.missionId,fresh.binding.parentRunId??'run-'+digest(id).slice(0,24),fresh.binding.taskId,instanceId,fresh.binding.specialistId,'custom_agent','native_cli_observed','dispatch_intent',0,digest(fresh.binding.brief),JSON.stringify(request),null,null,at,at);
   const controller=new AbortController();running.set(id,controller);
-  void execute(p,id,ctx,fresh,executable,root,controller).finally(()=>running.delete(id));
+  void execute(p,id,ctx,fresh,executable,root,controller,intent.expiresAt).finally(()=>running.delete(id));
   return view(row(p,id));
  }
- async function execute(p,id,ctx,fresh,executable,root,controller){
+ async function execute(p,id,ctx,fresh,executable,root,controller,approvalExpiresAt){
   let scratch=null,scratchIdentity=null,hostResult=null,hostAttempted=false;
   try{
    const {binding,definition}=fresh,reviewSpec=binding.review?{requestId:binding.review.requestId,revision:binding.review.revision,evidenceRefs:binding.review.evidenceRefs}:null,base=ensureSafeDirectory(dataDir,'native-runs');scratch=mkdtempSync(join(base,'run-'));scratchIdentity=lstatSync(scratch);
@@ -147,6 +147,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
     if(controller.signal.aborted)fail('POLICY_DENIED','Cancelled before model invocation',403);
     const {missionRevision:before,...expected}=binding,{missionRevision:after,...current}=prepare(ctx,binding.delegationId,reviewSpec,binding.modelSelection).binding;
     if(digest(expected)!==digest(current))fail('REVISION_CONFLICT','Live authority changed during discovery',409);
+    if(!Number.isFinite(approvalExpiresAt)||now()>=approvalExpiresAt)fail('REVISION_CONFLICT','Native approval expired during discovery',409);
     const updated=db.prepare("UPDATE adapter_dispatches SET status='running',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='dispatch_intent'").run(clock(),p,id);
     if(updated.changes!==1)fail('REVISION_CONFLICT','Dispatch intent no longer active',409);
     hostAttempted=true;
@@ -154,6 +155,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    const prompt=['Read-only MagicArchive task. Use only the copied files; do not edit or execute commands. Return findings and exact file references, not an acceptance decision.',JSON.stringify(binding.brief),...(binding.review?['Council question: '+binding.review.question,'Verified evidence IDs: '+binding.review.evidenceRefs.join(', ')]:[]),'Files: '+binding.files.map(f=>f.path).join(', '),...(binding.managedContribution?['Propose bounded text edits as data only, with path, expectedBaseHash and content. Do not write files. Allowed exact proposed write paths: '+binding.managedContribution.writeScope.join(', '),'Preimage hashes: '+JSON.stringify(binding.files.map(f=>({path:f.path,sha256:f.sha256})))]:[])].join('\n');
    if(invoke!==invokeDocumentedAgy)beginInvocation();
    hostResult=await invoke({executable,workspace:scratch,agentName,prompt,signal:controller.signal,modelId:binding.modelSelection.modelId,effort:binding.modelSelection.effort,onInvocation:invoke===invokeDocumentedAgy?beginInvocation:()=>{}});
+   if(controller.signal.aborted){settle(p,id,'recovery_required',{reason:'cancelled_host_effect_unverified',invocationAttempted:hostAttempted,hostExecutionVerified:false});return}
    if(hostResult.state==='completed'&&(hostResult.hostExecutionVerified!==true||invoke!==invokeDocumentedAgy)){settle(p,id,'mock_completed',{reason:'fixture_only',hostExecutionVerified:false});return}
    if(hostResult.state!=='completed'){settle(p,id,hostResult.state,{reason:hostResult.reason,hostExecutionVerified:false});return}
    const duplicate=db.prepare("SELECT 1 FROM adapter_dispatches WHERE dispatch_id<>? AND execution_mode='native_cli_observed' AND json_extract(completion_receipt_json,'$.externalRunRef')=? LIMIT 1").get(id,hostResult.externalRunRef);

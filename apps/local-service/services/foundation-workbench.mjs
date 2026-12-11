@@ -6,6 +6,27 @@ import {readIncrementalEvolution,previewIncrementalEvolution,applyIncrementalEvo
 import {authorizeFoundationJob} from './foundation-job-authority.mjs';
 import {requireCoreAction,corePolicyVersion,corePolicyDigest} from './policy.mjs';
 
+// Both native broker and legacy local-user route use the same exact byte fence.
+export function verifyFoundationMaterializedBytes(s,inspection,ctx){
+ const materialization=s?.materialization,defs=materialization?.materializedDefinitions??[];
+ if(!defs.length)fail('REVISION_CONFLICT','Materialized definitions required',409);
+ const expected=new Map(Object.entries(materialization.managedFileHashes??{}).filter(([,h])=>typeof h==='string'));
+ for(const def of defs.filter(d=>['rule','skill'].includes(d.targetKind))){
+  const path=def.targetKind==='rule'?(def.rulePath??def.skillPath):def.skillPath;
+  const exact=def.targetKind==='rule'?'.agents/rules/'+def.id+'.md':'.agents/skills/'+def.id+'/SKILL.md';
+  if(path!==exact)fail('REVISION_CONFLICT','Materialized artifact path missing or invalid',409);
+  // Older retained skills used the actual file hash as packageHash; installed
+  // packages have their file hash recorded in managedFileHashes.
+  const hash=def.artifactHash??expected.get(path)??(def.targetKind==='skill'?def.packageHash:null);
+  if(typeof hash!=='string'||!/^[a-f0-9]{64}$/.test(hash)||expected.has(path)&&expected.get(path)!==hash)fail('REVISION_CONFLICT','Materialized artifact hash missing or changed',409);
+  expected.set(path,hash);
+ }
+ const managed=[...expected],binding=inspection.bind(ctx);
+ if(!managed.length)fail('REVISION_CONFLICT','No materialized files to verify',409);
+ for(let i=0;i<managed.length;i+=16){const part=managed.slice(i,i+16),observed=inspection.run(inspection.validate({paths:part.map(([p])=>p)}),{...ctx,binding});if(observed.complete!==true||observed.files.length!==part.length||new Set(observed.files.map(f=>f.path)).size!==part.length||observed.files.some(f=>part.find(([p])=>p===f.path)?.[1]!==f.sha256))fail('REVISION_CONFLICT','Materialized bytes changed',409);}
+ return managed;
+}
+
 export function openFoundationWorkbench(db,{rootFor,guidance,jobs,inspection}){
  const principal=ctx=>{if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Registered project principal required',403);return identifier(ctx.projectId)};
  const session=p=>getFoundationStatus(db,p,{recover:false}).session;
@@ -52,18 +73,7 @@ export function openFoundationWorkbench(db,{rootFor,guidance,jobs,inspection}){
    const defs=s.materialization.materializedDefinitions??[];
    for(const c of v.confirmations){assertShape(c,['id','evidence','hostType']);identifier(c.id);shortText(c.evidence,1000);if(!['skill','subagent','primary_agent_role','rule'].includes(c.hostType)||!defs.some(d=>d.id===c.id))fail('INVALID_INPUT','Invalid observed definition');const def=defs.find(d=>d.id===c.id);if(['skill','subagent','primary_agent_role','rule'].includes(def.targetKind)&&def.targetKind!==c.hostType)fail('HOST_TYPE_MISMATCH','Confirmation must match the materialized artifact',422);}
    if(new Set(v.confirmations.map(c=>c.id)).size!==v.confirmations.length)fail('INVALID_INPUT','Duplicate definition');
-   // Rules intentionally retained from an older installation may be unmanaged,
-   // but confirmation must still observe the exact materialized bytes.
-   const expected=new Map(Object.entries(s.materialization.managedFileHashes??{}).filter(([,h])=>typeof h==='string'));
-   for(const def of defs.filter(d=>d.targetKind==='rule')){
-    const path=def.rulePath??def.skillPath;
-    if(!path||path!=='.agents/rules/'+def.id+'.md')fail('REVISION_CONFLICT','Materialized rule path missing or invalid',409);
-    const hash=def.artifactHash??expected.get(path);
-    if(typeof hash!=='string'||! /^[a-f0-9]{64}$/.test(hash)||expected.has(path)&&expected.get(path)!==hash)fail('REVISION_CONFLICT','Materialized rule hash missing or changed',409);
-    expected.set(path,hash);
-   }
-   const managed=[...expected],binding=inspection.bind(ctx);
-   for(let i=0;i<managed.length;i+=16){const part=managed.slice(i,i+16),observed=inspection.run(inspection.validate({paths:part.map(([p])=>p)}),{...ctx,binding});if(observed.complete!==true||observed.files.length!==part.length||new Set(observed.files.map(f=>f.path)).size!==part.length||observed.files.some(f=>part.find(([p])=>p===f.path)?.[1]!==f.sha256))fail('REVISION_CONFLICT','Materialized bytes changed',409);}
+   const managed=verifyFoundationMaterializedBytes(s,inspection,ctx);
    proof={materializationHash:digest(s.materialization),observedManagedFiles:managed.length,confirmations:v.confirmations,hostDiscoveryAuthority:'local_human_report_not_native_proof'};
   }else fail('POLICY_DENIED','Unsupported Foundation decision',403);
   return {operationKind:kind,targetId:a.targetId,targetRevision:a.targetRevision,targetHash:digest(proof),foundationInput:v,foundation:proof,reason:a.reason,missionId:null,computedRisk:'R3',policyVersion:corePolicyVersion,policyDigest:corePolicyDigest};

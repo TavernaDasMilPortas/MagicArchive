@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {authenticateHttpPrincipal,authorizeMutation} from './services/http-authority.mjs';
 import {openHumanIntents} from './services/human-intents.mjs';
-import {openFoundationWorkbench} from './services/foundation-workbench.mjs';
+import {openFoundationWorkbench,verifyFoundationMaterializedBytes} from './services/foundation-workbench.mjs';
 import {expeditionDesk} from './services/expedition-desk.mjs';
 import {openExpeditionControl} from './services/expedition-control.mjs';
 import {openExpeditionContributions} from './services/expedition-contributions.mjs';
@@ -2187,6 +2187,7 @@ const server = createServer(async (req, res) => {
       if(!current?.materialization||current.materialization.proposalHash!==current.proposal?.proposalHash)throw new CommandError('POLICY_DENIED','Current materialized Foundation required',403);
       if(a.expectedProposalHash!==undefined&&a.expectedProposalHash!==current.proposal.proposalHash)throw new CommandError('REVISION_CONFLICT','Foundation proposal changed',409);
       requireCoreAction({projectId:project,kind:'local_user',principalId:'local-user'},{operationKind:'foundation.activate',targetHash:current.proposal.proposalHash});
+      verifyFoundationMaterializedBytes(current,missionInspection,{projectId:project,kind:'local_user',principalId:'local-user'});
       const session = confirmFoundationActivation(store.db, project, {
         confirmations: a.confirmations,
         confirmedHostIds: a.confirmedHostIds,

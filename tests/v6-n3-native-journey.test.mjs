@@ -15,7 +15,8 @@ import {buildAgentDefinition,selectContextualMages,detectCatalogCollisions} from
 import {invokeDocumentedAgy,listingContains} from '../packages/adapter-antigravity/cli-transport.mjs';
 const projectId='project-2222333344445555',agent={projectId,kind:'project_agent',principalId:'agent:'+projectId},user={projectId,kind:'local_user',principalId:'local-user'};
 const approve=(broker,i)=>{const v=broker.readForDecision(user,i.intentId);return broker.decide(user,{intentId:v.intentId,expectedRevision:v.revision,previewHash:v.previewHash,decisionNonce:v.decisionNonce,decision:'approve'})};
-function fixture(){
+function fixture({onFindExecutable=()=>{},invokeFixture=null}={}){
+ let clock=Date.now();
  const temp=mkdtempSync(join(tmpdir(),'ma-n3-')),root=join(temp,'project'),dataDir=join(temp,'data');
  mkdirSync(join(root,'Assets','Combat'),{recursive:true});mkdirSync(dataDir);
  writeFileSync(join(root,'Assets','Combat','A.cs'),'class A {}');
@@ -24,13 +25,13 @@ function fixture(){
  entry.definition=buildAgentDefinition(entry,{projectId});
  const entries=[entry],catalogFor=()=>entries,rootFor=()=>root,mission={missionId:'m1',projectId,revision:1,planVersion:1,state:'executing',scope:{included:['Assets/Combat'],excluded:[]},plan:{hash:'a'.repeat(64),tasks:[{id:'t1',title:'Review',dependsOn:[]}]}};
  const missions={resume:()=>({mission,baselineChanged:false,liveBaseline:{hash:'b'.repeat(64)},acceptedTaskIds:[],blockingTaskIds:[]})};
- const d={projectId,missionId:'m1',delegationId:'d1',taskId:'t1',specialistId:entry.id,planVersion:1,state:'reserved',revision:1,leaseId:'lease-1',fencingEpoch:1,leaseExpiresAt:Date.now()+300000,readScope:['Assets/Combat/A.cs'],writeScope:[],goal:'Read',acceptance:'Report',policyReceipt:{policyDigest:corePolicyDigest,policyVersion:corePolicyVersion,missionId:'m1',planVersion:1,targetHash:mission.plan.hash,taskAuthority:{}}};
+ const d={projectId,missionId:'m1',delegationId:'d1',taskId:'t1',specialistId:entry.id,planVersion:1,state:'reserved',revision:1,leaseId:'lease-1',fencingEpoch:1,leaseExpiresAt:clock+900000,readScope:['Assets/Combat/A.cs'],writeScope:[],goal:'Read',acceptance:'Report',policyReceipt:{policyDigest:corePolicyDigest,policyVersion:corePolicyVersion,missionId:'m1',planVersion:1,targetHash:mission.plan.hash,taskAuthority:{}}};
  db.prepare('INSERT INTO delegations VALUES(?,?,?,?,?,?,?,?,?)').run(d.delegationId,projectId,d.missionId,d.planVersion,d.taskId,d.specialistId,d.state,JSON.stringify(d),Date.now());
  const agentProjections=openAgentProjections({rootFor,catalogFor,dataDir});
  const council=openCouncil(db,{validateMission:()=>mission,resolveEvidence:(_,__,refs)=>refs.filter(x=>x==='e1')});
  let revoked=false,invocations=0;
- const nativeExecution=openNativeExecution(db,{missions,policyApprovals:{guardTaskAuthority(){if(revoked)throw Object.assign(Error('Revoked'),{code:'POLICY_DENIED'})}},rootFor,catalogFor,inspection:workspaceInspection(rootFor,{protectedRoots:[dataDir]}),dataDir,findExecutable:()=>process.execPath,invoke:async()=>{invocations++;return {state:'completed',hostExecutionVerified:true,externalRunRef:'forged-run',response:'fixture',summaryDigest:'a'.repeat(64)}}});
- const broker=openHumanIntents(db,{missions,agentProjections,council,nativeExecution});
+ const nativeExecution=openNativeExecution(db,{missions,policyApprovals:{guardTaskAuthority(){if(revoked)throw Object.assign(Error('Revoked'),{code:'POLICY_DENIED'})}},rootFor,catalogFor,inspection:workspaceInspection(rootFor,{protectedRoots:[dataDir]}),dataDir,findExecutable:()=>{onFindExecutable(ms=>{clock+=ms});return process.execPath},now:()=>clock,invoke:async input=>{invocations++;return invokeFixture?invokeFixture(input):{state:'completed',hostExecutionVerified:true,externalRunRef:'forged-run',response:'fixture',summaryDigest:'a'.repeat(64)}}});
+ const broker=openHumanIntents(db,{missions,agentProjections,council,nativeExecution,now:()=>clock});
  return {db,root,dataDir,broker,agentProjections,council,nativeExecution,mission,entries,entry,delegation:d,revoked:()=>{revoked=true},count:()=>invocations,close(){db.close();rmSync(temp,{recursive:true,force:true,maxRetries:5,retryDelay:50})}};
 }
 test('N3: exact projection requires a local decision; candidate is not host discovery; rollback preserves edits',()=>{
@@ -148,5 +149,26 @@ test('N7.A.04: a managed read-only reservation cannot fall back to legacy execut
   f.db.prepare('UPDATE delegations SET body=? WHERE project_id=? AND delegation_id=?').run(JSON.stringify(d),projectId,d.delegationId);
   assert.throws(()=>f.nativeExecution.prepare(agent,d.delegationId),{code:'POLICY_DENIED'});
   assert.equal(f.count(),0);
+ }finally{f.close()}
+});
+
+test('N7.A.03: authority expiring between dispatch and invocation prevents inference even with a live lease',async()=>{
+ const f=fixture({onFindExecutable:advance=>advance(600001)});try{
+  const a=approve(f.broker,f.broker.request(agent,{operationKind:'native.run',targetId:'d1',targetRevision:1,reason:'Expiry fence',idempotencyKey:'expiry-fence'}));
+  const result=f.nativeExecution.start(user,a);
+  await new Promise(resolve=>setImmediate(resolve));
+  const done=f.nativeExecution.read(agent,result.dispatchId);
+  assert.equal(done.state,'not_executed');assert.equal(done.receipt.reason,'REVISION_CONFLICT');assert.equal(done.hostExecutionVerified,false);assert.equal(f.count(),0);
+ }finally{f.close()}
+});
+test('N7.A.04: a late completion after cancellation remains uncertain and cannot be accepted as a completed run',async()=>{
+ let finish;const f=fixture({invokeFixture:()=>new Promise(resolve=>{finish=resolve})});try{
+  const a=approve(f.broker,f.broker.request(agent,{operationKind:'native.run',targetId:'d1',targetRevision:1,reason:'Cancel race',idempotencyKey:'cancel-race'}));
+  const result=f.nativeExecution.start(user,a);assert.equal(result.state,'running');
+  const c=approve(f.broker,f.broker.request(agent,{operationKind:'native.cancel',targetId:result.dispatchId,targetRevision:1,reason:'Stop',idempotencyKey:'stop-race'}));
+  assert.equal(f.nativeExecution.cancel(user,c).state,'cancel_intent');
+  finish({state:'completed',hostExecutionVerified:true,externalRunRef:'fixture-late',response:'late',summaryDigest:'a'.repeat(64)});
+  await new Promise(resolve=>setImmediate(resolve));
+  const done=f.nativeExecution.read(agent,result.dispatchId);assert.equal(done.state,'recovery_required');assert.equal(done.hostExecutionVerified,false);assert.equal(done.receipt.invocationAttempted,true);
  }finally{f.close()}
 });

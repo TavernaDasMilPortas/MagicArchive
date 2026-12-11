@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { applyMigrations } from '../apps/local-service/migrations.mjs';
-import { openFoundationWorkbench } from '../apps/local-service/services/foundation-workbench.mjs';
+import { openFoundationWorkbench,verifyFoundationMaterializedBytes } from '../apps/local-service/services/foundation-workbench.mjs';
 import { workspaceInspection } from '../apps/local-service/services/workspace-inspection.mjs';
 import {
   specialistCoversSystem,
@@ -382,6 +382,15 @@ test('approveFoundationProposal and materializeFoundation succeed for explicit_f
     assert.equal(proof.foundation.hostDiscoveryAuthority,'local_human_report_not_native_proof');
     assert.equal(proof.foundation.confirmations[0].hostType,'rule');
     assert.ok(proof.foundation.observedManagedFiles>0);
+    const skill=materialized.materialization.materializedDefinitions.find(d=>d.targetKind==='skill');
+    const skillFile=join(root,skill.skillPath),skillBytes=readFileSync(skillFile);
+    const inspection=workspaceInspection(()=>root);
+    assert.equal(skill.artifactHash,hash(skillBytes));
+    assert(verifyFoundationMaterializedBytes(materialized,inspection,actor).some(([p])=>p===skill.skillPath));
+    writeFileSync(skillFile,Buffer.concat([skillBytes,Buffer.from('\nmanual skill edit')]));
+    assert.throws(()=>verifyFoundationMaterializedBytes(materialized,inspection,actor),{code:'REVISION_CONFLICT'});
+    assert.throws(()=>workbench.preview(actor,decision),{code:'REVISION_CONFLICT'});
+    writeFileSync(skillFile,skillBytes);
     const ruleFile=join(root,rule.rulePath),ruleBytes=readFileSync(ruleFile);
     assert.equal(rule.artifactHash,hash(ruleBytes));
     writeFileSync(ruleFile,Buffer.concat([ruleBytes,Buffer.from('\nmanual edit')]));
