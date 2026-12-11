@@ -414,15 +414,14 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
     let wsEndpoint = null;
     for (let i = 0; i < 300; i++) {
       if (browserProc.exitCode !== null) break;
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        const baseHttp = m[1].replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '');
-        try {
-          const list = await fetch(`${baseHttp}/json/list`).then(r => r.json());
-          const target = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl && t.url===`http://127.0.0.1:${httpPort}/host`);
-          if (target) { wsEndpoint = target.webSocketDebuggerUrl; break; }
-        } catch { /* DevTools HTTP JSON endpoint warming up */ }
-      }
+      try {
+        const port=Number(readFileSync(join(profileDir,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0]);
+        if(Number.isInteger(port)&&port>0&&port<=65535){
+          const list=await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(1500)}).then(r=>r.json());
+          const target=list.find(t=>t.type==='page'&&t.url===`http://127.0.0.1:${httpPort}/host`&&t.webSocketDebuggerUrl);
+          if(target){wsEndpoint=target.webSocketDebuggerUrl;break;}
+        }
+      }catch{}
       await new Promise(r => setTimeout(r, 100));
     }
     assert.ok(wsEndpoint, 'Chromium DevTools did not start: ' + stderrBuf.slice(0, 300));

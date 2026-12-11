@@ -3,7 +3,8 @@ import {assertPortalSourceSafety} from './check-portal-source.mjs';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { spawnSync } from 'node:child_process';
+import { observePortalDom } from './observe-portal-dom.mjs';
+import { findChromiumBinary } from './chromium-portal-benchmark.mjs';
 import { fileURLToPath } from 'node:url';
 import {
   portalRead,
@@ -16,7 +17,7 @@ import {
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const portalPath = join(repoRoot, 'packages/mcp-server/native-portal.html');
 
-export function runNativePortalSmoke() {
+export async function runNativePortalSmoke() {
   if (!existsSync(portalPath)) {
     throw new Error(`Missing native-portal.html at ${portalPath}; run scripts/build-native-portal.mjs first.`);
   }
@@ -28,39 +29,11 @@ export function runNativePortalSmoke() {
   const hasResponsiveRule = html.includes('@media(max-width:780px)');
   if (!hasResponsiveRule) throw new Error('Missing mobile responsive layout rule');
 
-  const edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-  let headlessEdge = { executed: false, reason: 'edge_not_found' };
-  if (process.platform === 'win32' && existsSync(edgePath)) {
-    const profileDir = join(tmpdir(), `ma-edge-smoke-${Date.now()}`);
-    mkdirSync(profileDir, { recursive: true });
-    try {
-      const fileUrl = `file:///${portalPath.replaceAll('\\', '/')}`;
-      const r = spawnSync(edgePath, [
-        '--headless=new',
-        '--disable-gpu',
-        '--no-first-run',
-        '--disable-background-networking',
-        '--disable-component-update',
-        '--no-default-browser-check',
-        `--user-data-dir=${profileDir}`,
-        '--window-size=1440,900',
-        '--dump-dom',
-        fileUrl
-      ], { encoding: 'utf8', timeout: 60000, maxBuffer: 24 * 1024 * 1024, windowsHide: true });
-      const domOk = r.status === 0 && !r.error && /<[^>]+\bid="ma-portal-root"[^>]*>/.test(r.stdout??'') && /<[^>]+\bclass="arcane-shell"[^>]*>/.test(r.stdout??'');
-      headlessEdge = {
-        executed: true,
-        exitCode: r.status,
-        renderedPortalRoot: domOk,
-        viewportsCheckedCss: [360, 600, 1024, 1440]
-      };
-      if (!domOk) {
-        throw new Error(`Headless Edge failed to render ma-portal-root (status ${r.status}, signal ${r.signal}, error ${r.error?.code??'none'}): ${r.error?.message??''} ${r.stderr?.slice(0, 400)}`);
-      }
-    } finally {
-      rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    }
-  }
+  // The real browser fixture below uses CDP and DOM queries, not a dump of
+  // embedded JavaScript. A standalone file has no MCP host handshake.
+  const binary=findChromiumBinary();
+  if(process.env.CI==='true'&&!binary)throw Error('Required Chromium/Edge binary missing in CI');
+  const headlessEdge=binary?await observePortalDom({binary,html}):{executed:false,reason:'browser_not_found'};
 
   return {
     ok: true,
@@ -343,5 +316,5 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
-  console.log(JSON.stringify(runNativePortalSmoke(), null, 2));
+  console.log(JSON.stringify(await runNativePortalSmoke(), null, 2));
 }
