@@ -14,7 +14,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { installCompanion, inspectCompanionState } from './companion-install.mjs';
-import { inspectOrphanLock, archiveOrphanLock, isProcessAlive, readLiveServiceLock } from './service-lock.mjs';
+import { inspectOrphanLock, archiveOrphanLock, isProcessAlive, readLiveServiceLock, assertServiceStopped } from './service-lock.mjs';
 import { applyArcaneTheme } from './arcane-theme.mjs';
 import { normalizeSafeRelPath, resolveSafeProjectPath, ensureSafeDirectory } from '../packages/project-kit/safe-path.mjs';
 
@@ -373,6 +373,37 @@ export async function requestCooperativeCoreStop({
     await new Promise(r => setTimeout(r, 150));
   }
   return { stopped: false, busy: true, code: 'CORE_STOP_TIMEOUT', error: 'Old Core did not exit within cooperative drain window' };
+}
+
+// Local administrator only: no token or arbitrary URL leaves this process.
+export async function runMaintenance({action,runtimeDir,dataDir,channel='stable',tag=null}={}){
+  if(!runtimeDir||!dataDir||!['status','check','apply','stop','assert-stopped'].includes(action)||!['stable','experimental'].includes(channel))throw Error('INVALID_MAINTENANCE_REQUEST');
+  const target=resolve(runtimeDir),data=resolve(dataDir);
+  if(action==='assert-stopped'){assertServiceStopped(data,'runtime mutation');return {ok:true,stopped:true};}
+  const {updateStatus,installedVersion,isUpdateActive}=await import('./auto-update.mjs');
+  const job=updateStatus(data),lock=readLiveServiceLock(data);
+  if(action==='status')return {ok:true,version:existsSync(join(target,'package.json'))?installedVersion(target):null,core:lock?.status??'stopped',demoCore:readLiveServiceLock(data,{demo:true})?.status??'stopped',job:job?{id:job.id,from:job.from,to:job.to,phase:job.phase,message:job.message??null}:null};
+  if(action==='stop'&&!lock){assertServiceStopped(data,'maintenance');if(isUpdateActive(job))throw Error('UPDATE_ACTIVE');return {ok:true,stopped:true};}
+  if(lock?.status!=='live'||!Number.isInteger(lock.port)||lock.port<1||lock.port>65535)throw Error('CORE_IDENTITY_UNVERIFIED: use safe repair or start the verified Core');
+  if(readLiveServiceLock(data,{demo:true}))throw Error('DEMO_CORE_ACTIVE_OR_UNVERIFIED');
+  const token=readFileSync(join(data,'token'),'utf8').trim();
+  if(!token)throw Error('LOCAL_ADMIN_TOKEN_UNAVAILABLE');
+  const request=async(path,body)=>{
+    const response=await fetch('http://127.0.0.1:'+lock.port+path,{method:body===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(35000),redirect:'error'});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.code??result.error??'MAINTENANCE_REQUEST_FAILED');
+    return result;
+  };
+  const health=await request('/api/health/fast');
+  if(health.identityVerified!==true||health.bootId!==lock.bootId||!health.installRoot||realpathSync(health.installRoot)!==realpathSync(target))throw Error('CORE_IDENTITY_MISMATCH');
+  if(action==='stop'){
+    const receipt=await requestCooperativeCoreStop({dataDir:data,port:lock.port,expectedBootId:lock.bootId,token});
+    if(!receipt.stopped)throw Error(receipt.code??receipt.reason??'CORE_STOP_REFUSED');
+    assertServiceStopped(data,'maintenance');return {ok:true,stopped:true};
+  }
+  if(action==='check')return await request('/api/update/check?channel='+channel);
+  if(typeof tag!=='string'||!/^v?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/.test(tag))throw Error('EXACT_RELEASE_TAG_REQUIRED');
+  return {accepted:true,...await request('/api/update/apply',{channel,tag})};
 }
 
 export async function ensureCoreStartedAndVerified({
@@ -937,6 +968,9 @@ if (process.argv[1] && isAbsolute(process.argv[1]) && resolve(process.argv[1]) =
         agyPath: flag('--agy-path')
       });
       console.log(JSON.stringify(res, null, 2));
+    } else if (sub === 'maintenance') {
+      const res=await runMaintenance({action:flag('--action'),runtimeDir:flag('--target'),dataDir:flag('--data'),channel:flag('--channel')||'stable',tag:flag('--tag')});
+      console.log(JSON.stringify(res,null,2));
     } else if (sub === 'repair') {
       const res = runSafeRepair(flag('--data'));
       console.log(JSON.stringify(res, null, 2));
