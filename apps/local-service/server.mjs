@@ -359,7 +359,7 @@ const learningCuration=openLearningCuration(store.db,{learning,history:entityHis
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
 const academyActivation=openAcademyActivation({data,rootFor,history:entityHistory,inspection:missionInspection,candidatesFor:p=>store.replay(p).candidates});
-const arcaneLibrary=openArcaneLibrary({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p),history:entityHistory,curation:learningCuration,forge:toolForge,arsenal,knowledge:knowledgeIndex,guardiansFor:()=>listCheckers()});
+const arcaneLibrary=openArcaneLibrary({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p),history:entityHistory,curation:learningCuration,forge:toolForge,arsenal,knowledge:knowledgeIndex,guardiansFor:()=>listCheckers(),missionFor:(ctx,id)=>missions.read(ctx,id),scopeAllows});
 const academySuccessors=openAcademySuccessors({data,history:entityHistory,curation:learningCuration,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection});
 
 function prepareSuccessor(project,input){const ctx={projectId:project,kind:'local_user',principalId:'local-user'};      // Prepare and archive before submitting the lifecycle event. All effects
@@ -680,10 +680,12 @@ const server = createServer(async (req, res) => {
         knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
       },{cursor,query:query.trim()}));
     }
-    if(u.pathname==='/api/v1/library/catalog'&&req.method==='POST'||u.pathname==='/api/v1/library/detail'&&req.method==='POST'){
+    if(req.method==='POST'&&['/api/v1/library/catalog','/api/v1/library/detail','/api/v1/library/search','/api/v1/library/document','/api/v1/library/context'].includes(u.pathname)){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local registered project required',403);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},a=await body(req);
-      return json(res,200,u.pathname.endsWith('/catalog')?arcaneLibrary.list(ctx,a):arcaneLibrary.exact(ctx,a));
+      const action=u.pathname.split('/').at(-1),result=action==='catalog'?arcaneLibrary.list(ctx,a):action==='detail'?arcaneLibrary.exact(ctx,a):action==='search'?arcaneLibrary.search(ctx,a):action==='document'?arcaneLibrary.document(ctx,a):arcaneLibrary.context(ctx,a);
+      if(action==='document'||action==='context')metrics.recordContextBytes(project,action==='document'?'knowledge_read':'system_context',action==='document'?result.document.bytesReturned:result.bytesUsed,result.missionId??null,'library:'+ (result.packHash??result.recordHash));
+      return json(res,200,result);
     }
     if(u.pathname==='/api/v1/learning-workbench'&&req.method==='GET'){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local project required',403);

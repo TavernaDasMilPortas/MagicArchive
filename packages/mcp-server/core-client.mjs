@@ -124,6 +124,9 @@ export function createCoreToolCaller(config, {
       case 'cancel_foundation_revision_job': return api('/api/foundation/revision-jobs/cancel' + projectQuery, a);
       case 'preview_incremental_evolution': return api('/api/foundation/evolution/preview'+projectQuery,a);
       case 'preview_foundation_selection': return api('/api/foundation/preview'+projectQuery,a);
+      case 'search_arcane_library': return api('/api/v1/library/search'+projectQuery,a);
+      case 'read_arcane_library_document': return api('/api/v1/library/document'+projectQuery,a);
+      case 'weave_arcane_context': return api('/api/v1/library/context'+projectQuery,a);
       case 'get_arcane_library': return api('/api/v1/library/catalog'+projectQuery,a);
       case 'get_arcane_library_record': return api('/api/v1/library/detail'+projectQuery,a);
       case 'get_learning_workbench': return api('/api/v1/learning-workbench'+projectQuery+'&section='+encodeURIComponent(a.section??'academy')+'&offset='+encodeURIComponent(a.offset??0)+'&limit='+encodeURIComponent(a.limit??15));

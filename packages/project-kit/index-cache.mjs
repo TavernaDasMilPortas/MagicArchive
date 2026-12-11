@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { index, readKnowledge, stale, searchIncidents } from './knowledge.mjs';
+import { index, readKnowledge, readExactIndexedDocument, stale, searchIncidents } from './knowledge.mjs';
 import { searchCompetencies, readCompetency } from './grimoires/registry.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -221,7 +221,26 @@ export function openKnowledge(file, { ttl = 3000 } = {}) {
     const records=db.prepare("SELECT id,hash,json_remove(body,'$.content') AS metadata FROM knowledge WHERE project=? ORDER BY id LIMIT 5001").all(project);
     return {items:records.slice(0,5000).map(r=>{const x=JSON.parse(r.metadata);if(x.id!==r.id||x.hash!==r.hash)throw Error('Knowledge index metadata mismatch');return x}),truncated:records.length>5000,coverage:'indexed_allowlisted_documents'};
   }
-  return { search, read, refresh, getSystemContext, catalog, hasFts, close: () => db.close() };
+  const normalize=s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+  function contentMatches(project,root,terms){
+    refresh(project,root);
+    const records=db.prepare("SELECT id,hash,body FROM knowledge WHERE project=? ORDER BY id LIMIT 5001").all(project),matches=[];
+    for(const r of records.slice(0,5000)){
+      const x=JSON.parse(r.body);if(x.id!==r.id||x.hash!==r.hash)throw Error('Knowledge index metadata mismatch');
+      const body=normalize(x.content),hits=terms.filter(t=>body.includes(t));if(!hits.length)continue;
+      const pos=body.indexOf(hits[0]),snippet=x.content.slice(Math.max(0,pos-50),Math.max(0,pos)+170).replace(/\s+/g,' ').trim();
+      matches.push({id:x.id,hash:x.hash,score:hits.length,matched:hits,snippet});
+    }
+    return {items:matches,truncated:records.length>5000};
+  }
+  function readExact(project,root,id,expectedHash,version,opts){
+    refresh(project,root);
+    const r=db.prepare("SELECT id,hash,json_remove(body,'$.content') AS metadata FROM knowledge WHERE project=? AND id=?").get(project,id);
+    if(!r||r.hash!==expectedHash)throw Error('Indexed document changed; refresh library');
+    const x=JSON.parse(r.metadata);if(x.id!==id||x.hash!==expectedHash||String(x.version)!==String(version))throw Error('Knowledge version changed');
+    return readExactIndexedDocument(root,x,opts);
+  }
+  return { search, read, refresh, getSystemContext, catalog, contentMatches, readExact, hasFts, close: () => db.close() };
 }
 
 export function suggestedCheckers(paths = []) {

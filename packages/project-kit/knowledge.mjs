@@ -46,7 +46,8 @@ export function isExcludedRelPath(relPath, extraExcludes = []) {
 function walk(root, dir, max = 1000, extraExcludes = []) {
   if (!existsSync(dir)) return [];
   const out = [];
-  const queue = [safe(root, relative(root, dir))];
+  let initial;try{initial=resolveSafeProjectPath(root,relative(root,dir).split(sep).join('/'),{allowMissingLeaf:false}).fullPath;}catch{return [];}
+  const queue = [initial];
   while (queue.length && out.length < max) {
     const cur = queue.shift();
     for (const d of readdirSync(cur, { withFileTypes: true })) {
@@ -58,7 +59,7 @@ function walk(root, dir, max = 1000, extraExcludes = []) {
         queue.push(p);
       } else if (d.isFile() && /\.(md|json)$/i.test(p)) {
         try {
-          out.push(safe(root, rel));
+          const resolved=resolveSafeProjectPath(root,rel,{allowMissingLeaf:false}).fullPath;if(lstatSync(resolved).nlink===1)out.push(resolved);
         } catch {
           // Ignore broken/escaping entries
         }
@@ -314,6 +315,17 @@ export function search(root, query = '', limit = 8, filters = {}) {
     .map(({ content, ...x }) => x);
 }
 
+function boundedUtf8(text,maxBytes){let b=Buffer.from(text,'utf8');if(b.length<=maxBytes)return text;let end=maxBytes;while(end>0&&(b[end]&0xc0)===0x80)end--;return b.subarray(0,end).toString('utf8');}
+export function readExactIndexedDocument(root,meta,{section,maxBytes=4096}={}){
+ const rel=meta.path,dirs=['.agents','.agent','docs/magicarchive','docs/colmeia','docs/gdd'];
+ if(typeof rel!=='string'||isExcludedRelPath(rel,loadIgnoreRules(root))||rel.startsWith('docs/magicarchive/dossier-reviews/'))throw Error('Document excluded from knowledge scope');
+ const target=resolveSafeProjectPath(root,rel,{allowedPrefixes:dirs,allowMissingLeaf:false}).fullPath,st=lstatSync(target);
+ if(!st.isFile()||st.nlink!==1||st.size>128000||!/\.(md|json)$/i.test(rel))throw Error('Document is not an eligible regular file');
+ const content=readFileSync(target,'utf8');if(hash(content)!==meta.hash)throw Error('Knowledge bytes changed; search again');
+ const sections=extractSections(content,rel.endsWith('.json'));let selected=content;
+ if(section!==undefined){const matches=sections.filter(x=>x.title===section);if(matches.length!==1)throw Error('Exact unique section required');selected=matches[0].content;}
+ const text=boundedUtf8(selected,maxBytes);return {id:meta.id,version:meta.version,hash:meta.hash,path:rel,sectionMatched:section??null,content:text,bytesReturned:Buffer.byteLength(text,'utf8'),truncated:Buffer.byteLength(text,'utf8')<Buffer.byteLength(selected,'utf8')};
+}
 export function readKnowledge(root, key, opts = {}) {
   const grimoireDoc = readCompetency(key, opts);
   if (grimoireDoc) return grimoireDoc;
@@ -330,12 +342,12 @@ export function readKnowledge(root, key, opts = {}) {
       sectionMatched = sec.title;
     }
   }
-  const sliced = text.slice(0, maxBytes);
+  const sliced = boundedUtf8(text,maxBytes);
   return {
     ...item,
     content: sliced,
     bytesReturned: Buffer.byteLength(sliced, 'utf8'),
-    truncated: text.length > maxBytes,
+    truncated: Buffer.byteLength(text,'utf8')>Buffer.byteLength(sliced,'utf8'),
     sectionMatched
   };
 }
