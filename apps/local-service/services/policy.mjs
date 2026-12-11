@@ -28,7 +28,7 @@ export const AUTONOMY_PROFILES=Object.freeze({
 
 export const EFFICIENCY_PROFILES=Object.freeze(['economic','balanced','expedition','excellence']);
 
-const R4_PATH_RE=/(?:^|\/)(?:apps\/local-service\/(?:services\/(?:policy|acceptance|promotion-gate|http-authority|human-intents|foundation-job-authority|shared-authority)(?:\.mjs)?|server\.mjs|migration-v\d+\.mjs|migrations\.mjs)|packages\/domain\/(?:authority|lifecycle|commands)(?:\.mjs)?|packages\/mcp-server\/(?:core-client|pilot-app-bridge|schema-validator|definitions)(?:\.mjs)?|packages\/adapter-antigravity\/native-handshake\.mjs|scripts\/(?:human-intent-local|service-lock|project-bootstrap|local-consent-broker)\.mjs|installer\/windows\/MagicArchiveSetup\.cs|\.github\/workflows)(?:\/|$)/i;
+const R4_PATH_RE=/(?:^|\/)(?:apps\/local-service\/(?:services\/(?:policy|acceptance|promotion-gate|http-authority|human-intents|foundation-job-authority|shared-authority|scopes|workspace-inspection|native-execution|managed-worktrees|expedition(?:-contributions|-control)?|forge-(?:execution-fence|trials|mission-use)|arsenal|tool-forge|academy-(?:activation|successors|graduation)|evaluations|learning-workbench|global-guild|entity-history|core-improvements)(?:\.mjs)?|server\.mjs|migration-v\d+\.mjs|migrations\.mjs)|packages\/domain\/(?:authority|lifecycle|commands)(?:\.mjs)?|packages\/mcp-server\/(?:core-client|pilot-app-bridge|schema-validator|definitions)(?:\.mjs)?|packages\/tool-forge\/[^/]+\.mjs|packages\/project-kit\/(?:safe-path\.mjs|academy\/(?:staging|evaluations|promotion-paths)\.mjs)|packages\/adapter-antigravity\/native-handshake\.mjs|scripts\/(?:human-intent-local|service-lock|project-bootstrap|local-consent-broker)\.mjs|installer\/windows\/MagicArchiveSetup\.cs|\.github\/workflows)(?:\/|$)/i;
 const R3_PATH_RE=/(?:^|\/)(?:ProjectSettings|Packages|\.agents|\.agent|docs\/magicarchive)(?:\/|$)|\.(?:unity|prefab|asset|asmdef|meta)$/i;
 const R4_OPS=new Set(['policy.update','security.override','evaluation.core_change','gate.modify']);
 const R3_OPS=new Set(['contract.modify','scope.expand','budget.increase','candidate.promote','candidate.install','entity.materialize','foundation.materialize','worktree.integrate','mission.validate','mission.archive']);
@@ -37,7 +37,7 @@ const R1_OPS=new Set(['mission.plan','mission.strategy','context.pack','checker.
 
 // Keep the legacy broker digest stable; the V6 decision gate has its own
 // fingerprint covering risk rules, profiles and authorization semantics.
-export const corePolicyVersion=3;
+export const corePolicyVersion=4;
 export const corePolicyDigest=digest({version:corePolicyVersion,profiles:AUTONOMY_PROFILES,efficiency:EFFICIENCY_PROFILES,r4Paths:R4_PATH_RE.source,r3Paths:R3_PATH_RE.source,r4Operations:[...R4_OPS],r3Operations:[...R3_OPS],r2Operations:[...R2_OPS],r1Operations:[...R1_OPS],unknownRisk:'R3',independentReviewRisk:'R4',approvalBinding:'project-mission-plan-target-risk-policy'});
 export function computeRiskLevel({operationKind,targetPaths=[],scopeChanged=false,budgetChanged=false}={}){
  let paths;

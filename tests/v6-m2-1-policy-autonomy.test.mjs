@@ -22,6 +22,14 @@ test('M2.1 / R-V6-06: Core computes R1-R4 risk independently and ignores clientD
 
   const agent = { kind: 'project_agent', principalId: 'agent:p1', projectId: 'p1' };
 
+  // Newly introduced security and evaluation boundaries are R4 too. A
+  // permissive profile or a local creator cannot bypass independent review.
+  for(const path of ['apps/local-service/services/forge-execution-fence.mjs','apps/local-service/services/forge-trials.mjs','apps/local-service/services/arsenal.mjs','apps/local-service/services/academy-activation.mjs','apps/local-service/services/evaluations.mjs','apps/local-service/services/native-execution.mjs','apps/local-service/services/managed-worktrees.mjs','apps/local-service/services/global-guild.mjs','apps/local-service/services/scopes.mjs','apps/local-service/services/core-improvements.mjs','packages/tool-forge/rootless-sandbox.mjs','packages/project-kit/academy/staging.mjs','packages/project-kit/academy/evaluations.mjs','packages/project-kit/safe-path.mjs']){
+    const decision=evaluateAuthorization({actor:agent,operationKind:'mission.plan',targetPaths:[path],autonomyProfile:'expedition',clientDeclaredRisk:'R1'});
+    assert.equal(decision.computedRisk,'R4',path);assert.equal(decision.authorized,false,path);
+    assert.throws(()=>requireCoreAction({kind:'local_user',principalId:'local-user',projectId:'p1'},{operationKind:'worktree.integrate',targetPaths:[path]}),{code:'POLICY_DENIED'});
+  }
+
   // Client claims R1 under expedition profile -> Core still computes R3 and blocks without approval
   const r3Blocked = evaluateAuthorization({
     actor: agent,
