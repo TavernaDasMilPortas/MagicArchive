@@ -163,6 +163,7 @@ function validateInventory(root, bundle, library) {
   }
 }
 
+function pathPresent(path){try{lstatSync(path);return true}catch(e){if(e.code==='ENOENT')return false;throw e}}
 function canonicalCandidate(path) {
   let current=resolve(path),tail=[];
   while (!existsSync(current)) {
@@ -203,19 +204,22 @@ export function exportLibraryBundle({
   if(existsSync(join(absData,IMPORT_RECOVERY_MARKER)))bundleFail('RECOVERY_REQUIRED','Recover interrupted library import before exporting');
   const absTarget = resolve(targetDir);
   if(overlaps(absData,canonicalCandidate(absTarget)))bundleFail('BUNDLE_PATH_UNSAFE','Export destination overlaps source library');
-  const snap = createLibrarySnapshot({ dataDir: absData, targetDir: absTarget, installRoot });
+  if(pathPresent(absTarget))bundleFail('TARGET_LIBRARY_OCCUPIED','Export destination already exists');
+  const pending=absTarget+'.partial-'+randomUUID();let staged=false;
+  try{
+  const snap = createLibrarySnapshot({ dataDir: absData, targetDir: pending, installRoot });staged=true;
 
   // Read non-secret project bindings + portable UUIDs from the clean SQLite snapshot
   let maxSchema = Math.max(0,...snap.manifest.databases.map(d=>Number(d.schema??0)));
   const operationalSettings={};
   for(const entry of snap.manifest.databases.filter(d=>['events.sqlite','demo.sqlite'].includes(d.name))){
-    const db=new DatabaseSync(join(absTarget,'sqlite',entry.name),{readOnly:true});
+    const db=new DatabaseSync(join(pending,'sqlite',entry.name),{readOnly:true});
     try{operationalSettings[entry.name]=inspectPortablePreferences(db)}finally{db.close()}
   }
   const projectBindings=snap.manifest.projects.map(project=>project.portableBinding);
   if(projectBindings.some(b=>!b))bundleFail('BUNDLE_INVALID','Locked project binding inventory missing');
 
-  const libraryManifestPath = join(absTarget, 'library-manifest.json');
+  const libraryManifestPath = join(pending, 'library-manifest.json');
   const bundleManifest = {
     bundleFormatVersion: BUNDLE_FORMAT_VERSION,
     appVersion: snap.manifest.versions?.core ?? null,
@@ -225,11 +229,15 @@ export function exportLibraryBundle({
     contentSecretScan: false,
     createdAt: new Date().toISOString(),
     libraryManifestSha256: sha256File(libraryManifestPath),
-    pendingQueueCount: countPendingQueue(join(absTarget, 'local')),
+    pendingQueueCount: countPendingQueue(join(pending, 'local')),
     projectBindings
   };
-  writeFileSync(join(absTarget, 'bundle-manifest.json'), JSON.stringify(bundleManifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  writeFileSync(join(pending, 'bundle-manifest.json'), JSON.stringify(bundleManifest, null, 2) + '\n', { flag: 'wx', mode: 0o600,flush:true });
+  validateInventory(pending,bundleManifest,snap.manifest);
+  if(pathPresent(absTarget))bundleFail('TARGET_LIBRARY_OCCUPIED','Export destination appeared during snapshot');
+  renameSync(pending,absTarget);staged=false;
   return { target: absTarget, bundleManifest, libraryManifest: snap.manifest };
+  }finally{if(staged)rmSync(pending,{recursive:true,force:true});}
 }
 
 export function importLibraryBundle({
@@ -637,7 +645,7 @@ export function stageLibraryReconciliation(input){
   const s=reconciliationState(input);
   if(s.previewHash!==input.expectedPreviewHash)bundleFail('RECONCILIATION_STALE','Bundle, receipt, bindings or clone files changed; review again');
   const target=canonicalCandidate(input.reviewDir);
-  if(existsSync(target)||[s.src,s.data,...s.roots.values()].some(root=>overlaps(root,target)))bundleFail('RECONCILIATION_TARGET_UNSAFE','Review directory must be new and outside source, data and clones');
+  if(pathPresent(target)||[s.src,s.data,...s.roots.values()].some(root=>overlaps(root,target)))bundleFail('RECONCILIATION_TARGET_UNSAFE','Review directory must be new and outside source, data and clones');
   const chosen=input.selection.map(id=>s.files.find(x=>x.id===id));
   if(chosen.some(x=>!x||!['different','missing'].includes(x.status)))bundleFail('INVALID_INPUT','Select only safe missing or different files');
   mkdirSync(dirname(target),{recursive:true});staging=target+'.partial-'+randomUUID();mkdirSync(staging,{mode:0o700});
@@ -656,7 +664,7 @@ export function stageLibraryReconciliation(input){
   const receipt={reviewId:randomUUID(),transferId:s.transferId,previewHash:s.previewHash,createdAt:new Date().toISOString(),files:chosen,cloneFilesModified:false};
   const raw=JSON.stringify(receipt,null,2)+'\n';
   writeFileSync(join(staging,'reconciliation-receipt.json'),raw,{flag:'wx',mode:0o600,flush:true});
-  if(existsSync(target))bundleFail('RECONCILIATION_TARGET_UNSAFE','Review destination appeared during staging');
+  if(pathPresent(target))bundleFail('RECONCILIATION_TARGET_UNSAFE','Review destination appeared during staging');
   renameSync(staging,target);published=true;
   return {action:'reconcile-stage',staged:true,target,receipt,receiptPath:join(target,'reconciliation-receipt.json'),receiptHash:sha256File(join(target,'reconciliation-receipt.json')),cloneFilesModified:false};
  }finally{if(staging&&!published)rmSync(staging,{recursive:true,force:true});demo?.release();lock.release();}
