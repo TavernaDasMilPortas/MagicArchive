@@ -34,6 +34,21 @@ test('N7.A.01: complete normative matrix preserves canonical IDs and exact rows,
   const rows=new Map(source.split('\n').flatMap(line=>{const match=line.match(new RegExp(pattern.source));return match?[[match[1],line]]:[]}));
   for(const row of m[key])for(const field of fields)assert.ok(typeof row[field]==='string'&&row[field].length&&rows.get(row.id)?.includes(row[field]),row.id+' canonical '+field+' drift');
  }
+ // All normative text is covered, not merely the inventory counts.
+ const extraTables=[
+  ['crossCutting',canonical,row=>'| '+row.id+' |',['reference','requirement','acceptance']],
+  ['corrections',canonical,row=>'| '+row.group+' |',['requirements','acceptance']],
+  ['blockers',checklist,row=>'| '+row.id+' |',['requirement','procedure','acceptance','originalStatus']],
+  ['journeys',ux,row=>'| '+row.id+' ',['title','source','target','acceptance']],
+  ['regressions',plan,row=>'\x60'+row.id+'\x60:',['acceptance']]
+ ];
+ for(const [key,source,prefix,fields] of extraTables){
+  for(const row of m[key].filter(x=>x.id!=='J19')){
+   const line=source.split('\n').find(l=>l.includes(prefix(row)));
+   for(const field of fields)assert.ok(typeof row[field]==='string'&&row[field].length&&line?.includes(row[field]),row.id+' canonical '+field+' drift');
+  }
+ }
+ assert.ok(ux.includes(m.journeys.find(x=>x.id==='J19').acceptance),'J19 acceptance drift');
  assert.match(ux,/Complemento obrigatório J19\b/);
  assert.equal(m.journeys.length,19);
  const decisionIds=new Set(m.decisions.map(x=>x.id)),proofIds=new Set(m.proofs.map(x=>x.id));
