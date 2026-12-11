@@ -35,3 +35,14 @@ Baseline de código verificado: `a7faf1f4ea27ac2aab43f79a02c4794e55592bfc`.
 - A.05: `91e4f76`/`6926b69` corrigem retenção de decretos, confirmação por tipo/hash, paginação, colisões de identidade e regeneração; suíte Ubuntu aprovada.
 
 [CI 48809320206](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48809320206), job Ubuntu 150068141592: concluído com sucesso, 472 testes (470 aprovados, zero falhas, dois skips), typecheck/build, smoke portal, E2E Chromium/Core/MCP/Git e dry-run de pacote aprovados. Job Windows 150068142310: PowerShell parse, Roslyn, build e smoke portal aprovados; suíte completa ainda em execução na consulta. Os skips e testes de host não são provas de homologação. Não iniciar A.06: falta aceite Windows e demonstrar fechamento semântico restante de A.02; não há aceite real do Antigravity/Unity/PC (fase B). Sem publicação de release, alteração em main ou Fragmentos.
+
+## Encerramento técnico — rodada final de 11/12/2026
+
+- Código: `178f93b1818645dfc49e11458b5dde87ba44e5ca` corrige expiração entre dispatch e invocação, conclusão tardia após cancelamento, bloqueio de autoridade do plano e fence de bytes comum à ativação Foundation nativa/legada, incluindo skills retidas. Testes adicionais de expiração, corrida de cancelamento e edição de bytes.
+- A.01: matriz normativa concluída e regressão aprovada.
+- A.02: relatório consolidado com achados, disposições e responsabilidades; revisão semântica de fluxos críticos registrada em [V6_N7_A02_CODE_AUDIT.md](V6_N7_A02_CODE_AUDIT.md). Inventário de 124 fontes e ledger de 60 IDs, 56 regressões nomeadas com PASS verificado. Limite: não certifica revisão semântica linha por linha de todas as fontes; manter A.14 e verificações específicas A.06–14.
+- A.03–05: correções implementadas, regressões aprovadas em Ubuntu; aceite técnico multiplataforma condicionado à CI do SHA de código.
+- CI anterior `a7faf1f`, workflow 48809320206: Windows, Ubuntu e pacote success; integração Chromium real em Ubuntu, etapa Chromium E2E específica marcada skipped em Windows. Não confundir com prova de host.
+- [CI atual 48811801464](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48811801464): Ubuntu 474 testes, 472 PASS, 0 FAIL, 2 SKIP (estudo de caso real de Fragmentos e instalador Windows); build, smoke portal, Chromium e dry-run aprovados. CI final ainda pendente: Windows in_progress; pacote aguarda testes. Não atribuir PASS a job pendente.
+
+Estado desta rodada: documentação de auditoria e evidências consolidada; fechamento coletivo permanece bloqueado pela CI Windows/pacote pendentes. A.06 não iniciado, nenhum release, merge main, instalação real ou modificação do Fragmentos. Provas de host em B, critérios técnicos permanecem em A.
