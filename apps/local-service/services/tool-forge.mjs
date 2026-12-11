@@ -97,6 +97,7 @@ export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
   return {toolId,version:v,packageHash:pkg.packageHash,...file,executionAuthorized:false};
  }
  function list(ctx){const p=project(ctx),rows=db.prepare('SELECT * FROM engineering_tool_versions WHERE project_id=? ORDER BY tool_id,version DESC LIMIT 200').all(p);return {items:rows.map(r=>({toolId:r.tool_id,version:r.version,packageHash:r.package_hash,createdAt:r.created_at,state:disposition(r).state,disposition:disposition(r),executionAuthorized:false})),limitations:['Metadata only; read an explicit version to revalidate source integrity.','At most 200 immutable versions per project.']}}
+ function libraryRecords(ctx){const p=project(ctx),rs=db.prepare('SELECT * FROM engineering_tool_versions WHERE project_id=? ORDER BY tool_id,version DESC LIMIT 1001').all(p);return {items:rs.slice(0,1000).map(r=>view(r)),truncated:rs.length>1000};}
  function packageForTrial(ctx,id,v){const r=row(user(ctx),identifier(id),version(v));const pkg=validated(r);if(disposition(r).state!=='staged_review_only')fail('POLICY_DENIED','Inactive tool version',403);return pkg}
  function verifyPackageGate(ctx,input){
   const p=project(ctx);assertShape(input,['toolId','version','expectedPackageHash']);
@@ -107,5 +108,5 @@ export function openToolForge(db,{now=()=>new Date().toISOString()}={}){
   if(disp.state!=='staged_review_only')fail('POLICY_DENIED',`Tool version is ${disp.state}; execution/use blocked`,403);
   return {toolId:tid,version:v,packageHash:pkg.packageHash,state:disp.state,dispositionRevision:disp.revision,integrityVerified:true,executionAuthorized:false,requiresSandboxAndHumanReview:true};
  }
- return {stage,read,source,list,search,setDisposition,history,packageForTrial,verifyPackageGate};
+ return {stage,read,source,list,libraryRecords,search,setDisposition,history,packageForTrial,verifyPackageGate};
 }

@@ -92,6 +92,8 @@ const groups=[
       "/api/v1/tool-forge/arsenal-review",
       "/api/v1/tool-forge/arsenal-preview",
       "/api/v1/learning-workbench/detail",
+      "/api/v1/library/catalog",
+      "/api/v1/library/detail",
       "/api/v1/core-improvements",
       "/api/v1/core-improvements/review",
       "/api/v1/research",

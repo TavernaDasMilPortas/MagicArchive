@@ -216,7 +216,12 @@ export function openKnowledge(file, { ttl = 3000 } = {}) {
     };
   }
 
-  return { search, read, refresh, getSystemContext, hasFts, close: () => db.close() };
+  function catalog(project,root){
+    refresh(project,root);
+    const records=db.prepare("SELECT id,hash,json_remove(body,'$.content') AS metadata FROM knowledge WHERE project=? ORDER BY id LIMIT 5001").all(project);
+    return {items:records.slice(0,5000).map(r=>{const x=JSON.parse(r.metadata);if(x.id!==r.id||x.hash!==r.hash)throw Error('Knowledge index metadata mismatch');return x}),truncated:records.length>5000,coverage:'indexed_allowlisted_documents'};
+  }
+  return { search, read, refresh, getSystemContext, catalog, hasFts, close: () => db.close() };
 }
 
 export function suggestedCheckers(paths = []) {

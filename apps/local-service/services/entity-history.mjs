@@ -81,6 +81,7 @@ export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date()
  }
  function read(ctx,id,v){return view(row(project(ctx),identifier(id),version(v)))}
  function list(ctx){const p=project(ctx);return {items:db.prepare('SELECT * FROM academy_entity_versions WHERE project_id=? ORDER BY entity_id,version DESC LIMIT 200').all(p).map(view),limitations:['Only explicitly registered staged versions; no claim of host activation or competence.','Parents are declared provenance, not verified semantic derivation.']}}
+ function libraryRecords(ctx){const p=project(ctx),rs=db.prepare('SELECT * FROM academy_entity_versions WHERE project_id=? ORDER BY entity_id,version DESC LIMIT 1001').all(p);return {items:rs.slice(0,1000).map(view),truncated:rs.length>1000};}
  function source(ctx,id,v,path){const b=decode(row(user(ctx),identifier(id),version(v)));const file=b.files.find(f=>f.path===path);if(!file)fail('NOT_FOUND','Archived source not found',404);return {entityId:id,version:v,packageHash:b.packageHash,...file,executionAuthorized:false}}
  function restorePreview(ctx,input){
   const p=user(ctx);assertShape(input,['entityId','version','expectedSnapshotHash']);
@@ -100,5 +101,5 @@ export function openEntityHistory(db,data,{inspection,rootFor,now=()=>new Date()
   return {...preview,previewHash:digest(preview),state:'historical_restore_preview_only',executionAuthorized:false,limitations:['No files changed. A restore must create a new reviewed revision, recheck hashes and satisfy the independent gate.','Only exact artifact paths inspected; no workspace-wide consistency guarantee.']};
  }
  function genealogy(ctx){return buildGenealogy(list(ctx).items);}
- return {register,read,list,source,restorePreview,genealogy,baselinePreview,captureBaseline};
+ return {register,read,list,libraryRecords,source,restorePreview,genealogy,baselinePreview,captureBaseline};
 }

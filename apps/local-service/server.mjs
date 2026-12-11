@@ -52,6 +52,7 @@ import {openGlobalGuild} from './services/global-guild.mjs';
 import {openForgeMissionUse} from './services/forge-mission-use.mjs';
 import {openForgeTrials} from './services/forge-trials.mjs';
 import {openLearningWorkbench} from './services/learning-workbench.mjs';
+import {openArcaneLibrary} from './services/arcane-library.mjs';
 import {openArsenal} from './services/arsenal.mjs';
 import {openToolForge} from './services/tool-forge.mjs';
 import {openCreatorCodex} from '../../packages/creator-codex/index.mjs';
@@ -358,6 +359,7 @@ const learningCuration=openLearningCuration(store.db,{learning,history:entityHis
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
 const academyActivation=openAcademyActivation({data,rootFor,history:entityHistory,inspection:missionInspection,candidatesFor:p=>store.replay(p).candidates});
+const arcaneLibrary=openArcaneLibrary({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p),history:entityHistory,curation:learningCuration,forge:toolForge,arsenal,knowledge:knowledgeIndex,guardiansFor:()=>listCheckers()});
 const academySuccessors=openAcademySuccessors({data,history:entityHistory,curation:learningCuration,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection});
 
 function prepareSuccessor(project,input){const ctx={projectId:project,kind:'local_user',principalId:'local-user'};      // Prepare and archive before submitting the lifecycle event. All effects
@@ -677,6 +679,11 @@ const server = createServer(async (req, res) => {
         guardians:()=>listCheckers(),
         knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
       },{cursor,query:query.trim()}));
+    }
+    if(u.pathname==='/api/v1/library/catalog'&&req.method==='POST'||u.pathname==='/api/v1/library/detail'&&req.method==='POST'){
+      if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local registered project required',403);
+      const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},a=await body(req);
+      return json(res,200,u.pathname.endsWith('/catalog')?arcaneLibrary.list(ctx,a):arcaneLibrary.exact(ctx,a));
     }
     if(u.pathname==='/api/v1/learning-workbench'&&req.method==='GET'){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local project required',403);

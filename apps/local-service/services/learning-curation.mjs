@@ -630,5 +630,6 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
     if(item.source?.sourceId){const row=latest(p,item.proposalId);current(ctx,decode(row));}
     return item;
   }
-  return { capture, review, linkCandidate, linkTool, list, trace, read: readAny,stagingSource };
+  function libraryRecords(ctx){const items=allCurrent(project(ctx));return {items:items.slice(0,2000),truncated:items.length>2000};}
+  return { capture, review, linkCandidate, linkTool, list, trace, read: readAny,stagingSource,libraryRecords };
 }
