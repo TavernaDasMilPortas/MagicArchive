@@ -12,7 +12,7 @@ import {workspaceInspection} from '../apps/local-service/services/workspace-insp
 import {openCouncil} from '../apps/local-service/services/council.mjs';
 import {corePolicyDigest,corePolicyVersion} from '../apps/local-service/services/policy.mjs';
 import {buildAgentDefinition} from '../packages/domain/mages.mjs';
-import {invokeDocumentedAgy} from '../packages/adapter-antigravity/cli-transport.mjs';
+import {invokeDocumentedAgy,listingContains} from '../packages/adapter-antigravity/cli-transport.mjs';
 const projectId='project-2222333344445555',agent={projectId,kind:'project_agent',principalId:'agent:'+projectId},user={projectId,kind:'local_user',principalId:'local-user'};
 const approve=(broker,i)=>{const v=broker.readForDecision(user,i.intentId);return broker.decide(user,{intentId:v.intentId,expectedRevision:v.revision,previewHash:v.previewHash,decisionNonce:v.decisionNonce,decision:'approve'})};
 function fixture(){
@@ -85,4 +85,19 @@ test('N3: documented CLI driver verifies listing, pins explicit model, never equ
  assert.equal(result.state,'completed');assert.equal(result.hostExecutionVerified,false);
  assert(calls.at(-1).includes('--agent'));assert(calls.at(-1).includes('--effort'));
  await assert.rejects(()=>invokeDocumentedAgy({...input,agentName:'missing'}),{code:'CAPABILITY_UNAVAILABLE'});
+});
+
+test('N7.A.03: discovery requires positive exact evidence and checks authority immediately before invocation',async()=>{
+ assert.equal(listingContains('ma-fixture not found','agents','ma-fixture'),false);
+ assert.equal(listingContains('Available agents:\\nma-other','agents','ma-fixture'),false);
+ assert.equal(listingContains(JSON.stringify({agents:[{id:'ma-fixture',available:false}]}),'agents','ma-fixture'),false);
+ assert.equal(listingContains(JSON.stringify({agents:[{id:'ma-fixture'}]}),'agents','ma-fixture'),true);
+ assert.equal(listingContains(JSON.stringify({status:'ERROR',agents:['ma-fixture']}),'agents','ma-fixture'),false);
+ let calls=[],started=0;
+ const runner=async(_,args)=>{calls.push(args[0]);return {code:0,forced:null,stdout:args[0]==='--version'?'agy 1.5.27':args[0]==='agents'?'ma-fixture':JSON.stringify({status:'SUCCESS',conversation_id:'fixture-run',response:'findings'}),stderr:''}};
+ const input={executable:process.execPath,workspace:tmpdir(),agentName:'ma-fixture',prompt:'fixture',runner,onInvocation:()=>{started++;throw Object.assign(Error('Revoked'),{code:'POLICY_DENIED'})}};
+ await assert.rejects(()=>invokeDocumentedAgy(input),{code:'POLICY_DENIED'});
+ assert.equal(started,1);assert(!calls.includes('-p'));
+ await assert.rejects(()=>invokeDocumentedAgy({...input,agentName:'missing'}),{code:'CAPABILITY_UNAVAILABLE'});
+ assert.equal(started,1);
 });

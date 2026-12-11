@@ -31,7 +31,21 @@ export function runBoundedProcess(executable,args,{cwd,signal,timeoutMs=120000,m
   child.on('close',(code,exitSignal)=>finish(null,{code,exitSignal,forced,stdout:Buffer.concat(out).toString('utf8'),stderr:Buffer.concat(err).toString('utf8')}));
  });
 }
-export async function invokeDocumentedAgy({executable,workspace,agentName,prompt,signal,runner=runBoundedProcess,modelId=null,effort=null}={}){
+// Positive evidence only: prose containing an identifier is not discovery.
+export function listingContains(stdout,kind,id){
+ if(typeof stdout!=='string'||!['agents','models'].includes(kind))return false;
+ const text=stdout.trim();
+ if(text.startsWith('[')||text.startsWith('{')){
+  try{
+   const data=JSON.parse(text);
+   if(!Array.isArray(data)&&(data.error||data.success===false||data.status&&data.status!=='SUCCESS'))return false;
+   const rows=Array.isArray(data)?data:data[kind];
+   return Array.isArray(rows)&&rows.some(x=>typeof x==='string'?x===id:x&&typeof x==='object'&&!x.error&&x.available!==false&&(x.id??x.name)===id);
+  }catch{return false}
+ }
+ return text.split(/\r?\n/).some(line=>line.trim()===id);
+}
+export async function invokeDocumentedAgy({executable,workspace,agentName,prompt,signal,runner=runBoundedProcess,modelId=null,effort=null,onInvocation=()=>{}}={}){
  if(!safeName(agentName)||typeof prompt!=='string'||!prompt.trim()||prompt.length>24000)fail('INVALID_INPUT','Bounded agent and prompt required');
  if(modelId!==null&&!/^[a-zA-Z0-9._-]{1,100}$/.test(modelId))fail('INVALID_INPUT','Invalid model identifier');
  if(effort!==null&&!['low','medium','high','xhigh','max'].includes(effort))fail('INVALID_INPUT','Invalid reasoning effort');
@@ -42,14 +56,16 @@ export async function invokeDocumentedAgy({executable,workspace,agentName,prompt
  if(!hostVersion)fail('CAPABILITY_UNAVAILABLE','Unknown CLI version format',503);
  const discovery=await run(['agents'],20000);
  // Listing evidence is exact-name bounded, not an arbitrary caller assertion.
- const tokens=discovery.stdout.split(/[^a-zA-Z0-9_-]+/);
- if(discovery.code!==0||discovery.forced||!tokens.includes(agentName))fail('CAPABILITY_UNAVAILABLE','Custom Agent not observed in CLI discovery',503);
+ if(discovery.code!==0||discovery.forced||!listingContains(discovery.stdout,'agents',agentName))fail('CAPABILITY_UNAVAILABLE','Custom Agent not observed in CLI discovery',503);
  if(modelId!==null){
   const models=await run(['models'],20000);
-  if(models.code!==0||models.forced||!models.stdout.split(/[^a-zA-Z0-9_.-]+/).includes(modelId))fail('CAPABILITY_UNAVAILABLE','Requested model not observed',503);
+  if(models.code!==0||models.forced||!listingContains(models.stdout,'models',modelId))fail('CAPABILITY_UNAVAILABLE','Requested model not observed',503);
  }
  if(signal?.aborted)fail('POLICY_DENIED','Cancelled before model invocation',403);
  const args=['-p',prompt,'--agent',agentName,'--mode','plan','--output-format','json',...(modelId?['--model',modelId]:[]),...(effort?['--effort',effort]:[])];
+ // Core rechecks its authorization after the potentially slow discovery probes.
+ onInvocation();
+ if(signal?.aborted)fail('POLICY_DENIED','Cancelled before model invocation',403);
  const result=await run(args,120000);
  if(result.forced||result.code!==0) return {state:'recovery_required',reason:result.forced==='cancelled'?'local_process_stopped_host_effect_unverified':result.forced??'host_exit_nonzero',hostVersion,hostExecutionVerified:false};
  let envelope;try{envelope=JSON.parse(result.stdout)}catch{return {state:'recovery_required',reason:'host_output_unrecognized',hostVersion,hostExecutionVerified:false}}

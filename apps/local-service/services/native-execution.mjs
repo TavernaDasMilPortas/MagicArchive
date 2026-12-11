@@ -13,6 +13,12 @@ import {resolveSafeProjectPath,writeAtomicSafe,ensureSafeDirectory} from '../../
 import {previewAgentMaterialization} from '../../../packages/adapter-antigravity/agent-materializer.mjs';
 import {findAgyExecutable,invokeDocumentedAgy} from '../../../packages/adapter-antigravity/cli-transport.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
+const checkedModel=v=>{
+ if(v!==null&&(typeof v!=='object'||Array.isArray(v)))fail('INVALID_INPUT','Invalid model selection');
+ const modelId=v?.modelId??null,effort=v?.effort??null;
+ if(modelId!==null&&(typeof modelId!=='string'||! /^[a-zA-Z0-9._-]{1,100}$/.test(modelId))||effort!==null&&!['low','medium','high','xhigh','max'].includes(effort))fail('INVALID_INPUT','Invalid model or effort');
+ return {modelId,effort};
+};
 const liveStates=['reserved','running_declared','waiting'];
 const inside=(root,path)=>{const r=relative(root,path);return r===''||(!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+(process.platform==='win32'?'\\':'/')))};
 export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalogFor,inspection,dataDir,temporaryMages=null,guardManaged=null,onManagedCompleted=null,councilFor=null,reviewEvidenceFor=null,onReviewCompleted=null,parallelWorkersFor=()=>1,modelFor=(_p,_m,_t,_s,v)=>v,findExecutable=findAgyExecutable,invoke=invokeDocumentedAgy,now=()=>Date.now()}){
@@ -27,13 +33,11 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
  }
  function prepare(ctx,targetId,reviewSpec=null,modelSelection={modelId:null,effort:null}){
   const p=actor(ctx),id=identifier(targetId);
-  if(modelSelection!==null&&typeof modelSelection!=='object')fail('INVALID_INPUT','Invalid model selection');
-  let modelId=modelSelection?.modelId??null,effort=modelSelection?.effort??null;
-  if(modelId!==null&&(typeof modelId!=='string'||! /^[a-zA-Z0-9._-]{1,100}$/.test(modelId))||effort!==null&&!['low','medium','high','xhigh','max'].includes(effort))fail('INVALID_INPUT','Invalid explicit model or effort');
+  let {modelId,effort}=checkedModel(modelSelection);
   const raw=db.prepare('SELECT * FROM delegations WHERE project_id=? AND delegation_id=?').get(p,id);
   if(!raw)fail('NOT_FOUND','Reservation not found',404);
   const d=JSON.parse(raw.body);
-  if(modelSelection?.pinned!==true){const chosen=modelFor(p,d.missionId,d.taskId,d.specialistId,{modelId,effort});modelId=chosen?.modelId??null;effort=chosen?.effort??null;}
+  if(modelSelection?.pinned!==true){const chosen=modelFor(p,d.missionId,d.taskId,d.specialistId,{modelId,effort});({modelId,effort}=checkedModel(chosen??null));}
   if(d.projectId!==p||d.delegationId!==id||d.missionId!==raw.mission_id||d.taskId!==raw.task_id||d.specialistId!==raw.specialist_id||d.planVersion!==raw.plan_version||d.state!==raw.state)fail('INTEGRITY_FAILED','Reservation identity changed',422);
   const resumed=missions.resume(ctx,d.missionId),m=resumed.mission;
   if(!m.plan||m.state!=='executing'||resumed.baselineChanged||d.planVersion!==m.planVersion||!liveStates.includes(d.state)||d.leaseExpiresAt<=now()||!Number.isFinite(d.leaseExpiresAt))fail('REVISION_CONFLICT','Live current mission and lease required',409);
@@ -49,7 +53,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    temporaryMages.guardLiveReservation(ctx,d);
    const mage=temporaryMages.read(ctx,d.specialistId);
    definition=buildAgentDefinition({id:mage.temporaryId,scope:'project',projectId:p,role:'specialist',entityKind:'agent_definition',lifecycleKind:'temporary',executionMode:'specialist_definition',version:mage.revision,paths:mage.paths,competencies:mage.competencies,expectedPermissions:['read-only']},{projectId:p});
-  }else definition=catalogFor(p).find(x=>x.id===d.specialistId&&(x.state??'active')==='active'&&x.routingEligible!==false)?.definition;
+  }else definition=catalogFor(p).find(x=>x.id===d.specialistId&&(x.state??'active')==='active'&&!['retired','historical','superseded','quarantined'].includes(x.lifecycleState)&&x.routingEligible!==false)?.definition;
   if(!definition||definition.artifactKind!=='agent_definition'||!definition.executableMage||definition.scope!=='local'||definition.projectId!==p)fail('CAPABILITY_UNAVAILABLE','Native CLI requires an active scoped agent definition',503);
   const taskInspection=managed?.dependencyRoot?workspaceInspection(()=>managed.dependencyRoot):inspection;
   const scoped=taskInspection.validate({paths:d.canonicalReadScope??d.readScope});
@@ -133,9 +137,17 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    for(const file of preview.files)writeAtomicSafe(scratch,file.path,file.content);
    if(digest(prepare(ctx,binding.delegationId,reviewSpec,binding.modelSelection).binding)!==digest(binding))fail('REVISION_CONFLICT','Live authority changed before invocation',409);
    if(controller.signal.aborted){settle(p,id,'cancelled',{reason:'cancelled_before_invocation',hostExecutionVerified:false});return}
-   db.prepare("UPDATE adapter_dispatches SET status='running',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='dispatch_intent'").run(clock(),p,id);
+   const beginInvocation=()=>{
+    if(controller.signal.aborted)fail('POLICY_DENIED','Cancelled before model invocation',403);
+    const {missionRevision:before,...expected}=binding,{missionRevision:after,...current}=prepare(ctx,binding.delegationId,reviewSpec,binding.modelSelection).binding;
+    if(digest(expected)!==digest(current))fail('REVISION_CONFLICT','Live authority changed during discovery',409);
+    const updated=db.prepare("UPDATE adapter_dispatches SET status='running',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='dispatch_intent'").run(clock(),p,id);
+    if(updated.changes!==1)fail('REVISION_CONFLICT','Dispatch intent no longer active',409);
+    hostAttempted=true;
+   };
    const prompt=['Read-only MagicArchive task. Use only the copied files; do not edit or execute commands. Return findings and exact file references, not an acceptance decision.',JSON.stringify(binding.brief),...(binding.review?['Council question: '+binding.review.question,'Verified evidence IDs: '+binding.review.evidenceRefs.join(', ')]:[]),'Files: '+binding.files.map(f=>f.path).join(', '),...(binding.managedContribution?['Propose bounded text edits as data only, with path, expectedBaseHash and content. Do not write files. Allowed exact proposed write paths: '+binding.managedContribution.writeScope.join(', '),'Preimage hashes: '+JSON.stringify(binding.files.map(f=>({path:f.path,sha256:f.sha256})))]:[])].join('\n');
-   hostAttempted=true;hostResult=await invoke({executable,workspace:scratch,agentName,prompt,signal:controller.signal,modelId:binding.modelSelection.modelId,effort:binding.modelSelection.effort});
+   if(invoke!==invokeDocumentedAgy)beginInvocation();
+   hostResult=await invoke({executable,workspace:scratch,agentName,prompt,signal:controller.signal,modelId:binding.modelSelection.modelId,effort:binding.modelSelection.effort,onInvocation:invoke===invokeDocumentedAgy?beginInvocation:()=>{}});
    if(hostResult.state==='completed'&&(hostResult.hostExecutionVerified!==true||invoke!==invokeDocumentedAgy)){settle(p,id,'mock_completed',{reason:'fixture_only',hostExecutionVerified:false});return}
    if(hostResult.state!=='completed'){settle(p,id,hostResult.state,{reason:hostResult.reason,hostExecutionVerified:false});return}
    const duplicate=db.prepare("SELECT 1 FROM adapter_dispatches WHERE project_id=? AND dispatch_id<>? AND execution_mode='native_cli_observed' AND json_extract(completion_receipt_json,'$.externalRunRef')=? LIMIT 1").get(p,id,hostResult.externalRunRef);
@@ -145,7 +157,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    settle(p,id,'completed',{...hostResult,response:hostResult.response.replace(/Bearer\s+[\w.-]{16,}/gi,'[redacted]'),authority:'core_observed_cli_process_not_task_acceptance',instanceId:'inst-'+digest(id).slice(0,24)},true);
    if(!binding.managedContribution&&onManagedCompleted){try{onManagedCompleted(ctx,binding,id)}catch{/* Output retained; do not claim lease release. */}}
    if(binding.review&&onReviewCompleted){let attachment;try{const q=onReviewCompleted(ctx,{requestId:binding.review.requestId,expectedRevision:binding.review.revision,dispatchId:id});attachment={state:'attached',requestId:q.requestId,revision:q.revision}}catch(e){attachment={state:'unattached',reason:e.code??'review_attachment_unavailable'}}const current=row(p,id),receipt=JSON.parse(current.completion_receipt_json);db.prepare("UPDATE adapter_dispatches SET completion_receipt_json=?,updated_at=? WHERE project_id=? AND dispatch_id=? AND status='completed'").run(JSON.stringify({...receipt,reviewAttachment:attachment}),clock(),p,id);}
-  }catch(e){settle(p,id,controller.signal.aborted&&!hostAttempted?'cancelled':'recovery_required',{reason:e.code??'native_effect_unverified',hostExecutionVerified:false,historicalHostExecutionObserved:hostResult?.hostExecutionVerified===true,externalRunRef:hostResult?.externalRunRef??null,summaryDigest:hostResult?.summaryDigest??null});}
+  }catch(e){settle(p,id,!hostAttempted?(controller.signal.aborted?'cancelled':'not_executed'):'recovery_required',{reason:e.code??'native_effect_unverified',invocationAttempted:hostAttempted,hostExecutionVerified:false,historicalHostExecutionObserved:hostResult?.hostExecutionVerified===true,externalRunRef:hostResult?.externalRunRef??null,summaryDigest:hostResult?.summaryDigest??null});}
   finally{if(scratch&&scratchIdentity){try{const terminal=row(p,id)?.status;if(!hostAttempted||['completed','mock_completed'].includes(terminal)){const current=lstatSync(scratch);if(!current.isSymbolicLink()&&current.dev===scratchIdentity.dev&&current.ino===scratchIdentity.ino)rmSync(scratch,{recursive:true,force:true})}}catch{}}}
  }
  function cancel(ctx,intent){
