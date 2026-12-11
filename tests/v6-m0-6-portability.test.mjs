@@ -309,6 +309,37 @@ test('CLOSE-17: offline transfer CLI requires every root and exact preview, pres
  }finally{rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}
 });
 
+test('N7.A.10 J19: native JSON transfer preserves source and clone, requires reviewed preview and rotates credentials',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-native-transfer-'));
+ try{
+  const src=makeSourceLibrary(dir),bundle=join(dir,'bundle'),dest=join(dir,'target'),root=join(dir,'clone');
+  mkdirSync(root);writeFileSync(join(root,'human.txt'),'preserve clone');
+  const sourceConfig=readFileSync(join(src.pc1Data,'projects',src.pid+'.json'),'utf8');
+  const sourceSkill=readFileSync(join(src.pc1Data,'staging','artifice-pas','SKILL.md'),'utf8');
+  const sourceQueue=readFileSync(join(src.pc1Data,'queue','pending-hook.json'),'utf8');
+  const run=input=>spawnSync(process.execPath,['scripts/library-transfer-native.mjs'],{input:JSON.stringify(input),encoding:'utf8',timeout:30000,windowsHide:true});
+  const exp={action:'export',data:src.pc1Data,bundle};
+  assert.notEqual(run(exp).status,0);assert.equal(existsSync(bundle),false);
+  const exported=run({...exp,confirm:true});assert.equal(exported.status,0,exported.stderr);
+  assert.equal(JSON.parse(exported.stdout).sourcePreserved,true);
+  const input={data:dest,bundle,roots:{[src.pid]:root}};
+  const pre=run({action:'preview',...input});assert.equal(pre.status,0,pre.stderr);
+  const preview=JSON.parse(pre.stdout);assert.equal(preview.ready,true);
+  assert.notEqual(run({action:'import',...input,confirm:true,previewHash:'0'.repeat(64)}).status,0);
+  assert.notEqual(run({action:'import',...input,previewHash:preview.previewHash}).status,0);
+  assert.equal(existsSync(dest),false);
+  const applied=run({action:'import',...input,confirm:true,previewHash:preview.previewHash});assert.equal(applied.status,0,applied.stderr);
+  const receipt=JSON.parse(applied.stdout);assert.equal(receipt.imported,true);assert.equal(receipt.projectFilesRestored,false);
+  const cfg=JSON.parse(readFileSync(join(dest,'projects',src.pid+'.json'),'utf8'));
+  assert.notEqual(cfg.token,src.oldToken);assert(!applied.stdout.includes(cfg.token));assert(!exported.stdout.includes(src.oldToken));
+  assert.equal(readFileSync(join(src.pc1Data,'projects',src.pid+'.json'),'utf8'),sourceConfig);
+  assert.equal(readFileSync(join(src.pc1Data,'staging','artifice-pas','SKILL.md'),'utf8'),sourceSkill);
+  assert.equal(readFileSync(join(src.pc1Data,'queue','pending-hook.json'),'utf8'),sourceQueue);
+  assert.equal(readFileSync(join(root,'human.txt'),'utf8'),'preserve clone');
+  assert.notEqual(run({action:'import',...input,confirm:true,previewHash:preview.previewHash}).status,0);
+ }finally{rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}
+});
+
 test('CLOSE-21: offline transfer portal uses exact preview, root bindings and authenticated loopback POST',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'ma-v6-transfer-ui-'));
  const portal=await startTransferPortal();
