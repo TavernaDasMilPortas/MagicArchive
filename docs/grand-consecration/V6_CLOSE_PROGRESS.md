@@ -147,3 +147,7 @@ Código publicado para avaliação/graduação, instalação/rollback, Fundaçã
 
 ## N6.1–N6.4 — desenvolvimento (10/12/2026)
 [Relatório de implementação](V6_N6_1_4_IMPLEMENTATION_CHECKPOINT.md) e [inventário de paridade](V6_N6_1_PARITY_INVENTORY.md). Catálogo canônico, busca/Tear e Atlas nativo publicados; homologação integral N7. Próximo N6.5 Crônica/replay. Não declarar PASS nem encerrar CLOSE-17/19/20/21. Nenhum teste, build, release ou alteração de projeto real nesta rodada.
+
+
+## N6.5–N6.8 — desenvolvimento (10/12/2026)
+[Checkpoint de implementação](V6_N6_5_8_IMPLEMENTATION_CHECKPOINT.md). Crônica/replay, Observatório, preferências schema 44 e diagnóstico/recuperação nativos entregues em ordem. 8/16 subetapas N6; homologation_pending. CLOSE-17/19/20/21 e R-V6-10/11/12 aguardam aceite. Próximo N6.9; N6.10 deve incluir as revisões de preferências do schema 44. Sem testes/builds/probes reais ou consulta de CI nesta rodada; não declarar PASS.
