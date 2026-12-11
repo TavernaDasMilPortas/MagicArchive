@@ -632,8 +632,20 @@ export function createWindowsShortcuts({
   const specs = [
     {
       name: 'Abrir Biblioteca Arcana.lnk',
+      target: exe,
+      args: `--maintenance-center --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
+      workdir: resolve(runtimeDir)
+    },
+    {
+      name: 'Dashboard legado (Contingência).lnk',
       target: join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'),
       args: `http://127.0.0.1:${port}/`,
+      workdir: resolve(runtimeDir)
+    },
+    {
+      name: 'Operações avançadas MagicArchive.lnk',
+      target: exe,
+      args: `--advanced-workbench --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
       workdir: resolve(runtimeDir)
     },
     {
@@ -651,13 +663,13 @@ export function createWindowsShortcuts({
     {
       name: 'Reparar MagicArchive.lnk',
       target: exe,
-      args: `--repair --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
+      args: `--maintenance-center --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
       workdir: resolve(runtimeDir)
     },
     {
       name: 'Desinstalar MagicArchive.lnk',
       target: exe,
-      args: `--uninstall --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
+      args: `--maintenance-center --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
       workdir: resolve(runtimeDir)
     }
   ];
