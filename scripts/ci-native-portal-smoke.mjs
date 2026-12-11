@@ -208,7 +208,10 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     await frame.getByRole('button',{name:'Buscar'}).click();
     await frame.locator('#aa-search').fill('Browser fixture mission');
     await frame.locator('.aa-dialog').getByText('Browser fixture mission',{exact:true}).waitFor();
-    await frame.locator('.aa-dialog').getByRole('button',{name:'Fechar'}).click();
+    // Keyboard closes the actual modal and restores focus to its opener.
+    await frame.locator('#aa-search').press('Escape');
+    await frame.locator('.aa-dialog[open]').waitFor({state:'detached'});
+    assert.equal(await frame.getByRole('button',{name:'Buscar'}).evaluate(el=>el===el.ownerDocument.activeElement),true);
     await frame.locator('.aa-sidebar').getByRole('button',{name:'Configurações'}).click();
     await frame.getByLabel('Tema',{exact:true}).selectOption('contrast');
     assert.equal(await frame.locator('.arcane-shell').getAttribute('data-aa-theme'),'contrast');
@@ -225,6 +228,8 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
       return canvas.evaluate(el => el.toDataURL());
     };
     const initial = await cameraFrame();
+    await frame.locator('[aria-label="Salas do Atlas"] button').first().waitFor({state:'visible'});
+    assert.equal(await frame.locator('[aria-label="Salas do Atlas"] button').first().isEnabled(),true);
     await frame.getByRole('button', { name: '+ Zoom', exact: true }).click();
     const zoomed = await cameraFrame();
     assert.notEqual(zoomed, initial, 'Actual Atlas canvas must change after zoom');

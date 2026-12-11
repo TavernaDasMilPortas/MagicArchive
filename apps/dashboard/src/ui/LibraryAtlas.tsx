@@ -22,7 +22,7 @@ const initial=(w:number,h:number):CameraState=>{const z=Math.max(.25,Math.min(1.
 const clamp=(c:CameraState)=>{const x=Math.min(width+100,Math.max(-100,c.centerX)),y=Math.min(height+100,Math.max(-100,c.centerY));return {...c,centerX:x,centerY:y,targetCenterX:x,targetCenterY:y,targetZoom:c.zoom};};
 function sprite(ctx:CanvasRenderingContext2D,a:LoadedForgeAtlases|null,id:string,x:number,y:number,w:number,h:number){const e=a?.manifest.sprites[id],img=e?a?.pages[e.page]:null;if(!e||!img)return false;const [sx,sy,sw,sh]=e.rect;ctx.drawImage(img,sx,sy,sw,sh,x,y,w,h);return true;}
 type Source={source:string;available:boolean;truncated:boolean};
-export function LibraryAtlas({counts,sources,selected,onRoom}:{counts:Record<string,number>;sources:Source[];selected:string;onRoom:(id:string)=>void}){
+export function LibraryAtlas({counts,sources,selected,onRoom,busy=false}:{counts:Record<string,number>;sources:Source[];selected:string;onRoom:(id:string)=>void;busy?:boolean}){
  const wrap=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null),drag=useRef<{x:number;y:number;startX:number;startY:number;moved:boolean;id:number}|null>(null);
  const [size,setSize]=useState({w:720,h:440}),[camera,setCamera]=useState(()=>initial(720,440)),[atlas,setAtlas]=useState<LoadedForgeAtlases|null>(null),[loaded,setLoaded]=useState(false);
  useEffect(()=>{let mounted=true;void loadForgeAtlases().then(a=>{if(mounted){setAtlas(a);setLoaded(true)}});return()=>{mounted=false}},[]);
@@ -54,7 +54,7 @@ export function LibraryAtlas({counts,sources,selected,onRoom}:{counts:Record<str
  onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,moved:false,id:e.pointerId}}}
  onPointerMove={e=>{const d=drag.current;if(!d||d.id!==e.pointerId)return;const dx=e.clientX-d.x,dy=e.clientY-d.y;if(Math.hypot(e.clientX-d.startX,e.clientY-d.startY)>5)d.moved=true;if(d.moved)pan(dx,dy);d.x=e.clientX;d.y=e.clientY}}
  onPointerCancel={()=>{drag.current=null}} onLostPointerCapture={()=>{drag.current=null}}
- onPointerUp={e=>{const d=drag.current;drag.current=null;if(!d||d.moved)return;const rect=e.currentTarget.getBoundingClientRect(),p=screenToWorld(camera,e.clientX-rect.left,e.clientY-rect.top,size.w,size.h),i=rooms.findIndex((_,i)=>{const b=bounds(i);return p.wx>=b.x&&p.wx<=b.x+b.w&&p.wy>=b.y&&p.wy<=b.y+b.h});if(i>=0)onRoom(rooms[i].id)}}/></div>
+ onPointerUp={e=>{const d=drag.current;drag.current=null;if(!d||d.moved)return;const rect=e.currentTarget.getBoundingClientRect(),p=screenToWorld(camera,e.clientX-rect.left,e.clientY-rect.top,size.w,size.h),i=rooms.findIndex((_,i)=>{const b=bounds(i);return p.wx>=b.x&&p.wx<=b.x+b.w&&p.wy>=b.y&&p.wy<=b.y+b.h});if(i>=0&&!busy)onRoom(rooms[i].id)}}/></div>
  <div className="aa-actions" aria-label="Mover câmera"><Button onClick={()=>pan(70,0)}>←</Button><Button onClick={()=>pan(0,70)}>↑</Button><Button onClick={()=>pan(0,-70)}>↓</Button><Button onClick={()=>pan(-70,0)}>→</Button></div>
- <div className="aa-learn-tabs" aria-label="Salas do Atlas">{rooms.map(r=><button type="button" key={r.id} aria-pressed={selected===r.id} onClick={()=>onRoom(r.id)}>{r.title} · {countLabel(r)}</button>)}</div></div>;
+ <div className="aa-learn-tabs" aria-label="Salas do Atlas">{rooms.map(r=><button type="button" key={r.id} aria-pressed={selected===r.id} disabled={busy} onClick={()=>onRoom(r.id)}>{r.title} · {countLabel(r)}</button>)}</div></div>;
 }
