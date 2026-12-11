@@ -133,6 +133,13 @@ export function evaluateFoundationQuality(root, sessionOrProposal, opts = {}) {
       if(fold)seen.add(fold);
     }
   }
+  // Activation is keyed by a single ID across skills and rules. A cross-kind
+  // collision would otherwise silently overwrite a definition in the ledger.
+  const activationIds=new Set(specialists.map(x=>String(x.id??'').toLowerCase()));
+  for(const d of decrees){
+    const folded=String(d.id??'').toLowerCase();
+    if(activationIds.has(folded)||['guild.archmage','colmeia.rainha'].includes(folded))addFinding(findings,byEntity,d.id??'foundation','decree',{code:'DUPLICATE_OR_INVALID_ENTITY_ID',classification:'blocking',message:'Identidade do decreto colide com uma definição de ativação.'});
+  }
   function safeArtifactPath(rel,entityId,kind){
     try{
       const normalized=normalizeSafeRelPath(rel);

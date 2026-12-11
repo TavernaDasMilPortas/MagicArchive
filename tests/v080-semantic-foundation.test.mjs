@@ -266,10 +266,19 @@ test('S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual cust
 
     // Confirm host discovery for upgraded entity
     const def = applied.session.materialization.materializedDefinitions.find(d => d.id === 'artifice-combat');
-    confirmFoundationActivation(db, 'proj-regen', {
-      confirmations: [{ id: def.id, version: def.version, packageHash: def.packageHash, hostType: 'skill', evidence: 'agy validate' }]
+    const defs=applied.session.materialization.materializedDefinitions;
+    const rules=defs.filter(d=>d.targetKind==='rule');
+    assert.ok(rules.length>0,'Regeneration must include installed rules in the ledger');
+    const partial=confirmFoundationActivation(db, 'proj-regen', {
+      confirmations: [{ id: def.id, version: def.version, packageHash: def.packageHash, hostType: 'skill', evidence: 'synthetic host discovery report' }]
     });
-    assert.equal(getFoundationStatus(db, 'proj-regen').stage, 'completed');
+    assert.equal(partial.stage,'partially_confirmed','A skill report alone cannot confirm a rule');
+    assert.throws(()=>confirmFoundationActivation(db,'proj-regen',{confirmations:[{id:rules[0].id,hostType:'subagent',evidence:'wrong artifact kind'}]}),{code:'HOST_TYPE_MISMATCH'});
+    const complete=confirmFoundationActivation(db,'proj-regen',{confirmations:defs.filter(d=>d.id!==def.id).map(d=>({id:d.id,version:d.version,packageHash:d.packageHash,hostType:d.targetKind,evidence:'synthetic report of '+d.targetKind}))});
+    assert.equal(complete.stage,'completed');
+    assert.equal(complete.activation.confirmedCount,defs.length);
+    assert(complete.activation.confirmations.every(c=>c.hostExecutionVerified===false&&c.evidenceAuthority==='human_report'));
+    assert.equal(complete.activation.confirmations.find(c=>c.id===rules[0].id).ruleConfirmedInHost,true);
 
     // Now simulate manual user customization on SKILL.md + source file change
     const customFooter = '\n<!-- manual-author-note -->\n';
@@ -298,6 +307,9 @@ test('S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual cust
     const reviewed2=reviewFixture(db,'proj-regen',root,plan2,plan2.conflicts.filter(c=>c.relativePath!=='.agents/skills/artifice-combat/SKILL.md').map(c=>c.relativePath));
     const applied2 = applyFoundationRegeneration(db, dataDir, 'proj-regen', root, { plan: reviewed2, conflictResolutions:Object.fromEntries(plan2.conflicts.filter(c=>c.relativePath!=='.agents/skills/artifice-combat/SKILL.md').map(c=>[c.relativePath,'upgrade'])) });
     assert.ok(applied2.conflictsKept.includes('.agents/skills/artifice-combat/SKILL.md'));
+    const regeneratedRules=applied2.session.materialization.materializedDefinitions.filter(d=>d.targetKind==='rule');
+    assert.ok(regeneratedRules.length>0,'Retained rules must not disappear from the discovery ledger on regeneration');
+    for(const d of regeneratedRules){assert.match(d.artifactHash,/^[a-f0-9]{64}$/);assert.equal(d.rulePath,'.agents/rules/'+d.id+'.md');assert(existsSync(join(root,d.rulePath)));}
     assert.ok(readFileSync(join(root, '.agents/skills/artifice-combat/SKILL.md'), 'utf8').includes('manual-author-note'));
   } finally {
     db.close();

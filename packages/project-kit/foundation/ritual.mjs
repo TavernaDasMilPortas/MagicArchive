@@ -1854,7 +1854,16 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     for (const dec of selectedDecrees) {
       const ruleRel = ensureSafeFoundationRelPath(absRoot, `.agents/rules/${dec.id}.md`);
       const { fullPath: ruleTarget } = resolveSafeProjectPath(absRoot, ruleRel, { allowedPrefixes: ALLOWED_WRITE_PREFIXES });
-      if (existsSync(ruleTarget) && !upgradeRuleSet.has(dec.id)) continue;
+      if (existsSync(ruleTarget) && !upgradeRuleSet.has(dec.id)) {
+        // Retention is not installation. Bind the exact retained bytes, without
+        // claiming a new Academy package or silently adopting human edits.
+        const actual=hash(readFileSync(ruleTarget));
+        const previous=session.materialization?.materializedDefinitions?.find(d=>d.id===dec.id&&d.targetKind==='rule');
+        const trusted=previous?.artifactHash===actual||session.materialization?.managedFileHashes?.[ruleRel]===actual;
+        materializedDefinitions.push({id:dec.id,title:dec.title,targetKind:'rule',skillPath:null,rulePath:ruleRel,artifactHash:actual,retained:true,version:trusted&&previous?previous.version:1,packageHash:trusted&&previous?previous.packageHash:actual});
+        if(nextManagedHashes[ruleRel]!==actual)delete nextManagedHashes[ruleRel];
+        continue;
+      }
       const prep = prepareCandidate(
         dataDir,
         projectId,
@@ -1884,10 +1893,11 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
       recordJournalAcademyOp(dataDir, projectId, journal.operationId, op);
       academyOps.push(op.operationId);
       nextManagedHashes[ruleRel] = hash(readFileSync(ruleTarget, 'utf8'));
-      materializedDefinitions.push({id:dec.id,title:dec.title,targetKind:'rule',skillPath:ruleRel,version:prep.manifest.version,packageHash:prep.manifest.packageHash});
+      materializedDefinitions.push({id:dec.id,title:dec.title,targetKind:'rule',skillPath:null,rulePath:ruleRel,artifactHash:nextManagedHashes[ruleRel],retained:false,version:prep.manifest.version,packageHash:prep.manifest.packageHash});
     }
 
-    if (materializedDefinitions.length === 0) {
+    // Decrees alone do not establish a primary agent in an empty project.
+    if (!materializedDefinitions.some(d=>d.targetKind!=='rule')) {
       const coord = session.proposal.colmeiaPreserved
         ? session.proposal.reusedDefinitions.find(r => r.role === 'coordinator') ?? { id: 'colmeia.rainha', title: 'Rainha da Colmeia' }
         : { id: 'guild.archmage', title: 'Arquimago' };
@@ -1915,7 +1925,7 @@ export function materializeFoundation(db, dataDir, projectId, root, opts = {}) {
     const validConfirmations = materializedDefinitions
       .map(def => {
         const prev = priorConfirmMap.get(def.id);
-        if (prev && prev.confirmedVersion === def.version && prev.confirmedHash === def.packageHash) {
+        if (prev && prev.hostType===def.targetKind && typeof prev.evidence==='string' && prev.evidence.trim() && prev.confirmedVersion === def.version && prev.confirmedHash === def.packageHash) {
           return prev;
         }
         return null;
@@ -2018,7 +2028,12 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
 
   const requiredDefs = session.materialization?.materializedDefinitions ?? [];
   const expectedMap = new Map();
-  for (const def of requiredDefs) expectedMap.set(def.id, def);
+  const foldedIds=new Set();
+  for (const def of requiredDefs) {
+    const folded=String(def.id??'').toLowerCase();
+    if(!folded||foldedIds.has(folded)){const e=Error('Ambiguous materialized definition identity');e.code='AMBIGUOUS_DEFINITION_ID';throw e;}
+    foldedIds.add(folded);expectedMap.set(def.id,def);
+  }
   for (const uc of session.proposal.universalCore ?? []) {
     if (!expectedMap.has(uc.id)) {
       expectedMap.set(uc.id, {
@@ -2045,13 +2060,16 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
   const existingValid = new Map();
   for (const prev of session.activation?.confirmations ?? []) {
     const exp = expectedMap.get(prev.id);
-    if (exp && prev.confirmedVersion === exp.version && (!exp.packageHash || prev.confirmedHash === exp.packageHash)) {
+    if (exp && prev.hostType===exp.targetKind && typeof prev.evidence==='string' && prev.evidence.trim() && prev.confirmedVersion === exp.version && (!exp.packageHash || prev.confirmedHash === exp.packageHash)) {
       existingValid.set(prev.id, prev);
     }
   }
 
+  const submitted=new Set();
   for (const raw of rawConfirmations) {
     const cid = String(raw?.id ?? '').trim();
+    if(submitted.has(cid)){const e=Error('Duplicate host confirmation');e.code='DUPLICATE_CONFIRMATION';throw e;}
+    submitted.add(cid);
     if (!cid || !expectedMap.has(cid)) {
       const err = new Error(`Unknown host definition ID cannot be confirmed: ${cid}`);
       err.code = 'UNKNOWN_HOST_DEFINITION';
@@ -2084,6 +2102,7 @@ export function confirmFoundationActivation(db, projectId, opts = {}) {
       skillConfirmedInHost: hostType === 'skill',
       subagentConfirmed: hostType === 'subagent',
       primaryAgentConfirmed: hostType === 'primary_agent_role',
+      ruleConfirmedInHost: hostType === 'rule',
       confirmedVersion: exp.version,
       confirmedHash: exp.packageHash ?? null,
       evidence: ev,

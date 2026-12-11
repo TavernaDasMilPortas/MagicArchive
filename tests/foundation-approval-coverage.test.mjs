@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -382,6 +382,12 @@ test('approveFoundationProposal and materializeFoundation succeed for explicit_f
     assert.equal(proof.foundation.hostDiscoveryAuthority,'local_human_report_not_native_proof');
     assert.equal(proof.foundation.confirmations[0].hostType,'rule');
     assert.ok(proof.foundation.observedManagedFiles>0);
+    const ruleFile=join(root,rule.rulePath),ruleBytes=readFileSync(ruleFile);
+    assert.equal(rule.artifactHash,hash(ruleBytes));
+    writeFileSync(ruleFile,Buffer.concat([ruleBytes,Buffer.from('\nmanual edit')]));
+    assert.throws(()=>workbench.preview(actor,decision),{code:'REVISION_CONFLICT'});
+    writeFileSync(ruleFile,ruleBytes);
+    assert.equal(workbench.preview(actor,decision).foundation.confirmations[0].hostType,'rule');
     assert.throws(()=>workbench.preview(actor,{...decision,foundationInput:{...decision.foundationInput,confirmations:[{...decision.foundationInput.confirmations[0],hostType:'subagent'}]}}),{code:'HOST_TYPE_MISMATCH'});
 
     // 5. Materialization MUST also reject if a persisted approval has an incomplete specialist selection
