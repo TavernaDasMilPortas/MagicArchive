@@ -268,6 +268,7 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
   portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
+  portal_library_action:new Set(['expectedProjectId','action','payload']),
   portal_learning_action:new Set(['expectedProjectId','action','payload']),
   portal_foundation_action:new Set(['expectedProjectId','action','payload']),
   portal_request_domain_decision:new Set(['expectedProjectId','operationKind','targetId','targetRevision','taskId','criterionId','reason','idempotencyKey','outcome','decision','criteriaUsed','evidenceRefs','reviewRequestId','reviewRevision','modelId','effort','foundationInput','learningInput']),
@@ -621,6 +622,12 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       const payload=JSON.parse(result.content[0].text);
       if(payload.intent&&(payload.intent.projectId!==pinned||payload.intent.preview.missionId!==args.missionId||payload.intent.preview.taskId!==args.taskId))throw Error('PORTAL_PROJECT_MISMATCH');
       return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
+    }
+    case 'portal_library_action': {
+      if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
+      const actions={catalog:'get_arcane_library',detail:'get_arcane_library_record',search:'search_arcane_library',document:'read_arcane_library_document',context:'weave_arcane_context'};
+      if(!Object.hasOwn(actions,args.action)||!args.payload||typeof args.payload!=='object'||Array.isArray(args.payload))throw Error('INVALID_LIBRARY_ACTION');
+      return callTool(actions[args.action],args.payload);
     }
     case 'portal_learning_action': {
       if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');

@@ -266,6 +266,13 @@ export class LocalHttpTransport implements PortalTransport {
         const payload=post?{...v,dialog:{launched:false,reason:'local_http_no_gui'}}:v;
         return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
       }
+      if(name==='portal_library_action'){
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        const action=String(args.action),routes:Record<string,string>={catalog:'/api/v1/library/catalog',detail:'/api/v1/library/detail',search:'/api/v1/library/search',document:'/api/v1/library/document',context:'/api/v1/library/context'};
+        if(!Object.hasOwn(routes,action)||!args.payload||typeof args.payload!=='object'||Array.isArray(args.payload))throw Error('INVALID_LIBRARY_ACTION');
+        const res=await fetch(this.baseUrl+routes[action]+q,{headers,method:'POST',body:JSON.stringify(args.payload),redirect:'error',signal:AbortSignal.timeout(30000)});
+        const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
+      }
       if(name==='portal_learning_action'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const a=(args.payload??{}) as Record<string,unknown>,action=String(args.action),routes:Record<string,string>={read:'/api/v1/learning-workbench',detail:'/api/v1/learning-workbench/detail',stage:'/api/v1/tool-forge',proposeUse:'/api/v1/tool-forge/use'};

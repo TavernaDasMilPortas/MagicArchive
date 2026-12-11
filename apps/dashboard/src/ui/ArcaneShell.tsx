@@ -5,10 +5,11 @@ import {decodeDesk,groups,pages,pageForSurface,pageForItem,label,type Desk,type 
 import {ExpeditionPanel} from './ExpeditionPanel';
 import {FoundationWorkbench} from './FoundationWorkbench';
 import {LearningWorkbench} from './LearningWorkbench';
+import {LibraryWorkbench} from './LibraryWorkbench';
 import {DomainDecision} from './DomainDecision';
 import {Button,Panel,Notice,Metric,Status,ItemList,Dialog} from './components';
 type Theme='arcane'|'light'|'host'|'contrast';
-type Location={page:PageId;missionId?:string;detail?:boolean};
+type Location={page:PageId;missionId?:string;detail?:boolean;libraryQuery?:string};
 type Props={baseUrl?:string;token?:string;projectId?:string;transport?:PortalTransport;onLegacy?:(page:string)=>void};
 const ready=(s:PortalUiState)=>!['no_project','unregistered','awaiting_local_consent'].includes(s);
 const defaultLocation:Location={page:'home'};
@@ -24,7 +25,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
   if(!back)navHistory.current.push(locationRef.current);
   locationRef.current=next;setLoc(next);setNavOpen(false);setSelected(null);setSearchOpen(false);
   const surface=pages.find(x=>x.id===next.page)?.surface;
-  if(surface&&(next.detail||next.page==='library'||next.page==='foundation'))void engine.current?.openSurface(surface,next.missionId??null);
+  if(surface&&next.page!=='library'&&(next.detail||next.page==='foundation'))void engine.current?.openSurface(surface,next.missionId??null);
   requestAnimationFrame(()=>heading.current?.focus());
  },[]);
  useEffect(()=>{
@@ -61,11 +62,11 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
  },[query,searchOpen,active,pin,cursor]);
  async function pickProject(){if(!transport.current||transport.current.mode!=='mcp_app'||projectBusy)return;setProjectPicker(true);setProjectBusy(true);setProjectError('');setAuthorizedProjects([]);try{const raw=await transport.current.callTool('portal_list_projects',{});const v=raw as {structuredContent?:{items?:{projectId:string;label:string}[];truncated?:boolean};isError?:boolean};if(v.isError||!Array.isArray(v.structuredContent?.items))throw Error('Lista indisponível');setAuthorizedProjects(v.structuredContent.items.filter(x=>/^project-[a-f0-9]{16}$/.test(x.projectId)&&typeof x.label==='string'));setProjectTruncated(v.structuredContent.truncated===true);}catch(e){setProjectError(String(e));}finally{setProjectBusy(false);}}
  function inspect(item:Item){setSelected(item);setSearchOpen(false)}
- function openItem(item:Item){const page=pageForItem(item);go({page,missionId:item.missionId??undefined,detail:['mission','question','intent','foundation','tool'].includes(item.kind)})}
- const refresh=()=>{if(active){setStamp(n=>n+1);if(loc.detail||loc.page==='library'||loc.page==='foundation'){const surface=pages.find(p=>p.id===loc.page)?.surface;if(surface)void engine.current?.openSurface(surface,loc.missionId??null)}}else if(engine.current){void engine.current.openSurface('open_arcane_desk')}};
+ function openItem(item:Item){const page=pageForItem(item);if(page==='library'){go({page,libraryQuery:item.id});return;}go({page,missionId:item.missionId??undefined,detail:['mission','question','intent','foundation','tool'].includes(item.kind)})}
+ const refresh=()=>{if(active){setStamp(n=>n+1);if(loc.page!=='library'&&(loc.detail||loc.page==='foundation')){const surface=pages.find(p=>p.id===loc.page)?.surface;if(surface)void engine.current?.openSurface(surface,loc.missionId??null)}}else if(engine.current){void engine.current.openSurface('open_arcane_desk')}};
  const current=pages.find(x=>x.id===loc.page)??pages[0];
  const learningPage=['academy','evolution','tools'].includes(loc.page);
- const detail=loc.page==='library'||(!learningPage&&loc.page!=='foundation'&&Boolean(loc.detail&&current.surface));
+ const detail=loc.page!=='library'&&!learningPage&&loc.page!=='foundation'&&Boolean(loc.detail&&current.surface);
  const pageItems:Partial<Record<PageId,Section>>={missions:desk?.missions,guild:desk?.guild,council:desk?.council,academy:desk?.learning,evolution:desk?.learning,tools:desk?.tools,guardians:desk?.guardians};
  const mission=desk?.missions.items.find(m=>m.id===desk.focus?.missionId);
  const filtered=desk?.attention?{...desk.attention,items:desk.attention.items.filter(x=>filter==='all'||x.kind===filter)}:undefined;
@@ -92,6 +93,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
     {active&&desk&&loc.page==='inbox'&&<Panel title="Decisões e pendências"><div className="aa-spread"><p className="aa-muted">Ordenação por bloqueio e prioridade. A página atual não representa todo o acervo.</p><label>Filtrar <select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Todas</option>{['intent','question','council','mission','learning','foundation','entity'].map(k=><option key={k} value={k}>{k}</option>)}</select></label></div>{desk.attention.partial&&<Notice kind="warn">Visão parcial: fontes indisponíveis.</Notice>}<ItemList section={{...filtered!,available:true}} onInspect={inspect}/></Panel>}
     {active&&desk&&!detail&&!learningPage&&pageItems[loc.page]&&<Panel title="Registros do Core">{pageItems[loc.page]?.partial&&<Notice kind="warn">Visão parcial: uma fonte de registros não respondeu.</Notice>}<ItemList section={pageItems[loc.page]} onInspect={inspect}/>{current.surface&&<Button onClick={()=>go({...loc,detail:true})}>Abrir inspeção detalhada</Button>}{loc.page==='tools'&&<p className="aa-muted">Unity: {desk.unity.available?label(desk.unity.status):'Indisponível'}. Execução não autorizada por esta consulta.</p>}</Panel>}
     {active&&desk&&loc.page==='tools'&&<Notice>Unity: {desk.unity.available?label(desk.unity.status):'Indisponível'}. Consultar a Forja não autoriza execução no Editor.</Notice>}
+    {active&&pin&&transport.current&&loc.page==='library'&&<LibraryWorkbench key={pin} projectId={pin} transport={transport.current} refreshToken={stamp} initialQuery={loc.libraryQuery??''}/>}
     {active&&pin&&transport.current&&learningPage&&<LearningWorkbench key={pin+':'+loc.page} projectId={pin} transport={transport.current} section={loc.page==='tools'?'forge':'academy'} initialTab={loc.page==='evolution'?'curation':undefined} onChanged={()=>setStamp(n=>n+1)}/>}
     {active&&pin&&transport.current&&loc.page==='foundation'&&<FoundationWorkbench key={pin} projectId={pin} transport={transport.current}/>}
     {active&&pin&&transport.current&&loc.page==='missions'&&!detail&&<ExpeditionPanel key={pin+':'+(loc.missionId??'new')} projectId={pin} missionId={loc.missionId} transport={transport.current} onChanged={()=>setStamp(n=>n+1)} onSelect={id=>go({page:'missions',missionId:id})}/>}
@@ -99,7 +101,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
     {loc.page==='settings'&&<Panel title="Aparência"><label>Tema <select aria-label="Tema" value={theme} onChange={e=>setTheme(e.target.value as Theme)}>{themes.map(t=><option key={t} value={t}>{{arcane:'Arcano escuro',light:'Claro',host:'Host (quando fornecido)',contrast:'Alto contraste'}[t]}</option>)}</select></label><p className="aa-muted">O tema do host é usado somente quando fornece cores válidas; alto contraste e redução de movimento do sistema são respeitados. Configurações operacionais completas: N6.</p></Panel>}
     {loc.page==='diagnostics'&&<Panel title="Diagnóstico"><p>Transporte: {provided?.mode??(token?'HTTP local':'MCP Apps')}</p><p>Estado: {uiState} · {connection}</p><p>Core: {ctx?.activation?.coreOnline===false?'Offline':active?'Consulta autorizada':'Não verificado'}</p><p className="aa-muted">Nenhuma credencial é exibida. Diagnóstico e recuperação completos serão integrados em N6.</p><Button onClick={refresh}>Consultar conexão</Button></Panel>}
     {active&&loc.page==='observatory'&&<Panel title="Observatório"><p>As métricas auditáveis e a telemetria serão migradas no N6. Nenhuma métrica é estimada nesta página.</p></Panel>}
-    {active&&current.owner&&loc.page!=='missions'&&!learningPage&&loc.page!=='foundation'&&loc.page!=='settings'&&loc.page!=='diagnostics'&&<Notice>Fluxos administrativos completos deste ambiente pertencem ao {current.owner}. As consultas disponíveis usam registros reais; operações ainda não migradas não são simuladas.</Notice>}
+    {active&&current.owner&&loc.page!=='missions'&&loc.page!=='library'&&!learningPage&&loc.page!=='foundation'&&loc.page!=='settings'&&loc.page!=='diagnostics'&&<Notice>Fluxos administrativos completos deste ambiente pertencem ao {current.owner}. As consultas disponíveis usam registros reais; operações ainda não migradas não são simuladas.</Notice>}
     {onLegacy&&current.owner&&<Button onClick={()=>onLegacy(loc.page)}>Abrir painel de contingência</Button>}
     <div className="aa-room-host" ref={room}/>
    </div>
