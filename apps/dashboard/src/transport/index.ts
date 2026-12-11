@@ -266,6 +266,11 @@ export class LocalHttpTransport implements PortalTransport {
         const payload=post?{...v,dialog:{launched:false,reason:'local_http_no_gui'}}:v;
         return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
       }
+      if(name==='portal_observatory_report'){
+        if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
+        const res=await fetch(this.baseUrl+'/api/v1/observatory/report'+q,{headers,method:'POST',body:JSON.stringify(args.missionId?{missionId:args.missionId}:{}),redirect:'error',signal:AbortSignal.timeout(30000)});
+        const result=await res.json();return {isError:!res.ok,content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result} as T;
+      }
       if(name==='portal_chronicle_action'){
         if(args.expectedProjectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         const action=String(args.action);if(!['list','replay','records'].includes(action))throw Error('INVALID_CHRONICLE_ACTION');

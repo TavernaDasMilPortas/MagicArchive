@@ -72,6 +72,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   const candidates=db.prepare("SELECT * FROM delegations WHERE project_id=? AND state IN ('reserved','running_declared','waiting') ORDER BY delegation_id LIMIT 12").all(p).map(r=>JSON.parse(r.body)).filter(d=>d.projectId===p&&d.leaseExpiresAt>now()&&Array.isArray(d.writeScope)&&(d.writeScope.length===0||d.managedBinding?.mode==='contribution')&&d.managedBinding?.mode!=='direct'&&typeof d.specialistId==='string').map(d=>({delegationId:d.delegationId,missionId:d.missionId,taskId:d.taskId,specialistId:d.specialistId,revision:d.revision}));
   return {items:rows.slice(0,30).map(view),truncated:rows.length>30,candidates};
  }
+ function observatoryRecords(ctx,mid=null){const p=actor(ctx),rs=mid?db.prepare("SELECT * FROM adapter_dispatches WHERE project_id=? AND mission_id=? AND execution_mode='native_cli_observed' ORDER BY dispatch_id LIMIT 1001").all(p,identifier(mid)):db.prepare("SELECT * FROM adapter_dispatches WHERE project_id=? AND execution_mode='native_cli_observed' ORDER BY dispatch_id LIMIT 1001").all(p);return {items:rs.slice(0,1000).map(r=>{const v=view(r);return {specialistId:v.specialistId,state:v.state,hostExecutionVerified:v.hostExecutionVerified&&v.receipt?.provenance==='core_owned_cli_process'}}),truncated:rs.length>1000};}
  function cancelPreview(ctx,id){
   const v=read(ctx,id);if(!['dispatch_intent','running','cancel_intent'].includes(v.state))fail('INVALID_TRANSITION','Native execution is not active',422);
   return {dispatchId:v.dispatchId,missionId:v.missionId,taskId:v.taskId,bindingHash:digest(v.binding),state:v.state};
@@ -181,5 +182,5 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   const p=actor(ctx),id=intent.preview.operationKind==='native.run'?'native-'+digest(intent.intentId).slice(0,40):intent.preview.targetId;
   const r=row(p,id);return r?view(r):{state:'approved_not_started',dispatchId:id,hostExecutionVerified:false};
  }
- return {prepare,start,cancel,cancelPreview,reconcile,reconcilePreview,effect,verifyReview,read,list,recoverInterrupted,hasActive:()=>running.size>0||Boolean(db.prepare("SELECT 1 FROM adapter_dispatches WHERE execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required') LIMIT 1").get())};
+ return {observatoryRecords,prepare,start,cancel,cancelPreview,reconcile,reconcilePreview,effect,verifyReview,read,list,recoverInterrupted,hasActive:()=>running.size>0||Boolean(db.prepare("SELECT 1 FROM adapter_dispatches WHERE execution_mode='native_cli_observed' AND status IN ('dispatch_intent','running','cancel_intent','recovery_required') LIMIT 1").get())};
 }

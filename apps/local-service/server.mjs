@@ -52,6 +52,7 @@ import {openGlobalGuild} from './services/global-guild.mjs';
 import {openForgeMissionUse} from './services/forge-mission-use.mjs';
 import {openForgeTrials} from './services/forge-trials.mjs';
 import {openLearningWorkbench} from './services/learning-workbench.mjs';
+import {openNativeObservatory} from './services/native-observatory.mjs';
 import {openChronicle} from './services/chronicle.mjs';
 import {openArcaneLibrary} from './services/arcane-library.mjs';
 import {openArsenal} from './services/arsenal.mjs';
@@ -360,6 +361,7 @@ const learningCuration=openLearningCuration(store.db,{learning,history:entityHis
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
 const academyActivation=openAcademyActivation({data,rootFor,history:entityHistory,inspection:missionInspection,candidatesFor:p=>store.replay(p).candidates});
+const nativeObservatory=openNativeObservatory(store.db,{store,metrics,observatory,nativeExecution});
 const chronicle=openChronicle(store.db,{store,history:entityHistory,curation:learningCuration,foundationFor:p=>getFoundationStatus(store.db,p,{recover:false}),evolutionFor:p=>{const v=listIncrementalEvolutions(store.db,p,{});return Array.isArray(v)?{items:v}:{...v,truncated:v.nextOffset!==null}}});
 const arcaneLibrary=openArcaneLibrary({rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p),history:entityHistory,curation:learningCuration,forge:toolForge,arsenal,knowledge:knowledgeIndex,guardiansFor:()=>listCheckers(),temporaryFor:ctx=>temporaryMages.listForDesk(ctx,{limit:60}),contractCandidatesFor:ctx=>contractCandidates.list(ctx),missionFor:(ctx,id)=>missions.read(ctx,id),scopeAllows});
 const academySuccessors=openAcademySuccessors({data,history:entityHistory,curation:learningCuration,rootFor,catalogFor:p=>canonicalCatalog(rootFor(p),p).agents,inspection:missionInspection});
@@ -681,6 +683,10 @@ const server = createServer(async (req, res) => {
         guardians:()=>listCheckers(),
         knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
       },{cursor,query:query.trim()}));
+    }
+    if(req.method==='POST'&&u.pathname==='/api/v1/observatory/report'){
+      if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local registered project required',403);
+      return json(res,200,nativeObservatory.read({projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project},await body(req)));
     }
     if(req.method==='POST'&&['/api/v1/chronicle/list','/api/v1/chronicle/replay','/api/v1/chronicle/records'].includes(u.pathname)){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local registered project required',403);

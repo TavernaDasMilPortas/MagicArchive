@@ -5,6 +5,7 @@ import {decodeDesk,groups,pages,pageForSurface,pageForItem,label,type Desk,type 
 import {ExpeditionPanel} from './ExpeditionPanel';
 import {FoundationWorkbench} from './FoundationWorkbench';
 import {LearningWorkbench} from './LearningWorkbench';
+import {ObservatoryWorkbench} from './ObservatoryWorkbench';
 import {ChronicleWorkbench} from './ChronicleWorkbench';
 import {LibraryWorkbench} from './LibraryWorkbench';
 import {DomainDecision} from './DomainDecision';
@@ -102,8 +103,8 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
     {active&&desk&&(loc.page==='home'||loc.page==='inbox'||loc.page==='missions')&&<div className="aa-actions"><Button disabled={!cursors.length} onClick={()=>{const prev=cursors.at(-1)??null;setCursors(x=>x.slice(0,-1));setCursor(prev)}}>Página anterior</Button><Button disabled={!desk.missions.nextCursor||loading} onClick={()=>{setCursors(x=>[...x,cursor]);setCursor(desk.missions.nextCursor??null)}}>Próxima página de missões</Button></div>}
     {loc.page==='settings'&&<Panel title="Aparência"><label>Tema <select aria-label="Tema" value={theme} onChange={e=>setTheme(e.target.value as Theme)}>{themes.map(t=><option key={t} value={t}>{{arcane:'Arcano escuro',light:'Claro',host:'Host (quando fornecido)',contrast:'Alto contraste'}[t]}</option>)}</select></label><p className="aa-muted">O tema do host é usado somente quando fornece cores válidas; alto contraste e redução de movimento do sistema são respeitados. Configurações operacionais completas: N6.</p></Panel>}
     {loc.page==='diagnostics'&&<Panel title="Diagnóstico"><p>Transporte: {provided?.mode??(token?'HTTP local':'MCP Apps')}</p><p>Estado: {uiState} · {connection}</p><p>Core: {ctx?.activation?.coreOnline===false?'Offline':active?'Consulta autorizada':'Não verificado'}</p><p className="aa-muted">Nenhuma credencial é exibida. Diagnóstico e recuperação completos serão integrados em N6.</p><Button onClick={refresh}>Consultar conexão</Button></Panel>}
-    {active&&loc.page==='observatory'&&<Panel title="Observatório"><p>As métricas auditáveis e a telemetria serão migradas no N6. Nenhuma métrica é estimada nesta página.</p></Panel>}
-    {active&&current.owner&&loc.page!=='missions'&&loc.page!=='library'&&!learningPage&&loc.page!=='foundation'&&loc.page!=='settings'&&loc.page!=='diagnostics'&&<Notice>Fluxos administrativos completos deste ambiente pertencem ao {current.owner}. As consultas disponíveis usam registros reais; operações ainda não migradas não são simuladas.</Notice>}
+    {active&&pin&&transport.current&&loc.page==='observatory'&&<ObservatoryWorkbench key={pin} projectId={pin} transport={transport.current}/>}
+    {active&&current.owner&&loc.page!=='missions'&&loc.page!=='library'&&!learningPage&&loc.page!=='foundation'&&loc.page!=='settings'&&loc.page!=='diagnostics'&&loc.page!=='observatory'&&<Notice>Fluxos administrativos completos deste ambiente pertencem ao {current.owner}. As consultas disponíveis usam registros reais; operações ainda não migradas não são simuladas.</Notice>}
     {onLegacy&&current.owner&&<Button onClick={()=>onLegacy(loc.page)}>Abrir painel de contingência</Button>}
     <div className="aa-room-host" ref={room}/>
    </div>

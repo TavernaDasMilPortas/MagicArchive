@@ -268,6 +268,7 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
   portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
+  portal_observatory_report:new Set(['expectedProjectId','missionId']),
   portal_chronicle_action:new Set(['expectedProjectId','action','payload']),
   portal_library_action:new Set(['expectedProjectId','action','payload']),
   portal_learning_action:new Set(['expectedProjectId','action','payload']),
@@ -624,6 +625,7 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       if(payload.intent&&(payload.intent.projectId!==pinned||payload.intent.preview.missionId!==args.missionId||payload.intent.preview.taskId!==args.taskId))throw Error('PORTAL_PROJECT_MISMATCH');
       return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
     }
+    case 'portal_observatory_report': {if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');return callTool('get_native_observatory',args.missionId?{missionId:args.missionId}:{});}
     case 'portal_chronicle_action': {
       if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
       const actions={list:'list_arcane_chronicle',replay:'replay_arcane_chronicle',records:'list_arcane_historical_records'};
