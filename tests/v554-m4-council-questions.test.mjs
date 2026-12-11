@@ -243,7 +243,13 @@ test('M4: Council tracks single-agent vs distinct-agent provenance, preserves di
     const answers = await caller.call('list_mission_answers', { missionId: m.missionId });
     assert.equal(answers.items.length, 1);
     const ackInput={questionId:q.questionId,answerId:q.answer.answerId,sessionId:'sess-resumed',planVersion:1,expectedRevision:q.revision,idempotencyKey:'m4-ack'};
-    await assert.rejects(caller.call('acknowledge_mission_answer',{...ackInput,sessionId:'sess-1',idempotencyKey:'m4-stale-session'}),/SCOPE_DENIED/);
+    // Primary bindings are per session, not globally per mission.
+    // A different active session may legitimately belong to this mission;
+    // an unbound session must never acknowledge it.
+    await assert.rejects(caller.call('acknowledge_mission_answer',{...ackInput,sessionId:'sess-unbound',idempotencyKey:'m4-unbound-session'}),/SCOPE_DENIED/);
+    const other=await caller.call('create_mission',{objective:'Separate fixture mission',scope:{included:['Assets'],excluded:[]},idempotencyKey:'m4-other'});
+    await caller.call('bind_mission_session',{missionId:other.missionId,expectedRevision:other.revision,sessionId:'sess-1',replacePrimary:true,expectedPrimaryVersion:1,idempotencyKey:'m4-switch-old-session'});
+    await assert.rejects(caller.call('acknowledge_mission_answer',{...ackInput,sessionId:'sess-1',idempotencyKey:'m4-superseded-session'}),/SCOPE_DENIED/);
     await caller.call('acknowledge_mission_answer', {
       questionId: q.questionId,
       answerId: q.answer.answerId,
