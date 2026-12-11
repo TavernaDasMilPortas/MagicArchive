@@ -1181,7 +1181,7 @@ namespace MagicArchive.Setup
         public SetupMainForm(Dictionary<string, string> opts)
         {
             _opts = opts ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            Text = "MagicArchive V5.5 · Biblioteca Arcana";
+            Text = "MagicArchive · Central de manutenção";
             Width = 580;
             Height = 520;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1190,7 +1190,7 @@ namespace MagicArchive.Setup
 
             var title = new Label
             {
-                Text = "MagicArchive · A Fundação de Precisão (v0.9.0)",
+                Text = "MagicArchive · Instalação e manutenção",
                 Font = new Font("Segoe UI", 14, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(24, 20)
@@ -1207,7 +1207,7 @@ namespace MagicArchive.Setup
             var btnRepair = new Button { Text = "Reparar Locks / Integridade", Location = new Point(292, 102), Width = 248, Height = 38 };
             var btnTheme = new Button { Text = "Alternar Tema Arcano (IDE)", Location = new Point(24, 150), Width = 248, Height = 38 };
             var btnUninstall = new Button { Text = "Desinstalar (Preserva Acervo)", Location = new Point(292, 150), Width = 248, Height = 38 };
-            var btnRecover = new Button { Text = "Recuperar / Migrar Plugin (V4/V5 → V5.5)", Location = new Point(24, 198), Width = 516, Height = 36 };
+            var btnRecover = new Button { Text = "Recuperar registro do plugin", Location = new Point(24, 198), Width = 516, Height = 36 };
 
             _log = new TextBox
             {
@@ -1223,12 +1223,20 @@ namespace MagicArchive.Setup
                 Text = Program.BuildPreflightReport(_opts)
             };
 
-            btnInstall.Click += async (s, e) => await RunActionAsync("Instalação / Atualização", () => Program.RunInstallOrUpdate(new Dictionary<string, string>(_opts)));
-            btnRepair.Click += async (s, e) => await RunActionAsync("Reparo Seguro", () => Program.RunRepair(new Dictionary<string, string>(_opts)));
+            btnInstall.Click += async (s, e) =>
+            {
+                if (MessageBox.Show("Instalar a edição deste Setup verificado no runtime indicado? Encerre trabalhos ativos antes de continuar.", "Confirmar instalação", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                await RunActionAsync("Instalação / Atualização", () => Program.RunInstallOrUpdate(new Dictionary<string, string>(_opts)));
+            };
+            btnRepair.Click += async (s, e) =>
+            {
+                if (MessageBox.Show("Executar reparo local de locks comprovadamente órfãos e integridade? Nenhum processo ativo será encerrado à força.", "Confirmar reparo", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                await RunActionAsync("Reparo Seguro", () => Program.RunRepair(new Dictionary<string, string>(_opts)));
+            };
             btnRecover.Click += async (s, e) =>
             {
                 var confirm = MessageBox.Show(
-                    "Esta recuperação arquiva recibos de instalação ambíguos, remove registro prévio conflitante do plugin 'magicarchive' no CLI do Antigravity e reinstala a versão V5.5.\r\n\r\nSeus bancos SQLite, skills, dossiês e projetos permanecem 100% preservados.\r\n\r\nDeseja continuar?",
+                    "Esta recuperação arquiva recibos de instalação ambíguos, remove registro prévio conflitante do plugin 'magicarchive' no CLI do Antigravity e reinstala a edição contida no pacote verificado.\r\n\r\nO procedimento não solicita exclusão do acervo; mantenha uma cópia de segurança.\r\n\r\nDeseja continuar?",
                     "MagicArchive · Recuperação / Migração Segura",
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question);
@@ -1246,7 +1254,11 @@ namespace MagicArchive.Setup
                 if (res.ExitCode == 0) _themeEnabled = !_themeEnabled;
                 ReportAction("Tema Arcano", res);
             };
-            btnUninstall.Click += async (s, e) => await RunActionAsync("Desinstalação", () => Program.RunUninstall(new Dictionary<string, string>(_opts)));
+            btnUninstall.Click += async (s, e) =>
+            {
+                if (MessageBox.Show("Remover o runtime instalado? O acervo não é alvo desta operação.", "Confirmar desinstalação", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                await RunActionAsync("Desinstalação", () => Program.RunUninstall(new Dictionary<string, string>(_opts)));
+            };
 
             Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, btnRecover, _log });
         }
@@ -1260,6 +1272,7 @@ namespace MagicArchive.Setup
                 var res = await Task.Run(work);
                 ReportAction(label, res);
             }
+            catch (Exception ex) { _log.Text = label + ": falha; consulte o estado antes de repetir. " + ex.Message; }
             finally
             {
                 Enabled = true;
