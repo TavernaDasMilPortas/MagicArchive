@@ -1,0 +1,1357 @@
+{
+  "base": "7085aad",
+  "head": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "commits": 293,
+  "changedFiles": 182,
+  "treeTruncated": false,
+  "method": "GitHub compare source and regression file inventory; patch lexical flags are triage, not semantic audit.",
+  "inventory": [
+    {
+      "file": "Transfer-MagicArchive-Library.cmd",
+      "status": "modified",
+      "additions": 11,
+      "deletions": 3,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/App.tsx",
+      "status": "modified",
+      "additions": 2,
+      "deletions": 2,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/portal/NativeArcanePortal.tsx",
+      "status": "modified",
+      "additions": 6,
+      "deletions": 37,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/portal/human-intent.ts",
+      "status": "modified",
+      "additions": 4,
+      "deletions": 4,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/portal/legacyFixtureEntry.ts",
+      "status": "added",
+      "additions": 15,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/portal/portalApp.ts",
+      "status": "modified",
+      "additions": 63,
+      "deletions": 31,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/portal/portalEntry.ts",
+      "status": "modified",
+      "additions": 5,
+      "deletions": 24,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/transport/index.ts",
+      "status": "modified",
+      "additions": 180,
+      "deletions": 62,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/ArcaneShell.tsx",
+      "status": "added",
+      "additions": 131,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/ChronicleWorkbench.tsx",
+      "status": "added",
+      "additions": 25,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [
+        " {tab==='events'?<><Panel title=\"Filtrar acontecimentos\"><div className=\"aa-learn-form\"><label>Categoria<select value={category} onChange={e=>setCategory(e.target.value)}>{Object.e"
+      ],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/DiagnosticsWorkbench.tsx",
+      "status": "added",
+      "additions": 39,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/DomainDecision.tsx",
+      "status": "added",
+      "additions": 41,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [
+        " {native&&<><p className=\"aa-muted\">Execução CLI isolada, somente leitura. Os arquivos exatos e a transferência de contexto serão apresentados na confirmação local.</p><label>Model"
+      ],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/ExpeditionPanel.tsx",
+      "status": "added",
+      "additions": 64,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [
+        "  {['preparing','planned','review'].includes(v.state)&&<details><summary>Registrar / revisar plano</summary><p>Plano JSON com tasks, id, title, weight, dependsOn, criteria e work. "
+      ],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/ExtrasWorkbench.tsx",
+      "status": "added",
+      "additions": 25,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/FoundationEvolutionPanel.tsx",
+      "status": "added",
+      "additions": 32,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/FoundationWorkbench.tsx",
+      "status": "added",
+      "additions": 45,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [
+        " <textarea aria-label=\"Dados estruturados da Fundação\" rows={7} value={draft} onChange={e=>setDraft(e.target.value)} placeholder={action==='scope'?'{\"rootScopes\":[],\"focusPaths\":[]"
+      ],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/LearningWorkbench.tsx",
+      "status": "added",
+      "additions": 69,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [
+        " <Panel><label>Justificativa da decisão<input maxLength={500} value={reason} onChange={e=>setReason(e.target.value)} placeholder=\"Qual evidência sustenta esta decisão?\"/></label></",
+        " <Panel title=\"Novo gate de graduação\"><p className=\"aa-muted\">Use referências imutáveis de duas versões e dois ensaios comparáveis.</p><JsonDetail title=\"Ensaios disponíveis (meta",
+        " <div className=\"aa-grid aa-two\"><Panel title=\"Avaliações\"><Records items={gates} selected={selected} onSelect={choose} title={x=>x.spec?.candidate?.entityId??x.gateId} subtitle={x",
+        " <Panel title=\"Consultar Arsenal primeiro\"><div className=\"aa-actions\"><input aria-label=\"Finalidade da ferramenta\" value={query} onChange={e=>{setQuery(e.target.value);setSearch(n",
+        " <Panel title=\"Propor uso em missão\"><p className=\"aa-muted\">O pedido precisa apontar para missão e plano atuais, versão e entrada exatas; não inicia execução.</p><textarea rows={5"
+      ],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/LibraryAtlas.tsx",
+      "status": "added",
+      "additions": 60,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/LibraryWorkbench.tsx",
+      "status": "added",
+      "additions": 51,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [
+        " <div className=\"aa-learn-form\"><label>Termos de busca<input value={query} maxLength={500} onChange={e=>setQuery(e.target.value)} placeholder=\"Ex.: combate, eventos, referências\"/>",
+        " <details className=\"aa-learn-detail\"><summary>Escopo e filtros</summary><label>Caminhos relativos (um por linha)<textarea rows={3} value={paths} onChange={e=>setPaths(e.target.val",
+        " {mode==='tear'?<><div className=\"aa-learn-form\"><label>Missão (opcional)<input value={mission} onChange={e=>setMission(e.target.value)} placeholder=\"ID da missão; exige caminhos\"/"
+      ],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/MaintenanceWorkbench.tsx",
+      "status": "added",
+      "additions": 10,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/ObservatoryWorkbench.tsx",
+      "status": "added",
+      "additions": 27,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [
+        " return <div className=\"aa-learn-workbench\"><Panel className=\"aa-hero\"><p className=\"aa-eyebrow\">Observações · não estimativas</p><h2>Observatório Arcano</h2><p>Os registros do Cor"
+      ],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/SettingsWorkbench.tsx",
+      "status": "added",
+      "additions": 35,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [
+        "function ModelField({value,onChange}:{value:R;onChange:(v:R)=>void}){return <div className=\"aa-learn-form\"><label>ID do modelo<input value={value.modelId??''} onChange={e=>onChange"
+      ],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/components.tsx",
+      "status": "added",
+      "additions": 13,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/ui/model.ts",
+      "status": "added",
+      "additions": 19,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/src/world/atlasLoader.ts",
+      "status": "modified",
+      "additions": 14,
+      "deletions": 1,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/vite.config.portal-fixture.ts",
+      "status": "added",
+      "additions": 3,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/dashboard/vite.config.portal.ts",
+      "status": "modified",
+      "additions": 3,
+      "deletions": 2,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/migration-v43.mjs",
+      "status": "added",
+      "additions": 12,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/migration-v44.mjs",
+      "status": "added",
+      "additions": 5,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/migrations.mjs",
+      "status": "modified",
+      "additions": 10,
+      "deletions": 2,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/server.mjs",
+      "status": "modified",
+      "additions": 419,
+      "deletions": 116,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/academy-activation.mjs",
+      "status": "added",
+      "additions": 35,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/academy-successors.mjs",
+      "status": "added",
+      "additions": 83,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/acceptance.mjs",
+      "status": "modified",
+      "additions": 16,
+      "deletions": 3,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/agent-projections.mjs",
+      "status": "added",
+      "additions": 71,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/arcane-desk.mjs",
+      "status": "added",
+      "additions": 92,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/arcane-library.mjs",
+      "status": "added",
+      "additions": 140,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/arsenal.mjs",
+      "status": "added",
+      "additions": 56,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/chamber.mjs",
+      "status": "modified",
+      "additions": 20,
+      "deletions": 1,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/chronicle.mjs",
+      "status": "added",
+      "additions": 40,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/council.mjs",
+      "status": "modified",
+      "additions": 53,
+      "deletions": 6,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/dag-coordination.mjs",
+      "status": "modified",
+      "additions": 37,
+      "deletions": 1,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/diagnostic-worker.mjs",
+      "status": "added",
+      "additions": 11,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/entity-history.mjs",
+      "status": "modified",
+      "additions": 13,
+      "deletions": 14,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/evaluations.mjs",
+      "status": "modified",
+      "additions": 3,
+      "deletions": 2,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/expedition-contributions.mjs",
+      "status": "added",
+      "additions": 158,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/expedition-control.mjs",
+      "status": "added",
+      "additions": 97,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/expedition-desk.mjs",
+      "status": "added",
+      "additions": 31,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/expedition.mjs",
+      "status": "added",
+      "additions": 194,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/forge-mission-use.mjs",
+      "status": "modified",
+      "additions": 3,
+      "deletions": 3,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/forge-trials.mjs",
+      "status": "modified",
+      "additions": 5,
+      "deletions": 2,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/foundation-job-authority.mjs",
+      "status": "added",
+      "additions": 31,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/foundation-job-worker.mjs",
+      "status": "modified",
+      "additions": 15,
+      "deletions": 1,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/foundation-jobs.mjs",
+      "status": "modified",
+      "additions": 7,
+      "deletions": 6,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/foundation-revision-worker.mjs",
+      "status": "modified",
+      "additions": 6,
+      "deletions": 2,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/foundation-workbench.mjs",
+      "status": "added",
+      "additions": 94,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/graduation-projection.mjs",
+      "status": "added",
+      "additions": 22,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/http-authority.mjs",
+      "status": "modified",
+      "additions": 168,
+      "deletions": 5,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/human-intents.mjs",
+      "status": "modified",
+      "additions": 122,
+      "deletions": 11,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/learning-curation.mjs",
+      "status": "modified",
+      "additions": 138,
+      "deletions": 59,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/learning-workbench.mjs",
+      "status": "added",
+      "additions": 142,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/learning.mjs",
+      "status": "modified",
+      "additions": 9,
+      "deletions": 1,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/managed-worktrees.mjs",
+      "status": "modified",
+      "additions": 322,
+      "deletions": 30,
+      "patchAvailable": true,
+      "riskMarkers": [
+        "    if(c.check?.kind!=='file_sha256')fail('CAPABILITY_UNAVAILABLE','Required integration checker not implemented: '+c.id,422);"
+      ],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/mission-planning.mjs",
+      "status": "modified",
+      "additions": 2,
+      "deletions": 2,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/missions.mjs",
+      "status": "modified",
+      "additions": 124,
+      "deletions": 25,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/native-diagnostics.mjs",
+      "status": "added",
+      "additions": 53,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/native-execution.mjs",
+      "status": "added",
+      "additions": 188,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/native-observatory.mjs",
+      "status": "added",
+      "additions": 47,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/operational-settings.mjs",
+      "status": "added",
+      "additions": 37,
+      "deletions": 0,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/policy.mjs",
+      "status": "modified",
+      "additions": 2,
+      "deletions": 2,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/portal-capabilities.mjs",
+      "status": "modified",
+      "additions": 10,
+      "deletions": 1,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/promotion-gate.mjs",
+      "status": "modified",
+      "additions": 14,
+      "deletions": 5,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/shared-authority.mjs",
+      "status": "modified",
+      "additions": 1,
+      "deletions": 1,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/temporary-mages.mjs",
+      "status": "modified",
+      "additions": 65,
+      "deletions": 4,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "apps/local-service/services/tool-forge.mjs",
+      "status": "modified",
+      "additions": 25,
+      "deletions": 3,
+      "patchAvailable": true,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "installer/windows/MagicArchiveSetup.cs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "integrations/unity/com.taverna.magicarchive.editor/Editor/MagicArchiveBatchRunner.cs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "integrations/unity/com.taverna.magicarchive.editor/Editor/MagicArchiveContractSchema.cs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/adapter-antigravity/adapter.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/adapter-antigravity/agent-materializer.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/adapter-antigravity/cli-transport.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/domain/index.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/domain/lifecycle.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/domain/missions.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/mcp-server/core-client.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/mcp-server/definitions.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/mcp-server/native-portal.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/mcp-server/pilot-app-bridge.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/mcp-server/portal-projection.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/portal-unity/capabilities.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/portal-unity/coordination.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/portal-unity/test-runner.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/academy/evaluations.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/academy/promotion-paths.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/academy/staging.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/checkers/expedition-static.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/checkers/unity-bridge.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/delegation/index.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/delegation/strategy.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/foundation/incremental-evolution.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/index-cache.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/knowledge.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/portability/library-bundle.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/portability/portable-preferences.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "packages/project-kit/project-identity.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/advanced-local.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/build-native-portal.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/check-portal-source.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/chromium-portal-benchmark.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/ci-native-portal-smoke.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/human-intent-local.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/install-wizard.ps1",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/launch.ps1",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/library-import-recovery.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/library-snapshot.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/library-transfer-native.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/library-transfer-portal.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/library-transfer-request.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/library-transfer.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/portal-local-window.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/project-bootstrap.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/release/build-release.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/setup-runtime.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "scripts/start-pilot.ps1",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v5-native-portal-rooms.test.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v5-native-portal.test.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v55-m7-native-portal-harness.test.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v55-native-portal-states.test.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-close-17-import-recovery.test.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-m0-6-portability.test.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-m1-2-entity-composition.test.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-m2-1-policy-autonomy.test.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-m3-1-adapter-hooks.test.mjs",
+      "status": "modified",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n1-foundation-job-authority.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n1-operation-inventory.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n2-arcane-desk.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n3-domain-intents.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n3-native-journey.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n4-expedition-closure.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n4-expedition-e2e.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n4-expedition.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n5-authority.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n5-curation.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n5-experience.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n5-graduation-projection.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n5-successor.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    },
+    {
+      "file": "tests/v6-n6-extras-parity.test.mjs",
+      "status": "added",
+      "additions": 0,
+      "deletions": 0,
+      "patchAvailable": false,
+      "riskMarkers": [],
+      "exists": true
+    }
+  ]
+}
