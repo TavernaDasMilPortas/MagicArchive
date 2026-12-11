@@ -19,6 +19,7 @@ import { createLibrarySnapshot } from '../../../scripts/library-snapshot.mjs';
 import { sha256File } from '../../../scripts/backup.mjs';
 import {IMPORT_RECOVERY_MARKER,LIBRARY_IMPORT_PATHS,writeLibraryImportJournal,clearLibraryImportJournal,verifyLibraryImportRollback} from '../../../scripts/library-import-recovery.mjs';
 import { assertServiceStopped, acquireServiceLock } from '../../../scripts/service-lock.mjs';
+import { inspectPortablePreferences } from './portable-preferences.mjs';
 import { LATEST_SCHEMA_VERSION } from '../../../apps/local-service/migrations.mjs';
 import { resolveSafeProjectPath, normalizeSafeRelPath, ensureSafeDirectory } from '../safe-path.mjs';
 import { readPortableProjectIdentity, rebindProjectRoot } from '../project-identity.mjs';
@@ -196,16 +197,22 @@ export function exportLibraryBundle({
   const absData = realpathSync(resolve(dataDir));
   if(existsSync(join(absData,IMPORT_RECOVERY_MARKER)))bundleFail('RECOVERY_REQUIRED','Recover interrupted library import before exporting');
   const absTarget = resolve(targetDir);
+  if(overlaps(absData,canonicalCandidate(absTarget)))bundleFail('BUNDLE_PATH_UNSAFE','Export destination overlaps source library');
   const snap = createLibrarySnapshot({ dataDir: absData, targetDir: absTarget, installRoot });
 
   // Read non-secret project bindings + portable UUIDs from the clean SQLite snapshot
   const eventsPath = join(absTarget, 'sqlite', 'events.sqlite');
-  let maxSchema = 0;
+  let maxSchema = Math.max(0,...snap.manifest.databases.map(d=>Number(d.schema??0)));
+  const operationalSettings={};
+  for(const entry of snap.manifest.databases.filter(d=>['events.sqlite','demo.sqlite'].includes(d.name))){
+    const db=new DatabaseSync(join(absTarget,'sqlite',entry.name),{readOnly:true});
+    try{operationalSettings[entry.name]=inspectPortablePreferences(db)}finally{db.close()}
+  }
   const dbIdentities = new Map();
   if (existsSync(eventsPath)) {
     const db = new DatabaseSync(eventsPath, { readOnly: true });
     try {
-      maxSchema = Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
+      maxSchema = Math.max(maxSchema,Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0));
       const hasIdent = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='portable_project_identities'").get());
       if (hasIdent) {
         for (const row of db.prepare('SELECT project_id, project_uuid, identity_hash FROM portable_project_identities').all()) {
@@ -246,6 +253,7 @@ export function exportLibraryBundle({
     bundleFormatVersion: BUNDLE_FORMAT_VERSION,
     appVersion: snap.manifest.versions?.core ?? null,
     schemaVersion: maxSchema,
+    operationalSettings,
     credentialsExcluded: true,
     contentSecretScan: false,
     createdAt: new Date().toISOString(),
@@ -264,6 +272,7 @@ export function importLibraryBundle({
   confirm = false,
   allowOverwrite = false,
   rotateTokens = true,
+  requireEmptyDestination = false,
   _failAfterDbCopy = false
 } = {}) {
   if (!bundleDir || !dataDir) bundleFail('INVALID_INPUT', 'bundleDir and dataDir are required');
@@ -295,6 +304,8 @@ export function importLibraryBundle({
   // Validate all SQLite files and hashes
   const conflicts = [];
   const warnings = [];
+  const operationalSettings={};
+  let actualMaxSchema=0;
   let bundleMaxSchema = Number(bundleManifest.schemaVersion ?? 0);
   if (!Number.isSafeInteger(bundleMaxSchema) || bundleMaxSchema < 0 || bundleMaxSchema > LATEST_SCHEMA_VERSION) bundleFail('SCHEMA_UNSUPPORTED','Unsupported declared bundle schema');
   for (const dbEntry of libManifest.databases ?? []) {
@@ -312,12 +323,19 @@ export function importLibraryBundle({
       if (ver > LATEST_SCHEMA_VERSION) {
         bundleFail('SCHEMA_UNSUPPORTED', `Bundle database ${dbEntry.name} schema v${ver} exceeds supported v${LATEST_SCHEMA_VERSION}`);
       }
+      actualMaxSchema=Math.max(actualMaxSchema,ver);
+      if(dbEntry.schema!==undefined&&dbEntry.schema!==ver)bundleFail('BUNDLE_TAMPERED','SQLite schema differs from inventory: '+dbEntry.name);
+      if(['events.sqlite','demo.sqlite'].includes(dbEntry.name))operationalSettings[dbEntry.name]=inspectPortablePreferences(db);
       if (ver > bundleMaxSchema) bundleMaxSchema = ver;
     } finally {
       db.close();
     }
   }
 
+  if(bundleManifest.operationalSettings!==undefined){
+    const declared=bundleManifest.operationalSettings;
+    if(!declared||typeof declared!=='object'||Array.isArray(declared)||Object.keys(declared).sort().join(',')!==Object.keys(operationalSettings).sort().join(',')||Object.entries(operationalSettings).some(([name,value])=>JSON.stringify(declared[name])!==JSON.stringify(value))||bundleManifest.schemaVersion!==actualMaxSchema)bundleFail('BUNDLE_TAMPERED','Portable preference receipt or schema mismatch');
+  }else if(actualMaxSchema>=44)warnings.push('Legacy bundle has no preferences receipt; history was verified directly from SQLite.');
   // Validate all exported data/project files (traversal, symlink, secret, sha256)
   for (const fileEntry of libManifest.files ?? []) {
     const safeDest = validateRelativeSafe(fileEntry.destination);
@@ -401,6 +419,7 @@ export function importLibraryBundle({
     ready: conflicts.length === 0,
     occupied,
     schemaVersion: bundleMaxSchema,
+    operationalSettings,
     databasesCount: (libManifest.databases ?? []).length,
     filesCount: (libManifest.files ?? []).length,
     pendingQueueCount: bundleManifest.pendingQueueCount ?? 0,
@@ -434,6 +453,7 @@ export function importLibraryBundle({
 
   try {
     demoLock = acquireServiceLock(absData, { demo: true, port: null });
+    if(requireEmptyDestination&&readdirSync(absData).some(n=>!['service.lock','demo-service.lock'].includes(n)))bundleFail('TARGET_LIBRARY_OCCUPIED','Destination must remain empty until commit');
     // Snapshot every touched path before the first write. A failure during
     // snapshot creation must NOT enter the destructive restore path.
     if (!allowOverwrite && (existsSync(targetEvents) || (existsSync(targetProjectsDir)&&readdirSync(targetProjectsDir).some(n=>PROJECT_ID_RE.test(n.slice(0,-5)))))) bundleFail('TARGET_LIBRARY_OCCUPIED','Destination changed since preview');
@@ -519,12 +539,17 @@ export function importLibraryBundle({
       }
     }
 
+    for(const [name,expected] of Object.entries(operationalSettings)){
+      const db=new DatabaseSync(join(absData,name),{readOnly:true});
+      try{if(JSON.stringify(inspectPortablePreferences(db))!==JSON.stringify(expected))bundleFail('IMPORT_VERIFY_FAILED','Preference revisions changed during rebind: '+name)}finally{db.close()}
+    }
     // 5. Record non-secret transfer receipt
     const transferReceipt = {
       transferId: randomUUID(),
       direction: 'import',
       importedAt: new Date().toISOString(),
       schemaVersion: bundleMaxSchema,
+      operationalSettings,
       databasesCount: preview.databasesCount,
       filesCount: preview.filesCount,
       rebinds: appliedRebinds.map(r => ({ projectId: r.projectId, projectUuid: r.projectUuid, root: r.root, legacyRootAliases: r.legacyRootAliases }))
