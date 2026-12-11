@@ -135,11 +135,19 @@ const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const bootJob=updateStatus(data);
 const bootMaintenance=maintenanceState(data);
+function assertSetupRuntimeReady(){
+ const journal=join(data,'setup-journal.json');
+ if(!existsSync(journal))return;
+ let state;try{state=JSON.parse(readFileSync(journal,'utf8').replace(/^\uFEFF/,'')).state}catch{throw Error('Setup journal unreadable; inspect local maintenance before starting Core')}
+ if(!['runtime_ready','completed','partial','rolled_back'].includes(state))throw Error('Setup runtime writes or recovery pending; use the local maintenance center');
+}
+assertSetupRuntimeReady();
 if(existsSync(join(data,'library-import-recovery.json')))throw Error('Library import recovery is pending; reconcile offline before starting the Core');
 if(existsSync(join(data,'restore-recovery.json')))throw Error('Restore recovery is pending; do not open the active database until reconciled');
 if(existsSync(join(data,'updates','update.lock'))&&(demo||!bootJob?.id||bootMaintenance.jobId!==bootJob.id||process.env.MAGICARCHIVE_UPDATE_BOOT!==bootJob.id))throw Error('MagicArchive update or recovery is pending; inspect the updater status before restarting.');
 // Own the data directory before opening/migrating SQLite or creating tokens.
 const lockHandle = acquireServiceLock(data, { demo, port });
+try{assertSetupRuntimeReady();}catch(e){lockHandle.release();throw e;}
 if(existsSync(join(data,'library-import-recovery.json'))){lockHandle.release();throw Error('Library import recovery is pending; reconcile offline before starting the Core');}
 const cleanupLock = () => lockHandle.release();
 process.on('exit', cleanupLock);
