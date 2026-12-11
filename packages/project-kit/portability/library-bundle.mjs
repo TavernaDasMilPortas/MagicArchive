@@ -93,6 +93,7 @@ function validateInventory(root, bundle, library) {
       bundleFail('BUNDLE_INVALID','Invalid or duplicate project binding');
     }
     if(b.projectUuid){if(uuids.has(b.projectUuid))bundleFail('PROJECT_IDENTITY_CONFLICT','Duplicate portable UUID in bundle');uuids.add(b.projectUuid);}
+    if(b.legacyRootAliases!==undefined&&(!Array.isArray(b.legacyRootAliases)||b.legacyRootAliases.length>1000||b.legacyRootAliases.some(x=>typeof x!=='string'||x.length>4096)))bundleFail('BUNDLE_INVALID','Invalid root alias inventory');
     if(b.identityHash!=null&&!HASH_RE.test(b.identityHash))bundleFail('BUNDLE_INVALID','Invalid portable identity digest');
     projectIds.add(b.projectId);
   }
@@ -383,6 +384,7 @@ export function importLibraryBundle({
     }
   }
 
+  if(bundleManifest.projectBindings.some(b=>b.allowUnityBatchmode===true))warnings.push('Unity execution permission is machine-local and must be authorized again; the import does not grant batchmode.');
   const projectFilesCount=libManifest.files.filter(e=>e.scope!=='local_data').length;
   if(projectFilesCount) warnings.push('Project artifacts remain in the bundle for explicit reconciliation with the Git checkout; import does not overwrite project files.');
   const preview = {
@@ -498,7 +500,7 @@ export function importLibraryBundle({
               newRoot: override.newRoot,
               confirm: true,
               expectedProjectUuid: binding.projectUuid,
-              legacyRootAlias: binding.legacyRootAliases?.[0] ?? null,
+              legacyRootAliases: binding.legacyRootAliases ?? [],
               rotateToken: true,
               // Keep workspace files outside the import transaction. The
               // portable identity manifest is reviewed/adopted separately.
