@@ -47,3 +47,8 @@
 @media(max-width:640px){.arcane-shell button,.arcane-shell input,.arcane-shell select{min-height:44px}.aa-top .aa-actions{flex-wrap:wrap;min-width:0}.aa-dialog{padding:12px}.aa-dialog .aa-spread{align-items:flex-start}.aa-sidebar.open{max-height:none}.aa-grid{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){.arcane-shell *{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
 @media(forced-colors:active){.arcane-shell :focus-visible{outline:3px solid Highlight}.arcane-shell button[aria-current=page]{border:2px solid Highlight}.arcane-shell .aa-status,.arcane-shell .aa-notice{border:1px solid CanvasText}}
+
+/* Checkbox labels retain a usable inline hit area rather than full-width inputs. */
+.arcane-shell input[type=checkbox],.arcane-shell input[type=radio]{width:20px;min-height:20px;accent-color:var(--aa-accent);cursor:pointer;margin:0 8px 0 0;flex:none}
+.arcane-shell label:has(>input[type=checkbox]),.arcane-shell label:has(>input[type=radio]){display:flex;flex-direction:row;align-items:center;gap:8px;min-height:44px}
+.arcane-shell .aa-learn-tabs{max-width:100%;overflow-wrap:anywhere}.arcane-shell .aa-learn-tabs button{white-space:normal}
