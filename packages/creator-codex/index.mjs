@@ -3,7 +3,7 @@ import {identifier,shortText} from '../domain/missions.mjs';
 import {ensureProjectScope} from '../../apps/local-service/services/scopes.mjs';
 const types=new Set(['rule','preference','hypothesis','context_decision']);
 export function openCreatorCodex(db,{now=()=>new Date().toISOString()}={}){
- function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind))fail('POLICY_DENIED','Project actor required',403);return identifier(ctx.projectId)}
+ function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project actor required',403);return identifier(ctx.projectId)}
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Local user required',403);return project(ctx)}
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v}catch(e){db.exec('ROLLBACK');throw e}}
  const head=(p,id)=>db.prepare('SELECT revision,state FROM creator_preferences WHERE project_id=? AND preference_id=?').get(p,id);

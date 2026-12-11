@@ -1,18 +1,22 @@
 import {assertShape,assertRevision,digest,fail} from '../domain/commands.mjs';
 import {identifier,shortText} from '../domain/missions.mjs';
 import {ensureProjectScope} from '../../apps/local-service/services/scopes.mjs';
+import {isIP} from 'node:net';
 const integer=(v,min,max)=>{if(!Number.isSafeInteger(v)||v<min||v>max)fail('INVALID_INPUT','Integer outside bounds');return v};
 function source(input){
  assertShape(input,['url','title','version','license','publishedAt','accessedAt','compatibility','finding']);
  let url;try{url=new URL(input.url)}catch{fail('INVALID_INPUT','Invalid source URL')}
- if(url.protocol!=='https:'||url.username||url.password||url.hash||url.search||url.href.length>1000)fail('INVALID_INPUT','Public HTTPS URL without credentials, query or fragment required');
+ const hostname=url.hostname.toLowerCase().replace(/\.$/,'');
+ // Source recording is not a network fetch. Reject explicit local/IP addresses
+ // and nonpublic names; DNS/public availability remains unverified.
+ if(url.protocol!=='https:'||url.username||url.password||url.hash||url.search||url.href.length>1000||url.port||isIP(hostname.replace(/^\[|\]$/g,''))||!hostname.includes('.')||/\.(?:localhost|local|internal|lan|home|test|invalid|example|onion)$/.test(hostname))fail('INVALID_INPUT','Public HTTPS URL without credentials, query or fragment required');
  const date=v=>{if(v===null)return null;if(typeof v!=='string'||v.length>40||!Number.isFinite(Date.parse(v)))fail('INVALID_INPUT','Invalid source date');return new Date(v).toISOString()};
  const value={url:url.href,title:shortText(input.title,200),version:input.version===null?null:shortText(input.version,100),license:input.license===null?null:shortText(input.license,100),publishedAt:date(input.publishedAt),accessedAt:date(input.accessedAt),compatibility:shortText(input.compatibility,300),finding:shortText(input.finding,1500),provenance:'reported_by_actor_not_fetched',trust:'unvalidated_hypothesis',reuse:'blocked_pending_review'};
  if(!value.accessedAt)fail('INVALID_INPUT','Access date required');
  return {...value,sourceId:digest(value)};
 }
 export function openScriptorium(db,{now=()=>new Date().toISOString()}={}){
- function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind))fail('POLICY_DENIED','Project actor required',403);return identifier(ctx.projectId)}
+ function project(ctx){if(!ctx||!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+ctx.projectId))fail('POLICY_DENIED','Authenticated project actor required',403);return identifier(ctx.projectId)}
  function user(ctx){if(ctx?.kind!=='local_user'||ctx.principalId!=='local-user')fail('POLICY_DENIED','Local user required',403);return project(ctx)}
  function tx(fn){db.exec('BEGIN IMMEDIATE');try{const v=fn();db.exec('COMMIT');return v}catch(e){db.exec('ROLLBACK');throw e}}
  function budget(p){const b=db.prepare('SELECT revision,max_reserved AS maxReserved FROM research_budget WHERE project_id=?').get(p);const used=db.prepare("SELECT COALESCE(SUM(units),0) AS n FROM research_queue WHERE project_id=? AND state='reserved'").get(p).n;return {revision:b?.revision??0,maxReserved:b?.maxReserved??0,reserved:used,unit:'local_research_reservation_unit',accountQuota:null,configured:!!b}}
