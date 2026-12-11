@@ -29,6 +29,7 @@ export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_chronicle_action',
   'portal_observatory_report',
   'portal_get_operational_settings',
+  'portal_extras_action',
   'portal_read_extras',
   'portal_open_maintenance',
   'portal_diagnostic_action',
@@ -71,6 +72,7 @@ export function appOnlyPortalTools(projectId) {
   const pin = { type: 'string', enum: [projectId], description: 'Pinned authorized project ID.' };
   const appMeta = { ui: { visibility: ['app'] } };
   return [
+    {name:'portal_extras_action',description:'Project-scoped research proposals, read-only inspections and checker advice. No administrative authority.',inputSchema:{type:'object',properties:{expectedProjectId:pin,action:{type:'string',enum:['researchRead','researchRequest','operationRead','operationInspect','operationCancel','checkerSuggest','checkerRun']},payload:{type:'object'}},required:['expectedProjectId','action','payload'],additionalProperties:false},_meta:appMeta},
     {name:'portal_read_extras',description:'Read canonical project extras with fixed scope; never grant authority.',inputSchema:{type:'object',properties:{expectedProjectId:pin,section:{type:'string',enum:['codex','research','operations','checkers','genealogy','incidents']},cursor:{type:'string',maxLength:128}},required:['expectedProjectId','section'],additionalProperties:false},_meta:appMeta},
     {name:'portal_open_maintenance',description:'Open trusted Windows maintenance or offline transfer center; no operation is authorized or performed by this launcher.',inputSchema:{type:'object',properties:{expectedProjectId:pin,section:{type:'string',enum:['maintenance','transfer','advanced']}},required:['expectedProjectId'],additionalProperties:false},_meta:appMeta},
     {name:'portal_diagnostic_action',description:'Read project diagnostics or run explicit bounded version/help or database probe. No repair or arbitrary command.',inputSchema:{type:'object',properties:{expectedProjectId:pin,action:{type:'string',enum:['report','host','database']}},required:['expectedProjectId','action'],additionalProperties:false},_meta:appMeta},
