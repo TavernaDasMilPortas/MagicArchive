@@ -1,7 +1,7 @@
 import {readFileSync,existsSync,readdirSync,lstatSync,realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {inspectLibraryImportRecovery,recoverLibraryImport} from './library-import-recovery.mjs';
+import {inspectLibraryImportRecovery,recoverLibraryImport,assertFreshLibraryDestination} from './library-import-recovery.mjs';
 import {digest} from '../packages/domain/commands.mjs';
 import {exportLibraryBundle,importLibraryBundle,inspectLibraryReconciliation,stageLibraryReconciliation} from '../packages/project-kit/portability/library-bundle.mjs';
 
@@ -19,12 +19,7 @@ function args(argv){
  if(!out['--data']||(!['recover-preview','recover'].includes(action)&&!out['--bundle']))throw Error('Explicit --data and --bundle paths required');
  return out;
 }
-function fresh(path){
- if(existsSync(path)){
-  const st=lstatSync(path);
-  if(!st.isDirectory()||st.isSymbolicLink()||readdirSync(path).length)throw Error('Transfer destination must be a new or empty data directory; existing libraries are preserved');
- }
-}
+function fresh(path){assertFreshLibraryDestination(path);}
 function rootMap(file){
  if(!file)return {};
  const st=lstatSync(file);
