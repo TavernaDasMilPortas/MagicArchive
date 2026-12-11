@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { createCoreToolCaller } from '../packages/mcp-server/core-client.mjs';
+import {inspectOrphanLock,archiveOrphanLock} from '../scripts/service-lock.mjs';
 
 const delay = ms => new Promise(r => setTimeout(r, ms));
 
@@ -73,6 +74,20 @@ test('M4: Council tracks single-agent vs distinct-agent provenance, preserves di
     const closed=once(proc,'close');
     proc.kill();
     await closed;
+    // Windows child.kill is termination, not a cooperative POSIX signal.
+    // Recover only an authenticated, provably dead owner's exact lock.
+    const orphan=inspectOrphanLock(data);
+    if(orphan.present){
+      assert.equal(orphan.pid,proc.pid);
+      assert.equal(orphan.canArchive,true,JSON.stringify(orphan));
+      assert.throws(()=>archiveOrphanLock(data,{expectedHash:orphan.hash,confirm:false}),/Explicit recovery confirmation/);
+      assert.throws(()=>archiveOrphanLock(data,{expectedHash:'0'.repeat(64),confirm:true}),/Lock changed or owner not provably dead/);
+      const archived=archiveOrphanLock(data,{expectedHash:orphan.hash,confirm:true});
+      assert.equal(archived.archived,true);
+      assert.equal(archived.hash,orphan.hash);
+      assert.equal(JSON.parse(readFileSync(archived.archivePath,'utf8')).pid,proc.pid);
+      assert.equal(inspectOrphanLock(data).present,false);
+    }
   }
   try {
     await boot();
