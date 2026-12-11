@@ -1216,10 +1216,10 @@ namespace MagicArchive.Setup
         private readonly Dictionary<string,string> opts;
         private readonly TextBox data,bundle,log;
         private readonly DataGridView roots;
-        private readonly Button export,preview,import,chooseRoot,stop;
+        private readonly Button export,preview,import,chooseRoot,stop,recoverPreview,recover,reconcile;
         private readonly Label status;
         private readonly TableLayoutPanel layout;
-        private string previewHash;
+        private string previewHash,recoveryHash;
         private bool busy,filling;
         public LibraryTransferForm(Dictionary<string,string> options)
         {
@@ -1248,7 +1248,10 @@ namespace MagicArchive.Setup
             preview=new Button{Text="Prévia de importação",AutoSize=true};
             import=new Button{Text="Importar prévia confirmada",AutoSize=true,Enabled=false};
             stop=new Button{Text="Parar Core ocioso",AutoSize=true};
-            actions.Controls.AddRange(new Control[]{chooseRoot,export,preview,import,stop});layout.Controls.Add(actions,0,4);
+            recoverPreview=new Button{Text="Prévia de recuperação",AutoSize=true};
+            recover=new Button{Text="Recuperar prévia",AutoSize=true,Enabled=false};
+            reconcile=new Button{Text="Reconciliar arquivos dos clones",AutoSize=true};
+            actions.Controls.AddRange(new Control[]{chooseRoot,export,preview,import,stop,recoverPreview,recover,reconcile});layout.Controls.Add(actions,0,4);
             status=new Label{Dock=DockStyle.Fill,Text="Nenhuma operação executada."};layout.Controls.Add(status,0,5);
             log=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false};layout.Controls.Add(log,0,6);
             data.TextChanged+=(s,e)=>InvalidatePreview();bundle.TextChanged+=(s,e)=>{if(!busy){filling=true;roots.Rows.Clear();filling=false;}InvalidatePreview();};
@@ -1258,6 +1261,9 @@ namespace MagicArchive.Setup
             export.Click+=async(s,e)=>await Execute("export");
             preview.Click+=async(s,e)=>await Execute("preview");
             import.Click+=async(s,e)=>await Execute("import");
+            recoverPreview.Click+=async(s,e)=>await Execute("recover-preview");
+            recover.Click+=async(s,e)=>await Execute("recover");
+            reconcile.Click+=(s,e)=>{if(busy)return;using(var review=new ReconciliationForm(opts,data.Text.Trim(),bundle.Text.Trim()))review.ShowDialog(this);};
             FormClosing+=(s,e)=>{if(busy){e.Cancel=true;status.Text="Operação ativa; não interrompa a escrita.";}};
             UpdateButtons();
         }
@@ -1269,8 +1275,8 @@ namespace MagicArchive.Setup
             pick.Click+=(s,e)=>{if(busy)return;using(var dialog=new FolderBrowserDialog()){if(Directory.Exists(field.Text))dialog.SelectedPath=field.Text;if(dialog.ShowDialog(this)==DialogResult.OK)field.Text=dialog.SelectedPath;}};
             return row;
         }
-        private void InvalidatePreview(){if(filling)return;previewHash=null;UpdateButtons();}
-        private void UpdateButtons(){data.Enabled=bundle.Enabled=roots.Enabled=chooseRoot.Enabled=export.Enabled=preview.Enabled=stop.Enabled=!busy;import.Enabled=!busy&&previewHash!=null;}
+        private void InvalidatePreview(){if(filling)return;previewHash=recoveryHash=null;UpdateButtons();}
+        private void UpdateButtons(){data.Enabled=bundle.Enabled=roots.Enabled=chooseRoot.Enabled=export.Enabled=preview.Enabled=stop.Enabled=recoverPreview.Enabled=reconcile.Enabled=!busy;import.Enabled=!busy&&previewHash!=null;recover.Enabled=!busy&&recoveryHash!=null;}
         private async Task StopCore(){
             if(busy||MessageBox.Show("Feche o Antigravity para evitar reinício. Parar o Core ocioso dos dados selecionados?","Confirmação local",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             var selected=new Dictionary<string,string>(opts);selected["data"]=data.Text.Trim();
@@ -1292,12 +1298,13 @@ namespace MagicArchive.Setup
         private async Task Execute(string action){
             if(busy)return;
             Dictionary<string,string> map;try{map=ReadRoots();}catch(Exception ex){status.Text=ex.Message;return;}
-            bool mutates=action=="export"||action=="import";
-            if(action=="import"&&previewHash==null){status.Text="Gere uma prévia válida antes de importar.";return;}
-            if(mutates&&MessageBox.Show("Confirmar "+(action=="export"?"exportação":"importação da prévia exata")+"?\r\nDados: "+data.Text+"\r\nPacote: "+bundle.Text,"Confirmação local",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+            bool mutates=action=="export"||action=="import"||action=="recover";
+            if(action=="import"&&previewHash==null||action=="recover"&&recoveryHash==null){status.Text="Gere a prévia exata antes de confirmar.";return;}
+            if(mutates&&MessageBox.Show("Confirmar "+(action=="export"?"exportação":action=="recover"?"recuperação da prévia exata, incluindo arquivamento de locks comprovadamente órfãos e preservação privada dos bytes interrompidos":"importação da prévia exata")+"?\r\nDados: "+data.Text+"\r\nPacote: "+bundle.Text,"Confirmação local",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
             var request=new Dictionary<string,object>{{"action",action},{"data",data.Text.Trim()},{"bundle",bundle.Text.Trim()},{"roots",action=="export"?new Dictionary<string,string>():map},{"confirm",mutates}};
             if(action=="import")request["previewHash"]=previewHash;
-            previewHash=null;busy=true;UpdateButtons();status.Text="Executando "+action+"; mantenha a janela aberta.";
+            if(action=="recover")request["previewHash"]=recoveryHash;
+            previewHash=recoveryHash=null;busy=true;UpdateButtons();status.Text="Executando "+action+"; mantenha a janela aberta.";
             try{
                 var result=await Task.Run(()=>Program.RunNativeTransfer(opts,request));
                 log.Text=result.ExitCode==0?result.Stdout:result.Stderr;
@@ -1305,8 +1312,84 @@ namespace MagicArchive.Setup
                 var serializer=new JavaScriptSerializer{MaxJsonLength=16*1024*1024};
                 var receipt=serializer.Deserialize<Dictionary<string,object>>(result.Stdout);
                 if(action=="preview"){FillRoots(receipt,map);object ready,hash;if(receipt.TryGetValue("ready",out ready)&&ready is bool&&(bool)ready&&receipt.TryGetValue("previewHash",out hash))previewHash=Convert.ToString(hash);status.Text=previewHash==null?"Mapeie os clones e resolva conflitos; gere nova prévia.":"Prévia válida. Revise os dados antes de confirmar.";}
+                else if(action=="recover-preview"){object ready,hash;if(receipt.TryGetValue("canRecover",out ready)&&ready is bool&&(bool)ready&&receipt.TryGetValue("previewHash",out hash))recoveryHash=Convert.ToString(hash);status.Text=recoveryHash==null?"Sem recuperação elegível; consulte o journal e os locks.":"Prévia de recuperação válida; revise os locks e os arquivos antes de confirmar.";}
                 else{status.Text="Recibo emitido; consulte os detalhes. Nenhum arquivo do clone é sobrescrito pela importação.";}
             }catch(Exception ex){status.Text="Resultado não confirmado. "+ex.Message;}
+            finally{busy=false;UpdateButtons();}
+        }
+    }
+
+    public sealed class ReconciliationForm : Form
+    {
+        private readonly Dictionary<string,string> opts;
+        private readonly string dataDir,bundleDir;
+        private readonly DataGridView files;
+        private readonly TextBox destination,log;
+        private readonly Button refresh,stage,browse;
+        private readonly Label status;
+        private string previewHash;
+        private bool busy,filling;
+        public ReconciliationForm(Dictionary<string,string> options,string data,string bundle)
+        {
+            opts=new Dictionary<string,string>(options);dataDir=data;bundleDir=bundle;
+            Text="MagicArchive · Reconciliação dos clones";Width=980;Height=710;MinimumSize=new Size(800,600);StartPosition=FormStartPosition.CenterParent;
+            var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(12)};
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,100));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,38));layout.RowStyles.Add(new RowStyle(SizeType.Percent,65));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,44));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,32));layout.RowStyles.Add(new RowStyle(SizeType.Percent,35));
+            Controls.Add(layout);
+            layout.Controls.Add(new Label{Dock=DockStyle.Fill,Text="Compare o pacote exato do último import com os clones vinculados. Selecione arquivos ausentes ou diferentes; a revisão copia as duas versões para uma pasta nova, sem escrever nos clones. Use Git para revisar/mesclar manualmente.\r\nDados: "+dataDir+"\r\nPacote: "+bundleDir},0,0);
+            var pathRow=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=3};pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,120));pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,110));
+            destination=new TextBox{Dock=DockStyle.Fill};browse=new Button{Text="Selecionar…",Dock=DockStyle.Fill};
+            pathRow.Controls.Add(new Label{Text="Pasta de revisão",AutoSize=true},0,0);pathRow.Controls.Add(destination,1,0);pathRow.Controls.Add(browse,2,0);layout.Controls.Add(pathRow,0,1);
+            files=new DataGridView{Dock=DockStyle.Fill,AllowUserToAddRows=false,AllowUserToDeleteRows=false,RowHeadersVisible=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill};
+            files.Columns.Add(new DataGridViewCheckBoxColumn{Name="select",HeaderText="Revisar",FillWeight=10});
+            files.Columns.Add(new DataGridViewTextBoxColumn{Name="path",HeaderText="Arquivo",ReadOnly=true,FillWeight=55});
+            files.Columns.Add(new DataGridViewTextBoxColumn{Name="state",HeaderText="Estado",ReadOnly=true,FillWeight=20});
+            files.Columns.Add(new DataGridViewTextBoxColumn{Name="project",HeaderText="Projeto",ReadOnly=true,FillWeight=25});
+            layout.Controls.Add(files,0,2);
+            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};
+            refresh=new Button{Text="Comparar arquivos",AutoSize=true};stage=new Button{Text="Preparar revisão selecionada",AutoSize=true,Enabled=false};
+            actions.Controls.AddRange(new Control[]{refresh,stage});layout.Controls.Add(actions,0,3);
+            status=new Label{Dock=DockStyle.Fill,Text="Nenhuma comparação executada."};layout.Controls.Add(status,0,4);
+            log=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false};layout.Controls.Add(log,0,5);
+            browse.Click+=(s,e)=>{using(var pick=new FolderBrowserDialog()){if(pick.ShowDialog(this)==DialogResult.OK)destination.Text=pick.SelectedPath;}};
+            destination.TextChanged+=(s,e)=>UpdateButtons();
+            files.CurrentCellDirtyStateChanged+=(s,e)=>{if(files.IsCurrentCellDirty)files.CommitEdit(DataGridViewDataErrorContexts.Commit);};
+            files.CellValueChanged+=(s,e)=>{if(!filling)UpdateButtons();};
+            refresh.Click+=async(s,e)=>await Execute("reconcile-preview");
+            stage.Click+=async(s,e)=>await Execute("reconcile-stage");
+            FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};UpdateButtons();
+        }
+        private List<string> Selection(){
+            var selected=new List<string>();
+            foreach(DataGridViewRow row in files.Rows)if(row.Tag is string&&row.Cells["select"].Value is bool&&(bool)row.Cells["select"].Value)selected.Add((string)row.Tag);
+            return selected;
+        }
+        private void UpdateButtons(){refresh.Enabled=browse.Enabled=destination.Enabled=files.Enabled=!busy;int count=Selection().Count;stage.Enabled=!busy&&previewHash!=null&&count>0&&count<=200&&!string.IsNullOrWhiteSpace(destination.Text);}
+        private async Task Execute(string action){
+            if(busy)return;files.EndEdit();var selection=Selection();
+            var request=new Dictionary<string,object>{{"action",action},{"data",dataDir},{"bundle",bundleDir},{"roots",new Dictionary<string,string>()},{"confirm",action=="reconcile-stage"}};
+            if(action=="reconcile-stage"){
+                if(previewHash==null||selection.Count<1||selection.Count>200)return;
+                if(MessageBox.Show("Preparar "+selection.Count+" arquivos na pasta nova indicada? Nenhum clone será alterado.","Confirmação local",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+                request["previewHash"]=previewHash;request["selection"]=selection;request["reviewDir"]=destination.Text.Trim();
+            }
+            previewHash=null;busy=true;UpdateButtons();status.Text="Consultando o inventário real...";
+            try{
+                var result=await Task.Run(()=>Program.RunNativeTransfer(opts,request));log.Text=result.ExitCode==0?result.Stdout:result.Stderr;
+                if(result.ExitCode!=0){status.Text="Recusado; verifique o erro e gere nova prévia.";return;}
+                var receipt=new JavaScriptSerializer{MaxJsonLength=32*1024*1024}.Deserialize<Dictionary<string,object>>(result.Stdout);
+                if(action=="reconcile-preview"){
+                    filling=true;
+                    try{
+                        files.Rows.Clear();
+                        foreach(object item in (System.Collections.IEnumerable)receipt["files"]){
+                            var f=(Dictionary<string,object>)item;string state=Convert.ToString(f["status"]);int index=files.Rows.Add(false,Convert.ToString(f["path"]),state,Convert.ToString(f["projectId"]));
+                            if(state=="missing"||state=="different")files.Rows[index].Tag=Convert.ToString(f["id"]);else files.Rows[index].Cells["select"].ReadOnly=true;
+                        }
+                    }finally{filling=false;}
+                    previewHash=Convert.ToString(receipt["previewHash"]);status.Text="Comparação pronta. Selecione até 200 arquivos ausentes/diferentes por revisão.";
+                }else status.Text="Recibo gravado na pasta de revisão. Os clones não foram modificados.";
+            }catch(Exception ex){status.Text="Resultado não confirmado: "+ex.Message;}
             finally{busy=false;UpdateButtons();}
         }
     }
