@@ -1,0 +1,459 @@
+{
+  "baseline": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "batch": 7,
+  "files": [
+    {
+      "path": "scripts/advanced-local.mjs",
+      "blob": "c0b6be41e76c117afd0bfb901ce30efe7fc5ec59",
+      "bytes": 14471,
+      "lineCount": 119,
+      "imports": [
+        "./service-lock.mjs",
+        "./setup-runtime.mjs",
+        "./pilot-workspace-autostart.mjs",
+        "../packages/domain/commands.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/service-lock.mjs",
+          "names": [
+            "readLiveServiceLock"
+          ]
+        },
+        {
+          "from": "scripts/setup-runtime.mjs",
+          "names": [
+            "computeRuntimeFingerprint"
+          ]
+        },
+        {
+          "from": "scripts/pilot-workspace-autostart.mjs",
+          "names": [
+            "verifyLocalPilotCore"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest"
+          ]
+        }
+      ],
+      "exports": [
+        "advancedCatalog",
+        "prepareAdvanced",
+        "runAdvanced"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/build-native-portal.mjs",
+      "blob": "edc559c4408f2e73171cbb15281e60918eb19d74",
+      "bytes": 13061,
+      "lineCount": 175,
+      "imports": [
+        "./check-portal-source.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/check-portal-source.mjs",
+          "names": [
+            "assertPortalSourceSafety"
+          ]
+        }
+      ],
+      "exports": [
+        "buildNativePortal"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/check-portal-source.mjs",
+      "blob": "fbdbf443dc8653148ae8d85a19295629b8fa03bd",
+      "bytes": 928,
+      "lineCount": 12,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "assertPortalSourceSafety"
+      ],
+      "reexports": false,
+      "findings": [
+        {
+          "line": 9,
+          "excerpt": "for(const p of files){const code=readFileSync(p,'utf8');if(/\\b(?:dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|eval)\\b|document\\.write\\s*\\(|new\\s+Function\\s*\\"
+        }
+      ]
+    },
+    {
+      "path": "scripts/chromium-portal-benchmark.mjs",
+      "blob": "46c53397f10dceebc040acd2fbe285d89cb5ce4e",
+      "bytes": 16620,
+      "lineCount": 372,
+      "imports": [
+        "../packages/mcp-server/native-portal.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/mcp-server/native-portal.mjs",
+          "names": [
+            "portalRead",
+            "PORTAL_URI"
+          ]
+        }
+      ],
+      "exports": [
+        "findChromiumBinary",
+        "runChromiumPortalBenchmark"
+      ],
+      "reexports": false,
+      "findings": [
+        {
+          "line": 55,
+          "excerpt": "async eval(expression) {"
+        },
+        {
+          "line": 189,
+          "excerpt": "ready = Boolean(await cdp.eval(`(() => {"
+        },
+        {
+          "line": 198,
+          "excerpt": "const diagnostic=ready?null:await cdp.eval(`({url:location.href,iframe:document.getElementById('native')?.contentDocument?.readyState,project:document.getElementById('native')?.contentDocument?.getEle"
+        },
+        {
+          "line": 202,
+          "excerpt": "const perf = await cdp.eval(`(async () => {"
+        },
+        {
+          "line": 332,
+          "excerpt": "const overflow = await cdp.eval(`(() => {"
+        }
+      ]
+    },
+    {
+      "path": "scripts/ci-native-portal-smoke.mjs",
+      "blob": "1d67a249cf03ef3c05ae7b56df24d747eccdbfe4",
+      "bytes": 17865,
+      "lineCount": 348,
+      "imports": [
+        "./check-portal-source.mjs",
+        "../packages/mcp-server/native-portal.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/check-portal-source.mjs",
+          "names": [
+            "assertPortalSourceSafety"
+          ]
+        },
+        {
+          "from": "packages/mcp-server/native-portal.mjs",
+          "names": [
+            "portalRead",
+            "portalSnapshot",
+            "PORTAL_URI",
+            "PORTAL_TOOL_NAMES",
+            "APP_ONLY_PORTAL_TOOL_NAMES"
+          ]
+        }
+      ],
+      "exports": [
+        "runNativePortalSmoke",
+        "exerciseNativePortal"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/human-intent-local.mjs",
+      "blob": "b8d9804acf323155952ff440587a349eda3fa649",
+      "bytes": 5688,
+      "lineCount": 57,
+      "imports": [
+        "./service-lock.mjs",
+        "./setup-runtime.mjs",
+        "./pilot-workspace-autostart.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/service-lock.mjs",
+          "names": [
+            "readLiveServiceLock"
+          ]
+        },
+        {
+          "from": "scripts/setup-runtime.mjs",
+          "names": [
+            "computeRuntimeFingerprint"
+          ]
+        },
+        {
+          "from": "scripts/pilot-workspace-autostart.mjs",
+          "names": [
+            "verifyLocalPilotCore"
+          ]
+        }
+      ],
+      "exports": [
+        "localHumanIntent"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/install-wizard.ps1",
+      "blob": "1e14cee193cdd3e904fc361548d90e034564ed8b",
+      "bytes": 8097,
+      "lineCount": 188,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/launch.ps1",
+      "blob": "885a25c65a89d3e9f31a91160f3fdb99e383dece",
+      "bytes": 923,
+      "lineCount": 21,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/library-import-recovery.mjs",
+      "blob": "2235657b91560f48c8fa216f545c3ef6f921d724",
+      "bytes": 8519,
+      "lineCount": 111,
+      "imports": [
+        "./backup.mjs",
+        "./service-lock.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/backup.mjs",
+          "names": [
+            "sha256File"
+          ]
+        },
+        {
+          "from": "scripts/service-lock.mjs",
+          "names": [
+            "assertServiceStopped",
+            "acquireServiceLock",
+            "inspectOrphanLock",
+            "archiveOrphanLock"
+          ]
+        }
+      ],
+      "exports": [
+        "IMPORT_RECOVERY_MARKER",
+        "LIBRARY_IMPORT_PATHS",
+        "assertFreshLibraryDestination",
+        "writeLibraryImportJournal",
+        "inspectLibraryImportRecovery",
+        "verifyLibraryImportRollback",
+        "clearLibraryImportJournal",
+        "recoverLibraryImport"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/library-snapshot.mjs",
+      "blob": "c1ad36f087d4cd79dac29f14228e292c9fcfab31",
+      "bytes": 11330,
+      "lineCount": 134,
+      "imports": [
+        "./backup.mjs",
+        "./service-lock.mjs",
+        "../packages/project-kit/project-identity.mjs",
+        "../packages/project-kit/foundation/learning-continuity.mjs",
+        "../packages/project-kit/safe-path.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/backup.mjs",
+          "names": [
+            "createBackup",
+            "sha256File"
+          ]
+        },
+        {
+          "from": "scripts/service-lock.mjs",
+          "names": [
+            "assertServiceStopped",
+            "acquireServiceLock"
+          ]
+        },
+        {
+          "from": "packages/project-kit/project-identity.mjs",
+          "names": [
+            "readPortableProjectIdentity"
+          ]
+        },
+        {
+          "from": "packages/project-kit/foundation/learning-continuity.mjs",
+          "names": [
+            "learningInventory"
+          ]
+        },
+        {
+          "from": "packages/project-kit/safe-path.mjs",
+          "names": [
+            "resolveSafeProjectPath"
+          ]
+        }
+      ],
+      "exports": [
+        "createLibrarySnapshot"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/library-transfer-native.mjs",
+      "blob": "31b1005823e2a282e1b588e8d981a69c6eb29e69",
+      "bytes": 1281,
+      "lineCount": 21,
+      "imports": [
+        "./library-transfer.mjs",
+        "./library-transfer-request.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/library-transfer.mjs",
+          "names": [
+            "runLibraryTransfer"
+          ]
+        },
+        {
+          "from": "scripts/library-transfer-request.mjs",
+          "names": [
+            "argumentsFor"
+          ]
+        }
+      ],
+      "exports": [
+        "runNativeTransfer"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/library-transfer-portal.mjs",
+      "blob": "f5d3b90f221a9ce8d7347f69aba16987fc4b3ca4",
+      "bytes": 8243,
+      "lineCount": 57,
+      "imports": [
+        "./library-transfer.mjs",
+        "./library-transfer-request.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/library-transfer.mjs",
+          "names": [
+            "runLibraryTransfer"
+          ]
+        },
+        {
+          "from": "scripts/library-transfer-request.mjs",
+          "names": [
+            "argumentsFor"
+          ]
+        }
+      ],
+      "exports": [
+        "startTransferPortal"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/library-transfer-request.mjs",
+      "blob": "b60dbd0b8615d401e2a38fe56484a3c9e7044aa4",
+      "bytes": 2153,
+      "lineCount": 17,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "argumentsFor"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/library-transfer.mjs",
+      "blob": "17d6e07e9f8927074acc6fde3701a2221a9c50e2",
+      "bytes": 4638,
+      "lineCount": 63,
+      "imports": [
+        "./library-import-recovery.mjs",
+        "../packages/domain/commands.mjs",
+        "../packages/project-kit/portability/library-bundle.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "scripts/library-import-recovery.mjs",
+          "names": [
+            "inspectLibraryImportRecovery",
+            "recoverLibraryImport",
+            "assertFreshLibraryDestination"
+          ]
+        },
+        {
+          "from": "packages/domain/commands.mjs",
+          "names": [
+            "digest"
+          ]
+        },
+        {
+          "from": "packages/project-kit/portability/library-bundle.mjs",
+          "names": [
+            "exportLibraryBundle",
+            "importLibraryBundle",
+            "inspectLibraryReconciliation",
+            "stageLibraryReconciliation"
+          ]
+        }
+      ],
+      "exports": [
+        "runLibraryTransfer"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "scripts/portal-local-window.mjs",
+      "blob": "27724cc45a1de148ba6a50e170c11341e45bf337",
+      "bytes": 2768,
+      "lineCount": 27,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "openPortalLocalWindow"
+      ],
+      "reexports": false,
+      "findings": []
+    }
+  ]
+}
