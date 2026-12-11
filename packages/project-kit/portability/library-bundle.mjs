@@ -85,13 +85,15 @@ function validateInventory(root, bundle, library) {
       !Array.isArray(library.projects)) {
     bundleFail('BUNDLE_INVALID','Invalid or unsupported library inventory');
   }
-  const projectIds = new Set();
+  const projectIds = new Set(),uuids=new Set();
   for (const b of bundle.projectBindings) {
     if (!b || !PROJECT_ID_RE.test(b.projectId ?? '') || projectIds.has(b.projectId) ||
         (b.projectUuid != null && !UUID_RE.test(b.projectUuid)) ||
         (b.port != null && (!Number.isInteger(b.port) || b.port < 1 || b.port > 65535))) {
       bundleFail('BUNDLE_INVALID','Invalid or duplicate project binding');
     }
+    if(b.projectUuid){if(uuids.has(b.projectUuid))bundleFail('PROJECT_IDENTITY_CONFLICT','Duplicate portable UUID in bundle');uuids.add(b.projectUuid);}
+    if(b.identityHash!=null&&!HASH_RE.test(b.identityHash))bundleFail('BUNDLE_INVALID','Invalid portable identity digest');
     projectIds.add(b.projectId);
   }
   const manifestProjectIds = library.projects.map(p=>p?.projectId);
@@ -201,52 +203,14 @@ export function exportLibraryBundle({
   const snap = createLibrarySnapshot({ dataDir: absData, targetDir: absTarget, installRoot });
 
   // Read non-secret project bindings + portable UUIDs from the clean SQLite snapshot
-  const eventsPath = join(absTarget, 'sqlite', 'events.sqlite');
   let maxSchema = Math.max(0,...snap.manifest.databases.map(d=>Number(d.schema??0)));
   const operationalSettings={};
   for(const entry of snap.manifest.databases.filter(d=>['events.sqlite','demo.sqlite'].includes(d.name))){
     const db=new DatabaseSync(join(absTarget,'sqlite',entry.name),{readOnly:true});
     try{operationalSettings[entry.name]=inspectPortablePreferences(db)}finally{db.close()}
   }
-  const dbIdentities = new Map();
-  if (existsSync(eventsPath)) {
-    const db = new DatabaseSync(eventsPath, { readOnly: true });
-    try {
-      maxSchema = Math.max(maxSchema,Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0));
-      const hasIdent = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='portable_project_identities'").get());
-      if (hasIdent) {
-        for (const row of db.prepare('SELECT project_id, project_uuid, identity_hash FROM portable_project_identities').all()) {
-          dbIdentities.set(row.project_id, { projectUuid: row.project_uuid, identityHash: row.identity_hash });
-        }
-      }
-    } finally {
-      db.close();
-    }
-  }
-
-  const projectsDir = join(absData, 'projects');
-  const projectBindings = [];
-  for (const proj of snap.manifest.projects ?? []) {
-    let cfg = null;
-    const cfgPath = join(projectsDir, `${proj.projectId}.json`);
-    if (existsSync(cfgPath)) {
-      try { cfg = JSON.parse(readFileSync(cfgPath, 'utf8')); } catch {}
-    }
-    const dbId = dbIdentities.get(proj.projectId);
-    const diskId = cfg?.root && existsSync(cfg.root) ? readPortableProjectIdentity(cfg.root) : null;
-    const aliases = new Set(Array.isArray(cfg?.legacyRootAliases) ? cfg.legacyRootAliases : []);
-    if (typeof cfg?.root === 'string') aliases.add(cfg.root);
-    projectBindings.push({
-      projectId: proj.projectId,
-      projectUuid: dbId?.projectUuid ?? diskId?.projectUuid ?? cfg?.projectUuid ?? null,
-      identityHash: dbId?.identityHash ?? diskId?.identityHash ?? null,
-      legacyRootAliases: [...aliases],
-      rootBasename: typeof cfg?.root === 'string' ? basename(cfg.root) : null,
-      port: Number.isInteger(cfg?.port) ? cfg.port : 47831,
-      allowUnityBatchmode: cfg?.allowUnityBatchmode === true,
-      inventoryDigest: proj.inventoryDigest ?? null
-    });
-  }
+  const projectBindings=snap.manifest.projects.map(project=>project.portableBinding);
+  if(projectBindings.some(b=>!b))bundleFail('BUNDLE_INVALID','Locked project binding inventory missing');
 
   const libraryManifestPath = join(absTarget, 'library-manifest.json');
   const bundleManifest = {
@@ -326,6 +290,13 @@ export function importLibraryBundle({
       actualMaxSchema=Math.max(actualMaxSchema,ver);
       if(dbEntry.schema!==undefined&&dbEntry.schema!==ver)bundleFail('BUNDLE_TAMPERED','SQLite schema differs from inventory: '+dbEntry.name);
       if(['events.sqlite','demo.sqlite'].includes(dbEntry.name))operationalSettings[dbEntry.name]=inspectPortablePreferences(db);
+      if(dbEntry.name==='events.sqlite'&&db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='portable_project_identities'").get()){
+        for(const binding of bundleManifest.projectBindings){
+          const row=db.prepare('SELECT project_uuid,identity_hash FROM portable_project_identities WHERE project_id=?').get(binding.projectId);
+          if(row&&(row.project_uuid!==binding.projectUuid||row.identity_hash!==binding.identityHash))bundleFail('PROJECT_IDENTITY_CONFLICT','Bundle binding conflicts with database identity');
+          if(binding.projectUuid){const other=db.prepare('SELECT project_id FROM portable_project_identities WHERE project_uuid=?').get(binding.projectUuid);if(other&&other.project_id!==binding.projectId)bundleFail('PROJECT_IDENTITY_CONFLICT','Portable UUID belongs to another database project');}
+        }
+      }
       if (ver > bundleMaxSchema) bundleMaxSchema = ver;
     } finally {
       db.close();
@@ -372,7 +343,7 @@ export function importLibraryBundle({
 
   // Validate project rebind targets and root collisions
   const rebinds = [];
-  const claimedRoots = new Set();
+  const claimedRoots = new Set(),claimedUuids=new Set();
   for (const binding of bundleManifest.projectBindings ?? []) {
     const requestedRoot = rootOverrides[binding.projectId] ?? null;
     if (requestedRoot) {
@@ -392,16 +363,19 @@ export function importLibraryBundle({
         continue;
       }
       const normKey = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
-      if (claimedRoots.has(normKey)) {
+      if ([...claimedRoots].some(root=>overlaps(root,normKey))) {
         conflicts.push({ code: 'ROOT_COLLISION', projectId: binding.projectId, message: `Multiple projects map to the same root: ${realRoot}` });
         continue;
       }
       claimedRoots.add(normKey);
       const diskId = readPortableProjectIdentity(realRoot);
-      if (diskId && binding.projectUuid && diskId.projectUuid !== binding.projectUuid) {
+      if (diskId && (!binding.projectUuid || diskId.projectUuid !== binding.projectUuid || (binding.identityHash&&diskId.identityHash!==binding.identityHash))) {
         conflicts.push({ code: 'PROJECT_IDENTITY_CONFLICT', projectId: binding.projectId, message: `Target root UUID (${diskId.projectUuid}) conflicts with bundle projectUuid (${binding.projectUuid})` });
         continue;
       }
+      const uuid=binding.projectUuid??null;
+      if(uuid&&claimedUuids.has(uuid)){conflicts.push({code:'PROJECT_IDENTITY_CONFLICT',projectId:binding.projectId,message:'Duplicate UUID in target mappings'});continue;}
+      if(uuid)claimedUuids.add(uuid);
       if (!diskId && binding.projectUuid) warnings.push('Project '+binding.projectId+' has no portable identity file in the clone; the DB/config binding will be restored, but review/adopt the project identity separately.');
       rebinds.push({ projectId: binding.projectId, newRoot: realRoot, projectUuid: binding.projectUuid ?? diskId?.projectUuid ?? null, legacyRootAliases: binding.legacyRootAliases ?? [] });
     } else {
