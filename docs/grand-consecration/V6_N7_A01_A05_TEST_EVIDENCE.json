@@ -1,0 +1,1725 @@
+{
+  "codeSha": "178f93b1818645dfc49e11458b5dde87ba44e5ca",
+  "workflow": 48811801464,
+  "ubuntuJob": 150076835580,
+  "scope": "Exact static test titles matched to successful runner output in selected high-risk regression files; source/test references for all 60 requirements owned wholly or partly by A.01–05. No inferred host acceptance or criterion coverage from file association alone.",
+  "files": [
+    {
+      "path": "tests/v6-n7-a01-normative-matrix.test.mjs",
+      "blob": "f29545cd88126fb0cad3ce1d3e4b299e8fea4f46",
+      "declared": 1,
+      "passed": [
+        "N7.A.01: complete normative matrix preserves canonical IDs and exact rows, references exist without implying acceptance"
+      ]
+    },
+    {
+      "path": "tests/v6-n7-a02-portal-source-safety.test.mjs",
+      "blob": "3f0c5c454050a65c665f51b79c7e9b66f56848e6",
+      "declared": 1,
+      "passed": [
+        "N7.A.02: canonical evaluation action does not count as a code sink; actual sinks remain denied"
+      ]
+    },
+    {
+      "path": "tests/v6-n3-native-journey.test.mjs",
+      "blob": "eadca41d75b877270a3a3f36bcf3c7a501727dc9",
+      "declared": 11,
+      "passed": [
+        "N3: exact projection requires a local decision; candidate is not host discovery; rollback preserves edits",
+        "N3: native request and injected fixture do not count as verified host; stale/revoked authority refuses start",
+        "N3: human attestation requires distinct authenticated requester and verified Core evidence",
+        "N3: documented CLI driver verifies listing, pins explicit model, never equates fixture with live host",
+        "N7.A.03: discovery requires positive exact evidence and checks authority immediately before invocation",
+        "N7.A.03: retired or foreign catalog entries cannot route; ownership collisions remain project-local",
+        "N7.A.04: a different project cannot bypass the Core-wide executor fence",
+        "N7.A.03: projection and native effect preparation reject disabled, ambiguous and mismatched canonical identities",
+        "N7.A.04: a managed read-only reservation cannot fall back to legacy execution without its authority fence",
+        "N7.A.03: authority expiring between dispatch and invocation prevents inference even with a live lease",
+        "N7.A.04: a late completion after cancellation remains uncertain and cannot be accepted as a completed run"
+      ]
+    },
+    {
+      "path": "tests/v6-n4-expedition.test.mjs",
+      "blob": "ae8324b840d9debc3f56b457cc22a01d2c2f096a",
+      "declared": 4,
+      "passed": [
+        "N4 DAG: independent branches reserve separately, successor requires canonical acceptance, blockers remain local",
+        "N4 contribution: immutable scope, exact preimage and local authorization; staging never writes source",
+        "N4 explicit work contract rejects foreign writes and duplicate casing",
+        "N4 Archmage is a primary-only selectable agent inheriting the selected model and MCP"
+      ]
+    },
+    {
+      "path": "tests/v6-n4-expedition-e2e.test.mjs",
+      "blob": "352eaa910f35445c20449c86dc91061cd217d82e",
+      "declared": 3,
+      "passed": [
+        "N4 real SQLite/Git Expedition: dependency lineage, replan carry, broker, integration, validation, publication and archive",
+        "N4 interrupted compensation stays fenced across restart; explicit recovery never repeats effect",
+        "N4 scoped Guardian cache invalidates exact asset input changes"
+      ]
+    },
+    {
+      "path": "tests/v6-n1-human-intents.test.mjs",
+      "blob": "8d48ab19c23d61bfcf0e3cda50adf3803c29874b",
+      "declared": 3,
+      "passed": [
+        "N1: intent is not authorization; only local creator commits a task-bound grant and immutable receipt",
+        "N1: stale mission, expired intent, decline and atomic rollback cannot grant authority",
+        "N1: v41 upgrades through v42 to current schema, preserves prior rows; corruption fails closed"
+      ]
+    },
+    {
+      "path": "tests/v6-n1-operation-inventory.test.mjs",
+      "blob": "0b1cd947c9a9a123668527961b1911c8ad7c313c",
+      "declared": 1,
+      "passed": [
+        "N1: all declared MCP domain tools have one Core client case, and literal reads have admission rules"
+      ]
+    },
+    {
+      "path": "tests/v6-n1-foundation-job-authority.test.mjs",
+      "blob": "430a04f918dc198d900234ba5188140181d6980c",
+      "declared": 1,
+      "passed": [
+        "protected job authority is bound to the exact reviewed session and is not a payload flag"
+      ]
+    },
+    {
+      "path": "tests/foundation-approval-coverage.test.mjs",
+      "blob": "b44256bb200288ef122589b13d4e0ce60c6d23b9",
+      "declared": 2,
+      "passed": [
+        "Unified coverage validation respects explicit_files, looseParentContainer, justifiedOmissions, and rejects uncovered or incomplete selections",
+        "approveFoundationProposal and materializeFoundation succeed for explicit_files ancestral systems and block incomplete selections"
+      ]
+    },
+    {
+      "path": "tests/v080-semantic-foundation.test.mjs",
+      "blob": "d1790a5de4733fe3f290d350cd362346f54add60",
+      "declared": 5,
+      "passed": [
+        "S1 + S2: Evidence Engine distinguishes semantic vs ambiguous clues, 8 relation kinds, investigationState and extended revisions",
+        "S4: Quality Gates detect blocking defects, distinguish deterministic check from semantic review, and emit acceptable_gap instead of inventing content",
+        "S5: Independent BaseVehicle/SportsCar inheritance fixture, namespace resolution, ambiguous homonyms and explicit coverage",
+        "S6: Controlled regeneration upgrades v0.7.2 fixture, preserves manual customization, keeps custom agents, and invalidates changed host confirmations",
+        "S7: 7-state entityEvidence lifecycle tracks proposed/approved/materialized/hostDiscovered/usedInMission/outcomeReported/independentlyValidated bound to version and hash"
+      ]
+    },
+    {
+      "path": "tests/v072-foundation-hardening.test.mjs",
+      "blob": "78483846238a257717084d2d2fd6b5b26dc9a9ba",
+      "declared": 13,
+      "passed": [
+        "Stage A1: blocks symlink/junction escape in docs/magicarchive/dossiers with zero external writes",
+        "Stage A2: preserves customized dossier across re-materialization with CUSTOMIZATION_CONFLICT and preview hash binding",
+        "Stage A3: real subprocess crash recovers durable journal cleanly, and external edit during rollback flags rollback_incomplete",
+        "Stage B1: Colmeia + guild-extensions composition preserves Colmeia bytes, single coordinator, skill vs agent separation, and visibility",
+        "Stage B2: dossier YAML frontmatter populates paths, reviewedCommit, dependsOn, and selective/transitive staleness",
+        "Stage C1: discovery disambiguates homonymous systems, honors nested/glob gitignore, limits physical reads, paginates 14+ systems and avoids false retirements when truncated",
+        "Stage C2: Archmage reviseFoundationProposal fixes grouping, records evidence/version, blocks duplicate coordinator and narrative",
+        "Stage D1: host discovery confirmation rejects zero IDs, unknown IDs, missing evidence, version mismatch, separates partial/completed and skill vs subagent",
+        "Stage E1: HTTP server enforces world layout compare-and-swap (409), project validation and historical replay query",
+        "Stage G1: synthetic Fragmentos E2E pipeline preserves Colmeia and gameplay while completing foundation, revision, discovery, mission, checker and dossier review",
+        "Post-audit Fix 1: selective approvedDossierIds supports partial selection, empty list and invalid IDs",
+        "Post-audit Fix 2a: journal rollback reverts unmarked targetHash files, skips priorHash unchanged files, and conflicts on external edits",
+        "Post-audit Fix 2b: crash between installCandidate and recordJournalAcademyOp leaves zero orphan Academy installs after recovery"
+      ]
+    },
+    {
+      "path": "tests/v6-m1-1-mage-catalog.test.mjs",
+      "blob": "8ddbe85d708b4278628fc7f0b17f4f8832fd9c49",
+      "declared": 4,
+      "passed": [
+        "M1.1: isolates two projects with identical specialist IDs and preserves legacy IDs/versions",
+        "M1.1: separates AgentDefinition, AgentProjection and AgentInstance and prevents SKILL.md from spoofing executable mage",
+        "M1.1: detects ownership collisions and resolves global vs local and version precedence",
+        "N7.A.03: project catalog cannot claim global scope, external manifest, ambiguous alias or second coordinator"
+      ]
+    },
+    {
+      "path": "tests/v6-m2-2-oracle-strategy.test.mjs",
+      "blob": "d9db2c0bc610f0cfec73b83e991411b904c675df",
+      "declared": 5,
+      "passed": [
+        "M2.2: Oracle chooses lowest-cost deterministic_first single strategy for simple R1 task",
+        "M2.2: parallel_independent requires verified capability AND sufficient known quota; degrades conservatively otherwise",
+        "M2.2: critical R3/R4 risk escalates to council_review + deep_review and stale baseline forces investigate",
+        "CLOSE-06: override cannot bypass missing quota, critical risk or unknown strategy names",
+        "CLOSE-06 V6 scope: no quota requirement for model reasoning; parallel still requires verified host and policy"
+      ]
+    },
+    {
+      "path": "tests/v6-m2-3-council-correspondence.test.mjs",
+      "blob": "428230107d96626c689e02c1a5e7b72afc02f618",
+      "declared": 2,
+      "passed": [
+        "M2.3 / R-V6-06: 4-tier Council preserves divergences, rejects simulated consensus and insufficient evidence, enforces non-bypassable gates, appeals and timeouts",
+        "M2.3: Arcane Correspondence records out-of-ownership findings durably without writing to foreign system"
+      ]
+    }
+  ],
+  "requirements": [
+    {
+      "id": "M01",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "docs/grand-consecration/V6_CAPABILITIES.md",
+        "packages/diagnostics/capabilities.mjs",
+        "packages/domain/mages.mjs",
+        "packages/project-kit/importer.mjs",
+        "packages/adapter-antigravity/agent-materializer.mjs",
+        "packages/adapter-antigravity/dispatch.mjs",
+        "packages/adapter-antigravity/swarm-gate.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m0-5-capabilities.test.mjs",
+        "tests/v6-m1-1-mage-catalog.test.mjs",
+        "tests/v6-m1-3-agent-materializer.test.mjs",
+        "tests/v6-m3-2-dispatch.test.mjs",
+        "tests/v6-m3-3-swarm-gate.test.mjs"
+      ],
+      "acceptance": "**T-M01-P/N:** Host lista skill/plugin/MCP; arquivo presente sem discovery permanece materialized; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M02",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/adapter-antigravity/dispatch.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m3-2-dispatch.test.mjs"
+      ],
+      "acceptance": "**T-M02-P/N:** `/mission` real ou fallback aceito; pergunta trivial não obriga criar missão; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M03",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/mcp-server/definitions.mjs",
+        "packages/mcp-server/schema-validator.mjs",
+        "apps/local-service/services/missions.mjs",
+        "apps/local-service/services/learning-curation.mjs",
+        "packages/domain/lifecycle.mjs",
+        "apps/dashboard/src/api.ts",
+        "apps/dashboard/src/components/PersistentMissionsPanel.tsx"
+      ],
+      "testReferences": [
+        "tests/v6-m0-3-mcp-contracts.test.mjs",
+        "tests/v6-m0-4-mission-closure.test.mjs"
+      ],
+      "acceptance": "**T-M03-P/N:** Dois chats retomam mesmo ID sem duplicar; duas missões num chat exigem vínculo explícito; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M04",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/adapter-antigravity/adapter.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m3-1-adapter-hooks.test.mjs"
+      ],
+      "acceptance": "**T-M04-P/N:** Mesmo escopo continua; ambiguidade não correlaciona automaticamente; eventos sem ID continuam unattributed; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M05",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/missions.mjs",
+        "apps/local-service/services/mission-baseline.mjs"
+      ],
+      "testReferences": [
+        "tests/missions.test.mjs"
+      ],
+      "acceptance": "**T-M05-P/N:** Filho tem escopo próprio; parent de outro projeto negado; restart retoma contratos/pendências; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M06",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/mcp-server/definitions.mjs",
+        "packages/mcp-server/schema-validator.mjs",
+        "apps/local-service/services/missions.mjs",
+        "apps/local-service/services/learning-curation.mjs",
+        "packages/domain/lifecycle.mjs",
+        "apps/dashboard/src/api.ts",
+        "apps/dashboard/src/components/PersistentMissionsPanel.tsx"
+      ],
+      "testReferences": [
+        "tests/v6-m0-3-mcp-contracts.test.mjs",
+        "tests/v6-m0-4-mission-closure.test.mjs"
+      ],
+      "acceptance": "**T-M06-P/N:** Ciclo/peso inválido/revisão antiga recusados; critério falho não pode sumir sem revisão rastreável; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M07",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/missions.mjs",
+        "apps/dashboard/src/api.ts",
+        "apps/dashboard/src/components/PersistentMissionsPanel.tsx",
+        "apps/local-service/services/policy.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m0-4-mission-closure.test.mjs",
+        "tests/v6-m2-1-policy-autonomy.test.mjs"
+      ],
+      "acceptance": "**T-M07-P/N:** Client low-risk não autoriza efeito R3; consulta bloqueia apenas dependentes; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M08",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/adapter-antigravity/adapter.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m3-1-adapter-hooks.test.mjs"
+      ],
+      "acceptance": "**T-M08-P/N:** Payload real redigido; modelo ausente fica null; agent_reported não vira host_observed; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M09",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/adapter-antigravity/adapter.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m3-1-adapter-hooks.test.mjs"
+      ],
+      "acceptance": "**T-M09-P/N:** Hook sem serviço não trava tarefa; atividade ambiental/heartbeat não cria execução; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M10",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/policy.mjs",
+        "apps/local-service/services/council.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m2-1-policy-autonomy.test.mjs",
+        "tests/v6-m2-3-council-correspondence.test.mjs"
+      ],
+      "acceptance": "**T-M10-P/N:** Resposta antiga rejeitada após replan; ack duplicado idempotente; agente não responde como usuário; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "M11",
+      "owners": [
+        "N7.A.03",
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "docs/grand-consecration/V6_CAPABILITIES.md",
+        "packages/diagnostics/capabilities.mjs",
+        "packages/adapter-antigravity/agent-materializer.mjs",
+        "packages/adapter-antigravity/native-handshake.mjs",
+        "packages/mcp-server/pilot-app-bridge.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m0-5-capabilities.test.mjs",
+        "tests/v6-m1-3-agent-materializer.test.mjs",
+        "tests/v6-m3-4-native-handshake.test.mjs"
+      ],
+      "acceptance": "**T-M11-P/N:** Core novo/Companion antigo degrada claramente; restart de sessão requerido não é ocultado; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C06",
+        "C07",
+        "C08",
+        "C22",
+        "C29"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E01",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E01-P/N:** Fundar Unity, JS/TS e genérico sem documento; exclusões explícitas e scan interrompido retomável; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E02",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E02-P/N:** Commit/fonte preservados; sem Git ou histórico truncado vira lacuna; conteúdo de commit não vira instrução; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E03",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E03-P/N:** Relações ambíguas separadas de confirmadas; namespaces homônimos e herança cobertos; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E04",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E04-P/N:** Não encontrado não significa inexistente; cobertura parcial visível no mapa e no contexto; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E05",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E05-P/N:** Gates recusam boilerplate/refs inexistentes; skill suficiente evita mago redundante; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E06",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E06-P/N:** Mudança em base afeta derivados; assets compartilhados disparam risco; baseline novo invalida análise; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E07",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E07-P/N:** Contrato obrigatório acima de orçamento causa bloqueio/reorganização, nunca descarte silencioso; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E08",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E08-P/N:** Empate determinístico, dados obsoletos penalizados; tarefa pequena pode não delegar; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E09",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E09-P/N:** Fundação termina sem entrevista; novo GDD contraditório abre revisão sem sobrescrever fato; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E10",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E10-P/N:** Edição externa detectada; evento repetido não reprocessa tudo; rename/deletion não deixam fonte falsa vigente; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E11",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E11-P/N:** Contrato v2 preservado; teste positivo/negativo demonstra invariante; rollback e cobertura obrigatórios; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "E12",
+      "owners": [
+        "N7.A.05"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/foundation/incremental-evolution.mjs",
+        "apps/local-service/services/continuous-improvement.mjs",
+        "apps/local-service/server.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-2-entity-composition.test.mjs"
+      ],
+      "acceptance": "**T-E12-P/N:** Skills, decisões, ferramentas, pesquisas e histórico preservados; arquivo alterado após preview impede apply; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C03",
+        "C05",
+        "C09",
+        "C14"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P01",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "packages/portal-unity/coordination.mjs",
+        "packages/project-kit/checkers/guardian-gate.mjs",
+        "packages/portal-unity/capabilities.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-4-unity-coordination.test.mjs",
+        "tests/v6-m5-1-checkers.test.mjs",
+        "tests/v6-m5-3-unity-portal.test.mjs"
+      ],
+      "acceptance": "**T-P01-P/N:** Help/JSON real arquivados sanitizados; binário incompatível/ausente degrada; CLI tem precedência; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P02",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "packages/portal-unity/coordination.mjs",
+        "packages/project-kit/checkers/guardian-gate.mjs",
+        "packages/portal-unity/capabilities.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-4-unity-coordination.test.mjs",
+        "tests/v6-m5-1-checkers.test.mjs",
+        "tests/v6-m5-3-unity-portal.test.mjs"
+      ],
+      "acceptance": "**T-P02-P/N:** Erro C# real falha; exit 0 sem relatório não aprova; batch existente só fallback explícito; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P03",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "packages/portal-unity/coordination.mjs",
+        "packages/project-kit/checkers/guardian-gate.mjs",
+        "packages/portal-unity/capabilities.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-4-unity-coordination.test.mjs",
+        "tests/v6-m5-1-checkers.test.mjs",
+        "tests/v6-m5-3-unity-portal.test.mjs"
+      ],
+      "acceptance": "**T-P03-P/N:** Log velho ou relatório de outra revisão rejeitado; cancelamento preserva diagnóstico; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P04",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "packages/portal-unity/coordination.mjs",
+        "packages/project-kit/checkers/guardian-gate.mjs",
+        "packages/portal-unity/capabilities.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-4-unity-coordination.test.mjs",
+        "tests/v6-m5-1-checkers.test.mjs",
+        "tests/v6-m5-3-unity-portal.test.mjs"
+      ],
+      "acceptance": "**T-P04-P/N:** Missing script/ref e cena não examinada distinguíveis; não altera Inspector em modo inspeção; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P05",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "packages/portal-unity/coordination.mjs",
+        "packages/project-kit/checkers/guardian-gate.mjs",
+        "packages/portal-unity/capabilities.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-4-unity-coordination.test.mjs",
+        "tests/v6-m5-1-checkers.test.mjs",
+        "tests/v6-m5-3-unity-portal.test.mjs"
+      ],
+      "acceptance": "**T-P05-P/N:** Resultados XML/JSON reais; dirty scene/Play Mode humano impede operação invasiva; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P06",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "packages/portal-unity/coordination.mjs",
+        "packages/portal-unity/capabilities.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-4-unity-coordination.test.mjs",
+        "tests/v6-m5-3-unity-portal.test.mjs"
+      ],
+      "acceptance": "**T-P06-P/N:** Sem GPU/Profiler retorna indisponível; captura vinculada à execução, não imagem sintética; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P07",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/tool-forge.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m5-4-tool-forge.test.mjs"
+      ],
+      "acceptance": "**T-P07-P/N:** Herança/generics/parciais/homônimos; referência faltante reduz cobertura; nunca alegar compilação Unity; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P08",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/tool-forge.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m5-4-tool-forge.test.mjs"
+      ],
+      "acceptance": "**T-P08-P/N:** Coleção vazia e derivada reproduzidas; sem networking adapter não declarar multiplayer validado; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P09",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/tool-forge.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m5-4-tool-forge.test.mjs"
+      ],
+      "acceptance": "**T-P09-P/N:** Manifesto válido registra; entrypoint/dependência/hash inválidos rejeitados; visual forge continua funcionando; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P10",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/tool-forge.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m5-4-tool-forge.test.mjs"
+      ],
+      "acceptance": "**T-P10-P/N:** Tentativa de rede/segredo/escrita fora da raiz negada; sem isolamento suficiente execução autônoma bloqueada; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P11",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/tool-forge.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m5-4-tool-forge.test.mjs"
+      ],
+      "acceptance": "**T-P11-P/N:** Duas execuções reais com mesma versão/hash; ferramentas não se autopromovem; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "P12",
+      "owners": [
+        "N7.A.04",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "packages/portal-unity/capabilities.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m5-3-unity-portal.test.mjs"
+      ],
+      "acceptance": "**T-P12-P/N:** Regressão bloqueia nova seleção; rollback preserva histórico e não sobrescreve arquivo humano; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C27"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC01",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/evaluations.mjs"
+      ],
+      "testReferences": [
+        "tests/evaluations.test.mjs"
+      ],
+      "acceptance": "**T-AC01-P/N:** Mesmo caso/hash reexecutável; resultado ausente não passa; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC02",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/evaluations.mjs"
+      ],
+      "testReferences": [
+        "tests/evaluations.test.mjs"
+      ],
+      "acceptance": "**T-AC02-P/N:** Comparação com ambiente diferente fica não comparável, não ranking; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC03",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/evaluations.mjs"
+      ],
+      "testReferences": [
+        "tests/evaluations.test.mjs"
+      ],
+      "acceptance": "**T-AC03-P/N:** Baseline reproduz falha, correção passa; teste que já passa sem correção não comprova causa; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC04",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/evaluations.mjs"
+      ],
+      "testReferences": [
+        "tests/evaluations.test.mjs",
+        "tests/v081-evals.test.mjs"
+      ],
+      "acceptance": "**T-AC04-P/N:** Regressão crítica prevalece sobre ganho médio; preservar resultados por caso; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC05",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/controlled-experiments.mjs"
+      ],
+      "testReferences": [
+        "tests/controlled-experiments.test.mjs"
+      ],
+      "acceptance": "**T-AC05-P/N:** Mesmo objetivo/modelo quando observável, permissões e critérios; registrar confusores e amostra; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC06",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/evaluations.mjs",
+        "apps/local-service/services/chamber.mjs"
+      ],
+      "testReferences": [
+        "tests/evaluations.test.mjs",
+        "tests/v6-m5-2-chamber-evaluations.test.mjs"
+      ],
+      "acceptance": "**T-AC06-P/N:** Candidata não lê nem escreve casos reservados; vazamento invalida avaliação; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC07",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/academy-graduation.mjs",
+        "apps/local-service/services/graduation-projection.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m6-1-academy-graduation.test.mjs",
+        "tests/v6-n5-graduation-projection.test.mjs"
+      ],
+      "acceptance": "**T-AC07-P/N:** Contagem de missões sozinha não promove; treino gera resultados reais, sem diploma automático; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC08",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/alchemist.mjs"
+      ],
+      "testReferences": [
+        "tests/evaluations.test.mjs"
+      ],
+      "acceptance": "**T-AC08-P/N:** Stop por orçamento, preservar baseline; melhor candidata depende do gate, não da narrativa; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC09",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/delegation/strategy.mjs",
+        "apps/local-service/services/assisted-quota.mjs",
+        "apps/dashboard/src/components/PersistentMissionsPanel.tsx",
+        "packages/project-kit/metrics/honest-observatory.mjs",
+        "apps/local-service/server.mjs",
+        "apps/dashboard/src/components/ObservatoryPanel.tsx"
+      ],
+      "testReferences": [
+        "tests/v6-m2-2-oracle-strategy.test.mjs",
+        "tests/v6-m2-4-quota-efficiency.test.mjs",
+        "tests/v6-m6-4-observatory.test.mjs",
+        "tests/v554-m6-hooks-telemetry.test.mjs"
+      ],
+      "acceptance": "**T-AC09-P/N:** Mudança de modelo observada; versão desconhecida null; falta de IDs não é preenchida por palpite; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC10",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/assisted-quota.mjs",
+        "apps/dashboard/src/components/PersistentMissionsPanel.tsx",
+        "packages/project-kit/metrics/honest-observatory.mjs",
+        "apps/local-service/server.mjs",
+        "apps/dashboard/src/components/ObservatoryPanel.tsx"
+      ],
+      "testReferences": [
+        "tests/v6-m2-4-quota-efficiency.test.mjs",
+        "tests/v6-m6-4-observatory.test.mjs",
+        "tests/v554-m6-hooks-telemetry.test.mjs"
+      ],
+      "acceptance": "**T-AC10-P/N:** Grupo de modelos, data e expiração corretos; TUI não é apresentada como API JSON; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC11",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/assisted-quota.mjs",
+        "apps/dashboard/src/components/PersistentMissionsPanel.tsx",
+        "packages/project-kit/metrics/honest-observatory.mjs",
+        "apps/local-service/server.mjs",
+        "apps/dashboard/src/components/ObservatoryPanel.tsx"
+      ],
+      "testReferences": [
+        "tests/v6-m2-4-quota-efficiency.test.mjs",
+        "tests/v6-m6-4-observatory.test.mjs",
+        "tests/v554-m6-hooks-telemetry.test.mjs"
+      ],
+      "acceptance": "**T-AC11-P/N:** Reserva concorrente atômica; liberar após cancel; limite desconhecido não autoriza experimento ilimitado; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC12",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/assisted-quota.mjs",
+        "apps/dashboard/src/components/PersistentMissionsPanel.tsx",
+        "packages/project-kit/metrics/honest-observatory.mjs",
+        "apps/local-service/server.mjs",
+        "apps/dashboard/src/components/ObservatoryPanel.tsx"
+      ],
+      "testReferences": [
+        "tests/v6-m2-4-quota-efficiency.test.mjs",
+        "tests/v6-m6-4-observatory.test.mjs",
+        "tests/v554-m6-hooks-telemetry.test.mjs"
+      ],
+      "acceptance": "**T-AC12-P/N:** Principal nunca muda silenciosamente; amostra pequena exibe recomendação limitada; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "AC13",
+      "owners": [
+        "N7.A.03",
+        "N7.A.06",
+        "N7.A.07"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/assisted-quota.mjs",
+        "apps/dashboard/src/components/PersistentMissionsPanel.tsx",
+        "packages/project-kit/metrics/honest-observatory.mjs",
+        "apps/local-service/server.mjs",
+        "apps/dashboard/src/components/ObservatoryPanel.tsx"
+      ],
+      "testReferences": [
+        "tests/v6-m2-4-quota-efficiency.test.mjs",
+        "tests/v6-m6-4-observatory.test.mjs",
+        "tests/v554-m6-hooks-telemetry.test.mjs"
+      ],
+      "acceptance": "**T-AC13-P/N:** Uma comparação real controlada pré-TCC; sem causalidade/ranking quando condições diferem; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C16",
+        "C17",
+        "C21",
+        "C22",
+        "C23"
+      ],
+      "sharedLaterOwner": true,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O01",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/temporary-mages.mjs",
+        "packages/domain/mages.mjs",
+        "apps/dashboard/src/types.ts",
+        "apps/dashboard/src/components/EntitiesPanel.tsx",
+        "packages/project-kit/delegation/strategy.mjs",
+        "apps/local-service/services/council.mjs",
+        "packages/adapter-antigravity/swarm-gate.mjs",
+        "packages/project-kit/delegation/dag-replan.mjs",
+        "apps/local-service/services/dag-coordination.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-4-temporary-mages.test.mjs",
+        "tests/v6-m2-2-oracle-strategy.test.mjs",
+        "tests/v6-m2-3-council-correspondence.test.mjs",
+        "tests/v6-m3-3-swarm-gate.test.mjs",
+        "tests/v6-m4-1-dag-failover.test.mjs"
+      ],
+      "acceptance": "**T-O01-P/N:** Ciclo e consumidor antes do produtor bloqueados; contrato versionado; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O02",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/temporary-mages.mjs",
+        "packages/domain/mages.mjs",
+        "apps/dashboard/src/types.ts",
+        "apps/dashboard/src/components/EntitiesPanel.tsx",
+        "packages/project-kit/delegation/strategy.mjs",
+        "apps/local-service/services/council.mjs",
+        "packages/adapter-antigravity/swarm-gate.mjs",
+        "packages/project-kit/delegation/dag-replan.mjs",
+        "apps/local-service/services/dag-coordination.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-4-temporary-mages.test.mjs",
+        "tests/v6-m2-2-oracle-strategy.test.mjs",
+        "tests/v6-m2-3-council-correspondence.test.mjs",
+        "tests/v6-m3-3-swarm-gate.test.mjs",
+        "tests/v6-m4-1-dag-failover.test.mjs"
+      ],
+      "acceptance": "**T-O02-P/N:** Falta de subagentes seleciona sequencial e registra limitação; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O03",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/temporary-mages.mjs",
+        "packages/domain/mages.mjs",
+        "apps/dashboard/src/types.ts",
+        "apps/dashboard/src/components/EntitiesPanel.tsx",
+        "packages/project-kit/delegation/strategy.mjs",
+        "apps/local-service/services/council.mjs",
+        "packages/adapter-antigravity/swarm-gate.mjs",
+        "packages/project-kit/delegation/dag-replan.mjs",
+        "apps/local-service/services/dag-coordination.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-4-temporary-mages.test.mjs",
+        "tests/v6-m2-2-oracle-strategy.test.mjs",
+        "tests/v6-m2-3-council-correspondence.test.mjs",
+        "tests/v6-m3-3-swarm-gate.test.mjs",
+        "tests/v6-m4-1-dag-failover.test.mjs"
+      ],
+      "acceptance": "**T-O03-P/N:** Falha injetada troca abordagem sem apagar tentativa anterior; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O04",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/temporary-mages.mjs",
+        "packages/domain/mages.mjs",
+        "apps/dashboard/src/types.ts",
+        "apps/dashboard/src/components/EntitiesPanel.tsx",
+        "packages/project-kit/delegation/strategy.mjs",
+        "apps/local-service/services/council.mjs",
+        "packages/adapter-antigravity/swarm-gate.mjs",
+        "packages/project-kit/delegation/dag-replan.mjs",
+        "apps/local-service/services/dag-coordination.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-4-temporary-mages.test.mjs",
+        "tests/v6-m2-2-oracle-strategy.test.mjs",
+        "tests/v6-m2-3-council-correspondence.test.mjs",
+        "tests/v6-m3-3-swarm-gate.test.mjs",
+        "tests/v6-m4-1-dag-failover.test.mjs"
+      ],
+      "acceptance": "**T-O04-P/N:** Worker expirado não integra; prefab e meta reservados juntos; conflito detectado; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O05",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/temporary-mages.mjs",
+        "packages/domain/mages.mjs",
+        "apps/dashboard/src/types.ts",
+        "apps/dashboard/src/components/EntitiesPanel.tsx",
+        "packages/project-kit/delegation/strategy.mjs",
+        "apps/local-service/services/council.mjs",
+        "packages/adapter-antigravity/swarm-gate.mjs",
+        "packages/project-kit/delegation/dag-replan.mjs",
+        "apps/local-service/services/dag-coordination.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m1-4-temporary-mages.test.mjs",
+        "tests/v6-m2-2-oracle-strategy.test.mjs",
+        "tests/v6-m2-3-council-correspondence.test.mjs",
+        "tests/v6-m3-3-swarm-gate.test.mjs",
+        "tests/v6-m4-1-dag-failover.test.mjs"
+      ],
+      "acceptance": "**T-O05-P/N:** Árvore suja humana não é limpa/stashada; cleanup remove só recurso próprio sem divergência; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O06",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/delegation/dag-replan.mjs",
+        "apps/local-service/services/dag-coordination.mjs",
+        "packages/project-kit/safe-path.mjs",
+        "apps/local-service/services/safe-leases.mjs",
+        "apps/local-service/services/managed-worktrees.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-1-dag-failover.test.mjs",
+        "tests/v6-m4-2-safe-leases.test.mjs",
+        "tests/v6-m4-3-managed-worktrees.test.mjs"
+      ],
+      "acceptance": "**T-O06-P/N:** Alternativas não compartilham writes; cancelamento preserva relatório; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O07",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/delegation/dag-replan.mjs",
+        "apps/local-service/services/dag-coordination.mjs",
+        "packages/project-kit/safe-path.mjs",
+        "apps/local-service/services/safe-leases.mjs",
+        "apps/local-service/services/managed-worktrees.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-1-dag-failover.test.mjs",
+        "tests/v6-m4-2-safe-leases.test.mjs",
+        "tests/v6-m4-3-managed-worktrees.test.mjs"
+      ],
+      "acceptance": "**T-O07-P/N:** Critério alterado invalida comparação; teste falho não pode ser omitido; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O08",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/delegation/dag-replan.mjs",
+        "apps/local-service/services/dag-coordination.mjs",
+        "packages/project-kit/safe-path.mjs",
+        "apps/local-service/services/safe-leases.mjs",
+        "apps/local-service/services/managed-worktrees.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-1-dag-failover.test.mjs",
+        "tests/v6-m4-2-safe-leases.test.mjs",
+        "tests/v6-m4-3-managed-worktrees.test.mjs"
+      ],
+      "acceptance": "**T-O08-P/N:** Duas correções sem avanço levam a replanejar; não recursão ilimitada; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O09",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/managed-worktrees.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-3-managed-worktrees.test.mjs"
+      ],
+      "acceptance": "**T-O09-P/N:** Três sistemas dependentes passam integração; sucesso isolado não basta; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O10",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/managed-worktrees.mjs"
+      ],
+      "testReferences": [
+        "tests/v6-m4-3-managed-worktrees.test.mjs"
+      ],
+      "acceptance": "**T-O10-P/N:** Timeline mostra causalidade de eventos sem cadeia de pensamento; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O11",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "apps/local-service/services/missions.mjs",
+        "apps/local-service/services/expedition.mjs",
+        "apps/local-service/services/dag-coordination.mjs"
+      ],
+      "testReferences": [
+        "tests/missions.test.mjs",
+        "tests/v6-n4-expedition-e2e.test.mjs"
+      ],
+      "acceptance": "**T-O11-P/N:** Outro chat mantém missão/contratos; lease velho não readquire ownership automaticamente; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    },
+    {
+      "id": "O12",
+      "owners": [
+        "N7.A.04"
+      ],
+      "sourceReferences": [
+        "packages/project-kit/delegation/index.mjs",
+        "packages/project-kit/delegation/strategy.mjs"
+      ],
+      "testReferences": [
+        "tests/delegation.test.mjs",
+        "tests/orchestration-dag.test.mjs",
+        "tests/v6-m2-2-oracle-strategy.test.mjs"
+      ],
+      "acceptance": "**T-O12-P/N:** Tarefa simples direta; concorrência só declarada se observada no host; autorização/CAS/restart quando houver mutação",
+      "proofIds": [
+        "C08",
+        "C10",
+        "C28"
+      ],
+      "sharedLaterOwner": false,
+      "status": "technical_evidence_indexed_not_normative_acceptance"
+    }
+  ]
+}
