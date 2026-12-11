@@ -184,6 +184,7 @@ export function createCoreToolCaller(config, {
       case 'list_research': return api('/api/v1/research' + projectQuery);
       case 'request_research': return api('/api/v1/research' + projectQuery, a);
       case 'read_research': return api('/api/v1/research/' + encodeURIComponent(a.researchId) + projectQuery);
+      case 'read_arcane_extras': return api('/api/v1/portal/extras'+projectQuery+'&section='+encodeURIComponent(a.section)+(a.cursor?'&cursor='+encodeURIComponent(a.cursor):''));
       case 'get_creator_codex': return api('/api/v1/codex' + projectQuery);
       case 'list_learning': return api('/api/v1/learning' + projectQuery + (a.missionId ? '&missionId=' + encodeURIComponent(a.missionId) : '') + (a.limit !== undefined ? '&limit=' + encodeURIComponent(a.limit) : '') + (a.cursor !== undefined ? '&cursor=' + encodeURIComponent(a.cursor) : ''));
       case 'classify_learning': return api('/api/v1/learning/classify' + projectQuery + (a.missionId ? '&missionId=' + encodeURIComponent(a.missionId) : '') + (a.limit !== undefined ? '&limit=' + encodeURIComponent(a.limit) : '') + (a.cursor !== undefined ? '&cursor=' + encodeURIComponent(a.cursor) : ''));
