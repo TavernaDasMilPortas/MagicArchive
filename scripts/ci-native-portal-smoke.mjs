@@ -234,11 +234,23 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
     await frame.getByRole('button', { name: 'Centralizar', exact: true }).click();
     assert.notEqual(await cameraFrame(), panned);
     assert(coreReads.some(x=>x.tool==='get_arcane_library'));
+    // Hit-test the first Atlas room using the centered camera and canvas size,
+    // then require a real filtered Core query and the selected accessible room.
+    const roomClick=await canvas.evaluate(el=>{
+      const w=el.clientWidth,h=el.clientHeight,z=Math.max(.25,Math.min(1.3,w/720,h/480));
+      return {x:w/2+(96-360)*z,y:h/2+(87-240)*z};
+    });
+    await canvas.click({position:roomClick});
+    const selectedRoom=frame.locator('[aria-label="Salas do Atlas"] button[aria-pressed="true"]').filter({hasText:'Guilda dos magos'});
+    await selectedRoom.waitFor({state:'visible'});
+    assert(coreReads.some(x=>x.tool==='get_arcane_library'&&x.payload.category==='mages'));
 
-    // Measure real RAF FPS & click feedback latency in iframe
-    const metrics = await page.evaluate(async () => {
-      const iframe = document.getElementById('native');
-      const win = iframe.contentWindow;
+    // Measure real RAF FPS inside the iframe, not the outer fixture document.
+    const opaqueSandbox=await page.evaluate(()=>{
+      try{void document.getElementById('native').contentWindow.document;return false}catch{return true}
+    });
+    assert.equal(opaqueSandbox,true,'Fixture must maintain an opaque sandbox');
+    const metrics = await canvas.evaluate(async () => {
       const t0 = performance.now();
       let frames = 0;
       let prev = t0;
@@ -258,14 +270,16 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
         frames,
         fps: Number(((frames / Math.max(1, performance.now() - t0)) * 1000).toFixed(1)),
         maxFrameDeltaMs: Number(maxDelta.toFixed(1)),
-        iframeOriginNull: win ? 'accessible_same_origin' : 'opaque_sandbox'
+        iframeOriginNull: 'opaque_sandbox'
       };
     });
 
     // Exercise the new native Expedition projection, without host effects.
     await frame.locator('.aa-sidebar').getByRole('button',{name:'Missões',exact:true}).click();
-    await frame.getByText('Browser fixture mission',{exact:true}).first().click();
-    await frame.getByRole('button',{name:'Abrir Grande Expedição',exact:true}).click();
+    const missionCard=frame.locator('.aa-item').filter({has:frame.getByRole('heading',{name:'Browser fixture mission',exact:true})});
+    await missionCard.getByRole('button',{name:'Inspecionar',exact:true}).click();
+    const missionDialog=frame.getByRole('dialog',{name:'Browser fixture mission',exact:true});
+    await missionDialog.getByRole('button',{name:'Abrir Grande Expedição',exact:true}).click();
     await frame.getByText('Exact baseline bytes',{exact:true}).waitFor();
     assert(calls.includes('portal_get_expedition'));
     await frame.getByRole('button',{name:'Unity e Guardiões',exact:true}).click();
