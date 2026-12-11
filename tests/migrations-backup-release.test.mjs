@@ -12,7 +12,7 @@ import { openStore } from '../apps/local-service/store.mjs';
 import {ensureProjectScope} from '../apps/local-service/services/scopes.mjs';
 import { createBackup } from '../scripts/backup.mjs';
 import { restoreBackup } from '../scripts/restore.mjs';
-import { runRetention } from '../scripts/retention.mjs';
+import { runRetention,rollbackRetention } from '../scripts/retention.mjs';
 import { buildRelease } from '../scripts/release/build-release.mjs';
 import { applyUpdate } from '../scripts/update.mjs';
 
@@ -168,6 +168,21 @@ test('retention requires verified export archive before purging old events', () 
     const res = runRetention({ dataDir, days: 90, exportDir, apply: true });
     assert.equal(res.purged, 1);
     assert(existsSync(res.archivePath));
+    const archiveBytes=readFileSync(res.archivePath,'utf8');
+    const preview=rollbackRetention({archivePath:res.archivePath,dataDir});
+    assert.equal(preview.dryRun,true);
+    assert.equal(preview.archiveSha256,res.archiveSha256);
+    assert.throws(()=>rollbackRetention({archivePath:res.archivePath,dataDir,confirm:true,expectedSha256:'0'.repeat(64)}),/Exact retention archive/);
+    const original=JSON.parse(archiveBytes).events[0];
+    assert.equal(rollbackRetention({archivePath:res.archivePath,dataDir,confirm:true,expectedSha256:res.archiveSha256}).restored,1);
+    assert.equal(rollbackRetention({archivePath:res.archivePath,dataDir,confirm:true,expectedSha256:res.archiveSha256}).alreadyPresent,1);
+    const reopened=openStore(join(dataDir,'events.sqlite'));
+    try{
+      assert.equal(reopened.db.prepare('SELECT body FROM events WHERE event_id=?').get(original.eventId).body,original.body);
+      reopened.db.prepare('UPDATE events SET body=? WHERE event_id=?').run(JSON.stringify({...JSON.parse(original.body),payload:{toolName:'human correction'}}),original.eventId);
+    }finally{reopened.close()}
+    assert.throws(()=>rollbackRetention({archivePath:res.archivePath,dataDir,confirm:true,expectedSha256:res.archiveSha256}),/Retention restore conflict/);
+    assert.equal(readFileSync(res.archivePath,'utf8'),archiveBytes);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

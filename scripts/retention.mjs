@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { project } from '../packages/domain/index.mjs';
 import {ensureProjectScope} from '../apps/local-service/services/scopes.mjs';
 import {getSchemaVersion} from '../apps/local-service/migrations.mjs';
-import {assertServiceStopped} from './service-lock.mjs';
+import {assertServiceStopped,acquireServiceLock} from './service-lock.mjs';
 
 const PROTECTED_EVENT_TYPES = new Set([
   'plan.registered',
@@ -52,12 +52,17 @@ export function runRetention({
   const dbPath = join(dataDir, 'events.sqlite');
   if (!existsSync(dbPath)) return { purged: 0, exported: 0, dryRun: !apply, reason: 'No events database found' };
 
+  if(!Number.isSafeInteger(days)||days<1||!Number.isFinite(now))throw Error('Invalid retention interval');
   if(apply)assertServiceStopped(dataDir,'event retention');
   const cutoffIso = new Date(now - days * 86400_000).toISOString();
-  const db = new DatabaseSync(dbPath);
+  let coreLock=null,demoLock=null,db=null;
   try {
-    db.exec('PRAGMA busy_timeout=5000');
-    const rows = db.prepare('SELECT cursor, project, event_id, body FROM events WHERE project IS NOT NULL ORDER BY cursor ASC').all();
+    if(apply){coreLock=acquireServiceLock(dataDir,{port:null});demoLock=acquireServiceLock(dataDir,{demo:true,port:null});}
+    db=new DatabaseSync(dbPath,{readOnly:!apply});
+    db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
+    const scoped=getSchemaVersion(db)>=7;
+    const rows = db.prepare('SELECT cursor, project, event_id, body'+(scoped?', scope_id':'')+' FROM events WHERE project IS NOT NULL ORDER BY cursor ASC').all();
+    const referenced=scoped?new Set(db.prepare('SELECT event_id FROM evidence WHERE event_id IS NOT NULL').all().map(x=>x.event_id)):new Set();
 
     // Group events by project so we can evaluate active state projection accurately
     const byProject = new Map();
@@ -94,14 +99,14 @@ export function runRetention({
       const evt = JSON.parse(r.body);
       const ts = evt.receivedAt ?? evt.occurredAt ?? '';
       if (!ts || ts >= cutoffIso) continue;
-      if (PROTECTED_EVENT_TYPES.has(evt.eventType) || evt.authority || evt.schemaVersion===2) continue;
+      if (PROTECTED_EVENT_TYPES.has(evt.eventType) || evt.authority || evt.schemaVersion!==1 || referenced.has(r.event_id) || (scoped&&r.scope_id!=='project:'+r.project)) continue;
 
       const activeRuns = activeRunKeysByProject.get(r.project) ?? new Set();
       const runKey = `${evt.sessionId ?? 'unattributed'}::${evt.runId ?? 'unattributed'}`;
       // Never purge events that belong to an active (non-closed) run
       if (evt.runId && evt.runId !== 'unattributed' && activeRuns.has(runKey)) continue;
 
-      candidates.push({ cursor: r.cursor, project: r.project, eventId: r.event_id, event: evt });
+      candidates.push({ cursor: r.cursor, project: r.project, eventId: r.event_id, body:r.body });
     }
 
     if (apply && !exportDir) {
@@ -133,15 +138,15 @@ export function runRetention({
     mkdirSync(exportDir, { recursive: true });
     const archivePath = join(exportDir, `retention-archive-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`);
     const payloadObj = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       cutoffIso,
       exportedAt: new Date(now).toISOString(),
       count: candidates.length,
-      events: candidates.map(c => ({ cursor: c.cursor, project: c.project, eventId: c.eventId, ...c.event }))
+      events: candidates
     };
     const payloadJson = JSON.stringify(payloadObj, null, 2) + '\n';
     const archiveSha256 = sha256(payloadJson);
-    writeFileSync(archivePath, payloadJson, 'utf8');
+    writeFileSync(archivePath, payloadJson, {encoding:'utf8',flag:'wx',mode:0o600});
 
     // Verify written archive before touching DB
     if (!existsSync(archivePath)) throw new Error('Failed to verify pre-purge export archive');
@@ -156,8 +161,8 @@ export function runRetention({
 
     db.exec('BEGIN IMMEDIATE');
     try {
-      const del = db.prepare('DELETE FROM events WHERE cursor = ?');
-      for (const c of candidates) del.run(c.cursor);
+      const del = db.prepare('DELETE FROM events WHERE cursor=? AND project=? AND event_id=? AND body=?');
+      for (const c of candidates) if(del.run(c.cursor,c.project,c.eventId,c.body).changes!==1)throw Error('Retention candidate changed before purge');
       const ic = db.prepare('PRAGMA integrity_check').get();
       if (ic?.integrity_check !== 'ok') {
         throw new Error('Post-retention integrity_check failed');
@@ -170,43 +175,54 @@ export function runRetention({
 
     return { dryRun: false, cutoffIso, archivePath, archiveSha256, exported: candidates.length, purged: candidates.length };
   } finally {
-    db.close();
+    try{db?.close()}finally{demoLock?.release();coreLock?.release()}
   }
 }
 
 export function rollbackRetention({
-  archivePath,
+  archivePath, expectedSha256, confirm=false,
   dataDir = process.env.MAGICARCHIVE_DATA ?? join(process.env.LOCALAPPDATA ?? homedir(), 'MagicArchive')
 } = {}) {
-  if (!archivePath || !existsSync(archivePath)) throw new Error('Retention archive not found');
-  const dbPath = join(dataDir, 'events.sqlite');
-  if (!existsSync(dbPath)) throw new Error('Events database not found');
+  if(!archivePath||!existsSync(archivePath))throw Error('Retention archive not found');
+  const raw=readFileSync(archivePath,'utf8'),hash=sha256(raw);
+  const parsed=JSON.parse(raw);
+  if(![1,2].includes(parsed.schemaVersion)||!Array.isArray(parsed.events)||parsed.count!==parsed.events.length)throw Error('Invalid retention archive');
+  const seenIds=new Set(),seenCursors=new Set();
+  const records=parsed.events.map(evt=>{
+    const {cursor,project:pid,eventId,...rest}=evt;
+    const body=parsed.schemaVersion===2?evt.body:JSON.stringify({eventId,projectId:pid,...rest});
+    const e=JSON.parse(body);
+    if(!Number.isSafeInteger(cursor)||cursor<1||typeof pid!=='string'||!pid||typeof eventId!=='string'||!eventId||e.eventId!==eventId||e.projectId!==pid||e.schemaVersion!==1||e.authority||PROTECTED_EVENT_TYPES.has(e.eventType)||seenIds.has(eventId)||seenCursors.has(cursor))throw Error('Invalid retention record');
+    seenIds.add(eventId);seenCursors.add(cursor);return {cursor,pid,eventId,body};
+  });
+  if(!confirm)return {dryRun:true,archivePath,archiveSha256:hash,count:records.length};
+  if(expectedSha256!==hash)throw Error('Exact retention archive SHA-256 confirmation required');
+  const dbPath=join(dataDir,'events.sqlite');
+  if(!existsSync(dbPath))throw Error('Events database not found');
   assertServiceStopped(dataDir,'retention restore');
-  const parsed = JSON.parse(readFileSync(archivePath, 'utf8'));
-  const db = new DatabaseSync(dbPath);
+  let coreLock=null,demoLock=null,db=null;
   try {
-    db.exec('PRAGMA busy_timeout=5000');
+    coreLock=acquireServiceLock(dataDir,{port:null});demoLock=acquireServiceLock(dataDir,{demo:true,port:null});
+    db=new DatabaseSync(dbPath);db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON');
     db.exec('BEGIN IMMEDIATE');
-    const scoped=getSchemaVersion(db)>=7;
-    const ins = db.prepare(scoped?'INSERT OR IGNORE INTO events(cursor,project,scope_id,event_id,body) VALUES(?,?,?,?,?)':'INSERT OR IGNORE INTO events(cursor, project, event_id, body) VALUES(?, ?, ?, ?)');
-    let restored = 0;
-    try {
-      for (const evt of parsed.events ?? []) {
-        const { cursor, project: proj, eventId, ...rest } = evt;
-        const body = JSON.stringify({ eventId, projectId: proj ?? rest.projectId, ...rest });
-        const pid=proj??rest.projectId;
-        const r=scoped?ins.run(cursor,pid,ensureProjectScope(db,pid),eventId,body):ins.run(cursor,pid,eventId,body);
-        restored += Number(r.changes ?? 0);
+    try{
+      const scoped=getSchemaVersion(db)>=7;
+      const ins=db.prepare(scoped?'INSERT INTO events(cursor,project,scope_id,event_id,body) VALUES(?,?,?,?,?)':'INSERT INTO events(cursor,project,event_id,body) VALUES(?,?,?,?)');
+      const lookup=db.prepare('SELECT cursor,project,event_id,body'+(scoped?',scope_id':'')+' FROM events WHERE cursor=? OR event_id=?');
+      let restored=0,alreadyPresent=0;
+      for(const {cursor,pid,eventId,body} of records){
+        const existing=lookup.all(cursor,eventId);
+        if(existing.length){
+          if(existing.length!==1||existing[0].cursor!==cursor||existing[0].project!==pid||existing[0].event_id!==eventId||existing[0].body!==body||(scoped&&existing[0].scope_id!=='project:'+pid))throw Error('Retention restore conflict; existing event preserved');
+          alreadyPresent++;continue;
+        }
+        if(scoped)ins.run(cursor,pid,ensureProjectScope(db,pid),eventId,body);else ins.run(cursor,pid,eventId,body);
+        restored++;
       }
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
-    return { restored, archivePath };
-  } finally {
-    db.close();
-  }
+      if(db.prepare('PRAGMA integrity_check').get()?.integrity_check!=='ok'||db.prepare('PRAGMA foreign_key_check').all().length)throw Error('Retention restore integrity check failed');
+      db.exec('COMMIT');return {restored,alreadyPresent,archivePath,archiveSha256:hash,dryRun:false};
+    }catch(err){db.exec('ROLLBACK');throw err}
+  }finally{try{db?.close()}finally{demoLock?.release();coreLock?.release()}}
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
