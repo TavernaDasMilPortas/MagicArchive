@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { once } from 'node:events';
+import { Script } from 'node:vm';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -365,7 +366,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       }
       if(m.params.name==='portal_get_operational_settings')return send({id:m.id,result:{structuredContent:{projectId:'${projectId}',settings:{theme:'arcane'}}}});
       if(m.params.name==='portal_foundation_action')return send({id:m.id,result:{structuredContent:{projectId:'${projectId}',stage:'completed',guidance:{},jobs:{items:[]}}}});
-      if(m.params.name==='portal_library_action')return send({id:m.id,result:{structuredContent:{projectId:'${projectId}',counts:{},sources:[],items:[],catalogHash:'fixture-catalog'}}}});
+      if(m.params.name==='portal_library_action')return send({id:m.id,result:{structuredContent:{projectId:'${projectId}',counts:{},sources:[],items:[],catalogHash:'fixture-catalog'}}});
       if (m.params.name.startsWith('open_arcane_')) {
         return send({ id: m.id, result: { structuredContent: activePayload(m.params.name, window.__foundationCompleted ? 'completed' : 'composition', true) } });
       }
@@ -378,6 +379,8 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
   f.src = '/portal';
   </script></body></html>`;
 
+  // Fail on malformed fixture JavaScript before launching a real browser.
+  for(const match of fixtureHost.matchAll(/<script>([\s\S]*?)<\/script>/g))new Script(match[1]);
   const srv = createHttpServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(req.url === '/portal' ? html : fixtureHost);
@@ -439,7 +442,8 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       } catch { ready = false; }
       if (!ready) await new Promise(r => setTimeout(r, 50));
     }
-    assert.equal(ready, true, 'Portal did not enter no_project onboarding state cleanly');
+    const readyDiagnostic=ready?null:await cdp.eval(`({initialized:window.__portalInitialized,state:document.getElementById('native')?.contentDocument?.getElementById('ma-portal-root')?.getAttribute('data-ui-state'),bindDisabled:document.getElementById('native')?.contentDocument?.getElementById('bind-workspace-btn')?.disabled})`).catch(()=>null);
+    assert.equal(ready, true, 'Portal did not enter no_project onboarding state cleanly: '+JSON.stringify(readyDiagnostic));
 
     const flow = await cdp.eval(`(async () => {
       const doc = document.getElementById('native').contentDocument;
