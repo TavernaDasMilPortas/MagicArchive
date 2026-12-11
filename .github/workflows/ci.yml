@@ -4,6 +4,7 @@ permissions:
   contents: read
 jobs:
   test:
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/magicarchive-post-pilot-v6' && contains(github.event.head_commit.message, '[ma-targeted]')) }}
     strategy:
       matrix:
         os: [ubuntu-24.04, windows-latest]
@@ -41,6 +42,19 @@ jobs:
         run: |
           node scripts/build-native-portal.mjs
           node scripts/ci-native-portal-smoke.mjs
+      - name: Install pinned Chromium for Windows Academy click-through
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'ma-academy-browser'
+          npm install --prefix $dir --no-package-lock --no-audit --no-fund playwright@1.56.1
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
+          $module = Join-Path $dir 'node_modules/playwright'
+          node (Join-Path $module 'cli.js') install chromium
+          if ($LASTEXITCODE -ne 0) { throw 'Chromium install failed' }
+          $binary = node -e "console.log(require(process.argv[1]).chromium.executablePath())" $module
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $binary)) { throw 'Pinned Chromium binary missing' }
+          "MA_ACADEMY_CHROMIUM=$binary" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run full test suite
         run: node scripts/ci-run-tests.mjs
       - name: Real Chromium dashboard and Core/MCP/Git integration smoke (not host)
@@ -69,6 +83,39 @@ jobs:
       - name: Diagnose tracked changes after tests
         if: always()
         run: git status --short --untracked-files=no
+  targeted:
+    # Explicit opt-in ONLY for the V6 development branch. PRs, tags and ordinary
+    # pushes still execute the full suite; no candidate artifact from this job.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/magicarchive-post-pilot-v6' && contains(github.event.head_commit.message, '[ma-targeted]') }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.18.0'
+      - name: Build dashboard for real Academy click-through
+        working-directory: apps/dashboard
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: Install pinned Chromium for Windows Academy click-through
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'ma-academy-browser'
+          npm install --prefix $dir --no-package-lock --no-audit --no-fund playwright@1.56.1
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
+          $module = Join-Path $dir 'node_modules/playwright'
+          node (Join-Path $module 'cli.js') install chromium
+          if ($LASTEXITCODE -ne 0) { throw 'Chromium install failed' }
+          $binary = node -e "console.log(require(process.argv[1]).chromium.executablePath())" $module
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $binary)) { throw 'Pinned Chromium binary missing' }
+          "MA_ACADEMY_CHROMIUM=$binary" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Targeted regression gates (not full acceptance)
+        run: node --test --test-concurrency=1 tests/v6-n7-a12-cdp.test.mjs tests/v554-academy-candidate-flow.test.mjs tests/release-provenance.test.mjs
   package:
     # Never package a worktree used by tests. Build the exact tested SHA again
     # in a new checkout, independently verify the extracted ZIP and pilot.

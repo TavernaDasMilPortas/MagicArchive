@@ -7,9 +7,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import {waitForCdpEndpoint,createCdpSession} from '../scripts/test-support/cdp-session.mjs';
 
 const delay = ms => new Promise(r => setTimeout(r, ms));
-const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const CHROME_PATH = process.env.MA_ACADEMY_CHROMIUM || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 
 async function freePort() {
   const s = createServer();
@@ -20,7 +21,7 @@ async function freePort() {
   return p;
 }
 
-test('Academy candidate flow: hash, reproposal, review, approval and transactional install (Core on all platforms; browser where available)', { timeout: 90000 }, async t => {
+test('Academy candidate flow: hash, reproposal, review, approval and transactional install (Core on all platforms; browser where available)', { timeout: 150000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'ma-cand-flow-'));
   const data = join(dir, 'data');
   const root = join(dir, 'project');
@@ -52,7 +53,7 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
   srv.stdout.on('data', d => { out += d; });
   srv.stderr.on('data', d => { out += d; });
 
-  let chrome;
+  let chrome, cdpSession;
   try {
     for (let i = 0; i < 100 && !out.includes('http://'); i++) await delay(50);
     assert.ok(out.includes('http://'), out);
@@ -220,11 +221,15 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
     assert.equal(candBefore.stagingIntegrity.matchesProposed, true);
 
     // 7. Real browser E2E: human review -> approve -> transactional install
+    if(process.env.MA_ACADEMY_CHROMIUM)assert.ok(existsSync(CHROME_PATH),'Configured pinned Chromium missing');
     if (existsSync(CHROME_PATH)) {
       let browserOutput = '';
       chrome = spawn(CHROME_PATH, [
         '--headless=new',
         '--remote-debugging-port=0',
+        '--remote-debugging-address=127.0.0.1',
+        '--disable-background-networking',
+        '--disable-features=msEdgeSidebarV2',
         `--user-data-dir=${chromeProfile}`,
         '--no-first-run',
         '--disable-gpu', '--no-default-browser-check', '--disable-background-timer-throttling',
@@ -235,45 +240,17 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
 
       // DevToolsActivePort is written by this isolated Chrome instance.
       // Do not assume its launch URL was opened or parse credentials from logs.
-      let endpoint = null;
-      for (let i = 0; i < 250; i++) {
-        if(chrome.exitCode!==null)break;
-        try{
-          const port=Number(readFileSync(join(chromeProfile,'DevToolsActivePort'),'utf8').split(/\r?\n/)[0]);
-          if(Number.isInteger(port)&&port>0&&port<=65535){
-            const candidate='http://127.0.0.1:'+port;
-            const r=await fetch(candidate+'/json/version',{signal:AbortSignal.timeout(1500)});
-            if(r.ok&&(await r.json()).webSocketDebuggerUrl){endpoint=candidate;break;}
-          }
-        }catch{}
-        await delay(100);
-      }
-      assert.ok(endpoint,'Chrome CDP endpoint not ready; exit='+chrome.exitCode);
+      const endpoint=await waitForCdpEndpoint({profileDir:chromeProfile,process:chrome,timeoutMs:45000});
       const targetResponse=await fetch(endpoint+'/json/new?about:blank',{method:'PUT',signal:AbortSignal.timeout(5000)});
       assert.equal(targetResponse.ok,true,'Chrome failed to create isolated page target');
       const pageTarget=await targetResponse.json();
       assert.ok(pageTarget.type==='page'&&pageTarget.webSocketDebuggerUrl,'Chrome CDP did not create the intended target');
-      const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
-      await once(ws, 'open');
-      let msgId = 0;
-      const pageErrors = [];
-      const pending = new Map();
-      ws.addEventListener('message', ev => {
-        const msg = JSON.parse(String(ev.data));
-        if (msg.id && pending.has(msg.id)) {
-          const { resolve: res, reject: rejFn } = pending.get(msg.id);
-          pending.delete(msg.id);
-          if (msg.error) rejFn(new Error(msg.error.message));
-          else res(msg.result);
-        } else if (msg.method === 'Runtime.exceptionThrown') {
-          pageErrors.push(msg.params?.exceptionDetails?.text || 'exception');
-        }
-      });
-      const cdp = (method, params = {}) => new Promise((res, rejFn) => {
-        const id = ++msgId;
-        pending.set(id, { resolve: res, reject: rejFn });
-        ws.send(JSON.stringify({ id, method, params }));
-      });
+      const pageErrors=[];
+      cdpSession=createCdpSession(new WebSocket(pageTarget.webSocketDebuggerUrl),{onEvent:msg=>{
+        if(msg.method==='Runtime.exceptionThrown')pageErrors.push(msg.params?.exceptionDetails?.text||'exception');
+      }});
+      await cdpSession.ready;
+      const cdp=cdpSession.send;
       const evalJs = async expr => {
         const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
         if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + ': ' + (r.exceptionDetails.exception?.description ?? ''));
@@ -331,7 +308,7 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
       }
 
       assert.equal(pageErrors.length, 0, 'Unexpected page errors: ' + pageErrors.join('; '));
-      ws.close();
+      cdpSession.close();
       t.diagnostic('Browser click-through executed via Chromium CDP.');
     } else {
       // Chrome is not installed at the Windows fixture path on Linux.
@@ -397,7 +374,11 @@ test('Academy candidate flow: hash, reproposal, review, approval and transaction
     const waitExit = (proc) => proc && proc.exitCode === null && proc.signalCode === null
       ? Promise.race([once(proc, 'exit').catch(() => {}), delay(2000)])
       : Promise.resolve();
-    if (chrome) chrome.kill('SIGKILL');
+    cdpSession?.close();
+    if (chrome && chrome.exitCode===null && chrome.signalCode===null) {
+      if(process.platform==='win32'&&chrome.pid)spawnSync('taskkill',['/PID',String(chrome.pid),'/T','/F'],{stdio:'ignore',windowsHide:true,timeout:5000});
+      else chrome.kill('SIGKILL');
+    }
     if (srv) srv.kill('SIGTERM');
     await Promise.all([waitExit(chrome), waitExit(srv)]);
     try {
