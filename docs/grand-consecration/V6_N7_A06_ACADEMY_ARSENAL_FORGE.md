@@ -79,3 +79,25 @@ Baseline de entrada `178f93b`: CI 48811801464 verde Windows/Ubuntu/package, incl
 | G12 | N7.A.06, N7.A.07 | `tests/v6-m0-6-portability.test.mjs` |
 
 Novas regressões: `tests/v6-n7-a06-activation-observation.test.mjs`, `tests/forge-sandbox.test.mjs`, `tests/forge-mission-use.test.mjs`, `tests/v6-m5-4-tool-forge.test.mjs`. Status: implementation corrections published / verification pending. Próximo passo: confirmar CI e concluir revisão de requisitos exclusivos B01–12 e efeitos reais do domínio antes de liberar A.07.
+
+## Rodada complementar — 11/12/2026
+
+- CI 48816682437 (SHA `03f023f`): Windows/Ubuntu/package success, release skipped. As correções de exclusão mútua, isolamento e observação de bytes estão verificadas nessa revisão.
+- CI 48816886183 e 48817123928: regressão ampliada Arsenal falhou com FOREIGN KEY constraint failed (fixture criou trial de projeto inexistente). Corrigido por `709ad1f`: ensureProjectScope antes do registro de recuperação e asserção de invalidação de promoção quando a cadeia de uso é incompleta. CI 48819915615 Ubuntu success, Windows pendente na consulta. Em 48816886183 ocorreram também timeouts de Core/portal/instalador no Windows, não reproduzidos em 48817123928 nem na CI inicial; não classificá-los como resolvidos em definitivo, manter observação em CI final.
+- `4d96944`: todos os sucessores com gate comportamental passam a ter recibo com snapshotHash, tipo, baseline e fingerprint da raiz, não apenas os oriundos de curadoria. Projeção de instalação/restauração valida a raiz quando presente; rota legada de ativação exige observação de instalação de sucessor com recibo. Regressão real Git/SQLite confirma instalação, bloqueio de cópia com bytes idênticos, rollback e distinção de descoberta não verificada. CI 48820247786 em execução.
+- `a9e6a6d` B12: inventário de aprendizagem inclui experiências estruturadas, graduações, promoções/revisões de reuso do Arsenal, experiências de magos temporários e vínculos Fundação–Academia; preserva dados em seu lugar, sem conteúdo privado no retorno e sem incluir journals operacionais transitórios que invalidariam o próprio efeito. Regressão cobre mudança pós-preview, isolamento de outro projeto, hashes e continuidade após reopen. A composição do inventário muda por design; previews anteriores exigem revisão atualizada. CI 48820522484 em execução.
+
+### Revisão dos requisitos exclusivos B01–12
+
+| ID | Implementação e prova técnica revisada | Limitação remanescente |
+|---|---|---|
+| B01–03 | learning.mjs, learning-curation.mjs, learning-classifier.mjs; N5.2: captura por missão, fonte, hipótese/fato, restatement e dedup; não inferir causalidade. | Aprendizado real de missão não comprovado por fixture. |
+| B04 | N5.3: CAS, conflito, substituição explícita e arquivamento sem apagar predecessor. | Conflito semântico real requer revisão humana; integração de acervo A.07. |
+| B05/07/09 | entity-history.mjs, genealogy.mjs e testes entity-history: arquivo imutável, parentes exatos, restore preview; N5.4: sucessor revisável sem escrever workspace. | Não inferir competência nem estado ativo por genealogia. |
+| B06 | entity-evolution.mjs e teste estrutural: create/merge/split/retire, cardinalidade, ancestry e revisão. | Proposta estrutural não é ativação nem alias automático; não declarar nova definição instalada. |
+| B08 | promotion-gate.mjs, academy-activation.mjs; testes replay, heldout, revisão humana, prova dos bytes e rollback. | BL06 independência de pessoa/host permanece não verificada. |
+| B10 | learning.mjs consulta recibos duráveis de critério, capture registra experiência por operação com idempotência. | Cobertura de checkpoints/fail/suspend reais deve ser demonstrada na jornada de host; captura de causa/correção não é automática sem evidência. |
+| B11 | recorrência por critério/hash em baselines distintos, classificação e linkTool exigem revisão de origem; measuredSavings null antes de medição. | Não inferir economia nem equivalência semântica. |
+| B12 | learning-providers.mjs e learning-continuity.mjs; E12/B12 e novo teste de registros pós-V5. | Nova CI pendente; migração/transferência integral permanece A.10/11 e B. |
+
+Estado: A.06 implementações complementares publicadas, aguardando CI do SHA de código `a9e6a6d4ca05c4a03cbdf797c6fb1a421b25182e` ([run 48820522484](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48820522484)). Não liberar A.07 enquanto o gate técnico estiver pendente; não tratar B ou critérios compartilhados como aceitos por este documento.
