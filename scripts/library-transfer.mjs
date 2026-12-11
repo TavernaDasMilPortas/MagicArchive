@@ -45,7 +45,7 @@ export function runLibraryTransfer(argv,{rootOverrides:explicitRoots}={}){
  fresh(dataDir);
  if(explicitRoots!==undefined&&a['--roots'])throw Error('Choose one root map source');
  const rootOverrides=explicitRoots===undefined?rootMap(a['--roots']):validateRootMap(explicitRoots);
- const opts={bundleDir,dataDir,rootOverrides,allowOverwrite:false,rotateTokens:true};
+ const opts={bundleDir,dataDir,rootOverrides,allowOverwrite:false,rotateTokens:true,requireEmptyDestination:true};
  const preview=importLibraryBundle(opts);
  const ids=new Set(preview.projectBindings.map(x=>x.projectId));
  if(Object.keys(rootOverrides).some(k=>!ids.has(k)))throw Error('Roots map contains a project absent from the bundle');
