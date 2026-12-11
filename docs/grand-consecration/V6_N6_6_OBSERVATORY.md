@@ -1,0 +1,3 @@
+# N6.6 — Observatório (implementation delivered)
+
+Project/explicit mission aggregates: durable mission states, criterion result records, replan, human answers, task acceptance, trusted checker receipts versus reported events, specialist reservation versus observed CLI completion. No inference of current host execution, token count, quota or productivity. Elapsed execution-state intervals are not net work time; question wait ends on acknowledgement. Optional telemetry/observations respect stored consent and are not assigned to missions by guessing. Bounded historical scan and native ledger projection expose partial coverage. N7: tests for receipt trust, mission scoping, overlapping intervals, disabled telemetry, no-source vs zero, cap and UI.

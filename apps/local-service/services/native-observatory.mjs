@@ -2,7 +2,6 @@ import {assertShape,fail} from '../../../packages/domain/commands.mjs';
 import {identifier} from '../../../packages/domain/missions.mjs';
 const metric=(value,provenance,status='observed',samples=null)=>({value,status,provenance,samples});
 const unavailable=reason=>({value:null,status:'unavailable',reason});
-const clean=n=>Number.isSafeInteger(n)&&n>=0;
 export function openNativeObservatory(db,{store,metrics,observatory,nativeExecution}){
  function read(ctx,input={}){
   assertShape(input,['missionId'],[]);const p=identifier(ctx.projectId);if(!['local_user','project_agent'].includes(ctx.kind)||ctx.principalId!==(ctx.kind==='local_user'?'local-user':'agent:'+p))fail('POLICY_DENIED','Project principal required',403);
@@ -20,8 +19,8 @@ export function openNativeObservatory(db,{store,metrics,observatory,nativeExecut
   let cursor=0,scanned=0,more=false;const counts={plans:0,replans:0,questions:0,answers:0,acknowledgments:0,checkpoints:0,checkerPassed:0,checkerFailed:0,checkerOther:0,reportedCheckers:0,reportedRuns:0,acceptedTasks:0,validated:0},starts=new Map(),durations=[],waitStarts=new Map(),waitDurations=[];
   while(cursor<cutoff){const batch=store.list(p,cursor,Math.min(1000,50001-scanned));if(!batch.length)break;for(const e of batch){if(++scanned>50000){more=true;break;}if(mid&&e.missionId!==mid)continue;const a=e.payload??{},at=Date.parse(e.receivedAt??''),core=e.source==='core'&&e.provenance==='core_mission_journal',m=e.missionId;
     if(core){if(e.eventType==='mission.plan_revised'){counts.plans++;if(a.previousVersion!=null)counts.replans++;}
-     if(e.eventType==='mission.state_changed'){if(a.to==='executing'&&Number.isFinite(at))starts.set(m,at);else if(a.from==='executing'){const start=starts.get(m);if(start!==undefined&&at>=start)durations.push(at-start);starts.delete(m);}if(a.to==='validated')counts.validated++;}
-     if(e.eventType==='mission.question_opened'){counts.questions++;if(a.blocking&&Number.isFinite(at))waitStarts.set(m+':'+a.questionId,at);}
+     if(e.eventType==='mission.state_changed'){if(a.to==='executing'&&a.from!=='executing'&&Number.isFinite(at))starts.set(m,at);else if(a.from==='executing'){const start=starts.get(m);if(start!==undefined&&at>=start)durations.push(at-start);starts.delete(m);}if(a.to==='validated')counts.validated++;}
+     if(['mission.question_opened','mission.question_reissued'].includes(e.eventType)){counts.questions++;if(a.blocking&&Number.isFinite(at))waitStarts.set(m+':'+a.questionId,at);}
      if(e.eventType==='mission.question_answered')counts.answers++;
      if(e.eventType==='mission.question_acknowledged'){counts.acknowledgments++;const k=m+':'+a.questionId,start=waitStarts.get(k);if(start!==undefined&&at>=start)waitDurations.push(at-start);waitStarts.delete(k);}
      if(e.eventType==='mission.task_accepted')counts.acceptedTasks++;
