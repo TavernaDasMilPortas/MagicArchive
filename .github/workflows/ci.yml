@@ -56,7 +56,20 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $binary)) { throw 'Pinned Chromium binary missing' }
           "MA_ACADEMY_CHROMIUM=$binary" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Run full test suite
+        env:
+          MA_CI_RECEIPT_PATH: ${{ runner.temp }}/ma-test-receipt.ndjson
         run: node scripts/ci-run-tests.mjs
+      - name: Validate full normative evidence index against same-SHA test receipts
+        run: node scripts/traceability-v6.mjs --receipt "${{ runner.temp }}/ma-test-receipt.ndjson" --out v6-traceability.json
+      - name: Archive test receipts and normative traceability
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: V6-traceability-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/ma-test-receipt.ndjson
+            v6-traceability.json
+          if-no-files-found: ignore
       - name: V6 synthetic performance gate
         run: node scripts/benchmark-v6-gate.mjs --out v6-benchmark.json
       - name: Archive V6 performance evidence
@@ -124,7 +137,9 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $binary)) { throw 'Pinned Chromium binary missing' }
           "MA_ACADEMY_CHROMIUM=$binary" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Targeted regression gates (not full acceptance)
-        run: node --test --test-concurrency=1 tests/v6-n7-a12-cdp.test.mjs tests/v554-academy-candidate-flow.test.mjs tests/release-provenance.test.mjs tests/v55-m1-compact-mcp-jobs.test.mjs tests/v6-n7-a13-performance.test.mjs
+        run: node --test --test-concurrency=1 tests/v6-n7-a12-cdp.test.mjs tests/v554-academy-candidate-flow.test.mjs tests/release-provenance.test.mjs tests/v55-m1-compact-mcp-jobs.test.mjs tests/v6-n7-a13-performance.test.mjs tests/v6-n7-a01-normative-matrix.test.mjs tests/v6-n7-a14-traceability.test.mjs
+      - name: Validate normative index (no full suite receipt yet)
+        run: node scripts/traceability-v6.mjs --validate-index
       - name: Targeted performance gate
         if: contains(github.event.head_commit.message, '[ma-benchmark]')
         run: node scripts/benchmark-v6-gate.mjs --out v6-benchmark.json

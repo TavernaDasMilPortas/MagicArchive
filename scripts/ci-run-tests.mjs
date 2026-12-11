@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
 
+const receipt=process.env.MA_CI_RECEIPT_PATH;
+const reporters=receipt?['--test-reporter=spec','--test-reporter-destination=stdout','--test-reporter=./scripts/test-support/traceability-reporter.mjs','--test-reporter-destination='+receipt]:['--test-reporter=spec'];
 const child = spawn(
   process.execPath,
-  ['--test', '--test-concurrency=2', '--test-reporter=spec'],
+  ['--test', '--test-concurrency=2', ...reporters],
   { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
 );
 

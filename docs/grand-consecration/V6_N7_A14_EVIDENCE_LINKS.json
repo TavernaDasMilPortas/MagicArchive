@@ -1,0 +1,1124 @@
+{
+  "schemaVersion": 1,
+  "supplementalTestReferences": {
+    "A01": [
+      "tests/release-provenance.test.mjs",
+      "tests/pilot.test.mjs"
+    ],
+    "A02": [
+      "tests/companion-install.test.mjs",
+      "tests/pilot-reinstall.test.mjs",
+      "tests/v55-clean-bootstrap-activation.test.mjs"
+    ],
+    "A03": [
+      "tests/v082-update-worker.test.mjs",
+      "tests/v082-update.test.mjs",
+      "tests/migrations-backup-release.test.mjs"
+    ],
+    "A04": [
+      "tests/maintenance.test.mjs",
+      "tests/service-lock.test.mjs",
+      "tests/restore-recovery.test.mjs",
+      "tests/v6-close-17-import-recovery.test.mjs"
+    ],
+    "A05": [
+      "tests/diagnostics.test.mjs",
+      "tests/portal-capabilities.test.mjs",
+      "tests/v6-m0-5-capabilities.test.mjs"
+    ],
+    "A06": [
+      "tests/operations.test.mjs",
+      "tests/operations-service.test.mjs",
+      "tests/v6-close-03-http-authority.test.mjs"
+    ],
+    "A07": [
+      "tests/migration-v7.test.mjs",
+      "tests/migrations-backup-release.test.mjs",
+      "tests/v6-close-02-schema.test.mjs"
+    ],
+    "A08": [
+      "tests/v6-close-03-http-authority.test.mjs",
+      "tests/v6-n7-a07-learning-authority.test.mjs",
+      "tests/v6-n7-a07-library-scope.test.mjs",
+      "tests/v55-m8-security-regressions.test.mjs"
+    ],
+    "A09": [
+      "tests/v6-n1-human-intents.test.mjs",
+      "tests/rc2-hardening.test.mjs",
+      "tests/v6-m2-1-policy-autonomy.test.mjs"
+    ],
+    "A10": [
+      "tests/v6-m0-regressions.test.mjs",
+      "tests/migrations-backup-release.test.mjs",
+      "tests/pilot.test.mjs"
+    ],
+    "M01": [
+      "tests/companion-install.test.mjs",
+      "tests/v6-m3-4-native-handshake.test.mjs",
+      "tests/v6-n3-native-journey.test.mjs"
+    ],
+    "M11": [
+      "tests/companion-install.test.mjs",
+      "tests/v6-m3-4-native-handshake.test.mjs",
+      "tests/v6-n3-native-journey.test.mjs"
+    ],
+    "M02": [
+      "tests/missions.test.mjs",
+      "tests/missions-service.test.mjs",
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v554-m9-synthetic-mission-e2e.test.mjs"
+    ],
+    "M03": [
+      "tests/missions.test.mjs",
+      "tests/missions-service.test.mjs",
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v554-m9-synthetic-mission-e2e.test.mjs"
+    ],
+    "M04": [
+      "tests/missions.test.mjs",
+      "tests/missions-service.test.mjs",
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v554-m9-synthetic-mission-e2e.test.mjs"
+    ],
+    "M05": [
+      "tests/missions.test.mjs",
+      "tests/missions-service.test.mjs",
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v554-m9-synthetic-mission-e2e.test.mjs"
+    ],
+    "M06": [
+      "tests/missions.test.mjs",
+      "tests/missions-service.test.mjs",
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v554-m9-synthetic-mission-e2e.test.mjs"
+    ],
+    "M07": [
+      "tests/v6-m2-1-policy-autonomy.test.mjs",
+      "tests/v6-n1-human-intents.test.mjs"
+    ],
+    "M08": [
+      "tests/hooks.test.mjs",
+      "tests/queue-resilience.test.mjs",
+      "tests/v6-m3-1-adapter-hooks.test.mjs"
+    ],
+    "M09": [
+      "tests/hooks.test.mjs",
+      "tests/queue-resilience.test.mjs",
+      "tests/v6-m3-1-adapter-hooks.test.mjs"
+    ],
+    "M10": [
+      "tests/communication.test.mjs",
+      "tests/v6-m2-3-council-correspondence.test.mjs"
+    ],
+    "E01": [
+      "tests/foundation-inventory.test.mjs",
+      "tests/v55-m1-compact-mcp-jobs.test.mjs"
+    ],
+    "E02": [
+      "tests/knowledge-engine.test.mjs",
+      "tests/v55-m2-semantic-cartography.test.mjs",
+      "tests/v4-cumulative-investigation.test.mjs"
+    ],
+    "E03": [
+      "tests/knowledge-engine.test.mjs",
+      "tests/v55-m2-semantic-cartography.test.mjs",
+      "tests/v4-cumulative-investigation.test.mjs"
+    ],
+    "E04": [
+      "tests/knowledge-engine.test.mjs",
+      "tests/v55-m2-semantic-cartography.test.mjs",
+      "tests/v4-cumulative-investigation.test.mjs"
+    ],
+    "E05": [
+      "tests/v5-operational-rubric.test.mjs",
+      "tests/v080-semantic-foundation.test.mjs",
+      "tests/foundation-approval-coverage.test.mjs"
+    ],
+    "E06": [
+      "tests/v55-m5-audit-preservation-routing.test.mjs",
+      "tests/v6-m2-2-oracle-strategy.test.mjs"
+    ],
+    "E08": [
+      "tests/v55-m5-audit-preservation-routing.test.mjs",
+      "tests/v6-m2-2-oracle-strategy.test.mjs"
+    ],
+    "E07": [
+      "tests/context-pack.test.mjs",
+      "tests/v552-hotfix-context-selection.test.mjs"
+    ],
+    "E09": [
+      "tests/document-review.test.mjs",
+      "tests/foundation-guidance.test.mjs"
+    ],
+    "E10": [
+      "tests/index-cache.test.mjs",
+      "tests/foundation-inventory.test.mjs"
+    ],
+    "E11": [
+      "tests/contract-candidates.test.mjs",
+      "tests/boundary-contracts.test.mjs"
+    ],
+    "E12": [
+      "tests/learning-providers.test.mjs",
+      "tests/v6-m0-6-portability.test.mjs",
+      "tests/v5-learning-curation.test.mjs"
+    ],
+    "P01": [
+      "tests/portal-capabilities.test.mjs",
+      "tests/portal-test-runner.test.mjs",
+      "tests/portal-unity.test.mjs",
+      "tests/v6-close-12-unity-lock.test.mjs"
+    ],
+    "P02": [
+      "tests/portal-capabilities.test.mjs",
+      "tests/portal-test-runner.test.mjs",
+      "tests/portal-unity.test.mjs",
+      "tests/v6-close-12-unity-lock.test.mjs"
+    ],
+    "P03": [
+      "tests/portal-capabilities.test.mjs",
+      "tests/portal-test-runner.test.mjs",
+      "tests/portal-unity.test.mjs",
+      "tests/v6-close-12-unity-lock.test.mjs"
+    ],
+    "P04": [
+      "tests/portal-capabilities.test.mjs",
+      "tests/portal-test-runner.test.mjs",
+      "tests/portal-unity.test.mjs",
+      "tests/v6-close-12-unity-lock.test.mjs"
+    ],
+    "P05": [
+      "tests/portal-capabilities.test.mjs",
+      "tests/portal-test-runner.test.mjs",
+      "tests/portal-unity.test.mjs",
+      "tests/v6-close-12-unity-lock.test.mjs"
+    ],
+    "P06": [
+      "tests/profiler-samples.test.mjs",
+      "tests/portal-unity.test.mjs"
+    ],
+    "P07": [
+      "tests/roslyn-context.test.mjs"
+    ],
+    "P08": [
+      "tests/checkers.test.mjs",
+      "tests/v6-m5-1-checkers.test.mjs"
+    ],
+    "P09": [
+      "tests/tool-forge.test.mjs",
+      "tests/forge-sandbox.test.mjs",
+      "tests/forge-mission-use.test.mjs",
+      "tests/v6-m5-4-tool-forge.test.mjs"
+    ],
+    "P10": [
+      "tests/tool-forge.test.mjs",
+      "tests/forge-sandbox.test.mjs",
+      "tests/forge-mission-use.test.mjs",
+      "tests/v6-m5-4-tool-forge.test.mjs"
+    ],
+    "P11": [
+      "tests/tool-forge.test.mjs",
+      "tests/forge-sandbox.test.mjs",
+      "tests/forge-mission-use.test.mjs",
+      "tests/v6-m5-4-tool-forge.test.mjs"
+    ],
+    "P12": [
+      "tests/tool-forge.test.mjs",
+      "tests/forge-sandbox.test.mjs",
+      "tests/forge-mission-use.test.mjs",
+      "tests/v6-m5-4-tool-forge.test.mjs"
+    ],
+    "B01": [
+      "tests/v6-n5-experience.test.mjs",
+      "tests/v6-n5-curation.test.mjs",
+      "tests/v082-learning.test.mjs"
+    ],
+    "B02": [
+      "tests/v6-n5-experience.test.mjs",
+      "tests/v6-n5-curation.test.mjs",
+      "tests/v082-learning.test.mjs"
+    ],
+    "B03": [
+      "tests/v6-n5-experience.test.mjs",
+      "tests/v6-n5-curation.test.mjs",
+      "tests/v082-learning.test.mjs"
+    ],
+    "B10": [
+      "tests/v6-n5-experience.test.mjs",
+      "tests/v6-n5-curation.test.mjs",
+      "tests/v082-learning.test.mjs"
+    ],
+    "B11": [
+      "tests/v6-n5-experience.test.mjs",
+      "tests/v6-n5-curation.test.mjs",
+      "tests/v082-learning.test.mjs"
+    ],
+    "B04": [
+      "tests/v6-n5-curation.test.mjs",
+      "tests/v5-learning-curation.test.mjs"
+    ],
+    "B06": [
+      "tests/v6-n5-curation.test.mjs",
+      "tests/v5-learning-curation.test.mjs"
+    ],
+    "B05": [
+      "tests/v6-n5-successor.test.mjs",
+      "tests/v6-n5-graduation-projection.test.mjs",
+      "tests/v6-n7-a06-activation-observation.test.mjs",
+      "tests/entity-history.test.mjs"
+    ],
+    "B07": [
+      "tests/v6-n5-successor.test.mjs",
+      "tests/v6-n5-graduation-projection.test.mjs",
+      "tests/v6-n7-a06-activation-observation.test.mjs",
+      "tests/entity-history.test.mjs"
+    ],
+    "B08": [
+      "tests/v6-n5-successor.test.mjs",
+      "tests/v6-n5-graduation-projection.test.mjs",
+      "tests/v6-n7-a06-activation-observation.test.mjs",
+      "tests/entity-history.test.mjs"
+    ],
+    "B09": [
+      "tests/v6-n5-successor.test.mjs",
+      "tests/v6-n5-graduation-projection.test.mjs",
+      "tests/v6-n7-a06-activation-observation.test.mjs",
+      "tests/entity-history.test.mjs"
+    ],
+    "B12": [
+      "tests/library-snapshot.test.mjs",
+      "tests/v6-m0-6-portability.test.mjs"
+    ],
+    "AC01": [
+      "tests/evaluations.test.mjs",
+      "tests/v081-evals.test.mjs",
+      "tests/v6-m5-2-chamber-evaluations.test.mjs"
+    ],
+    "AC02": [
+      "tests/evaluations.test.mjs",
+      "tests/v081-evals.test.mjs",
+      "tests/v6-m5-2-chamber-evaluations.test.mjs"
+    ],
+    "AC03": [
+      "tests/evaluations.test.mjs",
+      "tests/v081-evals.test.mjs",
+      "tests/v6-m5-2-chamber-evaluations.test.mjs"
+    ],
+    "AC04": [
+      "tests/evaluations.test.mjs",
+      "tests/v081-evals.test.mjs",
+      "tests/v6-m5-2-chamber-evaluations.test.mjs"
+    ],
+    "AC06": [
+      "tests/evaluations.test.mjs",
+      "tests/v081-evals.test.mjs",
+      "tests/v6-m5-2-chamber-evaluations.test.mjs"
+    ],
+    "AC08": [
+      "tests/evaluations.test.mjs",
+      "tests/v081-evals.test.mjs",
+      "tests/v6-m5-2-chamber-evaluations.test.mjs"
+    ],
+    "AC05": [
+      "tests/controlled-experiments.test.mjs"
+    ],
+    "AC13": [
+      "tests/controlled-experiments.test.mjs",
+      "tests/assisted-quota.test.mjs",
+      "tests/observatory.test.mjs",
+      "tests/v6-m2-4-quota-efficiency.test.mjs",
+      "tests/v6-n7-a08-observatory-samples.test.mjs"
+    ],
+    "AC07": [
+      "tests/v6-m6-1-academy-graduation.test.mjs",
+      "tests/v6-n5-graduation-projection.test.mjs"
+    ],
+    "AC09": [
+      "tests/assisted-quota.test.mjs",
+      "tests/observatory.test.mjs",
+      "tests/v6-m2-4-quota-efficiency.test.mjs",
+      "tests/v6-n7-a08-observatory-samples.test.mjs"
+    ],
+    "AC10": [
+      "tests/assisted-quota.test.mjs",
+      "tests/observatory.test.mjs",
+      "tests/v6-m2-4-quota-efficiency.test.mjs",
+      "tests/v6-n7-a08-observatory-samples.test.mjs"
+    ],
+    "AC11": [
+      "tests/assisted-quota.test.mjs",
+      "tests/observatory.test.mjs",
+      "tests/v6-m2-4-quota-efficiency.test.mjs",
+      "tests/v6-n7-a08-observatory-samples.test.mjs"
+    ],
+    "AC12": [
+      "tests/assisted-quota.test.mjs",
+      "tests/observatory.test.mjs",
+      "tests/v6-m2-4-quota-efficiency.test.mjs",
+      "tests/v6-n7-a08-observatory-samples.test.mjs"
+    ],
+    "G01": [
+      "tests/global-guild.test.mjs",
+      "tests/v080-generalization-matrix.test.mjs",
+      "tests/v6-n7-a07-library-scope.test.mjs"
+    ],
+    "G02": [
+      "tests/global-guild.test.mjs",
+      "tests/v080-generalization-matrix.test.mjs",
+      "tests/v6-n7-a07-library-scope.test.mjs"
+    ],
+    "G03": [
+      "tests/global-guild.test.mjs",
+      "tests/v080-generalization-matrix.test.mjs",
+      "tests/v6-n7-a07-library-scope.test.mjs"
+    ],
+    "G04": [
+      "tests/global-guild.test.mjs",
+      "tests/v080-generalization-matrix.test.mjs",
+      "tests/v6-n7-a07-library-scope.test.mjs"
+    ],
+    "G05": [
+      "tests/global-guild.test.mjs",
+      "tests/v080-generalization-matrix.test.mjs",
+      "tests/v6-n7-a07-library-scope.test.mjs"
+    ],
+    "G06": [
+      "tests/creator-codex.test.mjs",
+      "tests/v6-n6-extras-parity.test.mjs"
+    ],
+    "G07": [
+      "tests/creator-codex.test.mjs",
+      "tests/v6-n6-extras-parity.test.mjs"
+    ],
+    "G08": [
+      "tests/creator-codex.test.mjs",
+      "tests/v6-n6-extras-parity.test.mjs"
+    ],
+    "G09": [
+      "tests/scriptorium.test.mjs",
+      "tests/v6-n6-extras-parity.test.mjs",
+      "tests/v6-n7-a07-library-scope.test.mjs"
+    ],
+    "G10": [
+      "tests/scriptorium.test.mjs",
+      "tests/v6-n6-extras-parity.test.mjs",
+      "tests/v6-n7-a07-library-scope.test.mjs"
+    ],
+    "G11": [
+      "tests/scriptorium.test.mjs",
+      "tests/v6-n6-extras-parity.test.mjs",
+      "tests/v6-n7-a07-library-scope.test.mjs"
+    ],
+    "G12": [
+      "tests/core-improvements.test.mjs",
+      "tests/v6-n7-a07-learning-authority.test.mjs"
+    ],
+    "O01": [
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v6-n4-expedition-closure.test.mjs",
+      "tests/orchestration-dag.test.mjs"
+    ],
+    "O02": [
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v6-n4-expedition-closure.test.mjs",
+      "tests/orchestration-dag.test.mjs"
+    ],
+    "O03": [
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v6-n4-expedition-closure.test.mjs",
+      "tests/orchestration-dag.test.mjs"
+    ],
+    "O04": [
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v6-n4-expedition-closure.test.mjs",
+      "tests/orchestration-dag.test.mjs"
+    ],
+    "O08": [
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v6-n4-expedition-closure.test.mjs",
+      "tests/orchestration-dag.test.mjs"
+    ],
+    "O09": [
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v6-n4-expedition-closure.test.mjs",
+      "tests/orchestration-dag.test.mjs",
+      "tests/managed-worktrees.test.mjs",
+      "tests/integration-worktree.test.mjs",
+      "tests/v6-m4-3-managed-worktrees.test.mjs"
+    ],
+    "O10": [
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v6-n4-expedition-closure.test.mjs",
+      "tests/orchestration-dag.test.mjs"
+    ],
+    "O11": [
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v6-n4-expedition-closure.test.mjs",
+      "tests/orchestration-dag.test.mjs"
+    ],
+    "O12": [
+      "tests/v6-n4-expedition-e2e.test.mjs",
+      "tests/v6-n4-expedition-closure.test.mjs",
+      "tests/orchestration-dag.test.mjs"
+    ],
+    "O05": [
+      "tests/managed-worktrees.test.mjs",
+      "tests/integration-worktree.test.mjs",
+      "tests/v6-m4-3-managed-worktrees.test.mjs"
+    ],
+    "O06": [
+      "tests/controlled-experiments.test.mjs",
+      "tests/v6-m5-2-chamber-evaluations.test.mjs"
+    ],
+    "O07": [
+      "tests/controlled-experiments.test.mjs",
+      "tests/v6-m5-2-chamber-evaluations.test.mjs"
+    ],
+    "UI01": [
+      "tests/v6-n2-arcane-desk.test.mjs",
+      "tests/v6-n3-domain-intents.test.mjs",
+      "tests/v6-n4-expedition-e2e.test.mjs"
+    ],
+    "UI02": [
+      "tests/v6-n2-arcane-desk.test.mjs",
+      "tests/v6-n3-domain-intents.test.mjs",
+      "tests/v6-n4-expedition-e2e.test.mjs"
+    ],
+    "UI12": [
+      "tests/v6-n2-arcane-desk.test.mjs",
+      "tests/v6-n3-domain-intents.test.mjs",
+      "tests/v6-n4-expedition-e2e.test.mjs"
+    ],
+    "UI03": [
+      "tests/v554-academy-candidate-flow.test.mjs",
+      "tests/v6-n5-graduation-projection.test.mjs"
+    ],
+    "UI04": [
+      "tests/v6-m5-4-tool-forge.test.mjs",
+      "tests/v6-n5-authority.test.mjs"
+    ],
+    "UI05": [
+      "tests/v6-n7-a08-observatory-samples.test.mjs"
+    ],
+    "UI06": [
+      "tests/maintenance.test.mjs",
+      "tests/pilot.test.mjs",
+      "tests/v6-m0-6-portability.test.mjs"
+    ],
+    "UI14": [
+      "tests/maintenance.test.mjs",
+      "tests/pilot.test.mjs",
+      "tests/v6-m0-6-portability.test.mjs"
+    ],
+    "UI07": [
+      "tests/v6-n6-extras-parity.test.mjs",
+      "tests/creator-codex.test.mjs",
+      "tests/scriptorium.test.mjs"
+    ],
+    "UI10": [
+      "tests/v6-n6-extras-parity.test.mjs",
+      "tests/creator-codex.test.mjs",
+      "tests/scriptorium.test.mjs"
+    ],
+    "UI08": [
+      "tests/global-guild.test.mjs",
+      "tests/entity-history.test.mjs",
+      "tests/v6-n6-extras-parity.test.mjs"
+    ],
+    "UI09": [
+      "tests/global-guild.test.mjs",
+      "tests/entity-history.test.mjs",
+      "tests/v6-n6-extras-parity.test.mjs"
+    ],
+    "UI11": [
+      "tests/global-guild.test.mjs",
+      "tests/entity-history.test.mjs",
+      "tests/v6-n6-extras-parity.test.mjs"
+    ],
+    "UI13": [
+      "tests/v55-m7-chromium-real.test.mjs",
+      "tests/v55-m7-native-portal-harness.test.mjs"
+    ]
+  },
+  "requirementLinks": {
+    "X01": [
+      "A05",
+      "M01",
+      "M11",
+      "G09"
+    ],
+    "X02": [
+      "A01",
+      "A02",
+      "A10"
+    ],
+    "X03": [
+      "M01",
+      "M08",
+      "B02",
+      "B08"
+    ],
+    "X04": [
+      "M07",
+      "M10",
+      "A09"
+    ],
+    "X05": [
+      "E01",
+      "E05",
+      "E09"
+    ],
+    "X06": [
+      "A07",
+      "A10",
+      "E12",
+      "B12"
+    ],
+    "X07": [
+      "E06",
+      "E07",
+      "E11"
+    ],
+    "X08": [
+      "AC01",
+      "AC06",
+      "B08"
+    ],
+    "X09": [
+      "G05",
+      "G09",
+      "G10",
+      "G11"
+    ],
+    "X10": [
+      "A08",
+      "G01",
+      "G04",
+      "G05"
+    ],
+    "X11": [
+      "G06",
+      "G07",
+      "G08"
+    ],
+    "X12": [
+      "A08",
+      "O04",
+      "O05",
+      "P08"
+    ],
+    "X13": [
+      "P01",
+      "P02",
+      "P04",
+      "P07"
+    ],
+    "X14": [
+      "AC09",
+      "AC10",
+      "AC11",
+      "AC13"
+    ],
+    "X15": [
+      "AC11",
+      "O08"
+    ],
+    "X16": [
+      "A01",
+      "A03"
+    ],
+    "X17": [
+      "UI13"
+    ],
+    "X18": [
+      "A06",
+      "A07",
+      "A09"
+    ],
+    "X19": [
+      "A01",
+      "A02",
+      "A05",
+      "UI14"
+    ],
+    "X20": [
+      "A01",
+      "G12",
+      "O09"
+    ],
+    "X21": [
+      "M03",
+      "M05",
+      "O03",
+      "O11"
+    ],
+    "X22": [
+      "AC05",
+      "AC13",
+      "G12"
+    ],
+    "X23": [
+      "AC01",
+      "AC03",
+      "B01"
+    ],
+    "X24": [
+      "A09",
+      "G12",
+      "AC06"
+    ],
+    "D-V6-01": [
+      "A06",
+      "A08",
+      "M06",
+      "M07",
+      "M01"
+    ],
+    "D-V6-02": [
+      "M01",
+      "E05",
+      "B05",
+      "G01"
+    ],
+    "D-V6-03": [
+      "B05",
+      "B07",
+      "B10",
+      "O12"
+    ],
+    "D-V6-04": [
+      "A09",
+      "M07",
+      "M10",
+      "O01"
+    ],
+    "D-V6-05": [
+      "E06",
+      "E08",
+      "O02",
+      "O12"
+    ],
+    "D-V6-06": [
+      "E07",
+      "AC09",
+      "AC10",
+      "AC11",
+      "AC12"
+    ],
+    "D-V6-07": [
+      "M10",
+      "M07",
+      "O06",
+      "O07"
+    ],
+    "D-V6-08": [
+      "O04",
+      "O05",
+      "O09",
+      "P08"
+    ],
+    "D-V6-09": [
+      "P01",
+      "P02",
+      "P03",
+      "P08",
+      "AC06"
+    ],
+    "D-V6-10": [
+      "B01",
+      "B02",
+      "B04",
+      "B05",
+      "B08",
+      "B12"
+    ],
+    "D-V6-11": [
+      "UI01",
+      "UI02",
+      "UI05",
+      "UI08",
+      "UI13",
+      "UI14"
+    ],
+    "D-V6-12": [
+      "P01",
+      "P09",
+      "P10",
+      "P11",
+      "P12"
+    ],
+    "D-V6-13": [
+      "AC09",
+      "AC10",
+      "AC13",
+      "G09"
+    ],
+    "D-V6-14": [
+      "A06",
+      "A07",
+      "M01",
+      "M03",
+      "M11"
+    ],
+    "CLOSE-01": [
+      "A01",
+      "A05",
+      "A10"
+    ],
+    "CLOSE-02": [
+      "A06",
+      "A07",
+      "M03",
+      "M06"
+    ],
+    "CLOSE-03": [
+      "A08",
+      "A09",
+      "M07"
+    ],
+    "CLOSE-04": [
+      "M01",
+      "E05",
+      "B05",
+      "B07"
+    ],
+    "CLOSE-05": [
+      "A09",
+      "M07"
+    ],
+    "CLOSE-06": [
+      "E08",
+      "O02",
+      "AC12"
+    ],
+    "CLOSE-07": [
+      "M10",
+      "AC06"
+    ],
+    "CLOSE-08": [
+      "M10",
+      "O03"
+    ],
+    "CLOSE-09": [
+      "M01",
+      "M04",
+      "M08",
+      "M11"
+    ],
+    "CLOSE-10": [
+      "O04",
+      "O05",
+      "O09"
+    ],
+    "CLOSE-11": [
+      "M03",
+      "M06",
+      "O01",
+      "O03",
+      "O11"
+    ],
+    "CLOSE-12": [
+      "P01",
+      "P02",
+      "P03",
+      "P04",
+      "P05",
+      "P06",
+      "P07"
+    ],
+    "CLOSE-13": [
+      "P08",
+      "AC06",
+      "P10"
+    ],
+    "CLOSE-14": [
+      "B05",
+      "B07",
+      "B08",
+      "AC07"
+    ],
+    "CLOSE-15": [
+      "B01",
+      "B02",
+      "B03",
+      "B04",
+      "E12"
+    ],
+    "CLOSE-16": [
+      "P09",
+      "P10",
+      "P11",
+      "P12"
+    ],
+    "CLOSE-17": [
+      "A04",
+      "A07",
+      "A10",
+      "B12"
+    ],
+    "CLOSE-18": [
+      "UI01",
+      "UI02",
+      "UI12"
+    ],
+    "CLOSE-19": [
+      "UI03",
+      "UI04",
+      "UI08",
+      "UI09",
+      "UI10",
+      "UI11"
+    ],
+    "CLOSE-20": [
+      "UI05",
+      "AC09",
+      "AC10",
+      "AC11",
+      "AC13"
+    ],
+    "CLOSE-21": [
+      "A04",
+      "A07",
+      "B12",
+      "UI14"
+    ],
+    "CLOSE-22": [
+      "A01",
+      "A10"
+    ],
+    "CLOSE-23": [
+      "A02",
+      "M01",
+      "M11",
+      "P01",
+      "UI13"
+    ],
+    "CLOSE-24": [
+      "A01",
+      "A02",
+      "A03",
+      "A10"
+    ],
+    "J01": [
+      "A01",
+      "A02",
+      "A05",
+      "M01"
+    ],
+    "J02": [
+      "E01",
+      "E02",
+      "E03",
+      "E04",
+      "E05"
+    ],
+    "J03": [
+      "A09",
+      "E05",
+      "E11"
+    ],
+    "J04": [
+      "E05",
+      "M01",
+      "B05",
+      "B08"
+    ],
+    "J05": [
+      "G01",
+      "G02",
+      "UI08",
+      "UI11"
+    ],
+    "J06": [
+      "M02",
+      "M06",
+      "O01"
+    ],
+    "J07": [
+      "M04",
+      "M08",
+      "M09",
+      "O11"
+    ],
+    "J08": [
+      "M10",
+      "O06"
+    ],
+    "J09": [
+      "M07",
+      "O03",
+      "O11"
+    ],
+    "J10": [
+      "M06",
+      "A09",
+      "P08"
+    ],
+    "J11": [
+      "M03",
+      "M06",
+      "B10",
+      "B12"
+    ],
+    "J12": [
+      "B05",
+      "B06",
+      "B07"
+    ],
+    "J13": [
+      "AC01",
+      "AC06",
+      "AC07",
+      "B08"
+    ],
+    "J14": [
+      "P01",
+      "P03",
+      "P08"
+    ],
+    "J15": [
+      "AC09",
+      "AC10",
+      "AC11",
+      "AC13",
+      "UI05"
+    ],
+    "J16": [
+      "G06",
+      "G07",
+      "UI07",
+      "UI14"
+    ],
+    "J17": [
+      "A03",
+      "A04",
+      "A07",
+      "UI14"
+    ],
+    "J18": [
+      "M01",
+      "M02",
+      "M03",
+      "M06",
+      "O01",
+      "UI12"
+    ],
+    "J19": [
+      "A04",
+      "A07",
+      "A10",
+      "B12"
+    ],
+    "R-V6-01": [
+      "A07",
+      "A10",
+      "B12"
+    ],
+    "R-V6-02": [
+      "B05",
+      "B07",
+      "B08",
+      "AC02"
+    ],
+    "R-V6-03": [
+      "E10",
+      "E12",
+      "B12"
+    ],
+    "R-V6-04": [
+      "M02",
+      "M03",
+      "M04",
+      "M06",
+      "O01",
+      "O11"
+    ],
+    "R-V6-05": [
+      "M01",
+      "M08",
+      "B05"
+    ],
+    "R-V6-06": [
+      "A09",
+      "M07",
+      "M10",
+      "AC06"
+    ],
+    "R-V6-07": [
+      "O04",
+      "O05",
+      "O09",
+      "P01"
+    ],
+    "R-V6-08": [
+      "P03",
+      "P08",
+      "AC06"
+    ],
+    "R-V6-09": [
+      "P09",
+      "P10",
+      "P11"
+    ],
+    "R-V6-10": [
+      "UI01",
+      "UI03",
+      "UI08",
+      "UI13",
+      "UI14"
+    ],
+    "R-V6-11": [
+      "A04",
+      "A07",
+      "A10",
+      "B12"
+    ],
+    "R-V6-12": [
+      "M08",
+      "M09",
+      "B02",
+      "AC09",
+      "AC10",
+      "AC11",
+      "AC13"
+    ],
+    "BL01": [
+      "A08",
+      "A09",
+      "P10",
+      "B08"
+    ],
+    "BL02": [
+      "M01",
+      "M04",
+      "M08",
+      "M11"
+    ],
+    "BL03": [
+      "AC10",
+      "AC11"
+    ],
+    "BL04": [
+      "P01",
+      "P02",
+      "P03",
+      "P04",
+      "P05",
+      "P06",
+      "P07",
+      "P08"
+    ],
+    "BL05": [
+      "A01",
+      "A02",
+      "A03",
+      "A04"
+    ],
+    "BL06": [
+      "A09",
+      "G12",
+      "AC06"
+    ]
+  },
+  "notes": "Associations are for traceability, not proof that every clause or real host procedure passed. Canonical requirements and scope exceptions remain in A01 matrix."
+}
