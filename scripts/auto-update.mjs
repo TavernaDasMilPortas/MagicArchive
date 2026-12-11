@@ -45,6 +45,8 @@ export async function checkUpdates(target,data,channel='stable',opts={}){
 const updateDir=data=>join(data,'updates');
 const statusPath=data=>join(updateDir(data),'status.json');
 const lockPath=data=>join(updateDir(data),'update.lock');
+function ownsUpdate(data,id){try{return typeof id==='string'&&JSON.parse(readFileSync(lockPath(data),'utf8')).id===id&&updateStatus(data)?.id===id}catch{return false}}
+function requireUpdateOwner(data,id){if(!ownsUpdate(data,id))throw Error('Update job ownership changed; recovery review required');}
 function writeAtomic(path,value){const tmp=path+'.'+randomUUID()+'.tmp';writeFileSync(tmp,JSON.stringify(value),{mode:0o600});for(let i=0;i<5;i++){try{renameSync(tmp,path);return;}catch(err){if(i===4||!['EPERM','EBUSY','EACCES'].includes(err?.code)){try{rmSync(tmp,{force:true});}catch{}throw err;}const end=Date.now()+20;while(Date.now()<end){}}}}
 export function updateStatus(data){try{return JSON.parse(readFileSync(statusPath(data),'utf8'));}catch{return null;}}
 export function setUpdateStatus(data,job,phase,extra={}){const next={...job,...extra,phase,updatedAt:new Date().toISOString()};writeAtomic(statusPath(data),next);return next;}
@@ -66,7 +68,7 @@ export async function beginUpdate({target,data,port,channel,expectedTag,activeMi
   writeFileSync(config,JSON.stringify({target:resolve(target),data:resolve(data),port,parentPid:process.pid,job,release:available}),{mode:0o600});
   setUpdateStatus(data,job,'downloading');
   const child=spawn(process.execPath,[fileURLToPath(import.meta.url),'--worker',config],{cwd:dir,detached:true,stdio:'ignore',windowsHide:true});
-  child.on('error',()=>{setUpdateStatus(data,job,'failed',{message:'Não foi possível iniciar o atualizador.'});rmSync(lockPath(data),{force:true});});
+  child.on('error',()=>{if(!ownsUpdate(data,job.id))return;setUpdateStatus(data,job,'failed',{message:'Não foi possível iniciar o atualizador.'});if(ownsUpdate(data,job.id))rmSync(lockPath(data),{force:true});});
   child.unref();
   return job;
  }catch(e){rmSync(lockPath(data),{force:true});throw e;}
@@ -92,9 +94,9 @@ async function startService(target,data,port,version,jobId,{requireMaintenance=f
 export async function runUpdateWorker(configPath,{download=null,_beforeActivate=null}={}){
  const {target,data,port,parentPid,job,release}=JSON.parse(readFileSync(configPath,'utf8'));
  const dir=resolve(configPath,'..');let stopped=false,backup=null,unsafe=false;
- let state={...job,workerPid:process.pid};const mark=(phase,extra={})=>{state=setUpdateStatus(data,state,phase,extra);};
+ requireUpdateOwner(data,job.id);
+ let state={...job,workerPid:process.pid};const mark=(phase,extra={})=>{requireUpdateOwner(data,job.id);state=setUpdateStatus(data,state,phase,extra);};
  try{
-  if(updateStatus(data)?.id!==job.id)throw Error('Atualização substituída');
   mark('downloading');
   if(download)await download(release,dir);else await gh(['release','download',release.tag,'--repo',REPO,'--pattern',release.zipName,'--pattern','SHA256SUMS.txt','--dir',dir],{timeout:180000});
   mark('verifying');
@@ -107,8 +109,8 @@ export async function runUpdateWorker(configPath,{download=null,_beforeActivate=
   if(installedVersion(staging)!==job.to)throw Error('Versão do pacote diverge da release');
   rmSync(staging,{recursive:true,force:true});
   mark('ready');
-  await waitFor(()=>{const cur=updateStatus(data);if(cur?.id!==job.id||cur.phase==='cancelled')throw Error('Atualização cancelada');return cur.phase==='stopping';},60000);
-  await waitFor(()=>!isProcessAlive(parentPid),60000);stopped=true;
+  await waitFor(()=>{requireUpdateOwner(data,job.id);const cur=updateStatus(data);if(cur.phase==='cancelled')throw Error('Atualização cancelada');return cur.phase==='stopping';},60000);
+  await waitFor(()=>{requireUpdateOwner(data,job.id);return !isProcessAlive(parentPid)},60000);stopped=true;
   assertServiceStopped(data,'automatic update');
   verifyExtractedManifest(target);
   mark('backing_up');const snapshot=createLibrarySnapshot({dataDir:data,targetDir:join(dir,'library-snapshot')});backup=snapshot.sqliteDir;
@@ -122,11 +124,12 @@ export async function runUpdateWorker(configPath,{download=null,_beforeActivate=
   if(!result.updated){if(unsafe)throw Error('Restauração de dados requer intervenção');await startService(target,data,port,job.from,job.id);mark('rolled_back',{message:'Nova versão falhou na verificação; versão anterior restaurada.'});}
   else {if(_beforeActivate)await _beforeActivate();mark('completed',{activationEpoch:job.id,activatedAt:new Date().toISOString(),message:'Nova edição instalada. Revise a Fundação separadamente.',hostReviewRequired:true});}
  }catch(e){
+  if(!ownsUpdate(data,job.id)){unsafe=true;throw e;}
   const phase=updateStatus(data)?.phase;
   if(stopped&&!unsafe&&!['installing','restarting'].includes(phase)){
    try{await startService(target,data,port,job.from,job.id);}catch{unsafe=true;}
   }else if(stopped&&['installing','restarting'].includes(phase))unsafe=true;
   mark(unsafe?'recovery_required':phase==='cancelled'?'cancelled':'failed',{message:String(e.message??e).slice(0,240),backupAvailable:!!backup});
- }finally{if(!unsafe)rmSync(lockPath(data),{force:true});}
+ }finally{if(!unsafe&&ownsUpdate(data,job.id)&&['completed','rolled_back','failed','cancelled'].includes(updateStatus(data)?.phase))rmSync(lockPath(data),{force:true});}
 }
 if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))&&process.argv[2]==='--worker'&&process.argv[3])await runUpdateWorker(process.argv[3]);

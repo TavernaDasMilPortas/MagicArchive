@@ -68,11 +68,13 @@ export function probeCommand(name, { runner = spawnSync } = {}) {
   }catch{return {status:'failed'};}
  };
  const v=run(['--version']);
- if(v.status!=='verified')return {executable:name,localStatus:v.status,version:null,helpStatus:'not_tested',advertised:[],operationsStatus:'not_tested'};
+ if(v.status!=='verified')return {executable:name,localStatus:v.status,version:null,helpStatus:'not_tested',helpCoverage:'not_tested',advertised:[],operationsStatus:'not_tested'};
  const version=v.output.match(VERSION)?.[1]??null;
  const help=run(['--help']);
- const advertised=help.status==='verified'?KNOWN[name].filter(k=>help.output.toLowerCase().includes(k.toLowerCase())):[];
- return {executable:name,localStatus:'verified',version,helpStatus:help.status,advertised,operationsStatus:'not_tested'};
+ const tokens=new Set(help.status==='verified'?(help.output.toLowerCase().match(/(?:--)?[a-z][a-z0-9-]*/g)??[]):[]);
+ const advertised=KNOWN[name].filter(k=>tokens.has(k.toLowerCase()));
+ const helpCoverage=help.status!=='verified'?'unavailable':advertised.length===0?'no_known_operations':advertised.length===KNOWN[name].length?'complete_known_vocabulary':'partial_known_vocabulary';
+ return {executable:name,localStatus:'verified',version,helpStatus:help.status,helpCoverage,advertised,operationsStatus:'not_tested'};
 }
 function parseJson(path){try{if(!existsSync(path)||statSync(path).size>1024*1024)return null;return JSON.parse(readFileSync(path,'utf8'));}catch{return null;}}
 function packageVersion(pkg){return typeof pkg?.version==='string'&&/^[\w.+-]{1,64}$/.test(pkg.version)?pkg.version:null;}
@@ -94,9 +96,11 @@ export function evaluateHostCompatibility({node,executables,installation}={}){
  if(coreVersion&&companionVersion&&coreVersion!==companionVersion)reasons.push(`Core (${coreVersion}) and Companion (${companionVersion}) versions differ`);
  let status='compatible_cli_help_only';
  if(node&&!node.compatible)status='node_incompatible';
- else if(!agy||agy.localStatus==='absent'||agy.localStatus!=='verified')status='host_absent';
+ else if(!agy||agy.localStatus==='absent')status='host_absent';
+ else if(agy.localStatus!=='verified')status='host_probe_unavailable';
  else if(!parsedHost||parsedHost.major<1)status='incompatible_version';
  else if(coreVersion&&companionVersion&&coreVersion!==companionVersion)status='version_mismatch';
+ else if(agy.helpStatus!==undefined&&agy.helpStatus!=='verified'){status='host_help_unavailable';reasons.push('Antigravity CLI help unavailable; operation vocabulary not observed');}
  return {
   status,
   compatible:status==='compatible_cli_help_only',

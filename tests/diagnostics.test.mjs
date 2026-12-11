@@ -44,3 +44,19 @@ test('M01: packaged Companion and workspace binding never imply host discovery',
   put(root,'.agents/mcp_config.json','{}');assert.equal(inspectCompanionMaterialization({root,installRoot}).workspaceMcp.status,'invalid');
  }finally{rmSync(base,{recursive:true,force:true})}
 });
+
+
+test('N7.A.10 A05: partial help, failed host probe and unavailable help remain distinct',()=>{
+ const runner=(name,args)=>name==='agy'?args[0]==='--version'?{status:0,stdout:'agy 1.5.27'}:{status:0,stdout:'agents --agent --model; notworktree plugin-helper'}:{error:{code:'ENOENT'}};
+ const report=probeCapabilities({runner});
+ assert.equal(report.executables.agy.helpCoverage,'partial_known_vocabulary');
+ assert.deepEqual(report.executables.agy.advertised,['agents','--agent','--model']);
+ assert.equal(report.hostCompatibility.runtimeExecutionVerified,false);
+ const timed=probeCapabilities({runner:()=>({error:{code:'ETIMEDOUT'}})});
+ assert.equal(timed.hostCompatibility.status,'host_probe_unavailable');
+ assert.equal(timed.executables.agy.helpCoverage,'not_tested');
+ const noHelp=probeCapabilities({runner:(_,args)=>args[0]==='--version'?{status:0,stdout:'1.5.27'}:{status:1}});
+ assert.equal(noHelp.hostCompatibility.status,'host_help_unavailable');
+ assert.equal(noHelp.hostCompatibility.compatible,false);
+ assert.equal(noHelp.executables.agy.helpCoverage,'unavailable');
+});
