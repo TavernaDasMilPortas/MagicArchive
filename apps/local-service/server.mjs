@@ -682,7 +682,7 @@ const server = createServer(async (req, res) => {
         case 'codex': result=codex.list(ctx,{includeDisabled:false,limit:100});break;
         case 'research': result=scriptorium.list(ctx);break;
         case 'operations': result=operations.listOperations(ctx,{cursor,limit:30});break;
-        case 'checkers': result={items:listCheckers().map(x=>({id:x.id??null,name:x.name??x.id??null,description:x.description??null,kind:x.kind??null})),executionAuthorized:false};break;
+        case 'checkers': result={items:listCheckers().map(x=>({id:x.checkerId,name:x.name??x.checkerId,description:x.description??null,kind:x.category??null,sideEffects:x.sideEffects,requiredCapabilities:x.requiredCapabilities,allowedRoots:x.allowedRoots})),executionAuthorized:false};break;
         case 'genealogy': result=entityHistory.genealogy(ctx);break;
         case 'incidents': {const rows=store.db.prepare("SELECT cursor,body FROM events WHERE project=? AND cursor>? AND json_extract(body,'$.eventType') LIKE 'incident.%' ORDER BY cursor LIMIT 31").all(project,cursor&&/^\d+$/.test(cursor)?Number(cursor):0);result={items:rows.slice(0,30).map(r=>{const b=JSON.parse(r.body);return {cursor:r.cursor,eventType:b.eventType,eventId:b.eventId,receivedAt:b.receivedAt,provenance:b.provenance??'reported',evidenceRefs:b.evidenceRefs??[]};}),nextCursor:rows.length>30?String(rows[29].cursor):null};break;}
         default: return json(res,400,{error:'Unsupported extras section'});
