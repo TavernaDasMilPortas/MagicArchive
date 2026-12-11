@@ -1,0 +1,5 @@
+# N6.10 — Portabilidade da biblioteca
+
+Estado de desenvolvimento: integrated / homologation_pending. Reuso do snapshot SQLite coordenado, inventário e journal offline. As revisões de preferências do schema 44 são verificadas com o mesmo validador do Core, sequência, hashes e encadeamento; recibo não expõe o conteúdo das preferências. O manifesto apresenta schema real e digest das revisões; o destino é verificado novamente após rebind. Pacotes legados sem recibo de preferências são lidos com verificação direta do DB e aviso. Identidades e aliases são capturados dentro do snapshot, conflitos de UUID e raízes sobrepostas são rejeitados, tokens locais são regenerados, sem copiar configuração privada bruta nem conceder batchmode. A CLI exige destino vazio também dentro do lock, e o export não sobrepõe a origem. Arquivos dos clones continuam no pacote, sem sobrescrita. Conteúdo livre dos bancos/artefatos continua privado e não passa por auditoria de segredos completa; o pacote deve ser protegido. Testes e prova real reservados para N7.
+
+Commits: c697706, 479e9b0, 3a288bb, 4a34bfd, fe3f810, 9ab4383 e os dois endurecimentos imediatamente anteriores a este registro.
