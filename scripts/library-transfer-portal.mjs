@@ -39,8 +39,8 @@ export async function startTransferPortal(){
   try{
    let n=0;const chunks=[];
    for await(const chunk of req){n+=chunk.length;if(n>MAX_BODY){json(res,413,{error:'BODY_TOO_LARGE'});return}chunks.push(chunk)}
-   const {argv,rootOverrides}=argumentsFor(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-   const result=runLibraryTransfer(argv,{rootOverrides});
+   const {argv,...options}=argumentsFor(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+   const result=runLibraryTransfer(argv,options);
    json(res,200,result);
   }catch(e){json(res,409,{error:e.code??'TRANSFER_REJECTED',message:String(e.message).slice(0,4096)})}
  });
