@@ -1,11 +1,12 @@
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync,mkdirSync,readdirSync,lstatSync,readFileSync,writeFileSync,realpathSync,copyFileSync,renameSync,rmSync} from 'node:fs';
-import {join,resolve,relative,sep,isAbsolute,dirname} from 'node:path';
+import {join,resolve,relative,sep,isAbsolute,dirname,basename} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {homedir} from 'node:os';
 import {createBackup,sha256File} from './backup.mjs';
 import {assertServiceStopped,acquireServiceLock} from './service-lock.mjs';
+import {readPortableProjectIdentity} from '../packages/project-kit/project-identity.mjs';
 import {learningInventory} from '../packages/project-kit/foundation/learning-continuity.mjs';
 import {resolveSafeProjectPath} from '../packages/project-kit/safe-path.mjs';
 const DATA_ROOTS=['staging','academy-journal','foundation-journal','artifacts','evaluation-suites','telemetry-consent','queue'];
@@ -70,21 +71,30 @@ export function createLibrarySnapshot({dataDir,targetDir,installRoot=fileURLToPa
    excluded.push({scope:'local_data',path:n,reason:'unknown source preserved in place; not classified'});
   }
   const configDir=join(source,'projects');const configured=existsSync(configDir)?readdirSync(configDir).filter(n=>/^project-[a-f0-9]{16}\.json$/.test(n)).sort():[];
+  const configFingerprints=new Map();
   let db=null;
   try{
    if(existsSync(join(staging,'sqlite','events.sqlite')))db=new DatabaseSync(join(staging,'sqlite','events.sqlite'),{readOnly:true});
    for(const name of configured){
     const configPath=resolveSafeProjectPath(source,'projects/'+name,{allowMissingLeaf:false}).fullPath;
-    const config=JSON.parse(readFileSync(configPath,'utf8'));
+    const rawConfig=readFileSync(configPath,'utf8');configFingerprints.set(configPath,hash(rawConfig));
+    const config=JSON.parse(rawConfig);
     if(config.projectId!==name.slice(0,-5)||typeof config.root!=='string')throw Error('Invalid project config');
     const root=realpathSync(config.root);
     if(inside(root,source)||inside(source,root)||inside(root,target))throw Error('Project and snapshot/service roots overlap');
     if(!db)throw Error('Project inventory requires events snapshot');
     const inventory=learningInventory(db,config.projectId,root);
     for(const item of inventory.entries)capture(root,item.path,config.projectId,'projects/'+config.projectId+'/'+item.path);
-    projects.push({projectId:config.projectId,inventoryDigest:inventory.digest,files:inventory.entries.length,exclusions:inventory.excluded,config:{port:config.port??null,allowUnityBatchmode:config.allowUnityBatchmode===true},root});
+    const diskIdentity=readPortableProjectIdentity(root);
+    const hasIdentity=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='portable_project_identities'").get();
+    const dbIdentity=hasIdentity?db.prepare('SELECT project_uuid,identity_hash FROM portable_project_identities WHERE project_id=?').get(config.projectId):null;
+    if(dbIdentity&&diskIdentity&&(dbIdentity.project_uuid!==diskIdentity.projectUuid||dbIdentity.identity_hash!==diskIdentity.identityHash))throw Error('Project portable identity conflicts with snapshot database');
+    const uuid=dbIdentity?.project_uuid??diskIdentity?.projectUuid??config.projectUuid??null;
+    const portableBinding={projectId:config.projectId,projectUuid:uuid,identityHash:dbIdentity?.identity_hash??diskIdentity?.identityHash??(uuid?hash(JSON.stringify({schemaVersion:1,projectUuid:uuid})):null),legacyRootAliases:[...new Set([...(Array.isArray(config.legacyRootAliases)?config.legacyRootAliases.filter(x=>typeof x==='string'):[]),root])],rootBasename:basename(root),port:Number.isInteger(config.port)?config.port:47831,allowUnityBatchmode:config.allowUnityBatchmode===true,inventoryDigest:inventory.digest};
+    projects.push({projectId:config.projectId,inventoryDigest:inventory.digest,files:inventory.entries.length,exclusions:inventory.excluded,config:{port:config.port??null,allowUnityBatchmode:config.allowUnityBatchmode===true},portableBinding,root});
    }
    if(_beforeVerify)_beforeVerify();
+   for(const [path,expected] of configFingerprints)if(hash(readFileSync(path))!==expected)throw Error('Project configuration changed during snapshot');
    // Verify list and bytes after capture. A hook may append after this cut;
    // its original queue remains untouched and is never replaced on rollback.
    const nextPaths=DATA_ROOTS.flatMap(name=>enumerate(source,name,'local_data','local',false)).sort();
