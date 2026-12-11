@@ -16,10 +16,11 @@ import { createHash } from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {startTransferPortal} from '../scripts/library-transfer-portal.mjs';
 import { DatabaseSync } from 'node:sqlite';
+import {digest} from '../packages/domain/commands.mjs';
 import { openStore } from '../apps/local-service/store.mjs';
 import { openMissions } from '../apps/local-service/services/missions.mjs';
 import { openPortableProjectIdentities, rebindProjectRoot } from '../packages/project-kit/project-identity.mjs';
-import { exportLibraryBundle, importLibraryBundle } from '../packages/project-kit/portability/library-bundle.mjs';
+import { exportLibraryBundle, importLibraryBundle, inspectLibraryReconciliation, stageLibraryReconciliation } from '../packages/project-kit/portability/library-bundle.mjs';
 
 function makeSourceLibrary(baseDir) {
   const pc1Data = join(baseDir, 'pc1-data');
@@ -336,4 +337,46 @@ test('CLOSE-21: offline transfer portal uses exact preview, root bindings and au
   assert.notEqual(config.token,src.oldToken);assert.equal(JSON.stringify(receipt).includes(config.token),false);
   assert.equal((await send({action:'import',...input,confirm:true,previewHash:result.previewHash})).status,409);
  }finally{await portal.close();rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:100})}
+});
+
+
+test('N6.10–12: schema 44 preferences are preserved and reconciliation stages exact selected file pairs without touching clones',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-v6-n6-'));
+ try{
+  const src=makeSourceLibrary(dir),sourceDoc=join(src.pc1Root,'README.md');
+  writeFileSync(sourceDoc,'# From PC 1\n');
+  const store=openStore(join(src.pc1Data,'events.sqlite'));
+  let expected;
+  try{
+   const settings={autonomy:'balanced',efficiency:'balanced',theme:'arcane',nativeParallelWorkers:1,defaultModel:{modelId:'test-model',effort:'high'},specialistModels:[],taskModels:[]};
+   const body={projectId:src.pid,revision:1,settings,priorHash:'a'.repeat(64),reason:'private fixture',at:new Date().toISOString(),actor:'local-user'};
+   expected=digest(body);
+   store.db.prepare('INSERT INTO project_operational_settings VALUES(?,?,?,?)').run(src.pid,1,JSON.stringify(body),expected);
+  }finally{store.close();}
+  const bundleDir=join(dir,'bundle'),dataDir=join(dir,'target'),clone=join(dir,'clone');
+  mkdirSync(clone);writeFileSync(join(clone,'README.md'),'# Human PC 2 edits\n');
+  const exported=exportLibraryBundle({dataDir:src.pc1Data,targetDir:bundleDir});
+  assert.equal(exported.bundleManifest.operationalSettings['events.sqlite'].revisions,1);
+  assert.equal(JSON.stringify(exported.bundleManifest).includes('private fixture'),false);
+  const input={bundleDir,dataDir,rootOverrides:{[src.pid]:clone},requireEmptyDestination:true};
+  const preview=importLibraryBundle(input);
+  assert.equal(preview.ready,true);
+  assert.throws(()=>importLibraryBundle({...input,confirm:true,expectedManifestHash:'0'.repeat(64)}),/manifest changed/i);
+  const imported=importLibraryBundle({...input,confirm:true,expectedManifestHash:preview.bundleManifestHash});
+  assert.equal(imported.transferReceipt.operationalSettings['events.sqlite'].revisions,1);
+  const db=new DatabaseSync(join(dataDir,'events.sqlite'),{readOnly:true});
+  try{assert.equal(db.prepare('SELECT body_hash FROM project_operational_settings WHERE project_id=?').get(src.pid).body_hash,expected)}finally{db.close();}
+  const comparison=inspectLibraryReconciliation({bundleDir,dataDir}),row=comparison.files.find(x=>x.path==='README.md');
+  assert.equal(row.status,'different');
+  const reviewDir=join(dir,'review'),stage={bundleDir,dataDir,reviewDir,selection:[row.id],confirm:true,expectedPreviewHash:comparison.previewHash};
+  writeFileSync(join(clone,'README.md'),'# Changed after preview\n');
+  assert.throws(()=>stageLibraryReconciliation(stage),/changed|stale/i);
+  const updated=inspectLibraryReconciliation({bundleDir,dataDir});
+  const receipt=stageLibraryReconciliation({...stage,expectedPreviewHash:updated.previewHash});
+  assert.equal(receipt.cloneFilesModified,false);
+  assert.equal(readFileSync(join(reviewDir,'from-bundle',src.pid,'README.md'),'utf8'),'# From PC 1\n');
+  assert.equal(readFileSync(join(reviewDir,'from-clone',src.pid,'README.md'),'utf8'),'# Changed after preview\n');
+  assert.equal(readFileSync(join(clone,'README.md'),'utf8'),'# Changed after preview\n');
+  assert.equal(readFileSync(sourceDoc,'utf8'),'# From PC 1\n');
+ }finally{rmSync(dir,{recursive:true,force:true,maxRetries:10,retryDelay:50});}
 });
