@@ -27,7 +27,7 @@ import {
   preflightWritableTarget,
   withBoundedFileRetry
 } from '../scripts/file-ops-hardening.mjs';
-import { inspectOrphanLock, archiveOrphanLock, processFingerprint, isProcessAlive } from '../scripts/service-lock.mjs';
+import { inspectOrphanLock, archiveOrphanLock, processFingerprint, isProcessAlive, readLiveServiceLock } from '../scripts/service-lock.mjs';
 import { installCompanion, inspectCompanionState } from '../scripts/companion-install.mjs';
 import { inspectEnvironment, requestCooperativeCoreStop } from '../scripts/setup-runtime.mjs';
 import { buildWindowsInstaller, verifyWindowsPe64 } from '../scripts/release/build-installer.mjs';
@@ -231,8 +231,11 @@ test('M6: self-contained MagicArchive-Setup.exe supports verified install, short
     const lock=inspectOrphanLock(dataDir);
     if(!lock.present)return;
     if(lock.canArchive){archiveOrphanLock(dataDir,{expectedHash:lock.hash,confirm:true});return;}
-    const owner=lock.lock;
-    assert.ok(owner?.bootId&&owner.pid!==process.pid,'Expected isolated fixture Core owner');
+    // inspectOrphanLock intentionally exposes only a recovery summary, never
+    // the full owner. Re-read the current lock and bind it to this fixture's
+    // verified installer receipt before asking the Core to stop.
+    const owner=readLiveServiceLock(dataDir);
+    assert.ok(owner?.bootId&&owner.pid===startedCorePid&&owner.pid!==process.pid&&owner.pid===lock.pid&&owner.status==='live','Expected verified isolated fixture Core owner');
     const result=await requestCooperativeCoreStop({dataDir,port:owner.port,expectedBootId:owner.bootId,token:readFileSync(join(dataDir,'token'),'utf8').trim()});
     assert.equal(result.stopped,true,JSON.stringify(result));
     const deadline=Date.now()+15000;
