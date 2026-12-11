@@ -50,7 +50,7 @@ export function openPortableProjectIdentities(db){
  }};
 }
 function normRoot(p){const r=realpathSync(resolve(p));return process.platform==='win32'?r.toLowerCase():r;}
-export function rebindProjectRoot(db,{dataDir,projectId,newRoot,confirm=false,expectedProjectUuid=null,legacyRootAlias=null,rotateToken=true,materializeManifest=true,port=null}={}){
+export function rebindProjectRoot(db,{dataDir,projectId,newRoot,confirm=false,expectedProjectUuid=null,legacyRootAlias=null,legacyRootAliases=[],rotateToken=true,materializeManifest=true,port=null}={}){
  if(confirm!==true)fail('LOCAL_CONFIRMATION_REQUIRED','Official rebind requires explicit local confirmation');
  if(typeof projectId!=='string'||!/^project-[a-f0-9]{16}$/.test(projectId))fail('INVALID_INPUT','Valid canonical projectId (project-<16hex>) required');
  if(typeof newRoot!=='string'||!newRoot.trim())fail('INVALID_INPUT','Target root path required');
@@ -102,6 +102,8 @@ export function rebindProjectRoot(db,{dataDir,projectId,newRoot,confirm=false,ex
  const aliases=new Set(Array.isArray(prevCfg.legacyRootAliases)?prevCfg.legacyRootAliases:[]);
  if(typeof prevCfg.root==='string'&&prevCfg.root!==canonicalRoot)aliases.add(prevCfg.root);
  if(typeof legacyRootAlias==='string'&&legacyRootAlias!==canonicalRoot)aliases.add(legacyRootAlias);
+ if(!Array.isArray(legacyRootAliases)||legacyRootAliases.length>1000||legacyRootAliases.some(x=>typeof x!=='string'||x.length>4096))fail('INVALID_INPUT','Invalid root alias inventory');
+ for(const alias of legacyRootAliases)if(alias!==canonicalRoot)aliases.add(alias);
 
  const now=new Date().toISOString();
  db.exec('BEGIN IMMEDIATE');
