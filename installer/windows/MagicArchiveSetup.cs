@@ -89,7 +89,8 @@ namespace MagicArchive.Setup
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            if (opts.ContainsKey("library-transfer")) Application.Run(new LibraryTransferForm(opts));
+            if (opts.ContainsKey("advanced-workbench")) Application.Run(new AdvancedLocalForm(opts));
+            else if (opts.ContainsKey("library-transfer")) Application.Run(new LibraryTransferForm(opts));
             else Application.Run(new SetupMainForm(opts));
             return 0;
         }
@@ -519,6 +520,20 @@ namespace MagicArchive.Setup
                     try { Directory.Delete(tempExtracted, true); } catch { }
                 }
             }
+        }
+
+        internal static ProcessResult RunAdvancedLocal(Dictionary<string,string> opts, Dictionary<string,object> request)
+        {
+            string target=opts.ContainsKey("target")?Path.GetFullPath(opts["target"]):DefaultRuntimeDir();
+            string data=opts.ContainsKey("data")?Path.GetFullPath(opts["data"]):DefaultDataDir();
+            string script=LocateRuntimeScript("advanced-local.mjs",target);
+            if(script==null)return new ProcessResult{ExitCode=2,Stdout="",Stderr="Runtime de operações avançadas indisponível."};
+            var serializer=new JavaScriptSerializer{MaxJsonLength=32*1024*1024};
+            request["dataDir"]=data;
+            string uri=serializer.Serialize(new Uri(Path.GetFullPath(script)).AbsoluteUri);
+            // Fixed import, not caller-provided code. Local-only input is serialized on stdin.
+            string js="import {advancedCatalog,prepareAdvanced,runAdvanced} from "+uri+"; const chunks=[];let n=0;for await(const b of process.stdin){n+=b.length;if(n>1048576)throw Error('Request too large');chunks.push(b);}const q=JSON.parse(Buffer.concat(chunks).toString('utf8'));try{let out;if(q.mode==='catalog')out={actions:advancedCatalog()};else if(q.mode==='preview')out=prepareAdvanced(q);else if(q.mode==='execute')out=await runAdvanced(q);else throw Error('Unknown local mode');console.log(JSON.stringify(out));}catch(e){console.error(JSON.stringify({error:e.code??'ADVANCED_REJECTED',message:e.message}));process.exitCode=1;}";
+            return RunNodeCommand(new List<string>{"--input-type=module","-e",QuoteWin32Arg(js)},serializer.Serialize(request),Timeout.Infinite);
         }
 
         internal static ProcessResult RunNativeTransfer(Dictionary<string,string> opts, Dictionary<string,object> request)
@@ -1232,6 +1247,149 @@ namespace MagicArchive.Setup
         }
     }
 
+    public sealed class AdvancedLocalForm : Form
+    {
+        private readonly Dictionary<string,string> opts;
+        private readonly ComboBox groups,actions,projects;
+        private readonly FlowLayoutPanel fields;
+        private readonly TextBox output;
+        private readonly Label status;
+        private readonly Button prepare,execute,save;
+        private readonly List<Dictionary<string,object>> catalog=new List<Dictionary<string,object>>();
+        private readonly Dictionary<string,Control> inputs=new Dictionary<string,Control>();
+        private Dictionary<string,object> selected,preparedRequest;
+        private string previewHash;
+        private bool busy,filling,privateReceipt;
+        private sealed class Choice {
+            public string Id,Title;
+            public Choice(string id,string title){Id=id;Title=title;}
+            public override string ToString(){return Title;}
+        }
+        public AdvancedLocalForm(Dictionary<string,string> options)
+        {
+            opts=new Dictionary<string,string>(options);
+            Text="MagicArchive · Operações avançadas locais";Width=1020;Height=800;MinimumSize=new Size(760,580);StartPosition=FormStartPosition.CenterScreen;
+            var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(12)};
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,64));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,68));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent,45));layout.RowStyles.Add(new RowStyle(SizeType.Absolute,44));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute,36));layout.RowStyles.Add(new RowStyle(SizeType.Percent,55));Controls.Add(layout);
+            layout.Controls.Add(new Label{Dock=DockStyle.Fill,Text="Superfície local reservada ao criador. Consulte os registros atuais antes de preencher revisões e hashes. Escritas exigem prévia e confirmação; o Core mantém todos os gates. Não compartilhe descritores privados de pareamento."},0,0);
+            var top=new FlowLayoutPanel{Dock=DockStyle.Fill};projects=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=230};groups=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=180};actions=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=400};
+            top.Controls.Add(new Label{Text="Projeto",AutoSize=true});top.Controls.Add(projects);top.Controls.Add(new Label{Text="Área",AutoSize=true});top.Controls.Add(groups);top.Controls.Add(actions);layout.Controls.Add(top,0,1);
+            fields=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true};layout.Controls.Add(fields,0,2);
+            var bar=new FlowLayoutPanel{Dock=DockStyle.Fill};prepare=new Button{Text="Consultar / preparar prévia",AutoSize=true};execute=new Button{Text="Confirmar prévia exata",AutoSize=true,Enabled=false};save=new Button{Text="Salvar recibo local",AutoSize=true,Enabled=false};
+            bar.Controls.AddRange(new Control[]{prepare,execute,save});layout.Controls.Add(bar,0,3);
+            status=new Label{Dock=DockStyle.Fill,Text="Carregando catálogo local..."};layout.Controls.Add(status,0,4);
+            output=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,WordWrap=false,ScrollBars=ScrollBars.Both};layout.Controls.Add(output,0,5);
+            projects.SelectedIndexChanged+=(s,e)=>InvalidatePreview();groups.SelectedIndexChanged+=(s,e)=>FillActions();actions.SelectedIndexChanged+=(s,e)=>FillFields();
+            prepare.Click+=async(s,e)=>await Prepare();execute.Click+=async(s,e)=>await ExecutePrepared();save.Click+=(s,e)=>SaveReceipt();
+            FormClosing+=(s,e)=>{if(busy){e.Cancel=true;status.Text="Operação ativa; mantenha a janela aberta.";}};Shown+=async(s,e)=>await LoadCatalog();
+        }
+        private static JavaScriptSerializer Serializer(){return new JavaScriptSerializer{MaxJsonLength=32*1024*1024};}
+        private void InvalidatePreview(){if(filling)return;preparedRequest=null;previewHash=null;UpdateButtons();}
+        private void UpdateButtons(){projects.Enabled=groups.Enabled=actions.Enabled=fields.Enabled=!busy;prepare.Enabled=!busy&&selected!=null&&projects.SelectedItem!=null;execute.Enabled=!busy&&preparedRequest!=null&&previewHash!=null;save.Enabled=!busy&&!string.IsNullOrEmpty(output.Text)&&preparedRequest==null;}
+        private async Task<Dictionary<string,object>> Call(Dictionary<string,object> q){
+            var result=await Task.Run(()=>Program.RunAdvancedLocal(opts,q));
+            if(result.ExitCode!=0)throw new InvalidOperationException(string.IsNullOrEmpty(result.Stderr)?"Operação não confirmada.":result.Stderr);
+            return Serializer().Deserialize<Dictionary<string,object>>(result.Stdout);
+        }
+        private async Task LoadCatalog(){
+            busy=true;UpdateButtons();
+            try{
+                string data=opts.ContainsKey("data")?Path.GetFullPath(opts["data"]):Program.DefaultDataDir();
+                string configDir=Path.Combine(data,"projects");string pin=opts.ContainsKey("project-id")?opts["project-id"]:null;
+                if(Directory.Exists(configDir))foreach(string path in Directory.GetFiles(configDir,"project-*.json")){
+                    string id=Path.GetFileNameWithoutExtension(path);
+                    if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"^project-[a-f0-9]{16}$")||(pin!=null&&id!=pin))continue;
+                    projects.Items.Add(new Choice(id,id));
+                }
+                if(projects.Items.Count>0)projects.SelectedIndex=0;
+                var result=await Call(new Dictionary<string,object>{{"mode","catalog"}});
+                foreach(object item in (System.Collections.IEnumerable)result["actions"])catalog.Add((Dictionary<string,object>)item);
+                foreach(var a in catalog){string group=Convert.ToString(a["group"]);if(!groups.Items.Contains(group))groups.Items.Add(group);}
+                if(groups.Items.Count>0)groups.SelectedIndex=0;
+                status.Text=projects.Items.Count==0?"Nenhum projeto local autorizado encontrado.":"Escolha uma consulta ou operação.";
+            }catch(Exception ex){status.Text=ex.Message;}
+            finally{busy=false;UpdateButtons();}
+        }
+        private void FillActions(){
+            filling=true;actions.Items.Clear();
+            foreach(var a in catalog)if(Convert.ToString(a["group"])==Convert.ToString(groups.SelectedItem))actions.Items.Add(new Choice(Convert.ToString(a["id"]),Convert.ToString(a["title"])));
+            filling=false;if(actions.Items.Count>0)actions.SelectedIndex=0;else FillFields();
+        }
+        private void FillFields(){
+            filling=true;foreach(Control c in fields.Controls){}while(fields.Controls.Count>0){Control c=fields.Controls[0];fields.Controls.RemoveAt(0);c.Dispose();}
+            inputs.Clear();selected=null;var choice=actions.SelectedItem as Choice;
+            if(choice!=null)selected=catalog.Find(a=>Convert.ToString(a["id"])==choice.Id);
+            if(selected!=null)foreach(object item in (System.Collections.IEnumerable)selected["fields"]){
+                var f=(Dictionary<string,object>)item;string key=Convert.ToString(f["key"]),type=Convert.ToString(f["type"]);bool optional=Convert.ToBoolean(f["optional"]);
+                var row=new TableLayoutPanel{Width=Math.Max(630,fields.ClientSize.Width-32),Height=type=="json"||type=="text"?76:35,ColumnCount=2};
+                row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,220));row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+                row.Controls.Add(new Label{Text=key+" · "+(type=="json"?"JSON":type.StartsWith("enum=")?"opção":type)+(optional?" (opcional)":""),Dock=DockStyle.Fill},0,0);
+                Control editor;
+                if(type=="bool"||type.StartsWith("enum=")){
+                    var combo=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Top};if(optional)combo.Items.Add("");
+                    foreach(string v in type=="bool"?new string[]{"false","true"}:type.Substring(5).Split(','))combo.Items.Add(v);
+                    if(combo.Items.Count>0)combo.SelectedIndex=0;combo.SelectedIndexChanged+=(s,e)=>InvalidatePreview();editor=combo;
+                }else{
+                    var txt=new TextBox{Dock=DockStyle.Fill,Multiline=type=="json"||type=="text",ScrollBars=type=="json"||type=="text"?ScrollBars.Vertical:ScrollBars.None};txt.TextChanged+=(s,e)=>InvalidatePreview();editor=txt;
+                }
+                editor.AccessibleName=key;inputs[key]=editor;row.Controls.Add(editor,1,0);fields.Controls.Add(row);
+            }
+            filling=false;InvalidatePreview();
+        }
+        private Dictionary<string,object> Request(){
+            var values=new Dictionary<string,object>();var project=(Choice)projects.SelectedItem;
+            foreach(object item in (System.Collections.IEnumerable)selected["fields"]){
+                var f=(Dictionary<string,object>)item;string key=Convert.ToString(f["key"]),type=Convert.ToString(f["type"]);string v=inputs[key].Text.Trim();
+                if(v.Length==0&&Convert.ToBoolean(f["optional"]))continue;
+                if(v.Length==0)throw new InvalidOperationException("Preencha "+key);
+                if(type=="int"){long n;if(!long.TryParse(v,out n)||n<0)throw new InvalidOperationException("Número inválido: "+key);values[key]=n;}
+                else if(type=="bool")values[key]=v=="true";
+                else if(type=="json")values[key]=Serializer().DeserializeObject(v);
+                else values[key]=v;
+            }
+            return new Dictionary<string,object>{{"projectId",project.Id},{"action",selected["id"]},{"values",values}};
+        }
+        private async Task Prepare(){
+            if(busy||selected==null)return;InvalidatePreview();busy=true;privateReceipt=false;output.Clear();UpdateButtons();
+            try{
+                var q=Request();
+                if(Convert.ToString(selected["method"])=="GET"){
+                    q["mode"]="execute";var result=await Call(q);ShowResult(result);return;
+                }
+                q["mode"]="preview";var preview=await Call(q);
+                previewHash=Convert.ToString(preview["previewHash"]);preparedRequest=q;
+                // Pairing import contains a private descriptor: keep it only in local fields;
+                // confirmation must still be exact and bound to its digest.
+                if(Convert.ToString(q["action"])=="shared.import")output.Text="Importar descritor privado informado localmente.\r\nHash da prévia: "+previewHash;
+                else output.Text=Serializer().Serialize(preview);
+                status.Text="Revise os argumentos e o efeito. Nenhuma escrita foi realizada.";
+            }catch(Exception ex){status.Text=ex.Message;preparedRequest=null;previewHash=null;}
+            finally{busy=false;UpdateButtons();}
+        }
+        private async Task ExecutePrepared(){
+            if(busy||preparedRequest==null||previewHash==null)return;
+            var q=new Dictionary<string,object>(preparedRequest);string hash=previewHash;
+            if(MessageBox.Show("Confirma a operação "+Convert.ToString(selected["title"])+" no projeto "+Convert.ToString(q["projectId"])+"?\r\nPrévia: "+hash+"\r\nOs gates e revisões serão verificados pelo Core.","Confirmação local",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+            InvalidatePreview();busy=true;UpdateButtons();
+            try{q["mode"]="execute";q["expectedPreviewHash"]=hash;q["localConfirmed"]=true;var result=await Call(q);ShowResult(result);}
+            catch(Exception ex){status.Text="Efeito não confirmado. Consulte o estado antes de repetir. "+ex.Message;}
+            finally{busy=false;UpdateButtons();}
+        }
+        private void ShowResult(Dictionary<string,object> result){
+            privateReceipt=Convert.ToString(result["action"])=="shared.issue";
+            output.Text=Serializer().Serialize(result);status.Text=Convert.ToBoolean(result["ok"])?"Resposta recebida do Core. Consulte o estado real do recibo.":"Core recusou a solicitação. Revise o resultado.";
+        }
+        private void SaveReceipt(){
+            if(busy||string.IsNullOrWhiteSpace(output.Text))return;
+            if(privateReceipt&&MessageBox.Show("O descritor contém credenciais. Guarde em local privado e use canal seguro; não envie ao chat.","Recibo privado",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning)!=DialogResult.OK)return;
+            using(var dialog=new SaveFileDialog{Filter="JSON (*.json)|*.json",FileName=privateReceipt?"magicarchive-pairing.private.json":"magicarchive-receipt.json",OverwritePrompt=true}){
+                if(dialog.ShowDialog(this)==DialogResult.OK){try{string content=output.Text;if(privateReceipt){var receipt=Serializer().Deserialize<Dictionary<string,object>>(content);content=Serializer().Serialize(receipt["result"]);}File.WriteAllText(dialog.FileName,content,new UTF8Encoding(false));status.Text="Recibo salvo localmente.";}catch(Exception ex){status.Text=ex.Message;}}
+            }
+        }
+    }
+
     public sealed class LibraryTransferForm : Form
     {
         private readonly Dictionary<string,string> opts;
@@ -1479,7 +1637,7 @@ namespace MagicArchive.Setup
             _opts = opts ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Text = "MagicArchive · Central de manutenção";
             Width = 580;
-            Height = 630;
+            Height = 670;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(20, 22, 34);
             ForeColor = Color.FromArgb(236, 226, 198);
@@ -1508,12 +1666,13 @@ namespace MagicArchive.Setup
             var btnUpdates = new Button { Text = "Edições e estado da atualização", Location = new Point(24, 242), Width = 516, Height = 36 };
             var btnStop = new Button { Text = "Parar Core com segurança", Location = new Point(24, 286), Width = 248, Height = 36 };
             var btnTransfer = new Button { Text = "Transferir biblioteca (offline)", Location = new Point(292, 286), Width = 248, Height = 36 };
+            var btnAdvanced = new Button { Text = "Operações avançadas do criador", Location = new Point(24, 326), Width = 516, Height = 36 };
             _log = new TextBox
             {
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
-                Location = new Point(24, 334),
+                Location = new Point(24, 372),
                 Width = 516,
                 Height = 216,
                 BackColor = Color.FromArgb(14, 15, 24),
@@ -1565,7 +1724,8 @@ namespace MagicArchive.Setup
             };
             btnUpdates.Click += (s,e) => { using(var editions = new UpdateMaintenanceForm(_opts)) editions.ShowDialog(this); };
             btnTransfer.Click += (s,e)=>{using(var transfer=new LibraryTransferForm(_opts))transfer.ShowDialog(this);};
-            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, btnRecover, btnUpdates, btnStop, btnTransfer, _log });
+            btnAdvanced.Click+=(s,e)=>{using(var advanced=new AdvancedLocalForm(_opts))advanced.ShowDialog(this);};
+            Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, btnRecover, btnUpdates, btnStop, btnTransfer, btnAdvanced, _log });
         }
 
         private async Task RunActionAsync(string label, Func<ProcessResult> work)
