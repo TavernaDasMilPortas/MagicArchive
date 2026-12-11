@@ -1,6 +1,6 @@
-# N7.A.10 — Manutenção e portabilidade (checkpoint técnico)
+# N7.A.10 — Manutenção e portabilidade (encerramento técnico)
 
-11/12/2026. A.01–09 encerrados. A.10 não encerrado até aprovação da revisão cumulativa. A.11–15 não iniciados.
+11/12/2026. A.01–10 encerrados no escopo de implementação da fase A. A.11–15 não iniciados. O aceite humano e a homologação real da fase B permanecem pendentes.
 
 ## Cobertura normativa compartilhada
 A01–10 são IDs dos requisitos de operação/manutenção, não marcos N7.A.01–10. As evidências abaixo são testes selecionados observados na CI Ubuntu 48852221659 (job 150220420896, SHA 21b0e2b, sucesso), não aceite integral de cada requisito. A.07 possui evidência complementar de autoridade e caminhos; A.11 verificará distribuição, A.12 regressões, A.14 rastreabilidade. Instalação real em Windows, release privada real, agy/Unity real, transferência em dois PCs e revisão independente são B.
@@ -9,9 +9,9 @@ A01–10 são IDs dos requisitos de operação/manutenção, não marcos N7.A.01
 |---|---|---|
 | A01 | Manifesto de release com versões Core/Companion/UPM, canais, procedência e checklist de autorização em build-release/CI | release packager and updater verify SHA-256 and roll back on failed health check; RC pilot: verify exact package bytes, separate data, preserve unrelated workspace settings, deny overwrite |
 | A02 | Instaladores preservam configs, instalam Companion uma vez e registram descoberta por host | M6: Clean install differentiates complete vs partial on host_cli_not_found and enforces explicit consent & safe official handover without remote script dropper; M01: packaged Companion and workspace binding never imply host discovery |
-| A03 | UpdateCenter → check/download/stage/worker/restart/health/reload | portable update restarts a real service and preserves project knowledge; failed next boot rolls back; novo fence de worker pendente |
+| A03 | UpdateCenter → check/download/stage/worker/restart/health/reload | portable update restarts a real service and preserves project knowledge; failed next boot rolls back; fence de worker implementado em eca53a7 e aprovado na CI cumulativa |
 | A04 | Recovery offline, lock com identidade de processo, journal monotônico | RC.2: retention preserves active run state, restore checks live lock and swaps atomically; T-F06/F07: failed restore preserves divergent bytes, explicit recovery restores only matching targets; CLOSE-17: interrupted import journal preserves destination and rolls back with explicit confirmed preview |
-| A05 | Diagnóstico Node/Git/host/CLI/UPM e permissões com estados verified/documented/unknown | T-A05: probe distinguishes absent, failed, timeout and advertised capabilities without inference; M0.5: incompatible agy version (< 1.0.0) and core/companion version mismatch are explicitly flagged; novos estados pendentes |
+| A05 | Diagnóstico Node/Git/host/CLI/UPM e permissões com estados verified/documented/unknown | T-A05: probe distinguishes absent, failed, timeout and advertised capabilities without inference; M0.5: incompatible agy version (< 1.0.0) and core/companion version mismatch are explicitly flagged; novos estados implementados em eca53a7 e aprovados na CI cumulativa |
 | A06 | Envelope v2, evidence store, operações/outbox e IDs persistentes | T-A06/A08/F12: real HTTP/MCP broker, scoped idempotency, malformed nested input and v2 spoof denied; Durable Foundation worker: idempotency, isolation, dry run, atomic publication and interruption |
 | A07 | Migrações 7+, inventário de tabelas ad hoc, backup e compatibilidade | SQLite migrations upgrade v0.2 database transactionally while preserving existing events; backup manifest excludes credentials, restore verifies SHA-256 and rejects tampered backups; N6.10–12: schema 44 preferences are preserved and reconciliation stages exact selected file pairs without touching clones |
 | A08 | Centralizar scope e paths nas rotas novas e existentes sensíveis | T-A06/A08/F12: real HTTP/MCP broker, scoped idempotency, malformed nested input and v2 spoof denied; auditoria A.07 scope/path |
@@ -28,3 +28,10 @@ A01–10 são IDs dos requisitos de operação/manutenção, não marcos N7.A.01
 
 ## Gates finais
 CI cumulativa [48853095893](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48853095893) para SHA 8b9335b. Ainda em execução na consulta; não declarar sucesso antes dos jobs Windows, Ubuntu, Chromium e package. Não iniciar A.11 nesta rodada mesmo se A.10 concluir. Preservar toda evidência de falhas anteriores. Não alterar Fragmentos, instalar localmente, publicar release ou mesclar main. Sem testes humanos antes da fase B.
+
+
+## Aceite técnico — 11/12/2026
+- CI cumulativa [48853095893](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48853095893), SHA `8b9335b28331195cfe29f065619e31dcf3a9a925`: jobs Windows 150223547177, Ubuntu 150223547531 e package 150234790551 concluídos com sucesso; Chromium/Core/MCP/Git real executado com sucesso em Ubuntu; smoke do instalador sem host executado com sucesso em Windows; ZIP portátil construído e verificado com preparação de piloto. Release skipped, conforme escopo.
+- CI do checkpoint [48853271180](https://github.com/TavernaDasMilPortas/MagicArchive/actions/runs/48853271180), SHA `18473986447ddc93bd48c7df4137117a23d01ea2`: Windows, Ubuntu, Chromium/Core/MCP/Git, smoke do instalador e package também aprovados; release skipped.
+- O parágrafo anterior de gates conserva o estado histórico da consulta inicial; as duas execuções concluídas acima satisfazem seu gate de CI. A.10 encerrado tecnicamente; próximo marco A.11 (distribuição), em rodada separada. Não implica aceite integral dos requisitos transversais A01–A10, que continuam sujeitos às verificações A.11, A.12, A.14 e B indicadas na matriz.
+- Sem nova implementação de runtime nesta rodada de encerramento: evidências reais da CI foram verificadas e registradas. Sem release, merge, instalação em máquina do usuário ou alteração do Fragmentos. A revisão independente, Unity/agy real, GUI nativa real, transferência em dois PCs e instalação real em Windows continuam na fase B.
