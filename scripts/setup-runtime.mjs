@@ -10,7 +10,7 @@ import {
   renameSync,
   writeFileSync
 } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve, relative, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { installCompanion, inspectCompanionState } from './companion-install.mjs';
@@ -379,6 +379,10 @@ export async function requestCooperativeCoreStop({
 export async function runMaintenance({action,runtimeDir,dataDir,channel='stable',tag=null}={}){
   if(!runtimeDir||!dataDir||!['status','check','apply','stop','assert-stopped'].includes(action)||!['stable','experimental'].includes(channel))throw Error('INVALID_MAINTENANCE_REQUEST');
   const target=resolve(runtimeDir),data=resolve(dataDir);
+  const canonicalCandidate=path=>{let parent=path,tail=[];while(!existsSync(parent)){const next=dirname(parent);if(next===parent)throw Error('Cannot resolve maintenance path');tail.unshift(basename(parent));parent=next;}return resolve(realpathSync(parent),...tail);};
+  const t=canonicalCandidate(target),d=canonicalCandidate(data);
+  const inside=(a,b)=>{const rel=relative(a,b);return rel===''||(!isAbsolute(rel)&&rel!=='..'&&!rel.startsWith('..'+sep));};
+  if(inside(t,d)||inside(d,t))throw Error('RUNTIME_DATA_OVERLAP: preserve library outside the runtime');
   if(action==='assert-stopped'){assertServiceStopped(data,'runtime mutation');if(existsSync(join(data,'updates','update.lock')))throw Error('UPDATE_RECOVERY_REQUIRED');return {ok:true,stopped:true};}
   const {updateStatus,installedVersion,isUpdateActive}=await import('./auto-update.mjs');
   const job=updateStatus(data),lock=readLiveServiceLock(data);
