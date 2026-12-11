@@ -1,0 +1,769 @@
+{
+  "baseline": "52adbfd81b28b3380d29e7a42d5cbe08819da1b5",
+  "batch": 0,
+  "files": [
+    {
+      "path": "Transfer-MagicArchive-Library.cmd",
+      "blob": "f4d83d137881567f96cd5f1b16e9d48d45d39f0c",
+      "bytes": 420,
+      "lineCount": 13,
+      "imports": [],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/App.tsx",
+      "blob": "d3bbde7e1e3f53125766697214777a964be7e693",
+      "bytes": 32387,
+      "lineCount": 727,
+      "imports": [
+        "./api",
+        "./types",
+        "./world/camera",
+        "./world/generator",
+        "./world/model",
+        "./world/simulation",
+        "./components/AcademyPanel",
+        "./portal/NativeArcanePortal",
+        "./components/ConsecrationPanels",
+        "./components/ReviewWorkbench",
+        "./components/DiagnosticsPanel",
+        "./components/EntitiesPanel",
+        "./components/FoundationPanel",
+        "./components/GrimoiresPanel",
+        "./components/GuardiansPanel",
+        "./components/InboxPanel",
+        "./components/MissionPanel",
+        "./components/PersistentMissionsPanel",
+        "./components/shell/ActionBar",
+        "./components/shell/CommandSearch",
+        "./components/shell/Drawer",
+        "./components/shell/Header",
+        "./components/shell/UpdateCenter",
+        "./components/shell/Inspector",
+        "./components/shell/ReplayBar",
+        "./components/world/WorldViewport",
+        "./components/feedback/ErrorBoundary",
+        "./components/feedback/ActionCenterBanner"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/api",
+          "names": [
+            "ApiError",
+            "dashboardApi",
+            "getToken",
+            "subscribeEventStream"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/world/camera",
+          "names": [
+            "createInitialCamera",
+            "focusWorldPoint"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/world/generator",
+          "names": [
+            "buildLibraryWorld"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/world/model",
+          "names": [
+            "TILE_SIZE"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/world/simulation",
+          "names": [
+            "SimulationEngine"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/AcademyPanel",
+          "names": [
+            "AcademyPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/portal/NativeArcanePortal",
+          "names": [
+            "NativeArcanePortal"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/ConsecrationPanels",
+          "names": [
+            "ControlledExperimentsPanel",
+            "WorktreesPanel",
+            "ForgeUsesPanel",
+            "GlobalSummaryPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/ReviewWorkbench",
+          "names": [
+            "CatacombsPanel",
+            "ForgeToolsPanel",
+            "EvaluationReviewPanel",
+            "LearningReviewPanel",
+            "ScriptoriumPanel",
+            "GlobalGuildPanel",
+            "PromotionGatePanel",
+            "ForgeTrialsPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/DiagnosticsPanel",
+          "names": [
+            "DiagnosticsPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/EntitiesPanel",
+          "names": [
+            "EntitiesPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/FoundationPanel",
+          "names": [
+            "FoundationPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/GrimoiresPanel",
+          "names": [
+            "GrimoiresPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/GuardiansPanel",
+          "names": [
+            "GuardiansPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/InboxPanel",
+          "names": [
+            "InboxPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/MissionPanel",
+          "names": [
+            "MissionPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/PersistentMissionsPanel",
+          "names": [
+            "PersistentMissionsPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/shell/ActionBar",
+          "names": [
+            "ActionBar"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/shell/CommandSearch",
+          "names": [
+            "CommandSearch"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/shell/Drawer",
+          "names": [
+            "Drawer"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/shell/Header",
+          "names": [
+            "Header"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/shell/UpdateCenter",
+          "names": [
+            "UpdateCenter"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/shell/Inspector",
+          "names": [
+            "Inspector"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/shell/ReplayBar",
+          "names": [
+            "ReplayBar"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/world/WorldViewport",
+          "names": [
+            "WorldViewport"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/feedback/ErrorBoundary",
+          "names": [
+            "ErrorBoundary"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/components/feedback/ActionCenterBanner",
+          "names": [
+            "ActionCenterBanner"
+          ]
+        }
+      ],
+      "exports": [
+        "App"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/portal/NativeArcanePortal.tsx",
+      "blob": "766dee53d465e0d7706bad234e2da11942157738",
+      "bytes": 409,
+      "lineCount": 7,
+      "imports": [
+        "../ui/ArcaneShell",
+        "../ui/arcane.css",
+        "../transport/index.ts"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/ArcaneShell",
+          "names": [
+            "ArcaneShell"
+          ]
+        }
+      ],
+      "exports": [
+        "NativeArcanePortalProps",
+        "NativeArcanePortal"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/portal/human-intent.ts",
+      "blob": "aba9eb368ad03611d3ce9bb04a012b6f214be356",
+      "bytes": 6935,
+      "lineCount": 77,
+      "imports": [
+        "../transport/index.ts"
+      ],
+      "unresolved": [],
+      "namedImports": [],
+      "exports": [
+        "IntentSummary",
+        "mountTaskAuthorityCard"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/portal/legacyFixtureEntry.ts",
+      "blob": "5787e78e0218066baf2a37c504629636390778f3",
+      "bytes": 449,
+      "lineCount": 16,
+      "imports": [
+        "./portalApp.ts",
+        "../transport/index.ts"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/portal/portalApp.ts",
+          "names": [
+            "mountNativeArcanePortal"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/transport/index.ts",
+          "names": [
+            "McpAppTransport"
+          ]
+        }
+      ],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/portal/portalApp.ts",
+      "blob": "337bd3a2d5abcb2878848a574a33bdcc2d321b06",
+      "bytes": 75322,
+      "lineCount": 1547,
+      "imports": [
+        "../world/camera.ts",
+        "../world/hitTest.ts",
+        "../world/model.ts",
+        "../transport/index.ts",
+        "./human-intent.ts"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/world/camera.ts",
+          "names": [
+            "createInitialCamera",
+            "clampCameraToLayout",
+            "screenToWorld",
+            "zoomAtScreenPoint",
+            "panCameraByScreenDelta",
+            "getSemanticLod"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/world/hitTest.ts",
+          "names": [
+            "hitTestWorld"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/transport/index.ts",
+          "names": [
+            "McpAppTransport"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/portal/human-intent.ts",
+          "names": [
+            "mountTaskAuthorityCard"
+          ]
+        }
+      ],
+      "exports": [
+        "PortalSurface",
+        "PortalUiState",
+        "ActivationSummaryPayload",
+        "PortalPayload",
+        "derivePortalUiState",
+        "mountNativeArcanePortal",
+        "screenToWorld"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/portal/portalEntry.ts",
+      "blob": "d38fc340eeed69837ac85c6d5dae63849d0c5663",
+      "bytes": 404,
+      "lineCount": 6,
+      "imports": [
+        "./NativeArcanePortal"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/portal/NativeArcanePortal",
+          "names": [
+            "NativeArcanePortal"
+          ]
+        }
+      ],
+      "exports": [],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/transport/index.ts",
+      "blob": "86d3251dbad40f9dd37f4db2267b2605d5a95116",
+      "bytes": 30651,
+      "lineCount": 454,
+      "imports": [
+        "../../../../packages/mcp-server/portal-projection.mjs"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "packages/mcp-server/portal-projection.mjs",
+          "names": [
+            "portalSnapshotAsync"
+          ]
+        }
+      ],
+      "exports": [
+        "PortalSessionState",
+        "HostThemeVariables",
+        "PortalTransport",
+        "McpAppTransport",
+        "LocalHttpTransport"
+      ],
+      "reexports": false,
+      "findings": [
+        {
+          "line": 449,
+          "excerpt": "window.open(target.href, '_blank', 'noopener');"
+        }
+      ]
+    },
+    {
+      "path": "apps/dashboard/src/ui/ArcaneShell.tsx",
+      "blob": "56bff8dafa35a40fa3ce5a5b1b29e36d59bcc8fe",
+      "bytes": 25440,
+      "lineCount": 132,
+      "imports": [
+        "../portal/portalApp",
+        "../transport/index",
+        "./model",
+        "./ExpeditionPanel",
+        "./FoundationWorkbench",
+        "./LearningWorkbench",
+        "./ExtrasWorkbench",
+        "./MaintenanceWorkbench",
+        "./SettingsWorkbench",
+        "./DiagnosticsWorkbench",
+        "./ObservatoryWorkbench",
+        "./ChronicleWorkbench",
+        "./LibraryWorkbench",
+        "./DomainDecision",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/portal/portalApp",
+          "names": [
+            "mountNativeArcanePortal"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/transport/index",
+          "names": [
+            "LocalHttpTransport",
+            "McpAppTransport"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "decodeDesk",
+            "groups",
+            "pages",
+            "pageForSurface",
+            "pageForItem",
+            "label"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/ExpeditionPanel",
+          "names": [
+            "ExpeditionPanel"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/FoundationWorkbench",
+          "names": [
+            "FoundationWorkbench"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/LearningWorkbench",
+          "names": [
+            "LearningWorkbench"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/ExtrasWorkbench",
+          "names": [
+            "ExtrasWorkbench"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/MaintenanceWorkbench",
+          "names": [
+            "MaintenanceWorkbench"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/SettingsWorkbench",
+          "names": [
+            "SettingsWorkbench"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/DiagnosticsWorkbench",
+          "names": [
+            "DiagnosticsWorkbench"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/ObservatoryWorkbench",
+          "names": [
+            "ObservatoryWorkbench"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/ChronicleWorkbench",
+          "names": [
+            "ChronicleWorkbench"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/LibraryWorkbench",
+          "names": [
+            "LibraryWorkbench"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/DomainDecision",
+          "names": [
+            "DomainDecision"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Panel",
+            "Notice",
+            "Metric",
+            "Status",
+            "ItemList",
+            "Dialog"
+          ]
+        }
+      ],
+      "exports": [
+        "ArcaneShell"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/ChronicleWorkbench.tsx",
+      "blob": "4a7a4f69d95738e02160de4a8835b736874e2ea5",
+      "bytes": 6831,
+      "lineCount": 26,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap",
+            "label"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Panel",
+            "Notice",
+            "Status"
+          ]
+        }
+      ],
+      "exports": [
+        "ChronicleWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/DiagnosticsWorkbench.tsx",
+      "blob": "af1e0447a20303f898e35a146d37aefe983f1ff1",
+      "bytes": 10339,
+      "lineCount": 40,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap",
+            "label"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Panel",
+            "Notice",
+            "Status",
+            "Dialog"
+          ]
+        }
+      ],
+      "exports": [
+        "DiagnosticsWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/DomainDecision.tsx",
+      "blob": "7fbee6e1311bf1687584fe889f22d004d85780fc",
+      "bytes": 7565,
+      "lineCount": 42,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Notice"
+          ]
+        }
+      ],
+      "exports": [
+        "DomainDecision"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/ExpeditionPanel.tsx",
+      "blob": "a950e0851fbea746da58a50d067aa92f366e0442",
+      "bytes": 19504,
+      "lineCount": 65,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components",
+        "./DomainDecision"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Notice",
+            "Panel",
+            "Status"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/DomainDecision",
+          "names": [
+            "DomainDecision"
+          ]
+        }
+      ],
+      "exports": [
+        "ExpeditionPanel"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/ExtrasWorkbench.tsx",
+      "blob": "b62cebf0b000015c6117d08538ee8f2d148bd072",
+      "bytes": 9225,
+      "lineCount": 26,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components",
+        "./MaintenanceWorkbench"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Panel",
+            "Notice",
+            "Status"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/MaintenanceWorkbench",
+          "names": [
+            "MaintenanceWorkbench"
+          ]
+        }
+      ],
+      "exports": [
+        "ExtrasWorkbench"
+      ],
+      "reexports": false,
+      "findings": []
+    },
+    {
+      "path": "apps/dashboard/src/ui/FoundationEvolutionPanel.tsx",
+      "blob": "bdfda9329e2b1ac2c506febec9d875f9fb43efba",
+      "bytes": 6713,
+      "lineCount": 33,
+      "imports": [
+        "../transport/index",
+        "./model",
+        "./components"
+      ],
+      "unresolved": [],
+      "namedImports": [
+        {
+          "from": "apps/dashboard/src/ui/model",
+          "names": [
+            "unwrap"
+          ]
+        },
+        {
+          "from": "apps/dashboard/src/ui/components",
+          "names": [
+            "Button",
+            "Notice",
+            "Panel"
+          ]
+        }
+      ],
+      "exports": [
+        "FoundationEvolutionPanel"
+      ],
+      "reexports": false,
+      "findings": []
+    }
+  ]
+}
