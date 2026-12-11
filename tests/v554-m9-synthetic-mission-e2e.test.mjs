@@ -163,6 +163,29 @@ test('M9: full synthetic pilot mission over live MCP stdio + Core HTTP succeeds 
     assert.deepEqual(await mcp.callTool('record_mission_strategy',strategyInput),strategy);
     const strategies=await mcp.callTool('list_mission_strategy',{missionId:m.missionId});
     assert.equal(strategies.items.filter(x=>x.eventId===strategy.eventId).length,1);
+    // Handoff is a real project-bound HTTP receipt, not a native agent dispatch.
+    const handoffUrl=`http://127.0.0.1:${port}/api/v1/missions/${m.missionId}/handoff?project=${pid}`;
+    const readHandoff=async()=>{const r=await fetch(handoffUrl,{headers:{Authorization:'Bearer '+token}});assert.equal(r.status,200);return r.json()};
+    const postHandoff=(credential,input,key)=>fetch(handoffUrl,{method:'POST',headers:{Authorization:'Bearer '+credential,'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify(input)});
+    const prepared=await readHandoff();
+    assert.equal(prepared.state,'prepared');
+    assert.equal(prepared.projectId,pid);
+    assert.equal(prepared.missionId,m.missionId);
+    assert.equal(prepared.planHash,m.plan.hash);
+    const copyInput={expectedRevision:m.revision,expectedHandoffId:prepared.handoffId,action:'copied'};
+    assert.equal((await postHandoff(token,copyInput,'agent-copy')).status,403);
+    assert.equal((await postHandoff(adminToken,{...copyInput,action:'dispatched'},'fake-dispatch')).status,403);
+    const copiedResponse=await postHandoff(adminToken,copyInput,'e2e-copy');
+    assert.equal(copiedResponse.status,201);
+    const copied=await copiedResponse.json();
+    assert.equal(copied.state,'copied');
+    assert.equal(copied.hostDispatched,false);
+    assert.equal(copied.hostAcknowledged,false);
+    assert.equal(copied.executionAuthorized,false);
+    const copyRetry=await postHandoff(adminToken,copyInput,'e2e-copy');
+    assert.equal(copyRetry.status,201);
+    assert.deepEqual(await copyRetry.json(),copied);
+    assert.equal((await mcp.callTool('resume_mission',{missionId:m.missionId})).mission.revision,m.revision);
     // Edit file in scope + verify with sugerir_verificadores + executar_verificador using recommendedScope
     writeFileSync(join(root, 'Assets', 'Tools', 'SynthTool', 'Editor', 'SynthWindow.cs'), finalWindow);
     const checks = await mcp.callTool('sugerir_verificadores', { paths: ['Assets/Tools/SynthTool/Editor/SynthWindow.cs'], detailed: true, closing: true });
@@ -225,6 +248,8 @@ test('M9: full synthetic pilot mission over live MCP stdio + Core HTTP succeeds 
     // 4. Refresh baseline -> review -> check exact file criterion -> implemented
     m = await mcp.callTool('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'review', reason: 'Review edits', idempotencyKey: 'e2e-rev-1' });
     m = await mcp.callTool('revise_mission_plan', { missionId: m.missionId, expectedRevision: m.revision, expectedVersion: 1, reason: 'Refresh baseline after SynthWindow edit', idempotencyKey: 'e2e-plan-2', plan });
+    assert.equal((await postHandoff(adminToken,copyInput,'e2e-stale-copy')).status,409);
+    assert.notEqual((await readHandoff()).handoffId,prepared.handoffId);
     m = await mcp.callTool('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'executing', reason: 'Re-enter execution for check', idempotencyKey: 'e2e-exec-2' });
     m = await mcp.callTool('transition_mission', { missionId: m.missionId, expectedRevision: m.revision, targetState: 'review', reason: 'Check exact criterion', idempotencyKey: 'e2e-rev-2' });
     const chk = await mcp.callTool('check_mission_criterion', { missionId: m.missionId, expectedRevision: m.revision, planVersion: 2, taskId: 'synth-m1', criterionId: 'c-file', idempotencyKey: 'e2e-chk' });
@@ -277,6 +302,7 @@ test('M9: full synthetic pilot mission over live MCP stdio + Core HTTP succeeds 
     assert.equal(archived.state,'archived');
     const retained=await mcp.callTool('resume_mission',{missionId:m.missionId});
     assert.equal(retained.mission.state,'archived');
+    assert.equal((await fetch(handoffUrl,{headers:{Authorization:'Bearer '+token}})).status,422);
     assert.equal(retained.mission.plan.hash,archived.plan.hash);
     const history=await mcp.callTool('list_mission_strategy',{missionId:m.missionId});
     assert.equal(history.items.filter(x=>x.eventId===strategy.eventId).length,1);
