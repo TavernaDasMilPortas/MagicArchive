@@ -322,6 +322,7 @@ namespace MagicArchive.Setup
             string tempExtracted = null;
             string source = null;
             string backupDir = null;
+            bool preserveRecovery = false;
             bool targetExistedBefore = Directory.Exists(target);
             string journalPath = Path.Combine(dataDir, "setup-journal.json");
 
@@ -458,32 +459,37 @@ namespace MagicArchive.Setup
                 }
                 catch (Exception ex)
                 {
-                    // Transactional rollback of runtime directory preserving user dataDir
-                    if (backupDir != null && Directory.Exists(backupDir))
+                    bool restored = false;
+                    try
                     {
-                        try
+                        if (backupDir != null && Directory.Exists(backupDir))
                         {
                             if (Directory.Exists(target)) Directory.Delete(target, true);
                             CopyTreeRaw(backupDir, target);
+                            string restoredManifestError;
+                            restored = VerifyManifestDetailed(target, out restoredManifestError) == 0;
                         }
-                        catch { }
+                        else if (!targetExistedBefore)
+                        {
+                            if (Directory.Exists(target)) Directory.Delete(target, true);
+                            restored = !Directory.Exists(target);
+                        }
+                        else if (pendingOps.Count == 0) restored = true;
                     }
-                    else if (!targetExistedBefore && Directory.Exists(target))
-                    {
-                        try { Directory.Delete(target, true); } catch { }
-                    }
-                    WriteSetupJournal(journalPath, "rolled_back", source, target);
+                    catch { restored = false; }
+                    preserveRecovery = !restored;
+                    WriteSetupJournal(journalPath, restored ? "rolled_back" : "recovery_required", source, target);
                     return new ProcessResult
                     {
                         ExitCode = 1,
                         Stdout = "",
-                        Stderr = "{\"ok\":false,\"action\":\"install\",\"rolledBack\":true,\"error\":\"" + EscapeJson(ex.Message) + "\"}"
+                        Stderr = "{\"ok\":false,\"action\":\"install\",\"rolledBack\":" + (restored ? "true" : "false") + ",\"recoveryRequired\":" + (restored ? "false" : "true") + ",\"backup\":\"" + EscapeJson(backupDir ?? "") + "\",\"error\":\"" + EscapeJson(ex.Message) + "\"}"
                     };
                 }
             }
             finally
             {
-                if (backupDir != null && Directory.Exists(backupDir))
+                if (!preserveRecovery && backupDir != null && Directory.Exists(backupDir))
                 {
                     try { Directory.Delete(backupDir, true); } catch { }
                 }
