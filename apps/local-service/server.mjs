@@ -686,6 +686,30 @@ const server = createServer(async (req, res) => {
       const gui=await openPortalLocalWindow({installRoot,dataDir:data,projectId:project,section:a.section,intentId:a.intentId??null,rootPath:conf.root,action:a.action??null,proposalHash:a.proposalHash??null});
       return json(res,200,{projectId:project,section:a.section,...gui,operationPerformed:false,scope:'local_confirmation_only'});
     }
+    if(req.method==='POST'&&u.pathname==='/api/v1/portal/extras-action'){
+      if(demo||!conf)return json(res,403,{error:'Registered real project required'});
+      const ctx={projectId:project,kind:'project_agent',principalId:'agent:'+project};
+      const a=assertShape(await body(req),['action','payload']),p=a.payload;
+      const paths=v=>{if(!Array.isArray(v)||!v.length||v.length>32||v.some(x=>typeof x!=='string'||!x.trim()||x.length>1024))throw new CommandError('INVALID_INPUT','Bounded relative paths required');return v};
+      switch(a.action){
+        case 'researchRead':assertShape(p,['researchId']);return json(res,200,scriptorium.read(ctx,p.researchId));
+        case 'researchRequest':return json(res,201,scriptorium.enqueue(ctx,p));
+        case 'operationRead':assertShape(p,['operationId']);return json(res,200,operations.getOperation(ctx,p.operationId));
+        case 'operationInspect':assertShape(p,['paths','idempotencyKey']);return json(res,202,operations.submitOperation(ctx,{kind:'workspace.inspect',input:{paths:paths(p.paths)}},p.idempotencyKey));
+        case 'operationCancel':assertShape(p,['operationId','expectedRevision']);return json(res,200,operations.cancelOperation(ctx,p.operationId,p.expectedRevision));
+        case 'checkerSuggest':assertShape(p,['paths','detailed','risk','closing'],['paths']);return json(res,200,suggestCheckersWithReasons(paths(p.paths),{risk:p.risk,closing:p.closing===true,projectRoot:conf.root}));
+        case 'checkerRun':{
+          assertShape(p,['id','scope','timeoutMs'],['id']);const def=getChecker(p.id);
+          if(def.sideEffects!=='read-only')return json(res,403,{error:'Only static read-only checker is available in this surface'});
+          const scope=p.scope===undefined?[]:paths(p.scope);
+          if(p.timeoutMs!==undefined&&(!Number.isInteger(p.timeoutMs)||p.timeoutMs<500||p.timeoutMs>180000))return json(res,400,{error:'Invalid checker timeout'});
+          const result=await runChecker(conf.root,def.checkerId,{projectId:project,scope,timeoutMs:p.timeoutMs,authorizedByUserConfig:false,allowEditorSideEffects:false});
+          publish({eventId:randomUUID(),projectId:project,eventType:'checker.completed',sessionId:'checker',runId:result.executionId,agentDefinitionId:'guild.guardian',source:'checker',payload:result,evidenceRefs:result.evidenceRefs});
+          return json(res,200,{...result,checkpointValidated:false,validationReason:'Standalone observation; no checkpoint bound'});
+        }
+        default:return json(res,400,{error:'Unsupported extras action'});
+      }
+    }
     if(req.method==='GET'&&u.pathname==='/api/v1/portal/extras'){
       if(demo||!conf)return json(res,403,{error:'Registered real project required'});
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
