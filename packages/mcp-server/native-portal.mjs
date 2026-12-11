@@ -29,6 +29,7 @@ export const APP_ONLY_PORTAL_TOOL_NAMES = [
   'portal_chronicle_action',
   'portal_observatory_report',
   'portal_get_operational_settings',
+  'portal_open_maintenance',
   'portal_diagnostic_action',
    'portal_request_task_authority',
   'portal_get_human_intent',
@@ -69,6 +70,7 @@ export function appOnlyPortalTools(projectId) {
   const pin = { type: 'string', enum: [projectId], description: 'Pinned authorized project ID.' };
   const appMeta = { ui: { visibility: ['app'] } };
   return [
+    {name:'portal_open_maintenance',description:'Open trusted Windows maintenance center; no operation is authorized or performed by this launcher.',inputSchema:{type:'object',properties:{expectedProjectId:pin},required:['expectedProjectId'],additionalProperties:false},_meta:appMeta},
     {name:'portal_diagnostic_action',description:'Read project diagnostics or run explicit bounded version/help or database probe. No repair or arbitrary command.',inputSchema:{type:'object',properties:{expectedProjectId:pin,action:{type:'string',enum:['report','host','database']}},required:['expectedProjectId','action'],additionalProperties:false},_meta:appMeta},
     {name:'portal_get_operational_settings',description:'Read project settings. Mutations require the existing local human intent broker.',inputSchema:{type:'object',properties:{expectedProjectId:pin},required:['expectedProjectId'],additionalProperties:false},_meta:appMeta},
     {name:'portal_observatory_report',description:'Read honest project metrics and explicitly attributed mission records.',inputSchema:{type:'object',properties:{expectedProjectId:pin,missionId:{type:'string',maxLength:128}},required:['expectedProjectId'],additionalProperties:false},_meta:appMeta},
