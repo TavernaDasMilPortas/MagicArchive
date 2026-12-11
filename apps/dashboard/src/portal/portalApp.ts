@@ -1099,7 +1099,7 @@ export function mountNativeArcanePortal(
         roomItems.append(makeCard('Missão selecionada', `${sm.title ?? ''} · ${sm.state ?? 'ativa'} · plano v${sm.planVersion ?? 1}${criteriaLines.length ? ' · ' + criteriaLines.join(' | ') : ''}`));
         // N1 vertical slice: request/observe the real canonical task grant.
         // No iframe approval, and no controls when the baseline is unknown/stale.
-        if(transport.mode==='mcp_app'&&pinnedProject&&typeof sm.id==='string'&&sm.baselineChanged===false&&!['archived','validated','cancelled'].includes(sm.state??'')){
+        if(pinnedProject&&typeof sm.id==='string'&&sm.baselineChanged===false&&!['archived','validated','cancelled'].includes(sm.state??'')){
           for(const task of sm.tasks??[]){
             const node=mountTaskAuthorityCard({transport,projectId:pinnedProject,missionId:sm.id,taskId:task.id,title:task.title??task.id,initialIntent:task.intent??null,stillCurrent:()=>!destroyed&&activeSurface==='open_arcane_missions'&&pinnedProject===d.projectId&&selectedMissionId===sm.id});
             roomItems.append(node);
