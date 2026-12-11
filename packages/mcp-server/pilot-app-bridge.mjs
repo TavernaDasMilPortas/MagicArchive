@@ -268,7 +268,7 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_get_preview_artifact: new Set(['expectedProjectId', 'path', 'expectedProposalHash', 'expectedPreviewHash', 'offset', 'limit']),
   portal_get_job_status: new Set(['expectedProjectId', 'jobId', 'includeResult']),
   portal_request_local_consent: new Set(['expectedProjectId', 'workspaceRoot', 'action', 'proposalHash']),
-  portal_open_maintenance:new Set(['expectedProjectId']),
+  portal_open_maintenance:new Set(['expectedProjectId','section']),
   portal_diagnostic_action:new Set(['expectedProjectId','action']),
   portal_get_operational_settings:new Set(['expectedProjectId']),
   portal_observatory_report:new Set(['expectedProjectId','missionId']),
@@ -283,15 +283,16 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_open_human_intent:new Set(['expectedProjectId','intentId'])
 };
 const openMaintenanceWindows=new Map();
-async function launchMaintenanceWindow({installRoot,dataDir}) {
+async function launchMaintenanceWindow({installRoot,dataDir,section='maintenance'}) {
+  if(!['maintenance','transfer'].includes(section))return {launched:false,reason:'invalid_section'};
   if(process.platform!=='win32')return {launched:false,reason:'non_windows'};
   if(process.env.MAGICARCHIVE_NO_GUI_SPAWN==='1'||process.env.NODE_TEST_CONTEXT)return {launched:false,reason:'test_suppressed'};
   const exe=findInstalledSetupExe(installRoot,dataDir);
   if(!exe||!installRoot||!dataDir)return {launched:false,reason:'setup_unavailable'};
-  const key=resolve(dataDir);
+  const data=resolve(dataDir),key=data+':'+section;
   if(openMaintenanceWindows.has(key))return {launched:true,reason:'window_already_requested'};
   try {
-    const child=spawn(exe,['--maintenance-center','--target',resolve(installRoot),'--data',key],{detached:true,stdio:'ignore',windowsHide:false,shell:false});
+    const child=spawn(exe,[section==='transfer'?'--library-transfer':'--maintenance-center','--target',resolve(installRoot),'--data',data],{detached:true,stdio:'ignore',windowsHide:false,shell:false});
     openMaintenanceWindows.set(key,child);
     child.once('exit',()=>openMaintenanceWindows.delete(key));
     const launched=await new Promise(done=>{child.once('spawn',()=>done(true));child.once('error',()=>{openMaintenanceWindows.delete(key);done(false)});});
@@ -640,8 +641,9 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
   switch (name) {
     case 'portal_open_maintenance': {
       if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
-      const gui=await launchMaintenanceWindow({installRoot:opts.installRoot,dataDir:verified.data??opts.bootstrapDataDir});
-      const payload={projectId:pinned,...gui,operationPerformed:false,scope:'installation_global_local_confirmation'};
+      const section=args.section??'maintenance';if(!['maintenance','transfer'].includes(section))throw Error('INVALID_MAINTENANCE_SECTION');
+      const gui=await launchMaintenanceWindow({installRoot:opts.installRoot,dataDir:verified.data??opts.bootstrapDataDir,section});
+      const payload={projectId:pinned,...gui,section,operationPerformed:false,scope:'installation_global_local_confirmation'};
       return {content:[{type:'text',text:JSON.stringify(payload)}],structuredContent:payload};
     }
     case 'portal_get_current_task_intent': {
