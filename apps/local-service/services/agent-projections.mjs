@@ -6,6 +6,7 @@ import {digest,fail} from '../../../packages/domain/commands.mjs';
 import {resolveSafeProjectPath} from '../../../packages/project-kit/safe-path.mjs';
 import {corePolicyVersion,corePolicyDigest} from './policy.mjs';
 import {identifier} from '../../../packages/domain/missions.mjs';
+import {currentLocalAgentDefinition} from '../../../packages/domain/mages.mjs';
 import {previewAgentMaterialization,applyAgentMaterialization,rollbackAgentMaterialization,listAgentMaterializations} from '../../../packages/adapter-antigravity/agent-materializer.mjs';
 export function openAgentProjections({rootFor,catalogFor,dataDir}){
  function project(ctx,user=false){
@@ -16,8 +17,7 @@ export function openAgentProjections({rootFor,catalogFor,dataDir}){
  function list(ctx){return listAgentMaterializations({dataDir,projectId:project(ctx)})}
  function prepare(ctx,targetId){
   const p=project(ctx),r=root(p),id=identifier(targetId);
-  const entry=catalogFor(p).find(x=>x.id===id&&(x.state??'active')==='active'&&!['retired','historical','superseded','quarantined'].includes(x.lifecycleState)&&x.routingEligible!==false);
-  const d=entry?.definition;
+  const d=currentLocalAgentDefinition(catalogFor(p),p,id);
   if(!d||d.scope!=='local'||d.projectId!==p||d.artifactKind!=='agent_definition'||!d.executableMage)fail('POLICY_DENIED','Active local agent definition required',403);
   const previous=list(ctx).filter(x=>x.definitionId===id&&x.hostProjectionSurface==='.agents/agents').at(-1);
   if(previous&&['materialization_intent','recovery_required','rollback_intent'].includes(previous.state))fail('RECOVERY_REQUIRED','Recover previous projection before writing',409);

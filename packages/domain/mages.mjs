@@ -53,6 +53,19 @@ export function buildAgentDefinition(entry, { projectId = null } = {}) {
   };
 }
 
+// Exact current local execution/projection authority. Contextual ranking is
+// advisory and may choose among versions; an effect must never resolve an
+// ambiguous, disabled, foreign, or mismatched identity by array order.
+export function currentLocalAgentDefinition(entries,projectId,definitionId){
+  if(!Array.isArray(entries)||typeof definitionId!=='string'||!definitionId||typeof projectId!=='string'||!projectId)return null;
+  const folded=definitionId.toLowerCase();
+  const candidates=entries.filter(e=>typeof e?.id==='string'&&e.id.toLowerCase()===folded&&e.definition?.scope==='local'&&e.definition?.projectId===projectId);
+  if(candidates.length!==1)return null;
+  const e=candidates[0],d=e.definition;
+  if(e.id!==definitionId||d.id!==definitionId||e.projectId!=null&&e.projectId!==projectId||['global','general'].includes(e.scope)||(e.state??'active')!=='active'||['retired','historical','superseded','quarantined','disabled'].includes(e.lifecycleState)||e.routingEligible===false||d.artifactKind!=='agent_definition'||d.executableMage!==true)return null;
+  return d;
+}
+
 export function buildAgentProjection(definition, entry, { diskSkillExists = false, diskAgentExists = false, hostDiscovered = null } = {}) {
   const hostSurface = definition.artifactKind === 'skill_only'
     ? 'skill_manifest'

@@ -22,7 +22,7 @@ function fixture(){
  const db=new DatabaseSync(':memory:');applyMigrations(db);
  const entry={id:'mage-combat',scope:'project',projectId,role:'specialist',entityKind:'agent_definition',executionMode:'specialist_definition',paths:['Assets/Combat'],state:'active'};
  entry.definition=buildAgentDefinition(entry,{projectId});
- const catalogFor=()=>[entry],rootFor=()=>root,mission={missionId:'m1',projectId,revision:1,planVersion:1,state:'executing',scope:{included:['Assets/Combat'],excluded:[]},plan:{hash:'a'.repeat(64),tasks:[{id:'t1',title:'Review',dependsOn:[]}]}};
+ const entries=[entry],catalogFor=()=>entries,rootFor=()=>root,mission={missionId:'m1',projectId,revision:1,planVersion:1,state:'executing',scope:{included:['Assets/Combat'],excluded:[]},plan:{hash:'a'.repeat(64),tasks:[{id:'t1',title:'Review',dependsOn:[]}]}};
  const missions={resume:()=>({mission,baselineChanged:false,liveBaseline:{hash:'b'.repeat(64)},acceptedTaskIds:[],blockingTaskIds:[]})};
  const d={projectId,missionId:'m1',delegationId:'d1',taskId:'t1',specialistId:entry.id,planVersion:1,state:'reserved',revision:1,leaseId:'lease-1',fencingEpoch:1,leaseExpiresAt:Date.now()+300000,readScope:['Assets/Combat/A.cs'],writeScope:[],goal:'Read',acceptance:'Report',policyReceipt:{policyDigest:corePolicyDigest,policyVersion:corePolicyVersion,missionId:'m1',planVersion:1,targetHash:mission.plan.hash,taskAuthority:{}}};
  db.prepare('INSERT INTO delegations VALUES(?,?,?,?,?,?,?,?,?)').run(d.delegationId,projectId,d.missionId,d.planVersion,d.taskId,d.specialistId,d.state,JSON.stringify(d),Date.now());
@@ -31,7 +31,7 @@ function fixture(){
  let revoked=false,invocations=0;
  const nativeExecution=openNativeExecution(db,{missions,policyApprovals:{guardTaskAuthority(){if(revoked)throw Object.assign(Error('Revoked'),{code:'POLICY_DENIED'})}},rootFor,catalogFor,inspection:workspaceInspection(rootFor,{protectedRoots:[dataDir]}),dataDir,findExecutable:()=>process.execPath,invoke:async()=>{invocations++;return {state:'completed',hostExecutionVerified:true,externalRunRef:'forged-run',response:'fixture',summaryDigest:'a'.repeat(64)}}});
  const broker=openHumanIntents(db,{missions,agentProjections,council,nativeExecution});
- return {db,root,dataDir,broker,agentProjections,council,nativeExecution,mission,revoked:()=>{revoked=true},count:()=>invocations,close(){db.close();rmSync(temp,{recursive:true,force:true,maxRetries:5,retryDelay:50})}};
+ return {db,root,dataDir,broker,agentProjections,council,nativeExecution,mission,entries,entry,delegation:d,revoked:()=>{revoked=true},count:()=>invocations,close(){db.close();rmSync(temp,{recursive:true,force:true,maxRetries:5,retryDelay:50})}};
 }
 test('N3: exact projection requires a local decision; candidate is not host discovery; rollback preserves edits',()=>{
  const f=fixture();try{
@@ -119,5 +119,34 @@ test('N7.A.04: a different project cannot bypass the Core-wide executor fence',(
  const other='project-1111222233334444',at=new Date().toISOString();
  f.db.prepare('INSERT INTO adapter_dispatches VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(other,'native-other','mission-other','run-other','task-other','inst-other','mage-other','custom_agent','native_cli_observed','recovery_required',0,'hash',JSON.stringify({}),null,null,at,at);
  assert.throws(()=>f.nativeExecution.start(user,i),{code:'CAPACITY_EXCEEDED'});assert.equal(f.count(),0);
+ }finally{f.close()}
+});
+
+test('N7.A.03: projection and native effect preparation reject disabled, ambiguous and mismatched canonical identities',()=>{
+ const f=fixture();try{
+  assert.equal(f.agentProjections.prepare(agent,f.entry.id).binding.definitionId,f.entry.id);
+  assert.equal(f.nativeExecution.prepare(agent,'d1').binding.specialistId,f.entry.id);
+  f.entry.lifecycleState='disabled';
+  assert.throws(()=>f.agentProjections.prepare(agent,f.entry.id),{code:'POLICY_DENIED'});
+  assert.throws(()=>f.nativeExecution.prepare(agent,'d1'),{code:'CAPABILITY_UNAVAILABLE'});
+  delete f.entry.lifecycleState;
+  const duplicate={...f.entry,id:f.entry.id.toUpperCase(),definition:{...f.entry.definition,id:f.entry.id.toUpperCase()}};
+  f.entries.push(duplicate);
+  assert.throws(()=>f.agentProjections.prepare(agent,f.entry.id),{code:'POLICY_DENIED'});
+  assert.throws(()=>f.nativeExecution.prepare(agent,'d1'),{code:'CAPABILITY_UNAVAILABLE'});
+  f.entries.pop();
+  f.entry.definition={...f.entry.definition,id:'mage-other'};
+  assert.throws(()=>f.agentProjections.prepare(agent,f.entry.id),{code:'POLICY_DENIED'});
+  assert.throws(()=>f.nativeExecution.prepare(agent,'d1'),{code:'CAPABILITY_UNAVAILABLE'});
+  assert.equal(f.count(),0);
+ }finally{f.close()}
+});
+
+test('N7.A.04: a managed read-only reservation cannot fall back to legacy execution without its authority fence',()=>{
+ const f=fixture();try{
+  const d={...f.delegation,managedBinding:{kind:'expedition_task_contract',mode:'read_only'}};
+  f.db.prepare('UPDATE delegations SET body=? WHERE project_id=? AND delegation_id=?').run(JSON.stringify(d),projectId,d.delegationId);
+  assert.throws(()=>f.nativeExecution.prepare(agent,d.delegationId),{code:'POLICY_DENIED'});
+  assert.equal(f.count(),0);
  }finally{f.close()}
 });

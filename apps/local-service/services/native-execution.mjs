@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {mkdtempSync,readFileSync,realpathSync,rmSync,lstatSync} from 'node:fs';
 import {join,relative,isAbsolute} from 'node:path';
 import {digest,fail} from '../../../packages/domain/commands.mjs';
-import {buildAgentDefinition} from '../../../packages/domain/mages.mjs';
+import {buildAgentDefinition,currentLocalAgentDefinition} from '../../../packages/domain/mages.mjs';
 import {identifier,scopeAllows} from '../../../packages/domain/missions.mjs';
 import {corePolicyDigest,corePolicyVersion,requireCoreAction} from './policy.mjs';
 import {resolveSafeProjectPath,writeAtomicSafe,ensureSafeDirectory} from '../../../packages/project-kit/safe-path.mjs';
@@ -42,6 +42,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   const resumed=missions.resume(ctx,d.missionId),m=resumed.mission;
   if(!m.plan||m.state!=='executing'||resumed.baselineChanged||d.planVersion!==m.planVersion||!liveStates.includes(d.state)||d.leaseExpiresAt<=now()||!Number.isFinite(d.leaseExpiresAt))fail('REVISION_CONFLICT','Live current mission and lease required',409);
   const managed=d.managedBinding?.kind==='expedition_task_contract'?guardManaged?.(ctx,d.missionId,d.delegationId):null;
+  if(d.managedBinding&&!managed)fail('POLICY_DENIED','Managed reservation requires the live expedition authority fence',403);
   const task=m.plan.tasks.find(t=>t.id===d.taskId);
   if(!task||resumed.acceptedTaskIds.includes(d.taskId)||resumed.blockingTaskIds.includes(d.taskId)||task.dependsOn.some(x=>!resumed.acceptedTaskIds.includes(x))||!Array.isArray(d.writeScope)||(d.writeScope.length!==0&&!managed)||managed?.work.mode==='direct')fail('POLICY_DENIED','Only authorized unblocked read-only task can use CLI transport',403);
   if(d.policyReceipt?.policyDigest!==corePolicyDigest||d.policyReceipt?.policyVersion!==corePolicyVersion||d.policyReceipt?.missionId!==d.missionId||d.policyReceipt?.planVersion!==m.planVersion||d.policyReceipt?.targetHash!==m.plan.hash)fail('POLICY_DENIED','Current policy receipt required',403);
@@ -53,7 +54,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    temporaryMages.guardLiveReservation(ctx,d);
    const mage=temporaryMages.read(ctx,d.specialistId);
    definition=buildAgentDefinition({id:mage.temporaryId,scope:'project',projectId:p,role:'specialist',entityKind:'agent_definition',lifecycleKind:'temporary',executionMode:'specialist_definition',version:mage.revision,paths:mage.paths,competencies:mage.competencies,expectedPermissions:['read-only']},{projectId:p});
-  }else definition=catalogFor(p).find(x=>x.id===d.specialistId&&(x.state??'active')==='active'&&!['retired','historical','superseded','quarantined'].includes(x.lifecycleState)&&x.routingEligible!==false)?.definition;
+  }else definition=currentLocalAgentDefinition(catalogFor(p),p,d.specialistId);
   if(!definition||definition.artifactKind!=='agent_definition'||!definition.executableMage||definition.scope!=='local'||definition.projectId!==p)fail('CAPABILITY_UNAVAILABLE','Native CLI requires an active scoped agent definition',503);
   const taskInspection=managed?.dependencyRoot?workspaceInspection(()=>managed.dependencyRoot):inspection;
   const scoped=taskInspection.validate({paths:d.canonicalReadScope??d.readScope});
