@@ -5,7 +5,9 @@ import {fileURLToPath} from 'node:url';
 
 export function runNativeTransfer(input){
  const {argv,rootOverrides}=argumentsFor(input);
- return runLibraryTransfer(argv,{rootOverrides});
+ const result=runLibraryTransfer(argv,{rootOverrides});
+ if(input.action==='export')return {action:'export',target:result.target,bundleManifest:result.bundleManifest,inventory:{databases:result.libraryManifest.databases.length,files:result.libraryManifest.files.length,bytes:result.libraryManifest.bytes,limitations:result.libraryManifest.limitations},sourcePreserved:true};
+ return result;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  try{
