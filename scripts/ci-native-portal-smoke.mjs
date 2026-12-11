@@ -276,7 +276,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
 
     // Exercise the new native Expedition projection, without host effects.
     await frame.locator('.aa-sidebar').getByRole('button',{name:'Missões',exact:true}).click();
-    const missionCard=frame.locator('.aa-item').filter({has:frame.getByRole('heading',{name:'Browser fixture mission',exact:true})});
+    const missionCard=frame.locator('.aa-item').filter({hasText:'Browser fixture mission'});
     await missionCard.getByRole('button',{name:'Inspecionar',exact:true}).click();
     const missionDialog=frame.getByRole('dialog',{name:'Browser fixture mission',exact:true});
     await missionDialog.getByRole('button',{name:'Abrir Grande Expedição',exact:true}).click();
@@ -290,7 +290,7 @@ export async function exerciseNativePortal(context, { projectId, port, mcp, deci
       await frame.locator('.aa-sidebar').getByRole('button', { name: label, exact: true }).click();
       await frame.getByRole('heading', { name: heading, exact: true }).waitFor();
       await frame.getByRole('button', { name: 'Atualizar registros', exact: true }).click();
-      await frame.getByRole('button', { name: 'Atualizar registros', exact: true }).and(frame.locator('button:enabled')).waitFor();
+      await frame.locator('button:enabled').filter({hasText:'Atualizar registros'}).waitFor({state:'visible'});
     }
     assert(coreReads.some(x=>x.tool==='get_learning_workbench'));
     for (const [label, heading] of [['Missões', 'Missões & Conselho']]) {
