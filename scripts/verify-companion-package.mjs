@@ -34,27 +34,41 @@ export function verifyCompanionPackage(runtimeDir){
   assert.equal(actual.env.MAGICARCHIVE_PLUGIN_DATA,realpathSync.native(data));
   assert.equal(realpathSync.native(actual.args[0]),realpathSync.native(join(runtime,'packages','mcp-server','pilot-app-bridge.mjs')));
   const env={...process.env,...actual.env};delete env.NODE_TEST_CONTEXT;
-  const requests=[
+  const requestObjects=[
    {jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}},clientInfo:{name:'ci-copy-fixture',version:'1.0.0'}}},
    {jsonrpc:'2.0',method:'notifications/initialized'},
    {jsonrpc:'2.0',id:2,method:'tools/list'},
    {jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'get_project_activation',arguments:{workspaceRoot:workspace}}},
    {jsonrpc:'2.0',id:4,method:'tools/call',params:{name:'get_foundation_status',arguments:{expectedProjectId:'project-0000000000000000'}}}
-  ].map(x=>JSON.stringify(x)).join('\n')+'\n';
-  function checkBridge(command,args,extraEnv=env){
-   const p=spawnSync(command,args,{cwd:unrelated,env:extraEnv,input:requests,encoding:'utf8',timeout:30000,maxBuffer:8*1024*1024,windowsHide:true});
+  ];
+  const encode=rows=>rows.map(x=>JSON.stringify(x)).join('\n')+'\n';
+  const requests=encode(requestObjects);
+  function checkBridge(command,args,extraEnv=env,textOnly=false){
+   const input=textOnly?encode([{...requestObjects[0],params:{protocolVersion:'2025-06-18',clientInfo:{name:'Antigravity',version:'1.0.0'},capabilities:{}}},...requestObjects.slice(1),
+    {jsonrpc:'2.0',id:5,method:'resources/list'},
+    {jsonrpc:'2.0',id:6,method:'tools/call',params:{name:'open_arcane_library',arguments:{workspaceRoot:workspace}}}]):requests;
+   const p=spawnSync(command,args,{cwd:unrelated,env:extraEnv,input,encoding:'utf8',timeout:30000,maxBuffer:8*1024*1024,windowsHide:true});
    assert.equal(p.status,0,p.error?.message??p.stderr);
    const replies=p.stdout.trim().split(/\r?\n/).map(JSON.parse);
    const get=id=>replies.find(x=>x.id===id);
    assert.equal(get(1)?.result?.serverInfo?.name,'magicarchive');
    const names=get(2)?.result?.tools?.map(t=>t.name)??[];
-   for(const name of ['get_project_activation','request_project_consent','get_foundation_status','open_arcane_library'])assert.ok(names.includes(name),'Missing '+name);
+   for(const name of ['get_project_activation','request_project_consent','get_foundation_status'])assert.ok(names.includes(name),'Missing '+name);
+   if(textOnly){
+    assert.equal(get(1).result._meta.magicarchiveDiscovery.discoveryState,'ready_mcp_text_only');
+    assert.equal(get(1).result._meta.magicarchiveDiscovery.hostVersionVerified,false);
+    assert.equal(get(1).result.capabilities.resources,undefined);
+    assert.ok(!names.includes('open_arcane_library'));
+    assert.deepEqual(get(5).result.resources,[]);
+    assert.equal(get(6).result.isError,true);
+   }else assert.ok(names.includes('open_arcane_library'));
    const activation=get(3)?.result;assert.ok(activation&&!activation.isError);
    assert.match(JSON.stringify(activation),/unregistered/);
    assert.equal(get(4)?.result?.isError,true,'Unknown project must be refused');
    assert.equal(existsSync(join(data,'events.sqlite')),false,'Read-only fixture must not initialize library');
   }
   checkBridge(actual.command,actual.args);
+  checkBridge(actual.command,actual.args,env,true);
   checkBridge(process.execPath,[join(dest,'scripts','persistent-mcp.mjs')],{...env,MAGICARCHIVE_DATA:join(root,'wrong-data'),MAGICARCHIVE_PLUGIN_DATA:join(root,'wrong-data'),MAGICARCHIVE_PERSISTENT_RECEIPT:'invalid',MAGICARCHIVE_PILOT_DATA_PARENT:'invalid'});
   const pid='project-0123456789abcdef';mkdirSync(join(data,'projects'));
   writeFileSync(join(data,'projects',pid+'.json'),JSON.stringify({projectId:pid,root:workspace}));

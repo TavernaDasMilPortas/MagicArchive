@@ -69,18 +69,25 @@ test('M3.4 / M11: native handshake enforces explicit version/protocol compatibil
     assert.equal(noUiInit.result._meta.magicarchiveDiscovery.placeboButtonsSuppressed, true);
     assert.equal(noUiInit.result.capabilities.resources, undefined);
 
-    // 5. Incompatible host version fails explicitly
+    // 5. An independently supplied host version can fail explicit validation.
+    // MCP clientInfo.version is NOT that version. Reproduce RC2 host report.
     const oldHost = await dispatchBridgeJsonRpc({
       jsonrpc: '2.0',
       id: 3,
       method: 'initialize',
       params: {
         protocolVersion: '2025-06-18',
-        clientInfo: { name: 'Antigravity', version: '1.2.0' }
+        clientInfo: { name: 'Antigravity', version: '1.0.0' }
       }
     });
-    assert.equal(oldHost.error.code, -32602);
-    assert.equal(oldHost.error.data.discoveryState, 'incompatible_version');
+    assert.ok(oldHost.result);
+    assert.equal(oldHost.result._meta.magicarchiveDiscovery.discoveryState,'ready_mcp_text_only');
+    assert.equal(oldHost.result._meta.magicarchiveDiscovery.hostVersionVerified,false);
+    assert.equal(oldHost.result._meta.magicarchiveDiscovery.clientVersion,'1.0.0');
+    assert.equal(oldHost.result.capabilities.resources,undefined);
+    const actualOldHost=validateNativeHandshake({hostVersion:'1.2.0',mcpAppSupported:false});
+    assert.equal(actualOldHost.compatible,false);
+    assert.equal(actualOldHost.discoveryState,'incompatible_version');
 
     // 6. Unsupported protocol version fails explicitly
     const badProto = await dispatchBridgeJsonRpc({
@@ -105,6 +112,7 @@ test('M3.4 / M11: native handshake enforces explicit version/protocol compatibil
  const prior=process.env.MAGICARCHIVE_DATA;process.env.MAGICARCHIVE_DATA=tmpdir();
  try{
   for(const params of [
+   {clientInfo:{name:'Antigravity',version:'1.0.0'}},
    {clientInfo:{name:'Antigravity App',version:'2.34.0'}},
    {clientInfo:{name:'Antigravity CLI',version:'2.34.0'},capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}},
    {clientInfo:{name:'Antigravity App',version:'2.33.0'},capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}},

@@ -922,7 +922,10 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
         if(session)session.portalNegotiated=false;
         const handshake = validateNativeHandshake({
           protocolVersion: requestedProtocol,
-          hostVersion: m.params?.clientInfo?.name?.toLowerCase()?.includes('antigravity') ? clientVersion : null,
+          // clientInfo.version identifies the MCP client, not an observed
+          // Antigravity executable version. Never compare it to the agy CLI
+          // minimum. Protocol support and authorization remain independent.
+          hostVersion: null,
           mcpAppSupported,
           installRoot: install,
           activationStatus: resourcesAvailableNow() ? 'consented_active' : 'consent_required'
@@ -957,6 +960,8 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
               uiSurface: handshake.uiSurface,
               portalInteractive: handshake.portalInteractive,
               negotiation,
+              clientVersion: typeof clientVersion === 'string' ? clientVersion.slice(0,128) : null,
+              hostVersionVerified: false,
               humanAuthorityVerified:false,
               placeboButtonsSuppressed: handshake.placeboButtonsSuppressed,
               issues: handshake.issues
