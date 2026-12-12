@@ -996,7 +996,7 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+export function runBridgeStdio() {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const session={portalNegotiated:false};
   let serialChain = Promise.resolve();
@@ -1026,3 +1026,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     serialChain = serialChain.then(() => handleLine(parsed));
   });
 }
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) runBridgeStdio();

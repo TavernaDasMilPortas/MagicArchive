@@ -12,7 +12,10 @@ const COMPANION_FILES = [
  ['queue','plugins/antigravity/scripts/queue.mjs','text'],
  ['bootstrap_skill','plugins/antigravity/skills/magicarchive-bootstrap/SKILL.md','text'],
  ['mission_skill','plugins/antigravity/skills/magicarchive-mission/SKILL.md','text'],
- ['persistent_mcp_config','plugins/antigravity/mcp_config.json','text'],
+ ['persistent_mcp_config','plugins/antigravity/mcp_config.json','mcp_template'],
+ ['persistent_launcher','plugins/antigravity/scripts/persistent-mcp.mjs','text'],
+ ['companion_binding','plugins/antigravity/scripts/companion-binding.mjs','text'],
+ ['persistent_runtime_bridge','packages/mcp-server/pilot-app-bridge.mjs','text'],
  ['mcp_server','packages/mcp-server/index.mjs','text']
 ];
 function boundedEvidence(root,rel,validate){
@@ -37,6 +40,7 @@ function boundedEvidence(root,rel,validate){
 export function inspectCompanionMaterialization({root,installRoot}={}){
  const files=COMPANION_FILES.map(([id,rel,kind])=>({id,...boundedEvidence(installRoot,rel,s=>{
   if(kind==='manifest'){const p=JSON.parse(s);return p?.name==='magicarchive'&&packageVersion(p)!==null}
+  if(kind==='mcp_template'){const p=JSON.parse(s),e=p?.mcpServers?.persistent;return Object.keys(p.mcpServers??{}).length===1&&e?.command==='node'&&JSON.stringify(e.args)===JSON.stringify(['${PLUGIN_ROOT}/scripts/persistent-mcp.mjs'])}
   if(kind==='hooks'){const p=JSON.parse(s);return p?.['magicarchive-observer']?.enabled===true&&Array.isArray(p['magicarchive-observer'].SessionStart)}
   return s.trim().length>0;
  })}));

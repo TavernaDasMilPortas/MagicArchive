@@ -32,6 +32,12 @@ export function computeRuntimeFingerprint(runtimeDir) {
     'apps/local-service/services/managed-worktrees.mjs',
     'apps/local-service/services/native-execution.mjs',
     'plugins/antigravity/agents/magicarchive-archmage.md',
+    'plugins/antigravity/mcp_config.json',
+    'plugins/antigravity/scripts/persistent-mcp.mjs',
+    'plugins/antigravity/scripts/companion-binding.mjs',
+    'plugins/antigravity/scripts/observe.mjs',
+    'scripts/companion-install.mjs',
+    'packages/mcp-server/pilot-app-bridge.mjs',
     'apps/local-service/services/foundation-job-authority.mjs',
     'scripts/human-intent-local.mjs',
     'apps/local-service/services/policy.mjs',
@@ -75,6 +81,9 @@ export function verifyInstalledRuntime(runtimeDir) {
     'apps/dashboard/dist/index.html',
     'packages/mcp-server/pilot-app-bridge.mjs',
     'plugins/antigravity/plugin.json',
+    'plugins/antigravity/mcp_config.json',
+    'plugins/antigravity/scripts/persistent-mcp.mjs',
+    'plugins/antigravity/scripts/companion-binding.mjs',
     'scripts/setup-runtime.mjs'
   ];
   for (const rel of requiredFiles) {
@@ -911,14 +920,17 @@ export async function runPostInstall({
           cliPath,
           confirm: true,
           allowUpgrade: true,
-          recoverAmbiguous: recoverCompanion
+          recoverAmbiguous: recoverCompanion,
+          homeDir
         });
         const inspected = inspectCompanionState({ dataDir, cliPath });
         const pluginRegistered = res.pluginRegistered ?? inspected.hostPluginInstalled ?? false;
         const pluginEnabled = res.pluginEnabled ?? inspected.hostPluginEnabled ?? null;
         if (pluginEnabled === false) partialReasons.push('plugin_disabled_in_host_cli');
+        if (!res.installedPayloadVerified) partialReasons.push('plugin_installed_payload_unverified');
+        if (!pluginRegistered) partialReasons.push('plugin_registration_unverified');
         steps.plugin = {
-          verified: pluginEnabled !== false,
+          verified: pluginEnabled !== false && pluginRegistered && res.installedPayloadVerified === true,
           installed: true,
           cliPath,
           ...res,

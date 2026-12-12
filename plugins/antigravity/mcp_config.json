@@ -3,13 +3,8 @@
     "persistent": {
       "command": "node",
       "args": [
-        "${PLUGIN_ROOT}/packages/mcp-server/pilot-app-bridge.mjs"
+        "${PLUGIN_ROOT}/scripts/persistent-mcp.mjs"
       ],
-      "env": {
-        "MAGICARCHIVE_PLUGIN_ROOT": "${PLUGIN_ROOT}",
-        "MAGICARCHIVE_PLUGIN_DATA": "${PLUGIN_DATA}",
-        "MAGICARCHIVE_DATA": "${PLUGIN_DATA}"
-      },
       "tools": {
         "get_project_activation": {
           "eager": true

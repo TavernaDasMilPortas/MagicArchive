@@ -4,6 +4,7 @@ import { resolve, join, dirname } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { enqueue } from './queue.mjs';
+import {bindingPath,readCompanionBinding} from './companion-binding.mjs';
 
 const safeId = v => (typeof v === 'string' && /^[a-zA-Z0-9][\w.:-]{0,127}$/.test(v) ? v : undefined);
 const canonical = p => {
@@ -165,6 +166,8 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import
     if (existsSync(binding)) {
       const b = resolveObserverBinding(binding, raw);
       observe(raw, b.data, b.projectId);
+    } else if (existsSync(bindingPath)) {
+      observe(raw, readCompanionBinding().dataDir);
     } else {
       const dataDir = resolveObserverDataDir(raw);
       if (dataDir) observe(raw, dataDir);
