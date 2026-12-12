@@ -39,7 +39,12 @@ test('M01: packaged Companion and workspace binding never imply host discovery',
   put(root,'.agents/mcp_config.json',JSON.stringify({mcpServers:{magicarchive:{command:'node',args:['C:/core/packages/mcp-server/index.mjs'],env:{MAGICARCHIVE_CONFIG:'private-sentinel'}},other:{env:{TOKEN:'private-sentinel'}}}}));
   const report=inspectCompanionMaterialization({root,installRoot});
   assert.equal(report.state,'materialized');assert.equal(report.workspaceMcp.status,'materialized');
-  assert.equal(report.files.length,8);assert(report.files.every(x=>x.sha256?.length===64));
+  assert.deepEqual(report.files.map(x=>x.id).sort(),['manifest','hooks','observer','queue','bootstrap_skill','mission_skill','persistent_mcp_config','persistent_launcher','companion_binding','persistent_runtime_bridge','mcp_server'].sort());
+  assert(report.files.every(x=>x.status==='materialized'&&x.sha256?.length===64));
+  // RC1's missing path must be rejected, even if all other files exist.
+  put(installRoot,'plugins/antigravity/mcp_config.json',JSON.stringify({mcpServers:{persistent:{command:'node',args:['${PLUGIN_ROOT}/packages/mcp-server/pilot-app-bridge.mjs']}}}));
+  assert.equal(inspectCompanionMaterialization({root,installRoot}).state,'incomplete');
+  put(installRoot,'plugins/antigravity/mcp_config.json',JSON.stringify({mcpServers:{persistent:{command:'node',args:['${PLUGIN_ROOT}/scripts/persistent-mcp.mjs']}}}));
   assert(report.hosts.every(x=>x.discovery==='not_tested'&&x.invocation==='not_tested'));
   assert.equal(report.executionAuthorized,false);assert(!JSON.stringify(report).includes('private-sentinel'));
   put(installRoot,'plugins/antigravity/plugin.json','{');assert.equal(inspectCompanionMaterialization({root,installRoot}).state,'incomplete');

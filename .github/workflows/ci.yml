@@ -15,8 +15,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.18.0'
-      - name: Fast RC1 receipt and evidence preflight (both platforms)
-        run: node --test --test-concurrency=1 tests/v6-n7-a01-normative-matrix.test.mjs tests/v6-n7-a14-traceability.test.mjs tests/v6-n7-a15-rc1.test.mjs
+      - name: Fast RC2 receipt, Companion diagnostics and install fixture preflight (both platforms)
+        run: node --test --test-concurrency=1 tests/v6-n7-a01-normative-matrix.test.mjs tests/v6-n7-a14-traceability.test.mjs tests/v6-n7-a15-rc1.test.mjs tests/diagnostics.test.mjs tests/v553-grimoire-wisdom.test.mjs
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'

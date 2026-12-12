@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
@@ -359,6 +359,9 @@ test('M6: Clean install differentiates complete vs partial on host_cli_not_found
     write(runtimeDir, 'apps/dashboard/dist/index.html', '<html></html>\n');
     write(runtimeDir, 'packages/mcp-server/pilot-app-bridge.mjs', '// stub\n');
     write(runtimeDir, 'plugins/antigravity/plugin.json', JSON.stringify({ name: 'magicarchive' }));
+    write(runtimeDir, 'plugins/antigravity/mcp_config.json', readFileSync(new URL('../plugins/antigravity/mcp_config.json', import.meta.url), 'utf8'));
+    write(runtimeDir, 'plugins/antigravity/scripts/persistent-mcp.mjs', readFileSync(new URL('../plugins/antigravity/scripts/persistent-mcp.mjs', import.meta.url), 'utf8'));
+    write(runtimeDir, 'plugins/antigravity/scripts/companion-binding.mjs', readFileSync(new URL('../plugins/antigravity/scripts/companion-binding.mjs', import.meta.url), 'utf8'));
     write(runtimeDir, 'scripts/setup-runtime.mjs', '// stub\n');
 
     const post = await runPostInstall({
