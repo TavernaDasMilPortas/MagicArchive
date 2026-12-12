@@ -113,7 +113,7 @@ import { readFoundationTelemetrySummary } from '../../packages/project-kit/found
 import { openRiskRegistry } from '../../packages/project-kit/foundation/risk-registry.mjs';
 import { simulateFoundationRouting } from '../../packages/project-kit/foundation/routing-simulator.mjs';
 import { openProjectActivations } from './services/project-activation.mjs';
-import { computeProjectId, provisionActivatedProjectConfig } from '../../scripts/project-bootstrap.mjs';
+import { resolveWorkspaceProjectId, getProjectActivationSummary, provisionActivatedProjectConfig } from '../../scripts/project-bootstrap.mjs';
 import { evaluateFoundationQuality } from '../../packages/project-kit/foundation/quality-gates.mjs';
 import { semanticReviewCoverage } from '../../packages/project-kit/foundation/semantic-review.mjs';
 import { planFoundationRegeneration, applyFoundationRegeneration, reviseRegenerationPlan, getRegenerationPlan, readRegenerationLearning, reviewRegenerationLearning } from '../../packages/project-kit/foundation/regeneration.mjs';
@@ -481,6 +481,28 @@ function activeMissions(){
   || Boolean(readLiveServiceLock(data,{demo:true})) || queueStats(join(data,'queue')).pending>0 || queueStats(join(data,'queue')).retrying>0
   || configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage));
 }
+// Explicit installer stop can preserve durable review/blocked/awaiting-user
+// state and queued hook bytes. Never waive live work or uncertain effects.
+function installerStopBlockers(){
+ const blockers=[];
+ const add=(condition,code)=>{if(condition)blockers.push(code);};
+ add(sharedListener||sharedConfig||configs().some(c=>sharedPeerExists(data,c.projectId)),'shared_authority');
+ add(nativeDiagnostics.hasActive(),'native_diagnostics');
+ add(nativeExecution.hasActive(),'native_execution_or_recovery');
+ add(foundationJobs.isWorkerBusy()||foundationJobs.hasActive(),'foundation_job');
+ add(!!store.db.prepare("SELECT 1 FROM missions WHERE state='executing' LIMIT 1").get(),'executing_mission');
+ add(store.projects().some(p=>store.replay(p).runs.some(r=>r.state==='working')),'working_run');
+ add(operations.hasUnsettled(),'operation_or_recovery');
+ add(managedWorktrees.hasUnsettled(),'worktree_or_recovery');
+ add(forgeTrials.hasUnsettled()||forgeMissionUse.hasUnsettled()||arsenal.hasUnsettled(),'forge_or_arsenal_recovery');
+ add(learningWorkbench.hasUnsettled(),'learning_effect');
+ add(Boolean(readLiveServiceLock(data,{demo:true})),'demo_core');
+ add(configs().some(c=>['materialization','rollback_incomplete'].includes(getFoundationStatus(store.db,c.projectId).stage)),'foundation_materialization');
+ add(isUpdateActive(updateStatus(data)),'update_active');
+ add(operationWorkerBusy,'operation_worker');
+ add(activeRequests!==1,'concurrent_request');
+ return blockers;
+}
 function computeHookDiagnostics(projectId) {
   const qs = demo ? { pending: 0, retrying: 0, failed: 0, totalBytes: 0 } : queueStats(join(data, 'queue'));
   let hookCount = 0;
@@ -572,9 +594,10 @@ const server = createServer(async (req, res) => {
       const identityOk = a.expectedBootId === lockHandle.owner.bootId &&
         (isInstallerUpgrade || configs().some(c => c.pilot === true && c.projectId === a.projectId));
       if (!identityOk) return json(res, 409, { error: 'Core identity or pilot mismatch', code: 'CORE_IDENTITY_MISMATCH' });
-      if (sharedListener || sharedConfig || configs().some(c => sharedPeerExists(data, c.projectId)) || activeMissions() || activeRequests !== 1 || operationWorkerBusy || foundationJobs.isWorkerBusy() || foundationJobs.hasActive() || isUpdateActive(updateStatus(data))) {
-        return json(res, 409, { error: 'Core has active work, shared authority, update or another request; no shutdown performed', code: 'CORE_BUSY' });
-      }
+      const blockers=installerStopBlockers();
+      // Preserve the stricter legacy pilot and automatic-update policies.
+      if(!isInstallerUpgrade&&activeMissions()&&!blockers.length)blockers.push('unsettled_pilot_work');
+      if(blockers.length)return json(res,409,{error:'Core has active work or uncertain effects; no shutdown performed',code:'CORE_BUSY',blockers,retryable:blockers.every(b=>['concurrent_request','operation_worker'].includes(b))});
       // Synchronous fence before sending the receipt; no newly admitted work.
       closingForUpdate = true;
       res.setHeader('Connection', 'close');
@@ -584,7 +607,8 @@ const server = createServer(async (req, res) => {
         projectId: a.projectId ?? null,
         bootId: lockHandle.owner.bootId,
         reason: isInstallerUpgrade ? 'installer_upgrade' : 'local_user',
-        mode: 'cooperative_drain'
+        mode: 'cooperative_drain',
+        durablePendingPreserved: isInstallerUpgrade
       });
     }
     if(u.pathname.startsWith('/api/update/')){
@@ -1801,16 +1825,16 @@ const server = createServer(async (req, res) => {
     if (u.pathname === '/api/activation/status') {
       if (demo) return json(res, 200, { projectId: project, status: 'unregistered', resumeHint: 'Modo demonstração não ativa projetos reais.' });
       const reqRoot = conf?.root ?? u.searchParams.get('workspaceRoot') ?? null;
-      const pid = reqRoot && !conf ? computeProjectId(reqRoot) : project;
+      const pid = reqRoot && !conf ? resolveWorkspaceProjectId(data,reqRoot) : project;
       if (!conf && !reqRoot) return json(res, 200, { projectId: project, status: 'unregistered', resumeHint: 'Registre ou autorize o projeto localmente para iniciar.' });
-      return json(res, 200, projectActivations.getActivation(pid, reqRoot));
+      return json(res, 200, getProjectActivationSummary(data,{workspaceRoot:reqRoot,expectedProjectId:pid,port}));
     }
     if (req.method === 'POST' && u.pathname === '/api/activation/request') {
       if (demo) return json(res, 403, { error: 'Modo demonstração não ativa projetos reais' });
       const a = await body(req);
       const targetRoot = conf?.root ?? a.workspaceRoot;
       if (!targetRoot) return json(res, 403, { error: 'Registered project or explicit workspaceRoot required' });
-      const pid = conf ? project : computeProjectId(targetRoot);
+      const pid = resolveWorkspaceProjectId(data,targetRoot,conf?project:null);
       if (!actor.admin && conf && pid !== actor.project) return json(res, 403, { error: 'Project mismatch' });
       const reqRes = projectActivations.beginConsentRequest(pid, targetRoot, {
         ttlSeconds: a.ttlSeconds ?? 900,
@@ -1832,7 +1856,7 @@ const server = createServer(async (req, res) => {
       const a = await body(req);
       const targetRoot = conf?.root ?? a.workspaceRoot;
       if (!targetRoot) return json(res, 400, { error: 'Registered project or explicit workspaceRoot required' });
-      const pid = conf ? project : computeProjectId(targetRoot);
+      const pid = resolveWorkspaceProjectId(data,targetRoot,conf?project:null);
       try {
         const confirmed = projectActivations.confirmConsentLocal(pid, targetRoot, {
           consentNonce: a.consentNonce,

@@ -1191,10 +1191,10 @@ namespace MagicArchive.Setup
                         "import { DatabaseSync } from 'node:sqlite'; import { join } from 'node:path'; " +
                         "import { applyMigrations } from " + ToJsUri(migJs) + "; " +
                         "import { openProjectActivations } from " + ToJsUri(actJs) + "; " +
-                        "import { confirmActivationFromTrustedLocalUi } from " + ToJsUri(bootstrapJs) + "; " +
+                        "import { confirmActivationFromTrustedLocalUi, resolveWorkspaceProjectId } from " + ToJsUri(bootstrapJs) + "; " +
                         "import { ensureCoreStartedAndVerified } from " + ToJsUri(setupRuntimeJs) + "; " +
                         "const d = process.env.MA_C_DATA, pid = process.env.MA_C_PID, root = process.env.MA_C_ROOT, prop = process.env.MA_C_PROP || null, act = process.env.MA_C_ACT || 'activate_project', rt = process.env.MA_C_RUNTIME; " +
-                        "const db = new DatabaseSync(join(d, 'events.sqlite')); applyMigrations(db); " +
+                        "resolveWorkspaceProjectId(d,root,pid); const db = new DatabaseSync(join(d, 'events.sqlite')); applyMigrations(db); " +
                         "const a = openProjectActivations(db, { dataDir: d }); " +
                         "const req = a.beginConsentRequest(pid, root, { action: act, proposalHash: prop }); db.close(); " +
                         "const out = confirmActivationFromTrustedLocalUi({ dataDir: d, projectId: pid, workspaceRoot: root, consentNonce: req.consentNonce, expectedProposalHash: prop }); " +
@@ -1238,6 +1238,12 @@ namespace MagicArchive.Setup
                 }
             };
 
+            info.ForeColor = Color.FromArgb(236,226,198);
+            foreach (var btn in new Button[]{btnOk,btnCancel}) {
+                btn.UseVisualStyleBackColor=false; btn.FlatStyle=FlatStyle.Flat;
+                btn.BackColor=Color.FromArgb(44,50,68); btn.ForeColor=Color.FromArgb(245,240,224);
+                btn.FlatAppearance.BorderColor=Color.FromArgb(142,151,172);
+            }
             Controls.AddRange(new Control[] { info, input, btnOk, btnCancel, status });
         }
 
@@ -1719,12 +1725,22 @@ namespace MagicArchive.Setup
             };
 
             btnStop.Click += async (s,e) => {
-                if (MessageBox.Show("Parar apenas o Core verificado, se estiver ocioso?", "Confirmação local", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                if (MessageBox.Show("Parar o Core verificado sem perder trabalho pendente? Execuções ativas ou efeitos incertos continuam bloqueados.", "Confirmação local", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                 await RunActionAsync("Parada cooperativa", () => Program.RunMaintenance(_opts,"stop"));
             };
             btnUpdates.Click += (s,e) => { using(var editions = new UpdateMaintenanceForm(_opts)) editions.ShowDialog(this); };
             btnTransfer.Click += (s,e)=>{using(var transfer=new LibraryTransferForm(_opts))transfer.ShowDialog(this);};
             btnAdvanced.Click+=(s,e)=>{using(var advanced=new AdvancedLocalForm(_opts))advanced.ShowDialog(this);};
+            title.ForeColor = Color.FromArgb(250,235,196);
+            desc.ForeColor = Color.FromArgb(218,225,240);
+            foreach (var btn in new Button[]{btnInstall,btnRepair,btnTheme,btnUninstall,btnRecover,btnUpdates,btnStop,btnTransfer,btnAdvanced}) {
+                btn.UseVisualStyleBackColor=false; btn.FlatStyle=FlatStyle.Flat;
+                btn.BackColor=Color.FromArgb(44,50,68); btn.ForeColor=Color.FromArgb(245,240,224);
+                btn.FlatAppearance.BorderColor=Color.FromArgb(142,151,172);
+                btn.FlatAppearance.MouseOverBackColor=Color.FromArgb(60,68,90);
+                btn.FlatAppearance.MouseDownBackColor=Color.FromArgb(72,80,104);
+            }
+            btnInstall.BackColor=Color.FromArgb(64,89,76);
             Controls.AddRange(new Control[] { title, desc, btnInstall, btnRepair, btnTheme, btnUninstall, btnRecover, btnUpdates, btnStop, btnTransfer, btnAdvanced, _log });
         }
 

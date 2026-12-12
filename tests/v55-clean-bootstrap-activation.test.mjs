@@ -12,7 +12,7 @@ import { applyMigrations, LATEST_SCHEMA_VERSION } from '../apps/local-service/mi
 import { openProjectActivations } from '../apps/local-service/services/project-activation.mjs';
 import {
   computeProjectId,
-  confirmActivationFromTrustedLocalUi
+  confirmActivationFromTrustedLocalUi, getProjectActivationSummary, requestProjectConsentForWorkspace, resolveAuthorizedProject
 } from '../scripts/project-bootstrap.mjs';
 import { bridgeCallAsync, bridgeTools } from '../packages/mcp-server/pilot-app-bridge.mjs';
 
@@ -224,4 +224,32 @@ test('confirmActivationFromTrustedLocalUi seals config and HMAC receipt determin
   } finally {
     rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
+});
+
+test('RC4: transferred original project ID with missing receipt is reauthorized locally without creating a new project',()=>{
+ const tmp=mkdtempSync(join(tmpdir(),'ma-rc4-consent-')),dataDir=join(tmp,'data'),root=join(tmp,'new clone'),pid='project-1234567890abcdef';
+ try{
+  mkdirSync(join(dataDir,'projects'),{recursive:true});mkdirSync(root);
+  const token=randomBytes(32).toString('hex');writeFileSync(join(dataDir,'token'),token);
+  const cfg={projectId:pid,root:realpathSync.native(root),data:dataDir,token:randomBytes(32).toString('hex'),port:47831};
+  writeFileSync(join(dataDir,'projects',pid+'.json'),JSON.stringify(cfg));
+  const db=new DatabaseSync(join(dataDir,'events.sqlite'));applyMigrations(db);
+  try{
+   db.prepare("INSERT INTO project_activations(project_id,root_path,status,consent_granted_at,updated_at) VALUES(?,?,?,?,?)").run(pid,cfg.root,'consented_active','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+   assert.notEqual(computeProjectId(root),pid);
+   const before=getProjectActivationSummary(dataDir,{workspaceRoot:root,expectedProjectId:pid});
+   assert.equal(before.projectId,pid);assert.equal(before.status,'expired');assert.equal(before.recordedStatus,'consented_active');assert.equal(before.consentError,'CONSENT_RECEIPT_MISSING');
+   assert.throws(()=>resolveAuthorizedProject(pid,{dataDir}),/CONSENT_RECEIPT_MISSING/);
+   assert.throws(()=>getProjectActivationSummary(dataDir,{workspaceRoot:root,expectedProjectId:computeProjectId(root)}),/PROJECT_ID_ROOT_MISMATCH/);
+   const req=requestProjectConsentForWorkspace({dataDir,workspaceRoot:root,action:'activate_project'});
+   assert.equal(req.projectId,pid);assert.equal(req.status,'awaiting_local_consent');assert.equal(req.consentNonce,undefined);
+   const nonce=db.prepare('SELECT consent_nonce FROM project_activations WHERE project_id=?').get(pid).consent_nonce;
+   assert.throws(()=>openProjectActivations(db,{dataDir}).confirmConsentLocal(pid,root,{consentNonce:nonce,actor:'agent',adminSecret:token}),/CONSENT_ACTOR_FORBIDDEN/);
+   const confirmed=confirmActivationFromTrustedLocalUi({dataDir,projectId:pid,workspaceRoot:root,consentNonce:nonce,adminSecret:token});
+   assert.equal(confirmed.projectId,pid);assert.equal(getProjectActivationSummary(dataDir,{workspaceRoot:root}).localGrantVerified,true);
+   assert.equal(resolveAuthorizedProject(pid,{dataDir}).projectId,pid);
+   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM project_activations').get().n,1);
+   assert.equal(JSON.parse(readFileSync(join(dataDir,'projects',pid+'.json'),'utf8')).token,cfg.token);
+  }finally{db.close();}
+ }finally{rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 });

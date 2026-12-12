@@ -336,6 +336,10 @@ export async function requestCooperativeCoreStop({
   const baseUrl = `http://127.0.0.1:${port}`;
   let res;
   let bodyJson = null;
+  // Brief bounded retry only for explicit transient blocker receipts. Older
+  // Core versions and unknown/unsafe blockers remain fail-closed.
+  const stopDeadline=Date.now()+Math.min(timeoutMs,4000);
+  do {
   try {
     res = await fetch(`${baseUrl}/api/service/stop`, {
       method: 'POST',
@@ -351,13 +355,17 @@ export async function requestCooperativeCoreStop({
     return { stopped: false, busy: false, reason: `stop_request_failed:${err.message}` };
   }
 
+  if(res.status===409&&bodyJson?.code==='CORE_BUSY'&&bodyJson?.retryable===true&&Array.isArray(bodyJson.blockers)&&bodyJson.blockers.length&&bodyJson.blockers.every(b=>['concurrent_request','operation_worker'].includes(b))&&Date.now()<stopDeadline){await new Promise(r=>setTimeout(r,150));continue;}
+  break;
+  }while(Date.now()<stopDeadline);
   if (res.status === 409) {
     return {
       stopped: false,
       busy: true,
       status: 409,
       code: bodyJson?.code ?? 'CORE_BUSY',
-      error: bodyJson?.error ?? 'Core has active work; cooperative stop declined'
+      error: bodyJson?.error ?? 'Core has active work; cooperative stop declined',
+      blockers: Array.isArray(bodyJson?.blockers)?bodyJson.blockers.filter(b=>typeof b==='string'&&/^[a-z_]{1,64}$/.test(b)).slice(0,20):[]
     };
   }
   if (!res.ok) {
@@ -396,7 +404,16 @@ export async function runMaintenance({action,runtimeDir,dataDir,channel='stable'
   const {updateStatus,installedVersion,isUpdateActive}=await import('./auto-update.mjs');
   const job=updateStatus(data),lock=readLiveServiceLock(data);
   if(action==='status')return {ok:true,version:existsSync(join(target,'package.json'))?installedVersion(target):null,core:lock?.status??'stopped',demoCore:readLiveServiceLock(data,{demo:true})?.status??'stopped',job:job?{id:job.id,from:job.from,to:job.to,phase:job.phase,message:job.message??null}:null};
-  if(action==='stop'&&!lock){assertServiceStopped(data,'maintenance');if(isUpdateActive(job)||existsSync(join(data,'updates','update.lock')))throw Error('UPDATE_ACTIVE_OR_RECOVERY_REQUIRED');return {ok:true,stopped:true};}
+  if(action==='stop'){
+    if(isUpdateActive(job)||existsSync(join(data,'updates','update.lock')))throw Error('UPDATE_ACTIVE_OR_RECOVERY_REQUIRED');
+    if(!lock){assertServiceStopped(data,'maintenance');return {ok:true,stopped:true};}
+    // Explicit local stop/installation authorizes archival of a proven orphan
+    // only. Never clear a live, invalid or ambiguous lock.
+    if(lock.status==='recovery_required'&&!readLiveServiceLock(data,{demo:true})){
+      const proof=inspectOrphanLock(data);
+      if(proof.canArchive){const repair=runSafeRepair(data);assertServiceStopped(data,'maintenance');return {ok:true,stopped:true,orphanArchived:true,repair};}
+    }
+  }
   if(lock?.status!=='live'||!Number.isInteger(lock.port)||lock.port<1||lock.port>65535)throw Error('CORE_IDENTITY_UNVERIFIED: use safe repair or start the verified Core');
   if(readLiveServiceLock(data,{demo:true}))throw Error('DEMO_CORE_ACTIVE_OR_UNVERIFIED');
   const token=readFileSync(join(data,'token'),'utf8').trim();
@@ -411,7 +428,7 @@ export async function runMaintenance({action,runtimeDir,dataDir,channel='stable'
   if(health.identityVerified!==true||health.bootId!==lock.bootId||!health.installRoot||realpathSync(health.installRoot)!==realpathSync(target))throw Error('CORE_IDENTITY_MISMATCH');
   if(action==='stop'){
     const receipt=await requestCooperativeCoreStop({dataDir:data,port:lock.port,expectedBootId:lock.bootId,token});
-    if(!receipt.stopped)throw Error(receipt.code??receipt.reason??'CORE_STOP_REFUSED');
+    if(!receipt.stopped){const code=receipt.code??receipt.reason??'CORE_STOP_REFUSED';const blockers=receipt.blockers??[];throw Object.assign(Error(code+(blockers.length?': '+blockers.join(', '):'')),{code,diagnostic:receipt.error??null,blockers});}
     assertServiceStopped(data,'maintenance');return {ok:true,stopped:true};
   }
   if(action==='check')return await request('/api/update/check?channel='+channel);
@@ -1047,7 +1064,7 @@ if (process.argv[1] && isAbsolute(process.argv[1]) && resolve(process.argv[1]) =
       console.log(JSON.stringify(res, null, 2));
     } else {
       console.error('Usage: setup-runtime.mjs <inspect|repair|post-install|theme> ...');
-      process.exit(2);
+      process.exitCode = 2;
     }
   } catch (err) {
     console.error(JSON.stringify({
@@ -1055,8 +1072,11 @@ if (process.argv[1] && isAbsolute(process.argv[1]) && resolve(process.argv[1]) =
       error: err.message,
       code: err.code ?? 'SETUP_RUNTIME_FAILED',
       ...(err.diagnostic ? { diagnostic: err.diagnostic } : {}),
-      ...(err.receiptPath ? { receiptPath: err.receiptPath } : {})
+      ...(err.receiptPath ? { receiptPath: err.receiptPath } : {}),
+      ...(err.blockers?.length ? { blockers: err.blockers } : {})
     }));
-    process.exit(['LOCK_OWNER_ACTIVE_OR_UNVERIFIED', 'LOCK_OWNER_ACTIVE_OR_UNIFIED'].includes(err.code) ? 3 : 1);
+    // Let undici/SQLite/libuv close their handles naturally on Windows.
+    // Forced process.exit during a failed HTTP request caused UV_HANDLE_CLOSING.
+    process.exitCode = ['LOCK_OWNER_ACTIVE_OR_UNVERIFIED', 'LOCK_OWNER_ACTIVE_OR_UNIFIED'].includes(err.code) ? 3 : 1;
   }
 }
