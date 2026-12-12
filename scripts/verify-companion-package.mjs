@@ -35,7 +35,7 @@ export function verifyCompanionPackage(runtimeDir){
   assert.equal(realpathSync.native(actual.args[0]),realpathSync.native(join(runtime,'packages','mcp-server','pilot-app-bridge.mjs')));
   const env={...process.env,...actual.env};delete env.NODE_TEST_CONTEXT;
   const requestObjects=[
-   {jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}},clientInfo:{name:'ci-copy-fixture',version:'1.0.0'}}},
+   {jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']},'com.google.antigravity/ui':{entrypoints:['global','aux_pane']}}},clientInfo:{name:'Antigravity',version:'1.0.0'}}},
    {jsonrpc:'2.0',method:'notifications/initialized'},
    {jsonrpc:'2.0',id:2,method:'tools/list'},
    {jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'get_project_activation',arguments:{workspaceRoot:workspace}}},
@@ -61,7 +61,11 @@ export function verifyCompanionPackage(runtimeDir){
     assert.ok(!names.includes('open_arcane_library'));
     assert.deepEqual(get(5).result.resources,[]);
     assert.equal(get(6).result.isError,true);
-   }else assert.ok(names.includes('open_arcane_library'));
+   }else {
+    assert.ok(names.includes('open_arcane_library'));
+    const library=get(2).result.tools.find(t=>t.name==='open_arcane_library');
+    assert.deepEqual(library._meta['com.google.antigravity/ui'].entrypoints.map(x=>x.type),['global','aux_pane']);
+   }
    const activation=get(3)?.result;assert.ok(activation&&!activation.isError);
    assert.match(JSON.stringify(activation),/unregistered/);
    assert.equal(get(4)?.result?.isError,true,'Unknown project must be refused');

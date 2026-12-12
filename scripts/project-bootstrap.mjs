@@ -27,6 +27,39 @@ export function computeProjectId(workspaceRoot) {
   return `project-${digest}`;
 }
 
+// Imported libraries preserve the original ID across a clone path change.
+// A non-derived ID is accepted only when the DB row and exact local project
+// config agree on the same canonical root. Never guess by basename or alias.
+export function resolveWorkspaceProjectId(dataDir,workspaceRoot,expectedProjectId=null){
+ const root=canonicalWorkspaceRoot(workspaceRoot),derived=computeProjectId(root);
+ const same=(a,b)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+ let selected=derived;
+ const dbPath=dataDir?join(dataDir,'events.sqlite'):null;
+ if(dbPath&&existsSync(dbPath)){
+  const db=new DatabaseSync(dbPath,{readOnly:true});
+  try{
+   const hasTable=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_activations'").get();
+   if(hasTable){
+    const rows=db.prepare('SELECT project_id,root_path FROM project_activations WHERE lower(root_path)=lower(?) LIMIT 3').all(root);
+    const matches=rows.filter(row=>same(canonicalWorkspaceRoot(row.root_path),root));
+    if(matches.length>1)throw Error('PROJECT_ID_ROOT_AMBIGUOUS');
+    if(matches.length===1){
+     selected=matches[0].project_id;assertId(selected,'projectId');
+     if(selected!==derived){
+      const cfgPath=join(dataDir,'projects',selected+'.json'),st=lstatSync(cfgPath);
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>65536)throw Error('PORTABLE_PROJECT_BINDING_INVALID');
+      const cfg=JSON.parse(readFileSync(cfgPath,'utf8'));
+      if(cfg.projectId!==selected||!same(canonicalWorkspaceRoot(cfg.root),root))throw Error('PORTABLE_PROJECT_BINDING_INVALID');
+     }
+    }
+    const conflict=db.prepare('SELECT root_path FROM project_activations WHERE project_id=?').get(selected);
+    if(conflict&&!same(canonicalWorkspaceRoot(conflict.root_path),root))throw Error('PROJECT_ID_ROOT_MISMATCH');
+   }
+  }finally{db.close();}
+ }
+ if(expectedProjectId&&expectedProjectId!==selected)throw Error('PROJECT_ID_ROOT_MISMATCH');
+ return selected;
+}
 export function detectLegacyProjectArtifacts(workspaceRoot) {
   let root;
   try {
@@ -63,7 +96,7 @@ export function detectLegacyProjectArtifacts(workspaceRoot) {
 export function provisionActivatedProjectConfig({ dataDir, projectId, rootPath, port = 47831 }) {
   assertId(projectId, 'projectId');
   const root = canonicalWorkspaceRoot(rootPath);
-  const computed = computeProjectId(root);
+  const computed = resolveWorkspaceProjectId(dataDir,root,projectId);
   if (computed !== projectId) {
     throw Error('PROJECT_ID_ROOT_MISMATCH');
   }
@@ -149,7 +182,7 @@ export function getProjectActivationSummary(dataDir, { workspaceRoot = null, exp
   let projectId = expectedProjectId ?? null;
   if (workspaceRoot) {
     root = canonicalWorkspaceRoot(workspaceRoot);
-    const computed = computeProjectId(root);
+    const computed = resolveWorkspaceProjectId(dataDir,root,projectId);
     if (projectId && projectId !== computed) {
       throw Error('PROJECT_ID_ROOT_MISMATCH');
     }
@@ -178,7 +211,14 @@ export function getProjectActivationSummary(dataDir, { workspaceRoot = null, exp
   try {
     applyMigrations(db);
     const activations = openProjectActivations(db, { dataDir });
-    const status = activations.getActivation(projectId, root);
+    let status = activations.getActivation(projectId, root);
+    if(status.status==='consented_active'){
+      try{resolveAuthorizedProject(status.projectId,{dataDir});status={...status,localGrantVerified:true};}
+      catch(err){
+        // The persisted row is history, not a locally verified grant.
+        status={...status,recordedStatus:'consented_active',status:'expired',localGrantVerified:false,consentRepairRequired:true,consentError:err.code??'LOCAL_GRANT_UNVERIFIED',resumeHint:'Renove o consentimento local deste mesmo projeto. Não recrie Fundação nem importe credenciais antigas.'};
+      }
+    }
     const cfgPath = join(dataDir, 'projects', `${projectId}.json`);
     return {
       ...status,
@@ -202,7 +242,7 @@ export function requestProjectConsentForWorkspace({
 } = {}) {
   if (!dataDir) throw Error('MAGICARCHIVE_DATA_REQUIRED');
   const root = canonicalWorkspaceRoot(workspaceRoot);
-  const projectId = computeProjectId(root);
+  const projectId = resolveWorkspaceProjectId(dataDir,root);
   const legacyDetected = detectLegacyProjectArtifacts(root);
   mkdirSync(dataDir, { recursive: true });
   const db = new DatabaseSync(join(dataDir, 'events.sqlite'));
@@ -221,7 +261,7 @@ export function requestProjectConsentForWorkspace({
       ...publicView,
       legacyDetected,
       localDashboardUrl: `http://127.0.0.1:${port}/`,
-      consentCommandHint: `MagicArchive-Setup.exe --consent --project-id ${projectId} --project "${root}" --data "${resolve(dataDir)}"`
+      consentCommandHint: `MagicArchive-Setup.exe --consent --project-id ${projectId} --project "${root}" --data "${resolve(dataDir)}" --action ${action}`
     };
   } finally {
     db.close();
@@ -240,7 +280,7 @@ export function confirmActivationFromTrustedLocalUi({
 } = {}) {
   if (!dataDir) throw Error('MAGICARCHIVE_DATA_REQUIRED');
   const root = canonicalWorkspaceRoot(workspaceRoot);
-  const computed = computeProjectId(root);
+  const computed = resolveWorkspaceProjectId(dataDir,root,projectId);
   if (projectId && projectId !== computed) {
     throw Error('CONSENT_PROJECT_MISMATCH');
   }

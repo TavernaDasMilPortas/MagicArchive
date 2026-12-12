@@ -114,8 +114,7 @@ test('M3.4 / M11: native handshake enforces explicit version/protocol compatibil
   for(const params of [
    {clientInfo:{name:'Antigravity',version:'1.0.0'}},
    {clientInfo:{name:'Antigravity App',version:'2.34.0'}},
-   {clientInfo:{name:'Antigravity CLI',version:'2.34.0'},capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}},
-   {clientInfo:{name:'Antigravity App',version:'2.33.0'},capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}},
+   {clientInfo:{name:'Antigravity CLI',version:'2.34.0'}},
    {clientInfo:{name:'Antigravity App',version:'2.34.0'},capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/plain']}}}}
   ]){
    const session={portalNegotiated:false};
@@ -130,3 +129,25 @@ test('M3.4 / M11: native handshake enforces explicit version/protocol compatibil
   }
  }finally{if(prior===undefined)delete process.env.MAGICARCHIVE_DATA;else process.env.MAGICARCHIVE_DATA=prior}
  });
+
+test('RC4: actual advertised MIME and Google entrypoints negotiate without client version lock',async()=>{
+ const prior=process.env.MAGICARCHIVE_DATA;process.env.MAGICARCHIVE_DATA=tmpdir();
+ try{
+  for(const version of ['1.0.0','2.33.0','2.36.0','99.0.0',undefined]){
+   const session={portalNegotiated:false};
+   const call=(method,params={})=>dispatchBridgeJsonRpc({jsonrpc:'2.0',id:1,method,params},session);
+   const init=await call('initialize',{protocolVersion:'2025-06-18',clientInfo:{name:'Antigravity',version},capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']},'com.google.antigravity/ui':{entrypoints:['global','aux_pane']}}}});
+   assert.equal(init.result._meta.magicarchiveDiscovery.portalInteractive,true);
+   assert.equal(init.result._meta.magicarchiveDiscovery.humanAuthorityVerified,false);
+   assert.equal(init.result._meta.magicarchiveDiscovery.hostVersionVerified,false);
+   const tools=(await call('tools/list')).result.tools;
+   const library=tools.find(t=>t.name==='open_arcane_library');assert.ok(library);
+   assert.deepEqual(library._meta['com.google.antigravity/ui'].entrypoints.map(x=>x.type),['global','aux_pane']);
+   assert.ok((await call('resources/list')).result.resources.length);
+  }
+  const session={portalNegotiated:false};
+  await dispatchBridgeJsonRpc({jsonrpc:'2.0',id:1,method:'initialize',params:{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}}},session);
+  const list=await dispatchBridgeJsonRpc({jsonrpc:'2.0',id:2,method:'tools/list'},session);
+  assert.equal(list.result.tools.find(t=>t.name==='open_arcane_library')._meta['com.google.antigravity/ui'],undefined);
+ }finally{if(prior===undefined)delete process.env.MAGICARCHIVE_DATA;else process.env.MAGICARCHIVE_DATA=prior}
+});

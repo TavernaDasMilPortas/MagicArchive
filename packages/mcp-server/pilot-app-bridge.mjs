@@ -803,7 +803,9 @@ export async function bridgeCallAsync(name, args, {
         workspaceRoot: args?.workspaceRoot,
         action: args?.action ?? 'activate_project'
       });
-      return { content: [{ type: 'text', text: JSON.stringify(requested) }], structuredContent: requested };
+      const gui = requested.consentAction==='activate_project' ? await tryLaunchInteractiveConsentGui({installRoot,dataDir:bootstrapDataDir,projectId:requested.projectId,rootPath:requested.rootPath,action:'activate_project'}) : null;
+      const publicResult={...requested,...(gui?{localConsentWindow:gui}:{})};
+      return { content: [{ type: 'text', text: JSON.stringify(publicResult) }], structuredContent: publicResult };
     }
   }
 
@@ -942,10 +944,10 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
           };
         }
         const canResources = resourcesAvailableNow() && handshake.portalInteractive;
-        if(session)session.portalNegotiated=canResources;
+        if(session){session.portalNegotiated=canResources;session.portalNegotiation=negotiation;}
         result = {
           protocolVersion: handshake.negotiatedProtocolVersion,
-          capabilities: { tools: {}, ...(canResources ? { resources: {} } : {}) },
+          capabilities: { tools: {}, ...(canResources ? { resources: {}, extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } : {}) },
           serverInfo: {
             name: process.env.MAGICARCHIVE_PERSISTENT_RECEIPT
               ? 'magicarchive-persistent'
@@ -975,7 +977,14 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
         result = {};
         break;
       case 'tools/list':
-        result = { tools: bridgeTools().filter(t=>!session||session.portalNegotiated||(!PORTAL_TOOL_NAMES.includes(t.name)&&!APP_ONLY_PORTAL_TOOL_NAMES.includes(t.name))) };
+        result = { tools: bridgeTools().filter(t=>!session||session.portalNegotiated||(!PORTAL_TOOL_NAMES.includes(t.name)&&!APP_ONLY_PORTAL_TOOL_NAMES.includes(t.name))).map(t=>{
+          // Inline is the standard UI; use Antigravity entrypoints only when
+          // explicitly offered. Retain complete tool schema and resource URI.
+          if(!session||!t._meta?.['com.google.antigravity/ui'])return t;
+          const {['com.google.antigravity/ui']:google,...meta}=t._meta;
+          const entrypoints=google.entrypoints.filter(x=>session.portalNegotiation?.entrypoints.includes(x.type));
+          return {...t,_meta:{...meta,...(entrypoints.length?{'com.google.antigravity/ui':{entrypoints}}:{})}};
+        }) };
         break;
       case 'resources/list':
         result = { resources: resourcesAvailableNow() && (!session||session.portalNegotiated) ? [portalResource()] : [] };
@@ -988,6 +997,10 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
         try {
           if(session&&!session.portalNegotiated&&(PORTAL_TOOL_NAMES.includes(m.params?.name)||APP_ONLY_PORTAL_TOOL_NAMES.includes(m.params?.name)))throw Error('PORTAL_CAPABILITY_UNAVAILABLE');
           result = await bridgeCallAsync(m.params?.name, m.params?.arguments);
+          if(session?.portalNegotiation&&m.params?.name==='get_project_activation'&&result?.structuredContent){
+            const summary={...result.structuredContent,portalNegotiation:session.portalNegotiation};
+            result={...result,structuredContent:summary,content:[{type:'text',text:JSON.stringify(summary)}]};
+          }
         } catch (e) {
           result = { isError: true, content: [{ type: 'text', text: formatMcpErrorText(e, m.params?.name) }], structuredContent:{error:{code:typeof e.code==='string'?e.code:'TOOL_ERROR',message:formatMcpErrorText(e,m.params?.name),retryable:e.retryable===true,correlationId:e.correlationId??null}} };
         }
