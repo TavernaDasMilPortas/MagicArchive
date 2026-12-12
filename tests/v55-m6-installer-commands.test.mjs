@@ -459,6 +459,7 @@ test('M6: companion-install upgrades global plugin receipt when allowUpgrade=tru
     };
     cpPlugin(join(process.cwd(), 'plugins/antigravity'), join(installRoot, 'plugins/antigravity'));
     copyFileSync(join(process.cwd(), 'packages/mcp-server/index.mjs'), join(installRoot, 'packages/mcp-server/index.mjs'));
+    copyFileSync(join(process.cwd(), 'packages/mcp-server/pilot-app-bridge.mjs'), join(installRoot, 'packages/mcp-server/pilot-app-bridge.mjs'));
 
     const seenCmds = [];
     const runner = (_cli, args) => {
@@ -507,6 +508,7 @@ test('M6: companion-install captures redacted diagnostic on failure and supports
     };
     cpPlugin(join(process.cwd(), 'plugins/antigravity'), join(installRoot, 'plugins/antigravity'));
     copyFileSync(join(process.cwd(), 'packages/mcp-server/index.mjs'), join(installRoot, 'packages/mcp-server/index.mjs'));
+    copyFileSync(join(process.cwd(), 'packages/mcp-server/pilot-app-bridge.mjs'), join(installRoot, 'packages/mcp-server/pilot-app-bridge.mjs'));
 
     let shouldFailInstall = true;
     const cmds = [];

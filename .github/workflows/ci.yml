@@ -56,6 +56,8 @@ jobs:
         run: |
           node scripts/build-native-portal.mjs
           node scripts/ci-native-portal-smoke.mjs
+      - name: RC2 copied Companion real stdio and bound hook preflight
+        run: node --test tests/v6-rc2-companion-copy.test.mjs
       - name: Run full test suite
         env:
           MA_CI_RECEIPT_PATH: ${{ github.workspace }}/ma-test-receipt.ndjson
@@ -226,6 +228,8 @@ jobs:
           Expand-Archive -LiteralPath $zip -DestinationPath $extract
           $verified = node scripts/release/verify-portable.mjs $extract
           if ($LASTEXITCODE -ne 0) { throw 'Extracted ZIP rejected' }
+          & node (Join-Path $extract 'scripts/verify-companion-package.mjs') $extract
+          if ($LASTEXITCODE -ne 0) { throw 'Extracted Companion real stdio/repair verification failed' }
           $proof = $verified | ConvertFrom-Json
           if ($proof.sourceCommit -ne $env:GITHUB_SHA) { throw 'Extracted ZIP source mismatch' }
           $outerManifest = (Get-FileHash -LiteralPath './portable-release/RELEASE_MANIFEST.json' -Algorithm SHA256).Hash
@@ -304,9 +308,9 @@ jobs:
           $manifest = Get-Content -Raw -LiteralPath './portable-release/RELEASE_MANIFEST.json' | ConvertFrom-Json
           $zip = Get-Item -LiteralPath "./portable-release/magicarchive-$($manifest.version)-win-portable.zip"
           $exe = Get-Item -LiteralPath './portable-release/MagicArchive-Setup.exe'
-          if ($manifest.candidateTrack -ne 'V6-RC1' -or $manifest.publication.state -ne 'blocked') { throw 'Unexpected RC1 track or publication state' }
+          if ($manifest.candidateTrack -ne 'V6-RC2' -or $manifest.publication.state -ne 'blocked') { throw 'Unexpected RC1 track or publication state' }
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'RC1_CI_EVIDENCE.json') -Destination './portable-release/RC1_CI_EVIDENCE.json'
-          $receipt = [ordered]@{schemaVersion=1; candidateTrack='V6-RC1'; ciEvidenceSha256=(Get-FileHash -LiteralPath './portable-release/RC1_CI_EVIDENCE.json' -Algorithm SHA256).Hash.ToLowerInvariant(); state='ci_candidate_verified'; sourceCommit=$env:GITHUB_SHA; runId=$env:GITHUB_RUN_ID; runAttempt=$env:GITHUB_RUN_ATTEMPT; versions=$manifest.versions; zipSha256=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); exeSha256=(Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); manifestSha256=(Get-FileHash -LiteralPath './portable-release/RELEASE_MANIFEST.json' -Algorithm SHA256).Hash.ToLowerInvariant(); embeddedZipMatches=$true; windowsAndUbuntuGatesPassed=$true; hostAcceptance=$false; publicationAuthorized=$false}
+          $receipt = [ordered]@{schemaVersion=1; candidateTrack='V6-RC2'; ciEvidenceSha256=(Get-FileHash -LiteralPath './portable-release/RC1_CI_EVIDENCE.json' -Algorithm SHA256).Hash.ToLowerInvariant(); state='ci_candidate_verified'; sourceCommit=$env:GITHUB_SHA; runId=$env:GITHUB_RUN_ID; runAttempt=$env:GITHUB_RUN_ATTEMPT; versions=$manifest.versions; zipSha256=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); exeSha256=(Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); manifestSha256=(Get-FileHash -LiteralPath './portable-release/RELEASE_MANIFEST.json' -Algorithm SHA256).Hash.ToLowerInvariant(); embeddedZipMatches=$true; windowsAndUbuntuGatesPassed=$true; hostAcceptance=$false; publicationAuthorized=$false}
           $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath './portable-release/CANDIDATE_RECEIPT.json' -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:

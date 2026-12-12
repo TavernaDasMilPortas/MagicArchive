@@ -9,7 +9,7 @@ function fixture(fn){
  try{
  mkdirSync(dataDir);mkdirSync(installRoot);
  cpSync('plugins/antigravity',join(installRoot,'plugins/antigravity'),{recursive:true});
- const mcp=join(installRoot,'packages/mcp-server/index.mjs');mkdirSync(dirname(mcp),{recursive:true});writeFileSync(mcp,'fixture');
+ const mcp=join(installRoot,'packages/mcp-server/index.mjs');mkdirSync(dirname(mcp),{recursive:true});writeFileSync(mcp,'fixture');writeFileSync(join(dirname(mcp),'pilot-app-bridge.mjs'),'fixture');
  writeFileSync(cliPath,'fixture');
  fn({dataDir,installRoot,cliPath,confirm:true});
  }finally{rmSync(base,{recursive:true,force:true})}

@@ -37,6 +37,9 @@ export const REQUIRED_RELEASE_FILES = [
   'apps/dashboard/dist/index.html',
   'packages/mcp-server/index.mjs',
   'packages/mcp-server/native-portal.html',
+  'plugins/antigravity/scripts/persistent-mcp.mjs',
+  'plugins/antigravity/scripts/companion-binding.mjs',
+  'scripts/verify-companion-package.mjs',
   'scripts/advanced-local.mjs',
   'scripts/portal-local-window.mjs',
   'scripts/library-transfer-native.mjs',
@@ -165,7 +168,7 @@ export function buildRelease({
   }
 
   const notes = [
-    `# MagicArchive V6-RC1 — candidato ${version}`,
+    `# MagicArchive V6-RC2 — candidato ${version}`,
     '',
     `- Data do empacotamento: ${new Date().toISOString()}`,
     `- Node requerido: >=22.13 (testado em Node ${process.versions.node})`,

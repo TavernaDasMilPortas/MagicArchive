@@ -23,7 +23,7 @@ export function releaseProvenance(root,{dryRun=false,runner=spawnSync}={}){
  // requires the final local/independent gates, a separate explicit user decision
  // and a reviewed release workflow. Do not treat a build/test result as consent.
  return {
-  schemaVersion:1,version,postPilotRelease:'V6',candidateTrack:'V6-RC1',sourceCommit,trackedClean,createdAt:new Date().toISOString(),
+  schemaVersion:1,version,postPilotRelease:'V6',candidateTrack:'V6-RC2',sourceCommit,trackedClean,createdAt:new Date().toISOString(),
   versions:{core:version,companion,upm,storage:LATEST_SCHEMA_VERSION},
   compatibility:{node:'>=22.13',http:[1],eventRead:[1,2],legacyEventIngress:[1],maintenanceProtocol:1,hostDiscovery:'not_tested',upmEditor:'not_tested'},
   buildMode:dryRun?'dry_run':'candidate',
