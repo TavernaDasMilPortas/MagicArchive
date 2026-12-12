@@ -348,7 +348,7 @@ export async function requestCooperativeCoreStop({
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({ expectedBootId, reason: 'installer_upgrade' }),
-      signal: AbortSignal.timeout(5000)
+      signal: AbortSignal.timeout(5000), redirect:'error'
     });
     bodyJson = await res.json().catch(() => null);
   } catch (err) {
@@ -377,13 +377,16 @@ export async function requestCooperativeCoreStop({
     };
   }
 
+  if(bodyJson?.accepted!==true||bodyJson.bootId!==expectedBootId)return {stopped:false,busy:false,code:'CORE_STOP_RECEIPT_INVALID'};
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const lockProof = inspectOrphanLock(dataDir);
     if (!lockProof.present) {
       return { stopped: true, busy: false, mode: bodyJson?.mode ?? 'cooperative_drain', bootId: expectedBootId };
     }
-    if (lockProof.canArchive) {
+    const owner=readLiveServiceLock(dataDir);
+    if(owner&&owner.bootId!==expectedBootId)return {stopped:false,busy:false,code:'CORE_OWNER_CHANGED'};
+    if (lockProof.canArchive&&owner?.bootId===expectedBootId) {
       archiveOrphanLock(dataDir, { expectedHash: lockProof.hash, confirm: true });
       return { stopped: true, busy: false, mode: bodyJson?.mode ?? 'cooperative_drain', bootId: expectedBootId };
     }

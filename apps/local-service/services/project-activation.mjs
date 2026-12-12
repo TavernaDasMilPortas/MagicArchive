@@ -114,7 +114,7 @@ export function openProjectActivations(db, { dataDir = null } = {}) {
     const boundedTtl = Math.max(60, Math.min(3600, ttlSeconds));
     const expiresAt = new Date(Date.now() + boundedTtl * 1000).toISOString();
     const existing = getStmt.get(projectId);
-    if(existing&&canonicalRootPath(existing.root_path).toLowerCase()!==cleanRoot.toLowerCase())throw Object.assign(Error('CONSENT_PROJECT_MISMATCH: existing activation belongs to another root'),{code:'CONSENT_PROJECT_MISMATCH'});
+    if(existing&&((process.platform==='win32'?canonicalRootPath(existing.root_path).toLowerCase():canonicalRootPath(existing.root_path))!==(process.platform==='win32'?cleanRoot.toLowerCase():cleanRoot)))throw Object.assign(Error('CONSENT_PROJECT_MISMATCH: existing activation belongs to another root'),{code:'CONSENT_PROJECT_MISMATCH'});
     const matches=db.prepare('SELECT project_id FROM project_activations WHERE lower(root_path)=lower(?) AND project_id<>? LIMIT 1').get(cleanRoot,projectId);
     if(matches)throw Object.assign(Error('CONSENT_PROJECT_MISMATCH: root already belongs to another project'),{code:'CONSENT_PROJECT_MISMATCH'});
     const nextStatus = existing?.status === 'consented_active' && !action ? 'consented_active' : 'awaiting_local_consent';

@@ -921,7 +921,7 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
         const clientVersion = m.params?.clientInfo?.version ?? null;
         const negotiation=negotiatePortalCapability(m.params);
         const mcpAppSupported=negotiation.supported;
-        if(session)session.portalNegotiated=false;
+        if(session){session.portalNegotiated=false;session.portalNegotiation=null;}
         const handshake = validateNativeHandshake({
           protocolVersion: requestedProtocol,
           // clientInfo.version identifies the MCP client, not an observed

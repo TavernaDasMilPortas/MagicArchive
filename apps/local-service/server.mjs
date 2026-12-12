@@ -491,6 +491,7 @@ function installerStopBlockers(){
  add(nativeExecution.hasActive(),'native_execution_or_recovery');
  add(foundationJobs.isWorkerBusy()||foundationJobs.hasActive(),'foundation_job');
  add(!!store.db.prepare("SELECT 1 FROM missions WHERE state='executing' LIMIT 1").get(),'executing_mission');
+ add(!!store.db.prepare("SELECT 1 FROM delegations WHERE json_extract(body,'$.state') IN ('reserved','running_declared','waiting') LIMIT 1").get(),'unsettled_delegation');
  add(store.projects().some(p=>store.replay(p).runs.some(r=>r.state==='working')),'working_run');
  add(operations.hasUnsettled(),'operation_or_recovery');
  add(managedWorktrees.hasUnsettled(),'worktree_or_recovery');
@@ -1827,14 +1828,15 @@ const server = createServer(async (req, res) => {
       const reqRoot = conf?.root ?? u.searchParams.get('workspaceRoot') ?? null;
       const pid = reqRoot && !conf ? resolveWorkspaceProjectId(data,reqRoot) : project;
       if (!conf && !reqRoot) return json(res, 200, { projectId: project, status: 'unregistered', resumeHint: 'Registre ou autorize o projeto localmente para iniciar.' });
-      return json(res, 200, getProjectActivationSummary(data,{workspaceRoot:reqRoot,expectedProjectId:pid,port}));
+      const summary=getProjectActivationSummary(data,{...(conf?{}:{workspaceRoot:reqRoot}),expectedProjectId:pid,port});
+      return json(res,200,{...summary,rootPath:summary.rootPath??reqRoot});
     }
     if (req.method === 'POST' && u.pathname === '/api/activation/request') {
       if (demo) return json(res, 403, { error: 'Modo demonstração não ativa projetos reais' });
       const a = await body(req);
       const targetRoot = conf?.root ?? a.workspaceRoot;
       if (!targetRoot) return json(res, 403, { error: 'Registered project or explicit workspaceRoot required' });
-      const pid = resolveWorkspaceProjectId(data,targetRoot,conf?project:null);
+      const pid = conf ? project : resolveWorkspaceProjectId(data,targetRoot);
       if (!actor.admin && conf && pid !== actor.project) return json(res, 403, { error: 'Project mismatch' });
       const reqRes = projectActivations.beginConsentRequest(pid, targetRoot, {
         ttlSeconds: a.ttlSeconds ?? 900,
@@ -1856,7 +1858,7 @@ const server = createServer(async (req, res) => {
       const a = await body(req);
       const targetRoot = conf?.root ?? a.workspaceRoot;
       if (!targetRoot) return json(res, 400, { error: 'Registered project or explicit workspaceRoot required' });
-      const pid = resolveWorkspaceProjectId(data,targetRoot,conf?project:null);
+      const pid = conf ? project : resolveWorkspaceProjectId(data,targetRoot);
       try {
         const confirmed = projectActivations.confirmConsentLocal(pid, targetRoot, {
           consentNonce: a.consentNonce,

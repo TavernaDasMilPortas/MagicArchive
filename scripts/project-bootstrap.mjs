@@ -8,7 +8,7 @@ import {
   readLocalAdminSecret
 } from '../apps/local-service/services/project-activation.mjs';
 import { id as assertId } from '../packages/domain/index.mjs';
-import { writeAtomicSafe } from '../packages/project-kit/safe-path.mjs';
+import { writeAtomicSafe, resolveSafeProjectPath } from '../packages/project-kit/safe-path.mjs';
 
 export function canonicalWorkspaceRoot(workspaceRoot) {
   if (!workspaceRoot || typeof workspaceRoot !== 'string') {
@@ -44,9 +44,9 @@ export function resolveWorkspaceProjectId(dataDir,workspaceRoot,expectedProjectI
     const matches=rows.filter(row=>same(canonicalWorkspaceRoot(row.root_path),root));
     if(matches.length>1)throw Error('PROJECT_ID_ROOT_AMBIGUOUS');
     if(matches.length===1){
-     selected=matches[0].project_id;assertId(selected,'projectId');
+     selected=matches[0].project_id;if(!/^project-[a-f0-9]{16}$/.test(selected))throw Error('PORTABLE_PROJECT_BINDING_INVALID');
      if(selected!==derived){
-      const cfgPath=join(dataDir,'projects',selected+'.json'),st=lstatSync(cfgPath);
+      const cfgPath=resolveSafeProjectPath(dataDir,'projects/'+selected+'.json',{allowMissingLeaf:false}).fullPath,st=lstatSync(cfgPath);
       if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>65536)throw Error('PORTABLE_PROJECT_BINDING_INVALID');
       const cfg=JSON.parse(readFileSync(cfgPath,'utf8'));
       if(cfg.projectId!==selected||!same(canonicalWorkspaceRoot(cfg.root),root))throw Error('PORTABLE_PROJECT_BINDING_INVALID');
@@ -241,6 +241,7 @@ export function requestProjectConsentForWorkspace({
   ttlSeconds = 900
 } = {}) {
   if (!dataDir) throw Error('MAGICARCHIVE_DATA_REQUIRED');
+  if(!['activate_project','approve_foundation','materialize_foundation','open_repair','revoke_project'].includes(action))throw Error('INVALID_CONSENT_ACTION');
   const root = canonicalWorkspaceRoot(workspaceRoot);
   const projectId = resolveWorkspaceProjectId(dataDir,root);
   const legacyDetected = detectLegacyProjectArtifacts(root);
