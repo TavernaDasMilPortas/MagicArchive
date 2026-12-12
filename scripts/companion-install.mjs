@@ -147,7 +147,7 @@ export function inspectCompanionState({dataDir,cliPath,runner=spawnSync}={}){
   hostDiscovery:'not_tested'
  };
 }
-export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnSync,confirm=false,allowUpgrade=false,recoverAmbiguous=false,homeDir=null,now=()=>new Date().toISOString()}={}){
+export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnSync,confirm=false,allowUpgrade=false,recoverAmbiguous=false,homeDir=process.env.USERPROFILE||process.env.HOME||null,now=()=>new Date().toISOString()}={}){
  if(confirm!==true)throw Error('Explicit native Companion installation required');
  if(!dataDir||!cliPath||!isAbsolute(cliPath))throw Error('Explicit local data and CLI executable required');
  const cli=realpathSync.native(cliPath),st=lstatSync(cli);
@@ -170,7 +170,7 @@ export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnS
    const json=run(['plugin','list','--json']);
    const parsed=json.ok?parsePluginList(json.out):null;
    const entry=parsed?.find(p=>p?.name==='magicarchive')??null;
-   const path=entry&&typeof entry.path==='string'?entry.path:homeDir?join(resolve(homeDir),'.gemini','config','plugins','magicarchive'):null;
+   const path=entry&&typeof entry.path==='string'&&isAbsolute(entry.path)?entry.path:homeDir?join(resolve(homeDir),'.gemini','config','plugins','magicarchive'):null;
    return {list:json,entry,path,verified:verifyInstalledCompanion(pkg,path)};
   };
   const version=run(['--version']),cliVersion=version.ok?version.out.match(/\b\d+\.\d+(?:\.\d+)?(?:[-+][\w.-]+)?\b/)?.[0]:null;
@@ -215,6 +215,7 @@ export function installCompanion({dataDir,installRoot=root,cliPath,runner=spawnS
   }
   if(prepareBoundCompanion({installRoot,dataDir}).digest!==pkg.digest)throw Error('Companion changed after validation');
   const receipt={schemaVersion:1,packageHash:pkg.digest,cliVersion,validationHash:validation.hash,at:now(),state:'started'};
+  if(prior?.state==='installed'&&existsSync(path))writeFileSync(path+'.prior-'+randomUUID()+'.json',readFileSync(path),{flag:'wx',mode:0o600});
   writeReceipt(path,receipt);
   // A nonzero exit, timeout, interruption or package change is ambiguous:
   // the host could already have mutated. Preserve intent; do not retry blindly.

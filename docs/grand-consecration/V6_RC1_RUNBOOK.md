@@ -1,11 +1,13 @@
-# MagicArchive V6-RC1 — roteiro de homologação N7.B
+# MagicArchive V6-RC2 — roteiro de homologação N7.B
 
-**Este é o candidato técnico, não a V6 homologada nem a release 1.0.0.** Versão nominal Core/Companion/UPM 0.9.1, storage 44; confirmar os números do manifesto, não inferir compatibilidade pelo número nominal. Nenhum uso da biblioteca/Fragmentos oficiais antes de autorização. O RC1 é identificado pelo SHA completo e hashes dos arquivos, não pela tag. Este documento não registra resultados de host.
+**RC2 substitui RC1 (falha B.01/B.04 de empacotamento).** Preserve o backup offline da biblioteca schema 44; atualize runtime e Companion pelo Setup, não reimporte nem recrie a Fundação. O nome histórico deste arquivo permanece para links existentes.
+
+**Este é o candidato técnico, não a V6 homologada nem a release 1.0.0.** Versão nominal Core/Companion/UPM 0.9.1, storage 44; confirmar os números do manifesto, não inferir compatibilidade pelo número nominal. Nenhum uso da biblioteca/Fragmentos oficiais antes de autorização. O RC2 é identificado pelo SHA completo e hashes dos arquivos, não pela tag. Este documento não registra resultados de host.
 
 ## 1. Obter e verificar o candidato
 
-1. Abra [Core checks da branch V6](https://github.com/TavernaDasMilPortas/MagicArchive/actions/workflows/ci.yml?query=branch%3Amagicarchive-post-pilot-v6). Selecione a execução **completa** do commit RC1, com Windows, Ubuntu, Chromium, performance, rastreabilidade e package aprovados; targeted não produz candidato. Confira release skipped e artifact MagicArchive-Windows-portable. Não use pacote de outro SHA, execução parcial ou artifact expirado. Se não houver execução aprovada, a fase A ainda está aberta.
-2. Extraia o artifact em pasta privada nova. Confira RELEASE_MANIFEST.json (candidateTrack V6-RC1, publication.state blocked, sourceCommit), CANDIDATE_RECEIPT.json (ci_candidate_verified, mesmo SHA/run), RC1_CI_EVIDENCE.json (dois SO, mesmo SHA/run). Compare SHA256SUMS.txt com hashes do ZIP e Setup EXE; compare os hashes do manifesto e RC1_CI_EVIDENCE com o recibo. Hash não é assinatura; obter artifact diretamente da execução confiável. PowerShell opcional para verificação, não para jornada normal:
+1. Abra [Core checks da branch V6](https://github.com/TavernaDasMilPortas/MagicArchive/actions/workflows/ci.yml?query=branch%3Amagicarchive-post-pilot-v6). Selecione a execução **completa** do commit RC2, com Windows, Ubuntu, Chromium, performance, rastreabilidade e package aprovados; targeted não produz candidato. Confira release skipped e artifact MagicArchive-Windows-portable. Não use pacote de outro SHA, execução parcial ou artifact expirado. Se não houver execução aprovada, a fase A ainda está aberta.
+2. Extraia o artifact em pasta privada nova. Confira RELEASE_MANIFEST.json (candidateTrack V6-RC2, publication.state blocked, sourceCommit), CANDIDATE_RECEIPT.json (ci_candidate_verified, mesmo SHA/run), RC1_CI_EVIDENCE.json (dois SO, mesmo SHA/run). Compare SHA256SUMS.txt com hashes do ZIP e Setup EXE; compare os hashes do manifesto e RC1_CI_EVIDENCE com o recibo. Hash não é assinatura; obter artifact diretamente da execução confiável. PowerShell opcional para verificação, não para jornada normal:
 
 ```powershell
 Get-FileHash .\magicarchive-0.9.1-win-portable.zip, .\MagicArchive-Setup.exe, .\RELEASE_MANIFEST.json, .\RC1_CI_EVIDENCE.json -Algorithm SHA256
@@ -45,4 +47,4 @@ Cada linha é uma etapa B, não um substituto dos procedimentos positivos/negati
 
 ## 4. Critérios de encerramento
 
-Fase A: CI completa no SHA RC1, ambos SO, relatório de rastreabilidade, performance, Chromium real, package verificado com ZIP/EXE idênticos em conteúdo embutido e recibos. B: provas de host/revisão humana e todos os gates obrigatórios conforme matriz. A aceitação final é decisão separada do criador; publicação continua bloqueada. Se algum teste falhar, não usar o candidato. O nome RC1 não garante aprovação.
+Fase A: CI completa no SHA RC2, ambos SO, relatório de rastreabilidade, performance, Chromium real, package verificado com ZIP/EXE idênticos em conteúdo embutido e recibos. B: provas de host/revisão humana e todos os gates obrigatórios conforme matriz. A aceitação final é decisão separada do criador; publicação continua bloqueada. Se algum teste falhar, não usar o candidato. O nome RC2 não garante aprovação.

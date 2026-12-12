@@ -1,6 +1,6 @@
 # MagicArchive · Biblioteca de Magos
 
-> **V6-RC1 (candidato, não release):** use somente o artifact da CI completa aprovada no SHA exato e siga [o runbook de homologação N7.B](docs/grand-consecration/V6_RC1_RUNBOOK.md). Não instale sobre produção nem confunda CI com aceite humano/host. Os detalhes históricos abaixo continuam como referência.
+> **V6-RC2 (candidato, não release):** use somente o artifact da CI completa aprovada no SHA exato e siga [o runbook de homologação N7.B](docs/grand-consecration/V6_RC1_RUNBOOK.md). Não instale sobre produção nem confunda CI com aceite humano/host. Os detalhes históricos abaixo continuam como referência.
 
 Camada local de organização, memória, qualidade determinística e representação para o **Antigravity** (único executor de IA). Sem executores externos, modelos próprios, APIs de inferência ou banco vetorial remoto.
 

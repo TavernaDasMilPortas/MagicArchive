@@ -32,7 +32,7 @@ export function verifyCompanionPackage(runtimeDir){
   assert.deepEqual(actual,pkg.config.mcpServers.persistent);
   assert.equal(actual.env.MAGICARCHIVE_DATA,realpathSync.native(data));
   assert.equal(actual.env.MAGICARCHIVE_PLUGIN_DATA,realpathSync.native(data));
-  assert.equal(actual.args[0],join(runtime,'packages','mcp-server','pilot-app-bridge.mjs'));
+  assert.equal(realpathSync.native(actual.args[0]),realpathSync.native(join(runtime,'packages','mcp-server','pilot-app-bridge.mjs')));
   const env={...process.env,...actual.env};delete env.NODE_TEST_CONTEXT;
   const requests=[
    {jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-06-18',capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}},clientInfo:{name:'ci-copy-fixture',version:'1.0.0'}}},
