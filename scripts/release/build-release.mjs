@@ -168,7 +168,7 @@ export function buildRelease({
   }
 
   const notes = [
-    `# MagicArchive V6-RC3 — candidato ${version}`,
+    `# MagicArchive V6-RC4 — candidato ${version}`,
     '',
     `- Data do empacotamento: ${new Date().toISOString()}`,
     `- Node requerido: >=22.13 (testado em Node ${process.versions.node})`,

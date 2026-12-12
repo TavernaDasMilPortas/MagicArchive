@@ -1,4 +1,4 @@
-# MagicArchive native plugin — V6-RC3
+# MagicArchive native plugin — V6-RC4
 
 The source directory is a template, not an independent installation of Core.
 Use the official Setup or `scripts/companion-install.mjs` to generate a private,

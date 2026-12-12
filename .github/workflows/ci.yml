@@ -15,8 +15,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.18.0'
-      - name: Fast RC3 receipt, Companion diagnostics and install fixture preflight (both platforms)
-        run: node --test --test-concurrency=1 tests/v6-n7-a01-normative-matrix.test.mjs tests/v6-n7-a14-traceability.test.mjs tests/v6-n7-a15-rc1.test.mjs tests/diagnostics.test.mjs tests/v553-grimoire-wisdom.test.mjs tests/v6-m3-4-native-handshake.test.mjs
+      - name: Fast RC4 receipt, Companion, handshake and recovery preflight (both platforms)
+        run: node --test --test-concurrency=1 tests/v6-n7-a01-normative-matrix.test.mjs tests/v6-n7-a14-traceability.test.mjs tests/v6-n7-a15-rc1.test.mjs tests/diagnostics.test.mjs tests/v553-grimoire-wisdom.test.mjs tests/v6-m3-4-native-handshake.test.mjs tests/v55-clean-bootstrap-activation.test.mjs tests/maintenance.test.mjs tests/v5-cooperative-stop.test.mjs
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
@@ -56,7 +56,7 @@ jobs:
         run: |
           node scripts/build-native-portal.mjs
           node scripts/ci-native-portal-smoke.mjs
-      - name: RC3 copied Companion real stdio, textual negotiation and bound hook preflight
+      - name: RC4 copied Companion real stdio, capability negotiation and bound hook preflight
         run: node --test tests/v6-rc2-companion-copy.test.mjs
       - name: Run full test suite
         env:
@@ -308,9 +308,9 @@ jobs:
           $manifest = Get-Content -Raw -LiteralPath './portable-release/RELEASE_MANIFEST.json' | ConvertFrom-Json
           $zip = Get-Item -LiteralPath "./portable-release/magicarchive-$($manifest.version)-win-portable.zip"
           $exe = Get-Item -LiteralPath './portable-release/MagicArchive-Setup.exe'
-          if ($manifest.candidateTrack -ne 'V6-RC3' -or $manifest.publication.state -ne 'blocked') { throw 'Unexpected RC1 track or publication state' }
+          if ($manifest.candidateTrack -ne 'V6-RC4' -or $manifest.publication.state -ne 'blocked') { throw 'Unexpected RC4 track or publication state' }
           Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'RC1_CI_EVIDENCE.json') -Destination './portable-release/RC1_CI_EVIDENCE.json'
-          $receipt = [ordered]@{schemaVersion=1; candidateTrack='V6-RC3'; ciEvidenceSha256=(Get-FileHash -LiteralPath './portable-release/RC1_CI_EVIDENCE.json' -Algorithm SHA256).Hash.ToLowerInvariant(); state='ci_candidate_verified'; sourceCommit=$env:GITHUB_SHA; runId=$env:GITHUB_RUN_ID; runAttempt=$env:GITHUB_RUN_ATTEMPT; versions=$manifest.versions; zipSha256=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); exeSha256=(Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); manifestSha256=(Get-FileHash -LiteralPath './portable-release/RELEASE_MANIFEST.json' -Algorithm SHA256).Hash.ToLowerInvariant(); embeddedZipMatches=$true; windowsAndUbuntuGatesPassed=$true; hostAcceptance=$false; publicationAuthorized=$false}
+          $receipt = [ordered]@{schemaVersion=1; candidateTrack='V6-RC4'; ciEvidenceSha256=(Get-FileHash -LiteralPath './portable-release/RC1_CI_EVIDENCE.json' -Algorithm SHA256).Hash.ToLowerInvariant(); state='ci_candidate_verified'; sourceCommit=$env:GITHUB_SHA; runId=$env:GITHUB_RUN_ID; runAttempt=$env:GITHUB_RUN_ATTEMPT; versions=$manifest.versions; zipSha256=(Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); exeSha256=(Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); manifestSha256=(Get-FileHash -LiteralPath './portable-release/RELEASE_MANIFEST.json' -Algorithm SHA256).Hash.ToLowerInvariant(); embeddedZipMatches=$true; windowsAndUbuntuGatesPassed=$true; hostAcceptance=$false; publicationAuthorized=$false}
           $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath './portable-release/CANDIDATE_RECEIPT.json' -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:

@@ -33,12 +33,12 @@ export function verifyRc1Evidence(directory,{commit,runId,index=loadIndex()}={})
   validatePerformanceReport(report,{commit,runId,os});
   results.push({runner,os,counts:receipt.summary.counts,requirementsWithObservedTest:rebuilt.requirementsWithObservedTest,receiptSha256:sha(raw),traceabilitySha256:sha(trace),performanceSha256:sha(performance),performance:report.gates.checks});
  }
- return {schemaVersion:1,candidateTrack:'V6-RC3',sourceCommit:commit,runId:String(runId),state:'same_sha_test_evidence_verified',platforms:results,hostAcceptance:false,publicationAuthorized:false,limitations:['Associated test evidence is not proof of full semantic acceptance for every requirement.','Package verification and host/independent human acceptance are distinct gates.']};
+ return {schemaVersion:1,candidateTrack:'V6-RC4',sourceCommit:commit,runId:String(runId),state:'same_sha_test_evidence_verified',platforms:results,hostAcceptance:false,publicationAuthorized:false,limitations:['Associated test evidence is not proof of full semantic acceptance for every requirement.','Package verification and host/independent human acceptance are distinct gates.']};
 }
 if(process.argv[1]&&resolve(process.argv[1])===resolve(fileURLToPath(import.meta.url))){
  const [dir,out]=process.argv.slice(2);
  if(!dir||!out)throw Error('Usage: verify-rc1-evidence.mjs <artifact directory> <output JSON>');
  const receipt=verifyRc1Evidence(dir,{commit:process.env.GITHUB_SHA,runId:process.env.GITHUB_RUN_ID});
  writeFileSync(out,JSON.stringify(receipt,null,2)+'\n');
- console.log('RC1: test receipts, exact Git index, and measured performance verified on both platforms; no host acceptance.');
+ console.log('RC4: test receipts, exact Git index, and measured performance verified on both platforms; no host acceptance.');
 }

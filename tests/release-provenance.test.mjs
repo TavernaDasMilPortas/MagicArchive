@@ -14,7 +14,7 @@ test('T-A01-P/N: separate versions and Git provenance; a candidate or fabricated
   const commit='a'.repeat(40);
   const runner=(_name,args)=>({status:0,stdout:args.includes('rev-parse')?commit+'\n':''});
   const m=releaseProvenance(dir,{dryRun:true,runner});
-  assert.equal(m.postPilotRelease,'V6');assert.equal(m.candidateTrack,'V6-RC3');assert.equal(m.sourceCommit,commit);assert.equal(m.trackedClean,true);
+  assert.equal(m.postPilotRelease,'V6');assert.equal(m.candidateTrack,'V6-RC4');assert.equal(m.sourceCommit,commit);assert.equal(m.trackedClean,true);
   assert.equal(m.versions.core,'0.8.3');assert.equal(m.versions.companion,'0.8.2');assert.equal(m.versions.upm,'0.8.1');
   assert.equal(m.publication.state,'blocked');assert.equal(m.buildMode,'dry_run');
   assert.throws(()=>assertPublishable(m,{tag:'v0.8.3',commit}),/Publication blocked/);

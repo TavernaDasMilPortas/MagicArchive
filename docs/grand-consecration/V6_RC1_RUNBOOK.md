@@ -1,13 +1,13 @@
-# MagicArchive V6-RC3 — roteiro de homologação N7.B
+# MagicArchive V6-RC4 — roteiro de homologação N7.B
 
-**RC3 substitui RC2 (falha B.01/B.04 de negociação MCP). RC2 corrigiu o empacotamento de RC1.** Preserve o backup offline da biblioteca schema 44; atualize runtime e Companion pelo Setup, não reimporte nem recrie a Fundação. O nome histórico deste arquivo permanece para links existentes.
+**RC4 substitui RC3: negociação por capacidade, reautorização de identidade migrada, manutenção e contraste.** Preserve o backup offline da biblioteca schema 44; atualize runtime e Companion pelo Setup, não reimporte nem recrie a Fundação. O nome histórico deste arquivo permanece para links existentes.
 
-**Este é o candidato técnico, não a V6 homologada nem a release 1.0.0.** Versão nominal Core/Companion/UPM 0.9.1, storage 44; confirmar os números do manifesto, não inferir compatibilidade pelo número nominal. Nenhum uso da biblioteca/Fragmentos oficiais antes de autorização. O RC3 é identificado pelo SHA completo e hashes dos arquivos, não pela tag. Este documento não registra resultados de host.
+**Este é o candidato técnico, não a V6 homologada nem a release 1.0.0.** Versão nominal Core/Companion/UPM 0.9.1, storage 44; confirmar os números do manifesto, não inferir compatibilidade pelo número nominal. Nenhum uso da biblioteca/Fragmentos oficiais antes de autorização. O RC4 é identificado pelo SHA completo e hashes dos arquivos, não pela tag. Este documento não registra resultados de host.
 
 ## 1. Obter e verificar o candidato
 
-1. Abra [Core checks da branch V6](https://github.com/TavernaDasMilPortas/MagicArchive/actions/workflows/ci.yml?query=branch%3Amagicarchive-post-pilot-v6). Selecione a execução **completa** do commit RC3, com Windows, Ubuntu, Chromium, performance, rastreabilidade e package aprovados; targeted não produz candidato. Confira release skipped e artifact MagicArchive-Windows-portable. Não use pacote de outro SHA, execução parcial ou artifact expirado. Se não houver execução aprovada, a fase A ainda está aberta.
-2. Extraia o artifact em pasta privada nova. Confira RELEASE_MANIFEST.json (candidateTrack V6-RC3, publication.state blocked, sourceCommit), CANDIDATE_RECEIPT.json (ci_candidate_verified, mesmo SHA/run), RC1_CI_EVIDENCE.json (dois SO, mesmo SHA/run). Compare SHA256SUMS.txt com hashes do ZIP e Setup EXE; compare os hashes do manifesto e RC1_CI_EVIDENCE com o recibo. Hash não é assinatura; obter artifact diretamente da execução confiável. PowerShell opcional para verificação, não para jornada normal:
+1. Abra [Core checks da branch V6](https://github.com/TavernaDasMilPortas/MagicArchive/actions/workflows/ci.yml?query=branch%3Amagicarchive-post-pilot-v6). Selecione a execução **completa** do commit RC4, com Windows, Ubuntu, Chromium, performance, rastreabilidade e package aprovados; targeted não produz candidato. Confira release skipped e artifact MagicArchive-Windows-portable. Não use pacote de outro SHA, execução parcial ou artifact expirado. Se não houver execução aprovada, a fase A ainda está aberta.
+2. Extraia o artifact em pasta privada nova. Confira RELEASE_MANIFEST.json (candidateTrack V6-RC4, publication.state blocked, sourceCommit), CANDIDATE_RECEIPT.json (ci_candidate_verified, mesmo SHA/run), RC1_CI_EVIDENCE.json (dois SO, mesmo SHA/run). Compare SHA256SUMS.txt com hashes do ZIP e Setup EXE; compare os hashes do manifesto e RC1_CI_EVIDENCE com o recibo. Hash não é assinatura; obter artifact diretamente da execução confiável. PowerShell opcional para verificação, não para jornada normal:
 
 ```powershell
 Get-FileHash .\magicarchive-0.9.1-win-portable.zip, .\MagicArchive-Setup.exe, .\RELEASE_MANIFEST.json, .\RC1_CI_EVIDENCE.json -Algorithm SHA256
@@ -47,4 +47,7 @@ Cada linha é uma etapa B, não um substituto dos procedimentos positivos/negati
 
 ## 4. Critérios de encerramento
 
-Fase A: CI completa no SHA RC3, ambos SO, relatório de rastreabilidade, performance, Chromium real, package verificado com ZIP/EXE idênticos em conteúdo embutido e recibos. B: provas de host/revisão humana e todos os gates obrigatórios conforme matriz. A aceitação final é decisão separada do criador; publicação continua bloqueada. Se algum teste falhar, não usar o candidato. O nome RC3 não garante aprovação.
+Fase A: CI completa no SHA RC4, ambos SO, relatório de rastreabilidade, performance, Chromium real, package verificado com ZIP/EXE idênticos em conteúdo embutido e recibos. B: provas de host/revisão humana e todos os gates obrigatórios conforme matriz. A aceitação final é decisão separada do criador; publicação continua bloqueada. Se algum teste falhar, não usar o candidato. O nome RC4 não garante aprovação.
+
+## Atualização a partir da RC3
+O Core da RC3 ainda tem a política antiga de parada. Se recusar CORE_BUSY, feche hosts e trabalhos ativos; preserve backup offline e use a reinicialização normal e reparo seguro de lock comprovadamente órfão quando necessário. A nova política só passa a valer depois de instalado o Core RC4. Nenhum kill forçado ou exclusão manual de locks. No App, após instalação e restart do servidor MCP, verifique Plugins > MagicArchive > Biblioteca Arcana (global) ou painel lateral, se as extensões foram anunciadas. Se indisponível, consulte get_project_activation e portalNegotiation.reason; não force UI. Renove consentimento do mesmo ID somente pela confirmação humana local quando necessário.
