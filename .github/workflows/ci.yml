@@ -16,7 +16,9 @@ jobs:
         with:
           node-version: '22.18.0'
       - name: Fast RC4 receipt, Companion, handshake and recovery preflight (both platforms)
-        run: node --test --test-concurrency=1 tests/v6-n7-a01-normative-matrix.test.mjs tests/v6-n7-a14-traceability.test.mjs tests/v6-n7-a15-rc1.test.mjs tests/diagnostics.test.mjs tests/v553-grimoire-wisdom.test.mjs tests/v6-m3-4-native-handshake.test.mjs tests/v55-clean-bootstrap-activation.test.mjs tests/maintenance.test.mjs tests/v5-cooperative-stop.test.mjs
+        run: node --test --test-concurrency=1 tests/v6-n7-a01-normative-matrix.test.mjs tests/v6-n7-a14-traceability.test.mjs tests/v6-n7-a15-rc1.test.mjs tests/diagnostics.test.mjs tests/v553-grimoire-wisdom.test.mjs tests/v6-m3-4-native-handshake.test.mjs tests/v55-clean-bootstrap-activation.test.mjs tests/maintenance.test.mjs tests/v5-cooperative-stop.test.mjs tests/v6-n2-arcane-desk.test.mjs
+      - name: RC4 consent broker and inline regression preflight
+        run: node --test --test-name-pattern="schema v39 HMAC" tests/v55-m6-installer-commands.test.mjs
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'

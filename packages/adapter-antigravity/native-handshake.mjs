@@ -19,7 +19,7 @@ export function negotiatePortalCapability(params={}) {
   const textual=antigravity&&/\b(?:cli|ide)\b/.test(client);
   const mime=Boolean(ext&&typeof ext==='object'&&Array.isArray(ext.mimeTypes)&&ext.mimeTypes.includes(MCP_APP_MIME));
   const google=params.capabilities?.extensions?.['com.google.antigravity/ui'];
-  const entrypoints=Array.isArray(google?.entrypoints)?['global','aux_pane','file'].filter(x=>google.entrypoints.includes(x)):[];
+  const entrypoints=Array.isArray(google?.entrypoints)?['global','aux_pane','file','inline'].filter(x=>google.entrypoints.includes(x)):[];
   // The advertised standard MIME capability, not a release number or client
   // name, determines rendering. This is never proof of human authority.
   return {supported:mime,extensionAdvertised:ext!==undefined,mimeSupported:mime,entrypoints,googleExtensionAdvertised:google!==undefined,reason:mime?'negotiated':ext===undefined?'extension_not_advertised':'mime_not_advertised',clientClass:textual?'textual':antigravity?'antigravity_app_claim':'other_client',humanAuthorityVerified:false};

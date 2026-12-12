@@ -46,6 +46,7 @@ test('M6: schema v39 HMAC project_activations and consent broker reject headless
   assert.ok(LATEST_SCHEMA_VERSION >= 39);
   const root = mkdtempSync(join(tmpdir(), 'v55-m6-consent-root-'));
   const dataDir = mkdtempSync(join(tmpdir(), 'v55-m6-consent-data-'));
+  const secondRoot = mkdtempSync(join(tmpdir(), 'v55-m6-consent-second-root-'));
   let db;
   try {
     mkdirSync(dataDir, { recursive: true });
@@ -98,11 +99,19 @@ test('M6: schema v39 HMAC project_activations and consent broker reject headless
       assert.ok((bypass.stderr || '').includes('CONSENT_HEADLESS_FORBIDDEN'));
     }
 
+    // RC4: an existing root cannot acquire a second project ID, even by
+    // requesting a consent receipt. A distinct workspace remains independent.
+    assert.throws(()=>requestLocalConsent({dataDir,projectId:'project-1111222233334444',rootPath:root,action:'activate_project'}),err=>err.code==='CONSENT_PROJECT_MISMATCH');
+    const checkDb=new DatabaseSync(join(dataDir,'events.sqlite'),{readOnly:true});
+    try{
+      const rows=checkDb.prepare('SELECT project_id,consent_nonce FROM project_activations').all();
+      assert.equal(rows.length,1);assert.equal(rows[0].project_id,pid);assert.equal(rows[0].consent_nonce,req.consentNonce);
+    }finally{checkDb.close();}
     // Request via broker never stores raw consentNonce inside .pending.json
     const requested = requestLocalConsent({
       dataDir,
       projectId: 'project-1111222233334444',
-      rootPath: root,
+      rootPath: secondRoot,
       action: 'activate_project'
     });
     assert.equal(requested.status, 'awaiting_local_consent');
@@ -114,7 +123,7 @@ test('M6: schema v39 HMAC project_activations and consent broker reject headless
       () => confirmLocalConsent({
         dataDir,
         projectId: 'project-1111222233334444',
-        rootPath: root,
+        rootPath: secondRoot,
         consentNonce: requested.consentNonce,
         adminSecret,
         actor: 'local_user'
@@ -125,7 +134,7 @@ test('M6: schema v39 HMAC project_activations and consent broker reject headless
     const confirmed = confirmLocalConsent({
       dataDir,
       projectId: 'project-1111222233334444',
-      rootPath: root,
+      rootPath: secondRoot,
       consentNonce: requested.consentNonce,
       adminSecret,
       interactiveProof: true,
@@ -137,6 +146,7 @@ test('M6: schema v39 HMAC project_activations and consent broker reject headless
     assert.ok(existsSync(join(dataDir, 'activations', 'project-1111222233334444.json')));
   } finally {
     db?.close?.();
+    rmSync(secondRoot, { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });
   }

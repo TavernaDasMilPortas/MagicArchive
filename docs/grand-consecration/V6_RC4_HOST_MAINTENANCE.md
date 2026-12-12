@@ -8,3 +8,6 @@ RC3 60f265dc1858dce21022141b8650014abfb4a162 / CI 48923911725 aprovada. Operador
 4. Cores explícitas de alto contraste em labels e botões da central e confirmação. Validação de UI humana ainda necessária.
 
 Gates: fixtures com versão cliente 1.0.0 e capacidades reais, sem extensão e MIME incorreto, menu global/painel, MCP stdio do pacote copiado; consentimento importado com ID não derivado, recibo ausente, reautorização local, conflito e preservação de ID; parada real com missão executando e bloqueada, autorização, lock comprovadamente órfão e recusa malformado. CI completa Windows/Ubuntu, package mesmo SHA. Não aprova B.01/B.04/B.11/B.12/B.13 sem host e conteúdo de biblioteca reais. Sem schema novo, release pública ou alteração no Fragmentos.
+
+## CI 48968897157 — Ubuntu
+496 testes: 492 pass, 2 fail, 2 skip. Falhas: fixture histórica M6 solicitava dois IDs para mesma raiz; agora exige recusa da colisão, ausência de alteração no registro inicial e autorização independente em segunda raiz. N2 decisão inline perdeu metadado de apresentação; restaurado no catálogo, filtrado na sessão conforme anúncio explícito de inline, sem dispensar escopo mission/task. Incluídos testes de preflight. Windows ainda em execução no momento da leitura. Nenhum gate de segurança removido. Candidato bloqueado até nova CI completa e pacote.

@@ -143,11 +143,16 @@ test('RC4: actual advertised MIME and Google entrypoints negotiate without clien
    const tools=(await call('tools/list')).result.tools;
    const library=tools.find(t=>t.name==='open_arcane_library');assert.ok(library);
    assert.deepEqual(library._meta['com.google.antigravity/ui'].entrypoints.map(x=>x.type),['global','aux_pane']);
+   const decision=tools.find(t=>t.name==='open_arcane_decision');assert.ok(decision._meta.ui.resourceUri);assert.equal(decision._meta['com.google.antigravity/ui'],undefined);assert.deepEqual(decision.inputSchema.required,['missionId','taskId']);
    assert.ok((await call('resources/list')).result.resources.length);
   }
   const session={portalNegotiated:false};
   await dispatchBridgeJsonRpc({jsonrpc:'2.0',id:1,method:'initialize',params:{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']}}}}},session);
   const list=await dispatchBridgeJsonRpc({jsonrpc:'2.0',id:2,method:'tools/list'},session);
   assert.equal(list.result.tools.find(t=>t.name==='open_arcane_library')._meta['com.google.antigravity/ui'],undefined);
+  await dispatchBridgeJsonRpc({jsonrpc:'2.0',id:3,method:'initialize',params:{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']},'com.google.antigravity/ui':{entrypoints:['inline']}}}}},session);
+  const inline=(await dispatchBridgeJsonRpc({jsonrpc:'2.0',id:4,method:'tools/list'},session)).result.tools;
+  assert.deepEqual(inline.find(t=>t.name==='open_arcane_decision')._meta['com.google.antigravity/ui'].entrypoints.map(x=>x.type),['inline']);
+  assert.equal(inline.find(t=>t.name==='open_arcane_library')._meta['com.google.antigravity/ui'],undefined);
  }finally{if(prior===undefined)delete process.env.MAGICARCHIVE_DATA;else process.env.MAGICARCHIVE_DATA=prior}
 });

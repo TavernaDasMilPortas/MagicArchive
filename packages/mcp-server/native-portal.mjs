@@ -63,7 +63,7 @@ export function portalTools(projectId) {
       : inputSchema,
     _meta: {
       ui: { resourceUri: PORTAL_URI },
-      ...(name==='open_arcane_decision'?{}:{'com.google.antigravity/ui': { entrypoints: i<=1?[{type:'global',title:titles[i]},{type:'aux_pane',title:titles[i]}]:[{type:'aux_pane',title:titles[i]}] }})
+      'com.google.antigravity/ui': { entrypoints: name==='open_arcane_decision'?[{type:'inline',title:titles[i]}]:i<=1?[{type:'global',title:titles[i]},{type:'aux_pane',title:titles[i]}]:[{type:'aux_pane',title:titles[i]}] }
     }
   }));
 }
