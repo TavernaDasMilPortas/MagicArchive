@@ -1492,10 +1492,73 @@ namespace MagicArchive.Setup
         private readonly TableLayoutPanel layout;
         private string previewHash,recoveryHash;
         private bool busy,filling;
+        public string ImportedPath {get;private set;}
+        private readonly Button pull=new Button{Text="Puxar biblioteca",AutoSize=true};
+        private readonly Button publish=new Button{Text="Salvar cópia",AutoSize=true};
+        private readonly Button folder=new Button{Text="Pasta de sincronização",AutoSize=true};
+        private readonly string preference=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MagicArchive","sync-folder.txt");
+        private string syncRoot,sourceData,technicalReceipt;
+        private readonly Button detailsButton=new Button{Text="Detalhes técnicos",AutoSize=true};
+        private bool PickSyncFolder(){
+            using(var pick=new FolderBrowserDialog{Description="Escolha uma pasta privada já sincronizada nos dois computadores. As cópias contêm dados do projeto."}){
+                if(pick.ShowDialog(this)!=DialogResult.OK)return false;
+                syncRoot=pick.SelectedPath;
+                Directory.CreateDirectory(Path.GetDirectoryName(preference));
+                File.WriteAllText(preference,syncRoot);
+                folder.Text="Trocar pasta";
+                return true;
+            }
+        }
+        internal static string LatestCopy(string root){
+            string best=null;
+            foreach(string path in Directory.EnumerateDirectories(root,"MA-*")){
+                if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
+                string name=Path.GetFileName(path);
+                if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^MA-[0-9]{17}-[0-9a-f]{8}$"))continue;
+                if(!File.Exists(Path.Combine(path,"bundle-manifest.json"))||!File.Exists(Path.Combine(path,"library-manifest.json")))continue;
+                if(best==null||String.CompareOrdinal(path,best)>0)best=path;
+            }
+            return best;
+        }
+        private async Task Sync(bool upload){
+            if(busy)return;
+            try{
+                if((String.IsNullOrEmpty(syncRoot)||!Directory.Exists(syncRoot))&&!PickSyncFolder())return;
+                string tag=DateTime.UtcNow.ToString("yyyyMMddHHmmssfff",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N").Substring(0,8);
+                string source=Path.GetFullPath(sourceData).TrimEnd('\\')+"\\";
+                if((Path.GetFullPath(syncRoot).TrimEnd('\\')+"\\").StartsWith(source,StringComparison.OrdinalIgnoreCase)){
+                    status.Text="Escolha uma pasta de sincronização fora da biblioteca local.";return;
+                }
+                if(upload){
+                    data.Text=sourceData;
+                    bundle.Text=Path.Combine(syncRoot,"MA-"+tag);
+                    await Execute("export");
+                    return;
+                }
+                busy=true;UpdateButtons();status.Text="Procurando a cópia mais recente…";
+                string latest;
+                try{latest=await Task.Run(()=>LatestCopy(syncRoot));}finally{busy=false;UpdateButtons();}
+                if(latest==null){status.Text="Nenhuma cópia completa encontrada. Salve uma cópia no outro computador e aguarde a sincronização.";return;}
+                bundle.Text=latest;roots.Rows.Clear();
+                data.Text=Path.Combine(Directory.GetParent(Path.GetFullPath(sourceData)).FullName,"MA-local-"+tag);
+                await Execute("preview");
+                if(previewHash==null&&roots.Rows.Count>0&&ReadRoots().Count==roots.Rows.Count)await Execute("preview");
+            }catch(Exception ex){status.Text="Não foi possível sincronizar. "+ex.Message;busy=false;UpdateButtons();}
+        }
+        private string KnownRoot(string id){
+            if(!System.Text.RegularExpressions.Regex.IsMatch(id,@"^project-[a-f0-9]{16}$"))return "";
+            try{
+                string file=Path.Combine(sourceData,"projects",id+".json");
+                if(!File.Exists(file)||new FileInfo(file).Length>65536)return "";
+                var cfg=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(File.ReadAllText(file));
+                string path=Convert.ToString(cfg["root"]);
+                return Convert.ToString(cfg["projectId"])==id&&Directory.Exists(path)?path:"";
+            }catch{return "";}
+        }
         public LibraryTransferForm(Dictionary<string,string> options)
         {
             opts=new Dictionary<string,string>(options);
-            Text="MagicArchive · Transferência offline"; Width=850; Height=730; MinimumSize=new Size(720,600); StartPosition=FormStartPosition.CenterScreen;
+            Text="MagicArchive · Sincronizar biblioteca"; Width=940; Height=790; MinimumSize=new Size(720,600); StartPosition=FormStartPosition.CenterScreen;
             layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=7,Padding=new Padding(12)};
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,74));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,40));
@@ -1505,9 +1568,18 @@ namespace MagicArchive.Setup
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute,30));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent,60));
             Controls.Add(layout);
-            layout.Controls.Add(new Label{Dock=DockStyle.Fill,Text="Feche o Core e a demonstração antes de transferir. Exportação: informe uma pasta de pacote que ainda não exista. Importação: escolha uma pasta de dados nova/vazia, nunca a Biblioteca existente. O pacote é privado e não deve ser compartilhado sem revisão."},0,0);
+            var quick=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true};
+            quick.Controls.AddRange(new Control[]{pull,publish,folder,detailsButton,new Label{AutoSize=true,Text="Use a mesma pasta privada nos dois PCs. Feche o Core antes de transferir. A cópia local é preservada."}});
+            layout.Controls.Add(quick,0,0);
             data=new TextBox{Dock=DockStyle.Fill,Text=opts.ContainsKey("data")?opts["data"]:Program.DefaultDataDir()};
             bundle=new TextBox{Dock=DockStyle.Fill};
+            sourceData=data.Text;
+            try{if(File.Exists(preference)){syncRoot=File.ReadAllText(preference);folder.Text="Trocar pasta";}}catch{}
+            detailsButton.Click+=(s,e)=>{if(!busy&&!String.IsNullOrEmpty(technicalReceipt))log.Text=technicalReceipt;};
+            pull.Click+=async(s,e)=>await Sync(false);
+            publish.Click+=async(s,e)=>await Sync(true);
+            folder.Click+=(s,e)=>{try{if(PickSyncFolder())status.Text="Pasta selecionada: "+syncRoot;}catch(Exception ex){status.Text=ex.Message;}};
+            Shown+=(s,e)=>{if(!String.IsNullOrEmpty(syncRoot))status.Text="Pasta de sincronização: "+syncRoot;};
             layout.Controls.Add(PathRow("Dados",data),0,1);layout.Controls.Add(PathRow("Pacote",bundle),0,2);
             roots=new DataGridView{Dock=DockStyle.Fill,AllowUserToAddRows=false,AllowUserToDeleteRows=false,AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill,RowHeadersVisible=false,SelectionMode=DataGridViewSelectionMode.CellSelect};
             roots.Columns.Add(new DataGridViewTextBoxColumn{Name="project",HeaderText="Projeto",ReadOnly=true,FillWeight=35});
@@ -1547,7 +1619,7 @@ namespace MagicArchive.Setup
             return row;
         }
         private void InvalidatePreview(){if(filling)return;previewHash=recoveryHash=null;UpdateButtons();}
-        private void UpdateButtons(){data.Enabled=bundle.Enabled=roots.Enabled=chooseRoot.Enabled=export.Enabled=preview.Enabled=stop.Enabled=recoverPreview.Enabled=reconcile.Enabled=!busy;import.Enabled=!busy&&previewHash!=null;recover.Enabled=!busy&&recoveryHash!=null;}
+        private void UpdateButtons(){pull.Enabled=folder.Enabled=publish.Enabled=data.Enabled=bundle.Enabled=roots.Enabled=chooseRoot.Enabled=export.Enabled=preview.Enabled=stop.Enabled=recoverPreview.Enabled=reconcile.Enabled=!busy;import.Enabled=!busy&&previewHash!=null;recover.Enabled=!busy&&recoveryHash!=null;}
         private async Task StopCore(){
             if(busy||MessageBox.Show("Feche o Antigravity para evitar reinício. Parar o Core ocioso dos dados selecionados?","Confirmação local",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             var selected=new Dictionary<string,string>(opts);selected["data"]=data.Text.Trim();
@@ -1563,7 +1635,7 @@ namespace MagicArchive.Setup
             object value;if(!receipt.TryGetValue("projectBindings",out value))return;
             var items=value as System.Collections.IEnumerable;if(items==null)return;
             filling=true;
-            try{roots.Rows.Clear();foreach(object item in items){var binding=item as Dictionary<string,object>;if(binding==null||!binding.ContainsKey("projectId"))continue;string id=Convert.ToString(binding["projectId"]),path;prior.TryGetValue(id,out path);roots.Rows.Add(id,path??"");}}
+            try{roots.Rows.Clear();foreach(object item in items){var binding=item as Dictionary<string,object>;if(binding==null||!binding.ContainsKey("projectId"))continue;string id=Convert.ToString(binding["projectId"]),path;prior.TryGetValue(id,out path);roots.Rows.Add(id,path??KnownRoot(id));}}
             finally{filling=false;}
         }
         private async Task Execute(string action){
@@ -1578,18 +1650,23 @@ namespace MagicArchive.Setup
             previewHash=recoveryHash=null;busy=true;UpdateButtons();status.Text="Executando "+action+"; mantenha a janela aberta.";
             try{
                 var result=await Task.Run(()=>Program.RunNativeTransfer(opts,request));
-                log.Text=result.ExitCode==0?result.Stdout:result.Stderr;
+                technicalReceipt=result.ExitCode==0?result.Stdout:result.Stderr;
+                log.Text=technicalReceipt;
                 if(result.ExitCode!=0){status.Text="Operação recusada ou interrompida. Consulte os detalhes antes de repetir.";return;}
                 var serializer=new JavaScriptSerializer{MaxJsonLength=16*1024*1024};
                 var receipt=serializer.Deserialize<Dictionary<string,object>>(result.Stdout);
-                if(action=="preview"){FillRoots(receipt,map);object ready,hash;if(receipt.TryGetValue("ready",out ready)&&ready is bool&&(bool)ready&&receipt.TryGetValue("previewHash",out hash))previewHash=Convert.ToString(hash);status.Text=previewHash==null?"Mapeie os clones e resolva conflitos; gere nova prévia.":"Prévia válida. Revise os dados antes de confirmar.";}
+                if(action=="preview"){FillRoots(receipt,map);object ready,hash;if(receipt.TryGetValue("ready",out ready)&&ready is bool&&(bool)ready&&receipt.TryGetValue("previewHash",out hash))previewHash=Convert.ToString(hash);status.Text=previewHash==null?"Confira as pastas dos projetos e gere outra prévia.":"Prévia válida. Confira as pastas antes de importar.";if(previewHash!=null)log.Text="Projetos na cópia: "+roots.Rows.Count+"\r\nOrigem: "+bundle.Text+"\r\nNova biblioteca: "+data.Text+"\r\n\r\nA biblioteca atual e os arquivos dos projetos serão preservados. As alterações locais não serão mescladas.";}
                 else if(action=="recover-preview"){object ready,hash;if(receipt.TryGetValue("canRecover",out ready)&&ready is bool&&(bool)ready&&receipt.TryGetValue("previewHash",out hash))recoveryHash=Convert.ToString(hash);status.Text=recoveryHash==null?"Sem recuperação elegível; consulte o journal e os locks.":"Prévia de recuperação válida; revise os locks e os arquivos antes de confirmar.";}
-                else{status.Text="Recibo emitido; consulte os detalhes. Nenhum arquivo do clone é sobrescrito pela importação.";}
+                else if(action=="import"){
+                    ImportedPath=data.Text.Trim();log.Text="Biblioteca recebida em "+ImportedPath;
+                    status.Text="Cópia importada em pasta separada. A biblioteca original permanece intacta.";
+                    if(MessageBox.Show(this,"Usar a biblioteca recebida na próxima instalação ou atualização desta janela? Confira os projetos antes de continuar. A biblioteca anterior permanece em disco.","Biblioteca recebida",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes)DialogResult=DialogResult.OK;
+                }
+                else{log.Text="Cópia salva em "+bundle.Text;status.Text="Cópia salva. Aguarde a pasta terminar de sincronizar antes de puxar no outro computador.";}
             }catch(Exception ex){status.Text="Resultado não confirmado. "+ex.Message;}
             finally{busy=false;UpdateButtons();}
         }
     }
-
     public sealed class ReconciliationForm : Form
     {
         private readonly Dictionary<string,string> opts;
@@ -1757,7 +1834,7 @@ namespace MagicArchive.Setup
 
             var btnUpdates = new Button { Text = "Edições e estado da atualização", Location = new Point(24, 242), Width = 516, Height = 36 };
             var btnStop = new Button { Text = "Parar Core com segurança", Location = new Point(24, 286), Width = 248, Height = 36 };
-            var btnTransfer = new Button { Text = "Transferir biblioteca (offline)", Location = new Point(292, 286), Width = 248, Height = 36 };
+            var btnTransfer = new Button { Text = "Sincronizar biblioteca", Location = new Point(292, 286), Width = 248, Height = 36 };
             var btnAdvanced = new Button { Text = "Operações avançadas do criador", Location = new Point(24, 326), Width = 516, Height = 36 };
             _log = new TextBox
             {
@@ -1815,7 +1892,7 @@ namespace MagicArchive.Setup
                 await RunActionAsync("Parada cooperativa", () => Program.RunMaintenance(_opts,"stop"));
             };
             btnUpdates.Click += (s,e) => { using(var editions = new UpdateMaintenanceForm(_opts)) editions.ShowDialog(this); };
-            btnTransfer.Click += (s,e)=>{using(var transfer=new LibraryTransferForm(_opts))transfer.ShowDialog(this);};
+            btnTransfer.Click += (s,e)=>{using(var transfer=new LibraryTransferForm(_opts)){if(transfer.ShowDialog(this)==DialogResult.OK&&transfer.ImportedPath!=null)_opts["data"]=transfer.ImportedPath;}};
             btnAdvanced.Click+=(s,e)=>{using(var advanced=new AdvancedLocalForm(_opts))advanced.ShowDialog(this);};
             title.ForeColor = Color.FromArgb(250,235,196);
             desc.ForeColor = Color.FromArgb(218,225,240);
