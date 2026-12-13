@@ -217,14 +217,14 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    return {receipt,mission:view(next),executionAuthorized:false};
   });
  }
- function computeClosureGates(p,r,body,cp,blockingTasks,openRuns){
+ function computeClosureGates(p,r,body,cp,blockingTasks,openRuns,observation=null){
   const techRows=cp?db.prepare('SELECT task_id AS taskId,criterion_id AS criterionId,accepted,result_id AS resultId FROM mission_criterion_results WHERE project_id=? AND mission_id=? AND plan_version=? ORDER BY rowid DESC LIMIT 500').all(p,r.mission_id,cp.version):[];
   const latestTech=new Map();
   for(const row of techRows){const k=`${row.taskId}:${row.criterionId}`;if(!latestTech.has(k))latestTech.set(k,row);}
   const latestManual=new Map();
   for(const m of body.manualEvidence??[]){if(cp&&m.planVersion===cp.version)latestManual.set(`${m.taskId}:${m.criterionId}`,m);}
   const pendingHumanCriteria=[],failedHumanCriteria=[],pendingTechnicalCriteria=[],failedTechnicalCriteria=[];
-  const carriedAccepted=new Set(cp?.carryForward?.length?currentTaskAcceptances(p,r,body,cp,baselineFor(p,{scope:body.scope}),blockingTasks):[]);
+  const carriedAccepted=new Set(cp?.carryForward?.length?(observation?.acceptedTaskIds??currentTaskAcceptances(p,r,body,cp,baselineFor(p,{scope:body.scope}),blockingTasks)):[]);
   for(const t of cp?.tasks??[]){
    if(cp?.carryForward?.some(x=>x.taskId===t.id)&&carriedAccepted.has(t.id))continue;
    for(const c of t.criteria??[]){
@@ -262,8 +262,9 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
    nextAction
   };
  }
- function diagnoseRow(p,r){
-  const body=JSON.parse(r.body),cp=plan(r),live=baselineFor(p,{scope:body.scope});
+ // A single read projection describes one observation. Commands still recheck evidence independently.
+ function diagnoseRow(p,r,observation=null){
+  const body=JSON.parse(r.body),cp=plan(r),live=observation?.live??baselineFor(p,{scope:body.scope});
   const inconsistencies=[];
   if(!cp){
    inconsistencies.push({
@@ -339,7 +340,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   if(r.state==='implemented'){
    recoveryGuidance.push({step:recoveryGuidance.length+1,tool:'POST /api/v1/missions/:id/validate (local_user)',reason:'Mission is implemented and awaiting local user homologation before archiving'});
   }
-  const closureGates=computeClosureGates(p,r,body,cp,blockingTasks,openRuns);
+  const closureGates=computeClosureGates(p,r,body,cp,blockingTasks,openRuns,observation);
   if(cp&&!baselineMatches&&['review','implemented'].includes(r.state)){closureGates.canValidate=false;closureGates.nextAction='refresh_baseline_and_recheck';}
   if(closureGates.staleHomologation){
    inconsistencies.push({
@@ -655,7 +656,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const blockingTaskIds=blockers(p,r),acceptedTaskIds=currentTaskAcceptances(p,r,JSON.parse(r.body),m.plan,live,blockingTaskIds);
   const taskAuthorities=taskAuthorityFor&&m.plan?m.plan.tasks.map(t=>({taskId:t.id,...taskAuthorityFor(ctx,{missionId:mid,planVersion:m.plan.version,planHash:m.plan.hash,taskId:t.id})})):[];
   const authorityBlockedTaskIds=taskAuthorities.filter(t=>!t.authorized).map(t=>t.taskId);
-  return {mission:m,questions:questions(ctx,mid),blockingTaskIds,acceptedTaskIds,taskAuthorities,authorityBlockedTaskIds,liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),diagnostics:diagnoseRow(p,r),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
+  return {mission:m,questions:questions(ctx,mid),blockingTaskIds,acceptedTaskIds,taskAuthorities,authorityBlockedTaskIds,liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),diagnostics:diagnoseRow(p,r,{live,acceptedTaskIds}),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
  }
  function checkCriterion(ctx,mid,input,key){
   assertShape(input,['expectedRevision','planVersion','taskId','criterionId']);const p=projectOf(ctx);

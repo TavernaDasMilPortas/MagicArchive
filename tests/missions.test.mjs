@@ -1,3 +1,5 @@
+import {DatabaseSync} from 'node:sqlite';
+import {applyMigrations} from '../apps/local-service/migrations.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs';
@@ -203,4 +205,20 @@ test('CLOSE-06/09: sequential cooperative governor is enforced, not just a recom
  strategy=planStrategy(next,[],[released]);
  assert.equal(strategy.tasks.find(t=>t.taskId==='other').state,'available_for_preparation');
  assert.equal(guardMissionLease(next,contract,strategy),true);
+});
+
+test('RC5 mission resume shares one immutable observation with its diagnostics only',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  applyMigrations(db);
+  const agent=ctx('project-1234567890abcdef');
+  let reads=0;
+  const missions=openMissions(db,{baselineFor:()=>{reads++;return baseline}});
+  const mission=missions.create(agent,create,'create-for-rc5');
+  reads=0;
+  missions.resume(agent,mission.missionId);
+  assert.equal(reads,1);
+  missions.resume(agent,mission.missionId);
+  assert.equal(reads,2);
+ }finally{db.close();}
 });
