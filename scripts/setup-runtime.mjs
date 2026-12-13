@@ -17,8 +17,82 @@ import { installCompanion, inspectCompanionState } from './companion-install.mjs
 import { inspectOrphanLock, archiveOrphanLock, isProcessAlive, readLiveServiceLock, assertServiceStopped } from './service-lock.mjs';
 import { applyArcaneTheme } from './arcane-theme.mjs';
 import { normalizeSafeRelPath, resolveSafeProjectPath, ensureSafeDirectory } from '../packages/project-kit/safe-path.mjs';
+import { readBuildIdentity } from '../packages/diagnostics/build-identity.mjs';
 
 const hash = v => createHash('sha256').update(v).digest('hex');
+
+const LEGACY_MCP_KEYS = new Set(['magicarchive', 'magicarchive-pilot']);
+
+export function isDisabledMcpEntry(entry) {
+  return Boolean(entry && typeof entry === 'object' && (entry.disabled === true || entry.enabled === false));
+}
+
+export function classifyMcpEntries(servers = {}) {
+  const thirdParty = [];
+  const legacyDisabled = [];
+  const legacyActive = [];
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) {
+    return { thirdParty, legacyDisabled, legacyActive };
+  }
+  for (const key of Object.keys(servers).sort()) {
+    const entry = servers[key];
+    if (!LEGACY_MCP_KEYS.has(key)) {
+      thirdParty.push(key);
+    } else if (isDisabledMcpEntry(entry)) {
+      legacyDisabled.push(key);
+    } else {
+      legacyActive.push(key);
+    }
+  }
+  return { thirdParty, legacyDisabled, legacyActive };
+}
+
+export function createPreventiveBackup({ dataDir, homeDir = null, now = () => new Date().toISOString() } = {}) {
+  if (!dataDir) throw Error('DATA_DIR_REQUIRED');
+  const data = resolve(dataDir);
+  mkdirSync(data, { recursive: true });
+  const stamp = now().replace(/[:.]/g, '-');
+  const backupRoot = join(data, 'backups', `rc6-pre-update-${stamp}-${randomBytes(3).toString('hex')}`);
+  mkdirSync(backupRoot, { recursive: true });
+  const backedUp = [];
+
+  if (homeDir) {
+    const mcpPath = join(resolve(homeDir), '.gemini', 'config', 'mcp_config.json');
+    if (existsSync(mcpPath)) {
+      const st = lstatSync(mcpPath);
+      if (st.isFile() && !st.isSymbolicLink() && st.nlink === 1 && st.size <= 512 * 1024) {
+        const dest = join(backupRoot, 'mcp_config.json');
+        writeAtomicUtf8(dest, readFileSync(mcpPath, 'utf8'), 0o600);
+        backedUp.push('mcp_config.json');
+      }
+    }
+  }
+
+  const projectsDir = join(data, 'projects');
+  if (existsSync(projectsDir)) {
+    const destProjects = join(backupRoot, 'projects');
+    let copiedProjects = 0;
+    for (const entry of readdirSync(projectsDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !/^project-[a-f0-9]{16}\.json$/.test(entry.name)) continue;
+      const src = join(projectsDir, entry.name);
+      const st = lstatSync(src);
+      if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || st.size > 65536) continue;
+      mkdirSync(destProjects, { recursive: true });
+      writeAtomicUtf8(join(destProjects, entry.name), readFileSync(src, 'utf8'), 0o600);
+      copiedProjects++;
+    }
+    if (copiedProjects > 0) backedUp.push(`projects(${copiedProjects})`);
+  }
+
+  const manifest = {
+    schemaVersion: 1,
+    createdAt: now(),
+    backupRoot,
+    items: backedUp
+  };
+  writeAtomicUtf8(join(backupRoot, 'backup-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 0o600);
+  return { ok: true, backupRoot, items: backedUp };
+}
 
 export function computeRuntimeFingerprint(runtimeDir) {
   const target = realpathSync.native(resolve(runtimeDir));
@@ -120,10 +194,13 @@ export function verifyInstalledRuntime(runtimeDir) {
     }
   }
   const pkg = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
+  const fingerprint = computeRuntimeFingerprint(target);
+  const buildIdentity = readBuildIdentity(target, { runtimeFingerprint: fingerprint });
   return {
     verified: true,
     target,
     version: pkg.version,
+    buildIdentity,
     sha256ManifestPresent: existsSync(sumsPath),
     verifiedFiles
   };
@@ -275,6 +352,7 @@ export function registerGlobalAntigravityMcp({
   const servers = existingObj.mcpServers && typeof existingObj.mcpServers === 'object' && !Array.isArray(existingObj.mcpServers)
     ? { ...existingObj.mcpServers }
     : {};
+  const classified = classifyMcpEntries(servers);
 
   const desiredEntry = {
     command: process.execPath,
@@ -287,27 +365,35 @@ export function registerGlobalAntigravityMcp({
   };
 
   if (preferPlugin) {
-    const result = {verified:true, serverKey:'magicarchive_persistent', mode:'plugin'};
-    if (!Object.hasOwn(servers,'magicarchive')) return result;
-    // Retire only our exact, receipted entry. Never overwrite a customized server.
-    const receipt = join(targetData,'global-mcp-install.json');
+    const result = {
+      verified: true,
+      serverKey: 'magicarchive_persistent',
+      mode: 'plugin',
+      legacyDisabledEntries: classified.legacyDisabled,
+      thirdPartyPreserved: classified.thirdParty
+    };
+    if (!Object.hasOwn(servers, 'magicarchive') || isDisabledMcpEntry(servers.magicarchive)) {
+      return result;
+    }
+    // Retire only our exact, receipted active entry. Never overwrite a customized server.
+    const receipt = join(targetData, 'global-mcp-install.json');
     const digest = hash(JSON.stringify(servers.magicarchive));
     if (digest !== hash(JSON.stringify(desiredEntry)) || !existsSync(receipt)
-        || JSON.parse(readFileSync(receipt,'utf8')).entryHash !== digest) {
-      return {...result,verified:false,conflict:'global_entry_preserved'};
+        || JSON.parse(readFileSync(receipt, 'utf8')).entryHash !== digest) {
+      return { ...result, verified: false, conflict: 'global_entry_preserved' };
     }
-    const backupPath = configPath + '.before-plugin-' + hash(existingRaw).slice(0,16);
-    if (!existsSync(backupPath)) writeFileSync(backupPath,existingRaw,{flag:'wx',mode:0o600});
-    if (readFileSync(backupPath,'utf8')!==existingRaw || readFileSync(configPath,'utf8')!==existingRaw)
+    const backupPath = configPath + '.before-plugin-' + hash(existingRaw).slice(0, 16);
+    if (!existsSync(backupPath)) writeFileSync(backupPath, existingRaw, { flag: 'wx', mode: 0o600 });
+    if (readFileSync(backupPath, 'utf8') !== existingRaw || readFileSync(configPath, 'utf8') !== existingRaw)
       throw Error('GLOBAL_MCP_CONFIG_CHANGED');
     delete servers.magicarchive;
-    const next=JSON.stringify({...existingObj,mcpServers:servers},null,2)+'\n';
-    writeAtomicUtf8(configPath,next);
-    if(readFileSync(configPath,'utf8')!==next) throw Error('GLOBAL_MCP_VERIFICATION_FAILED');
-    return {...result,backupPath};
+    const next = JSON.stringify({ ...existingObj, mcpServers: servers }, null, 2) + '\n';
+    writeAtomicUtf8(configPath, next);
+    if (readFileSync(configPath, 'utf8') !== next) throw Error('GLOBAL_MCP_VERIFICATION_FAILED');
+    return { ...result, backupPath };
   }
 
-  if (Object.hasOwn(servers, 'magicarchive')) {
+  if (Object.hasOwn(servers, 'magicarchive') && !isDisabledMcpEntry(servers.magicarchive)) {
     const current = servers.magicarchive;
     const isManaged =
       current &&
@@ -673,6 +759,72 @@ export async function ensureCoreStartedAndVerified({
   throw Error(`CORE_STARTUP_TIMEOUT: Core did not reach healthy /api/status on port ${port}`);
 }
 
+export function buildWindowsShortcutSpecs({
+  runtimeDir,
+  dataDir,
+  setupExePath,
+  port = 47831,
+  nodeExecutable = process.execPath
+} = {}) {
+  const targetRuntime = resolve(runtimeDir);
+  const targetData = resolve(dataDir);
+  const exe = setupExePath && existsSync(setupExePath)
+    ? resolve(setupExePath)
+    : join(targetRuntime, 'MagicArchive-Setup.exe');
+  const authLauncher = join(targetRuntime, 'scripts', 'open-authenticated-ui.mjs');
+
+  return [
+    {
+      name: 'Abrir Biblioteca Arcana.lnk',
+      target: exe,
+      args: `--maintenance-center --target "${targetRuntime}" --data "${targetData}"`,
+      workdir: targetRuntime
+    },
+    {
+      name: 'Dashboard legado (Contingência).lnk',
+      target: nodeExecutable,
+      args: `"${authLauncher}" --data "${targetData}" --port ${port} --surface legacy-dashboard`,
+      workdir: targetRuntime
+    },
+    {
+      name: 'Operações avançadas MagicArchive.lnk',
+      target: exe,
+      args: `--advanced-workbench --target "${targetRuntime}" --data "${targetData}"`,
+      workdir: targetRuntime
+    },
+    {
+      name: 'MagicArchive Setup (Atualizar).lnk',
+      target: exe,
+      args: `--target "${targetRuntime}" --data "${targetData}"`,
+      workdir: targetRuntime
+    },
+    {
+      name: 'Transferir Biblioteca MagicArchive.lnk',
+      target: exe,
+      args: `--library-transfer --target "${targetRuntime}" --data "${targetData}"`,
+      workdir: targetRuntime
+    },
+    {
+      name: 'Reparar MagicArchive.lnk',
+      target: exe,
+      args: `--maintenance-center --target "${targetRuntime}" --data "${targetData}"`,
+      workdir: targetRuntime
+    },
+    {
+      name: 'Recuperar Autenticação MagicArchive.lnk',
+      target: exe,
+      args: `--recover-auth --target "${targetRuntime}" --data "${targetData}"`,
+      workdir: targetRuntime
+    },
+    {
+      name: 'Desinstalar MagicArchive.lnk',
+      target: exe,
+      args: `--maintenance-center --target "${targetRuntime}" --data "${targetData}"`,
+      workdir: targetRuntime
+    }
+  ];
+}
+
 export function createWindowsShortcuts({
   shortcutsDir,
   runtimeDir,
@@ -686,54 +838,7 @@ export function createWindowsShortcuts({
   if (!shortcutsDir) throw Error('SHORTCUTS_DIR_REQUIRED');
   const dir = resolve(shortcutsDir);
   mkdirSync(dir, { recursive: true });
-  const exe = setupExePath && existsSync(setupExePath)
-    ? resolve(setupExePath)
-    : join(resolve(runtimeDir), 'MagicArchive-Setup.exe');
-
-  const specs = [
-    {
-      name: 'Abrir Biblioteca Arcana.lnk',
-      target: exe,
-      args: `--maintenance-center --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
-      workdir: resolve(runtimeDir)
-    },
-    {
-      name: 'Dashboard legado (Contingência).lnk',
-      target: join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'),
-      args: `http://127.0.0.1:${port}/`,
-      workdir: resolve(runtimeDir)
-    },
-    {
-      name: 'Operações avançadas MagicArchive.lnk',
-      target: exe,
-      args: `--advanced-workbench --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
-      workdir: resolve(runtimeDir)
-    },
-    {
-      name: 'MagicArchive Setup (Atualizar).lnk',
-      target: exe,
-      args: `--target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
-      workdir: resolve(runtimeDir)
-    },
-    {
-      name: 'Transferir Biblioteca MagicArchive.lnk',
-      target: exe,
-      args: `--library-transfer --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
-      workdir: resolve(runtimeDir)
-    },
-    {
-      name: 'Reparar MagicArchive.lnk',
-      target: exe,
-      args: `--maintenance-center --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
-      workdir: resolve(runtimeDir)
-    },
-    {
-      name: 'Desinstalar MagicArchive.lnk',
-      target: exe,
-      args: `--maintenance-center --target "${resolve(runtimeDir)}" --data "${resolve(dataDir)}"`,
-      workdir: resolve(runtimeDir)
-    }
-  ];
+  const specs = buildWindowsShortcutSpecs({ runtimeDir, dataDir, setupExePath, port });
 
   const q = s => `'${String(s).replaceAll("'", "''")}'`;
   const lines = [
@@ -829,6 +934,9 @@ export function inspectEnvironment({
   let legacyMcpPilotPresent = false;
   let globalMcpMagicArchivePresent = false;
   let mcpServers = [];
+  let legacyDisabledMcpEntries = [];
+  let legacyActiveMcpEntries = [];
+  let thirdPartyMcpServers = [];
   if (homeDir) {
     const mcpCfgPath = join(resolve(homeDir), '.gemini', 'config', 'mcp_config.json');
     if (existsSync(mcpCfgPath)) {
@@ -836,8 +944,12 @@ export function inspectEnvironment({
         const parsed = JSON.parse(readFileSync(mcpCfgPath, 'utf8').replace(/^\uFEFF/, ''));
         const srv = parsed?.mcpServers && typeof parsed.mcpServers === 'object' ? parsed.mcpServers : {};
         mcpServers = Object.keys(srv);
-        legacyMcpPilotPresent = Object.hasOwn(srv, 'magicarchive-pilot');
-        globalMcpMagicArchivePresent = Object.hasOwn(srv, 'magicarchive');
+        const classified = classifyMcpEntries(srv);
+        legacyDisabledMcpEntries = classified.legacyDisabled;
+        legacyActiveMcpEntries = classified.legacyActive;
+        thirdPartyMcpServers = classified.thirdParty;
+        legacyMcpPilotPresent = legacyActiveMcpEntries.includes('magicarchive-pilot');
+        globalMcpMagicArchivePresent = legacyActiveMcpEntries.includes('magicarchive');
       } catch {
         // leave unparsed flag false
       }
@@ -894,19 +1006,28 @@ export function inspectEnvironment({
     }
   }
 
+  const runtimeInstalled = Boolean(runtimeDir && existsSync(join(resolve(runtimeDir), 'package.json')));
+  const buildIdentity = runtimeInstalled
+    ? readBuildIdentity(runtimeDir, { runtimeFingerprint: computeRuntimeFingerprint(runtimeDir) })
+    : null;
+
   let recommendedAction = 'ready_to_install';
   if (companion.lockPresent) recommendedAction = 'inspect_companion_lock';
   else if (companion.receiptState === 'ambiguous' || companion.receiptState === 'started') recommendedAction = 'recover_companion_plugin';
-  else if (legacyV4V5DataPresent || legacyMcpPilotPresent || legacyConfigPluginPresent) recommendedAction = 'safe_migrate_v4_v5';
+  else if (legacyV4V5DataPresent || legacyActiveMcpEntries.length > 0 || legacyConfigPluginPresent) recommendedAction = 'safe_migrate_v4_v5';
 
   return {
     ok: true,
     action: 'inspect',
-    runtimeInstalled: Boolean(runtimeDir && existsSync(join(resolve(runtimeDir), 'package.json'))),
+    runtimeInstalled,
+    buildIdentity,
     dataDir: resolvedData,
     legacyV4V5DataPresent,
     legacyMcpPilotPresent,
     globalMcpMagicArchivePresent,
+    legacyDisabledMcpEntries,
+    legacyActiveMcpEntries,
+    thirdPartyMcpServers,
     mcpServers,
     legacyConfigPluginPresent,
     legacyConfigPluginRoot,
@@ -943,6 +1064,7 @@ export async function runPostInstall({
     steps.plugin = { verified: false, skipped: true, status: 'skipped_by_flag' };
     steps.mcp = { verified: false, skipped: true, status: 'skipped_by_flag' };
   } else {
+    steps.backup = createPreventiveBackup({ dataDir, homeDir });
     if (noPlugin) {
       steps.plugin = { verified: false, skipped: true, status: 'skipped_by_flag' };
     } else {
@@ -1034,6 +1156,8 @@ export async function runPostInstall({
     knowledgePreserved: true,
     action: 'post-install',
     version: runtime.version,
+    buildId: runtime.buildIdentity?.buildId ?? null,
+    buildIdentity: runtime.buildIdentity ?? null,
     target: runtime.target,
     dataDir: resolve(dataDir),
     steps

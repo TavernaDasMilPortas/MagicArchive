@@ -69,3 +69,32 @@
 - [x] Os 15 defeitos da RC5 mapeados a arquivos e causas raiz exatas.
 - [x] Plano Mestre, Matriz de Capacidades, Matriz de Rastreabilidade e Log publicados.
 - [x] Testes automatizados da RC6.0 passando 100%.
+
+---
+
+## Marco RC6.1 — Instalação, Atualização e Autenticação
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Identificação inequívoca do build RC6 sem quebrar contratos de versão semântica da V6/RC5 (`version: "0.9.1"` + `magicarchiveBuild` + `buildId`).
+- Backup preventivo pré-atualização de `mcp_config.json` e `projects/*.json` (`createPreventiveBackup`).
+- Classificação correta de entradas MCP legadas desabilitadas (`disabled: true` / `enabled: false`) para não classificar a instalação como parcial (`installStatus: 'complete'`), preservando integralmente entradas MCP de terceiros.
+- Auditoria e correção de todos os atalhos e launchers Windows/PS1 (`Dashboard legado (Contingência).lnk`, `scripts/launch.ps1`, `scripts/open-authenticated-ui.mjs`) eliminando URLs sem autenticação.
+- Mecanismo centralizado de autenticação local de curta duração (launch ticket single-use 60s → cookie `HttpOnly; SameSite=Strict` com expiração deslizante) e seleção de projeto/conta sem expor credenciais em URLs persistentes, chats, logs ou `argv`.
+- Recuperação de autenticação sem reinstalação (`recoverLocalAuth` + `--recover-auth` no `MagicArchiveSetup.cs` e atalho dedicado).
+
+### 2. Implementação Realizada
+- `packages/diagnostics/build-identity.mjs`: leitura e consistência de `buildId` RC6 entre `package.json` e `plugins/antigravity/plugin.json`.
+- `scripts/setup-runtime.mjs`: `isDisabledMcpEntry`, `classifyMcpEntries`, `createPreventiveBackup`, `buildWindowsShortcutSpecs` (substituindo `explorer.exe http://...` pelo launcher autenticado e adicionando atalho de recuperação de autenticação), atualização em `registerGlobalAntigravityMcp`, `inspectEnvironment`, `verifyInstalledRuntime` e `runPostInstall`.
+- `apps/local-service/services/local-auth-session.mjs`: broker em memória de tickets single-use, sessões `ma_session`, troca multi-projeto/conta e revogação.
+- `apps/local-service/services/http-authority.mjs` & `apps/local-service/server.mjs`: endpoints `/auth/exchange`, `/api/auth/launch-ticket`, `/api/auth/session`, `/api/auth/select-project`, `/api/auth/logout`, autenticação por cookie com bloqueio CSRF (`403` em `Sec-Fetch-Site` cross-site) e exposição de `buildIdentity` em `/api/health/fast` e `/api/status`.
+- `apps/dashboard/src/api.ts`: suporte a `credentials: 'same-origin'` sem depender de `#token` na URL.
+- `scripts/open-authenticated-ui.mjs`, `scripts/launch.ps1`, `installer/windows/MagicArchiveSetup.cs` e `packages/mcp-server/pilot-app-bridge.mjs`: fluxo unificado autenticado e recuperação `--recover-auth`.
+
+### 3. Testes Executados e Evidências
+- `node --test tests/rc6-1-install-auth.test.mjs tests/rc6-mcp-apps-reference.test.mjs tests/rc5-connectivity.test.mjs tests/companion-install.test.mjs tests/v554-m9-synthetic-mission-e2e.test.mjs`: **17/17 testes aprovados** (inclui 5 testes novos da RC6.1 cobrindo `buildId`, MCP legado desabilitado + terceiros preservados, backup preventivo, ticket single-use, replay `401`, token de projeto bloqueado `403`, CSRF cross-site `403`, troca de projeto/conta, logout, rotação/recuperação sem reinstalar e auditoria dos atalhos Windows).
+
+### 4. Pendências
+- **Humanas (RC6.12):** validar o instalador compilado e atualização real RC5 → RC6 no cenário Fragmentos na homologação final.
+

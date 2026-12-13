@@ -10,11 +10,14 @@ try{
 }catch{
  $occupied=$true
 }
+$node=(Get-Command node -ErrorAction Stop).Source
 if($occupied){
- Write-Warning "Port $targetPort is occupied. No new instance or automatic browser launch. Verify identity in the local Setup or Antigravity."
- if($OpenLegacyDashboard){Start-Process "http://127.0.0.1:$targetPort/"}
+ Write-Warning "Port $targetPort is occupied. Opening via short-lived authenticated local session when requested."
+ if($OpenLegacyDashboard){
+  $dataDir=if($env:MAGICARCHIVE_DATA){$env:MAGICARCHIVE_DATA}elseif($Demo){Join-Path $env:LOCALAPPDATA 'MagicArchive-Demo'}else{Join-Path $env:LOCALAPPDATA 'MagicArchive'}
+  & $node (Join-Path $repo 'scripts/open-authenticated-ui.mjs') --data $dataDir --port $targetPort --surface legacy-dashboard
+ }
  exit 0
 }
-$node=(Get-Command node -ErrorAction Stop).Source
 if($Port -gt 0){$env:MAGICARCHIVE_PORT=[string]$Port}
 if($Demo){& $node 'apps/local-service/server.mjs' --demo}else{& $node 'apps/local-service/server.mjs'}

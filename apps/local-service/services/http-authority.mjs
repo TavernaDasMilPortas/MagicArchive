@@ -22,7 +22,9 @@ const groups=[
       "/api/v1/expedition/release",
       "/api/v1/human-intents/apply-contribution",
       "/api/v1/human-intents/apply-foundation",
-      "/api/v1/human-intents/apply-learning"
+      "/api/v1/human-intents/apply-learning",
+      "/api/auth/launch-ticket",
+      "/api/auth/logout"
     ]
   },
   {
@@ -66,7 +68,8 @@ const groups=[
       "/api/v1/observatory",
       "/api/v1/observatory/quota",
       "/api/metrics/settings",
-      "/api/world/layout"
+      "/api/world/layout",
+      "/api/auth/select-project"
     ]
   },
   {
@@ -214,8 +217,9 @@ const groups=[
 const creatorFamilies=['/api/v1/core-improvements','/api/v1/promotion-gates','/api/v1/entity-evolution','/api/v1/controlled-experiments','/api/v1/chambers','/api/v1/experiments','/api/v1/evaluations','/api/v1/worktrees','/api/v1/contracts','/api/v1/global-guild'];
 const creatorFamily=path=>path!=='/api/v1/global-guild/summary'&&creatorFamilies.some(x=>path===x||path.startsWith(x+'/'));
 const creatorExact=new Set(['/api/v1/academy/successor/preview','/api/v1/academy/successor/prepare','/api/v1/learning/continuous-signals/propose','/api/v1/learning/curation/review','/api/v1/learning/curation/link','/api/v1/learning/curation/link-tool','/api/v1/entity-history','/api/v1/entity-history/baseline-preview','/api/v1/entity-history/capture-baseline','/api/v1/entity-history/restore-preview']);
-const creatorReads=new Set(['/api/v1/academy/activation','/api/v1/academy/graduation','/api/v1/learning/curation/trace','/api/v1/entity-history/source','/api/export','/api/v1/pilot/evidence','/api/v1/policy/task-authorizations','/api/v1/shared-authority','/api/v1/project-identity','/api/v1/observatory/quota']);
+const creatorReads=new Set(['/api/auth/session','/api/v1/academy/activation','/api/v1/academy/graduation','/api/v1/learning/curation/trace','/api/v1/entity-history/source','/api/export','/api/v1/pilot/evidence','/api/v1/policy/task-authorizations','/api/v1/shared-authority','/api/v1/project-identity','/api/v1/observatory/quota']);
 const fixedReads=new Set([
+  "/api/auth/session",
   "/api/academy/diff",
   "/api/v1/academy/graduation",
   "/api/v1/academy/activation",

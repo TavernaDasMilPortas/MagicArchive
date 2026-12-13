@@ -743,7 +743,7 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
       const payload = {
         ...summary,
         catalogCount: Array.isArray(catalog.agents) ? catalog.agents.length : 0,
-        localDashboard: Number.isInteger(verified.port) ? { url: `http://127.0.0.1:${verified.port}/`, authentication: 'start_local_launcher' } : null
+        localDashboard: Number.isInteger(verified.port) ? { url: `http://127.0.0.1:${verified.port}/`, authentication: 'short_lived_local_session_launcher' } : null
       };
       return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload };
     }

@@ -38,13 +38,15 @@ export async function apiFetch<T>(
   idempotencyKey?: string
 ): Promise<T> {
   const method = methodOverride ?? (body ? 'POST' : 'GET');
+  const headers: Record<string, string> = {
+    ...(token ? { Authorization: 'Bearer ' + token } : {}),
+    ...(body ? { 'Content-Type': 'application/json' } : {}),
+    ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {})
+  };
   const res = await fetch(path, {
     method,
-    headers: {
-      Authorization: 'Bearer ' + token,
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {})
-    },
+    credentials: 'same-origin',
+    headers,
     body: body ? JSON.stringify(body) : undefined,
     signal
   });
@@ -84,7 +86,8 @@ export function subscribeEventStream(
     while (!controller.signal.aborted) {
       try {
         const res = await fetch(`/api/stream?project=${encodeURIComponent(project)}&cursor=${cursor}`, {
-          headers: { Authorization: 'Bearer ' + token },
+          credentials: 'same-origin',
+          headers: token ? { Authorization: 'Bearer ' + token } : {},
           signal: controller.signal
         });
         if (!res.ok || !res.body) throw new Error('Stream unavailable');

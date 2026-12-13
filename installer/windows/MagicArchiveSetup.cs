@@ -40,7 +40,7 @@ namespace MagicArchive.Setup
             if (opts.ContainsKey("headless-test"))
             {
                 bool hasEmb = HasEmbeddedPayload();
-                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"embeddedPayload\":" + (hasEmb ? "true" : "false") + ",\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"recover-companion\",\"verify-manifest\",\"verify-embedded\",\"maintenance-center\",\"library-transfer\",\"advanced-workbench\",\"human-intent\"]}");
+                Console.WriteLine("{\"ok\":true,\"peArch\":\"x64\",\"guiCapable\":true,\"edition\":\"RC6\",\"embeddedPayload\":" + (hasEmb ? "true" : "false") + ",\"modes\":[\"install\",\"update\",\"repair\",\"uninstall\",\"consent\",\"theme\",\"recover-companion\",\"recover-auth\",\"verify-manifest\",\"verify-embedded\",\"maintenance-center\",\"library-transfer\",\"advanced-workbench\",\"human-intent\"]}");
                 return 0;
             }
             if (opts.ContainsKey("verify-embedded"))
@@ -64,6 +64,13 @@ namespace MagicArchive.Setup
             if (opts.ContainsKey("repair"))
             {
                 var r = RunRepair(opts);
+                if (!string.IsNullOrEmpty(r.Stdout)) Console.WriteLine(r.Stdout.TrimEnd());
+                if (!string.IsNullOrEmpty(r.Stderr)) Console.Error.WriteLine(r.Stderr.TrimEnd());
+                return r.ExitCode;
+            }
+            if (opts.ContainsKey("recover-auth"))
+            {
+                var r = RunRecoverAuth(opts);
                 if (!string.IsNullOrEmpty(r.Stdout)) Console.WriteLine(r.Stdout.TrimEnd());
                 if (!string.IsNullOrEmpty(r.Stderr)) Console.Error.WriteLine(r.Stderr.TrimEnd());
                 return r.ExitCode;
@@ -581,6 +588,35 @@ namespace MagicArchive.Setup
             });
         }
 
+        public static ProcessResult RunRecoverAuth(Dictionary<string, string> opts)
+        {
+            string target = opts.ContainsKey("target") && !string.IsNullOrEmpty(opts["target"])
+                ? Path.GetFullPath(opts["target"])
+                : DefaultRuntimeDir();
+            string dataDir = opts.ContainsKey("data") && !string.IsNullOrEmpty(opts["data"])
+                ? Path.GetFullPath(opts["data"])
+                : DefaultDataDir();
+            string port = opts.ContainsKey("port") && !string.IsNullOrEmpty(opts["port"]) ? opts["port"] : "47831";
+            string script = LocateRuntimeScript("open-authenticated-ui.mjs", target);
+            if (script == null)
+            {
+                return new ProcessResult
+                {
+                    ExitCode = 2,
+                    Stdout = "",
+                    Stderr = "{\"ok\":false,\"error\":\"RECOVER_AUTH_SCRIPT_NOT_FOUND: install runtime first or pass --target.\"}"
+                };
+            }
+            return RunNodeCommand(new List<string>
+            {
+                QuoteWin32Arg(script),
+                "--recover-auth",
+                "--confirm",
+                "--data", QuoteWin32Arg(dataDir),
+                "--port", QuoteWin32Arg(port)
+            });
+        }
+
         public static ProcessResult RunUninstall(Dictionary<string, string> opts)
         {
             string target = opts.ContainsKey("target") && !string.IsNullOrEmpty(opts["target"])
@@ -909,7 +945,7 @@ namespace MagicArchive.Setup
                 : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
             var sb = new StringBuilder();
-            sb.AppendLine("Diagnóstico inicial (somente leitura):");
+            sb.AppendLine("Diagnóstico inicial (somente leitura · MagicArchive RC6):");
             sb.AppendLine("• Runtime alvo: " + target + (Directory.Exists(target) ? " (presente)" : " (novo)"));
 
             string parentRoot = Directory.GetParent(dataDir) != null ? Directory.GetParent(dataDir).FullName : dataDir;
@@ -926,8 +962,24 @@ namespace MagicArchive.Setup
                 try
                 {
                     string mcpRaw = File.ReadAllText(mcpPath, Encoding.UTF8);
-                    if (mcpRaw.Contains("\"magicarchive-pilot\""))
-                        sb.AppendLine("• MCP legado (magicarchive-pilot) detectado em ~/.gemini/config/mcp_config.json.");
+                    var parsedMcp = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(mcpRaw);
+                    object srvObj;
+                    if (parsedMcp != null && parsedMcp.TryGetValue("mcpServers", out srvObj) && srvObj is Dictionary<string, object>)
+                    {
+                        var srv = (Dictionary<string, object>)srvObj;
+                        foreach (string legacyKey in new[] { "magicarchive-pilot", "magicarchive" })
+                        {
+                            object entryObj;
+                            if (!srv.TryGetValue(legacyKey, out entryObj) || !(entryObj is Dictionary<string, object>)) continue;
+                            var entry = (Dictionary<string, object>)entryObj;
+                            bool disabled = (entry.ContainsKey("disabled") && Convert.ToBoolean(entry["disabled"])) ||
+                                            (entry.ContainsKey("enabled") && !Convert.ToBoolean(entry["enabled"]));
+                            if (disabled)
+                                sb.AppendLine("• Entrada MCP legada desabilitada (" + legacyKey + ") preservada; não bloqueia a instalação.");
+                            else
+                                sb.AppendLine("• MCP legado ativo (" + legacyKey + ") detectado em ~/.gemini/config/mcp_config.json.");
+                        }
+                    }
                 }
                 catch { }
             }
@@ -1727,7 +1779,7 @@ namespace MagicArchive.Setup
         public SetupMainForm(Dictionary<string, string> opts)
         {
             _opts = opts ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            Text = "MagicArchive · Central de manutenção";
+            Text = "MagicArchive RC6 · Central de manutenção";
             Width = 580;
             Height = 670;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1736,7 +1788,7 @@ namespace MagicArchive.Setup
 
             var title = new Label
             {
-                Text = "MagicArchive · Instalação e manutenção",
+                Text = "MagicArchive RC6 · Instalação e manutenção",
                 Font = new Font("Segoe UI", 14, FontStyle.Bold),
                 AutoSize = true,
                 Location = new Point(24, 20)

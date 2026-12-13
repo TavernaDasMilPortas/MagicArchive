@@ -2,6 +2,12 @@
   "name": "magicarchive",
   "displayName": "MagicArchive · Biblioteca Arcana",
   "version": "0.9.1",
+  "magicarchiveBuild": {
+    "edition": "RC6",
+    "channel": "rc6",
+    "series": "v6-rc6",
+    "schemaVersion": 1
+  },
   "description": "Biblioteca Arcana local para Fundação arquitetônica, missões duráveis, contratos e verificadores determinísticos.",
   "suggestedPrompts": [
     "/magicarchive para identificar o projeto e abrir a Biblioteca Arcana.",

@@ -132,8 +132,11 @@ const port = Number(process.env.MAGICARCHIVE_PORT ?? (demo ? 47832 : 47831));
 const installRoot=fileURLToPath(new URL('../..',import.meta.url));
 import {openPortalLocalWindow} from '../../scripts/portal-local-window.mjs';
 import { computeRuntimeFingerprint } from '../../scripts/setup-runtime.mjs';
+import { readBuildIdentity } from '../../packages/diagnostics/build-identity.mjs';
+import { openLocalAuthSessions, parseSessionCookie } from './services/local-auth-session.mjs';
 const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
+const buildIdentity=readBuildIdentity(installRoot,{runtimeFingerprint});
 const bootJob=updateStatus(data);
 const bootMaintenance=maintenanceState(data);
 function assertSetupRuntimeReady(){
@@ -235,7 +238,20 @@ function configs() {
     });
 }
 
-const auth=req=>authenticateHttpPrincipal(req.headers.authorization,token,configs());
+const localAuthSessions = openLocalAuthSessions();
+const auth = req => {
+  const bearer = authenticateHttpPrincipal(req.headers.authorization, token, configs());
+  if (bearer) return { ...bearer, authSource: 'bearer' };
+  const sid = parseSessionCookie(req.headers.cookie);
+  const sess = sid ? localAuthSessions.authenticateSession(sid) : null;
+  if (!sess) return null;
+  let csrfBlocked = false;
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') csrfBlocked = true;
+  }
+  return { ...sess, authSource: 'cookie', csrfBlocked };
+};
 
 const origins = new Set(['http://127.0.0.1:' + port, 'http://localhost:' + port]);
 const hosts = new Set(['127.0.0.1:' + port, 'localhost:' + port]);
@@ -576,16 +592,32 @@ const server = createServer(async (req, res) => {
       if(!c)return json(res,404,{error:'Proof unavailable'});
       return json(res,200,{proof:companionProof(c.token,{nonce,projectId,sourceCommit:c.sourceCommit??'activated',port,bootId:lockHandle.owner.bootId})});
     }
+    if (req.method === 'GET' && u.pathname === '/auth/exchange') {
+      const ticket = u.searchParams.get('ticket') ?? '';
+      const session = localAuthSessions.exchangeLaunchTicket(ticket);
+      if (!session) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ error: 'Launch ticket invalid, expired, or already used' }));
+      }
+      const location = session.activeProjectId ? `/?project=${encodeURIComponent(session.activeProjectId)}` : '/';
+      res.writeHead(303, {
+        'Set-Cookie': `ma_session=${session.sessionId}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800`,
+        'Cache-Control': 'no-store',
+        'Location': location
+      });
+      return res.end();
+    }
     if(req.method==='GET'&&u.pathname==='/api/health/fast'){
       const actorFast=auth(req);
       const workerBusy=foundationJobs.isWorkerBusy()||operationWorkerBusy;
       if(!actorFast){
         return json(res,200,{ok:true,status:workerBusy?'busy':'ready',coreBusy:workerBusy,identityVerified:false,state:'identity_unverified'});
       }
-      return json(res,200,{ok:true,status:workerBusy?'busy':'ready',coreBusy:workerBusy,operationWorkerBusy,foundationWorkerBusy:foundationJobs.isWorkerBusy(),identityVerified:true,bootId:lockHandle.owner.bootId,version:currentVersion,installRoot,runtimeFingerprint,schemaVersion:store.schemaVersion(),activeRequests});
+      return json(res,200,{ok:true,status:workerBusy?'busy':'ready',coreBusy:workerBusy,operationWorkerBusy,foundationWorkerBusy:foundationJobs.isWorkerBusy(),identityVerified:true,bootId:lockHandle.owner.bootId,version:currentVersion,buildIdentity,installRoot,runtimeFingerprint,schemaVersion:store.schemaVersion(),activeRequests});
     }
     const actor = auth(req);
     if (!actor) return json(res, 401, { error: 'Unauthorized' });
+    if (actor.csrfBlocked) return json(res, 403, { error: 'Cross-site request rejected' });
     authorizeMutation(actor,req.method,u.pathname);
 
     const maintenance=maintenanceState(data);
@@ -633,6 +665,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {
         demo,
         version:currentVersion,
+        buildIdentity,
         capabilities:{apiVersions:[1],eventReadVersions:[1,2],eventWriteVersions:[1],schemaVersion:store.schemaVersion(),features:['durable_missions','mission_questions','exact_file_criterion'],minCompanion:null,hostDiscovery:'not_tested',promotion:'blocked_pending_independent_review',hookDiagnostics:hookDiag},
         maintenance:{protocol:1,...maintenance,health:startupHealth},
         projectLabels:Object.fromEntries(configs().filter(c=>actor.admin||c.projectId===actor.project).map(c=>[c.projectId,{name:typeof c.displayName==='string'&&c.displayName.trim()?c.displayName.slice(0,120):basename(c.root),source:typeof c.displayName==='string'&&c.displayName.trim()?'configuration':'folder_fallback'}])),
@@ -640,6 +673,83 @@ const server = createServer(async (req, res) => {
         catalog,
         coverage: 'MCP declarations and unverified hook mapping; no internal thoughts'
       });
+    }
+    if (req.method === 'POST' && u.pathname === '/api/auth/launch-ticket') {
+      if (!actor.admin || actor.authSource !== 'bearer') {
+        return json(res, 403, { error: 'Local administrator Bearer authority required to issue launch ticket' });
+      }
+      const a = assertShape(await body(req), ['projectId', 'accountId', 'surface'], []);
+      const requestedProject = a.projectId ?? null;
+      if (requestedProject !== null && !configs().some(c => c.projectId === requestedProject)) {
+        return json(res, 404, { error: 'Project not registered locally' });
+      }
+      const issued = localAuthSessions.issueLaunchTicket({
+        projectId: requestedProject,
+        accountId: a.accountId ?? 'local-default',
+        surface: a.surface ?? 'legacy-dashboard'
+      });
+      res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({
+        ticketId: issued.ticketId,
+        exchangePath: `/auth/exchange?ticket=${issued.ticketId}`,
+        expiresAt: issued.expiresAt,
+        projectId: issued.projectId,
+        accountId: issued.accountId,
+        surface: issued.surface
+      }));
+    }
+    if (req.method === 'GET' && u.pathname === '/api/auth/session') {
+      if (!actor.admin) {
+        return json(res, 403, { error: 'Local user authority required' });
+      }
+      return json(res, 200, {
+        authenticated: true,
+        admin: true,
+        authMode: actor.authSource === 'cookie' ? 'local_session_cookie' : 'bearer',
+        accountId: actor.accountId ?? 'local-default',
+        activeProjectId: actor.activeProjectId ?? null,
+        expiresAt: actor.expiresAt ?? null,
+        projects: configs().map(c => ({
+          projectId: c.projectId,
+          label: typeof c.displayName === 'string' && c.displayName.trim() ? c.displayName.slice(0, 120) : basename(c.root)
+        })),
+        buildIdentity
+      });
+    }
+    if (req.method === 'POST' && u.pathname === '/api/auth/select-project') {
+      if (!actor.admin || actor.authSource !== 'cookie' || !actor.sessionId) {
+        return json(res, 403, { error: 'Active local session cookie required to switch active session project' });
+      }
+      const a = assertShape(await body(req), ['projectId', 'accountId'], []);
+      const requestedProject = a.projectId ?? null;
+      if (requestedProject !== null && !configs().some(c => c.projectId === requestedProject)) {
+        return json(res, 404, { error: 'Project not registered locally' });
+      }
+      const updated = localAuthSessions.selectProject(actor.sessionId, {
+        projectId: requestedProject,
+        accountId: a.accountId ?? null
+      });
+      if (!updated) return json(res, 401, { error: 'Session expired' });
+      return json(res, 200, {
+        authenticated: true,
+        admin: true,
+        authMode: 'local_session_cookie',
+        accountId: updated.accountId,
+        activeProjectId: updated.activeProjectId,
+        expiresAt: updated.expiresAt,
+        buildIdentity
+      });
+    }
+    if (req.method === 'POST' && u.pathname === '/api/auth/logout') {
+      if (actor.authSource === 'cookie' && actor.sessionId) {
+        localAuthSessions.revokeSession(actor.sessionId);
+      }
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Set-Cookie': 'ma_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'
+      });
+      return res.end(JSON.stringify({ ok: true, loggedOut: true }));
     }
 
     if (req.method === 'POST' && u.pathname === '/api/events') {
