@@ -217,6 +217,27 @@
 ### 3. Testes Executados e Evidências
 - `node --test tests/rc6-6-custom-agents.test.mjs tests/rc6-5-inline-chat-nic01.test.mjs tests/rc6-4-aux-pane-ui.test.mjs tests/rc6-3-reconciliation.test.mjs`: **10/10 testes aprovados**.
 
+---
+
+## Marco RC6.7 — Executor e Orquestração Adaptativa
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Detecção conservadora de capacidade efetiva (`detectEffectiveCapacity`): considera configuração de perfil, histórico observado e verificação real do host; degrada honestamente para `effectiveWorkers = 1` quando não comprovado (jamais simula paralelismo).
+- Planejamento adaptativo DAG (`planExecutionWaves`): modos `sequential`, `parallel` e `hybrid`, dependências explícitas, detecção fail-closed de ciclos (`CYCLE_DETECTED`) e serialização automática de tarefas com `writeScope` sobreposto (`scopesOverlap`).
+- Execução real com 4 workers como alvo de teste em onda paralela, registrando IDs independentes (`executionId`), slots, timestamps e análise sweep-line de sobreposição temporal (`computeConcurrencyEvidence`: `peakConcurrent`, `overlappingPairs`, `verifiedParallel`).
+- Controle de orçamento (`maxTasks`, `maxDurationMs`, `maxRetries`), métricas de duração/retrabalho (`reworkCount`), cancelamento via `AbortSignal` e retomada idempotente via `resumeFrom` (`checkpoint`).
+
+### 2. Implementação Realizada
+- `packages/adapter-antigravity/adaptive-executor.mjs`: `scopesOverlap`, `detectEffectiveCapacity`, `planExecutionWaves`, `computeConcurrencyEvidence` e `runAdaptiveOrchestration`.
+- `apps/local-service/services/http-authority.mjs` & `apps/local-service/server.mjs`: rotas `GET /api/v1/orchestration/capacity` e `POST /api/v1/orchestration/plan-waves`.
+- `tests/rc6-7-adaptive-orchestrator.test.mjs`: prova de 4 workers paralelos reais, DAG híbrido com prevenção de conflitos, degradação honesta, cancelamento/retomada e rotas Core HTTP.
+
+### 3. Testes Executados e Evidências
+- `node --test tests/rc6-7-adaptive-orchestrator.test.mjs tests/rc6-6-custom-agents.test.mjs tests/rc6-3-reconciliation.test.mjs`: **9/9 testes aprovados**.
+
+
 
 
 

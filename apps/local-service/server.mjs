@@ -141,6 +141,11 @@ import {
   probeHostAgentDiscovery,
   reconcileActiveCustomAgents
 } from '../../packages/adapter-antigravity/agent-reconciler.mjs';
+import {
+  detectEffectiveCapacity,
+  planExecutionWaves
+} from '../../packages/adapter-antigravity/adaptive-executor.mjs';
+import { findAgyExecutable as findAgyForCapacity } from '../../packages/adapter-antigravity/cli-transport.mjs';
 const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const buildIdentity=readBuildIdentity(installRoot,{runtimeFingerprint});
@@ -1014,6 +1019,48 @@ const server = createServer(async (req, res) => {
           confirm: payload.confirm === true,
           projectToHostAgentsDir: payload.projectToHostAgentsDir !== false,
           preserveCustomizations: payload.preserveCustomizations !== false
+        })
+      );
+    }
+    if (u.pathname === '/api/v1/orchestration/capacity' && req.method === 'GET') {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for orchestration capacity', 403);
+      }
+      const ctx = {
+        projectId: project,
+        kind: actor.admin ? 'local_user' : 'project_agent',
+        principalId: actor.admin ? 'local-user' : 'agent:' + project
+      };
+      const opSettings = operationalSettings.read(ctx)?.settings ?? {};
+      const dispatches = nativeExecution.list(ctx)?.items ?? [];
+      const history = dispatches.map(d => {
+        const started = d.receipt?.startedAt ? Date.parse(d.receipt.startedAt) : NaN;
+        const ended = d.receipt?.finishedAt ? Date.parse(d.receipt.finishedAt) : NaN;
+        return {
+          status: d.state,
+          verified: d.hostExecutionVerified === true,
+          ...(Number.isSafeInteger(started) && Number.isSafeInteger(ended) ? { start: started, end: ended } : {})
+        };
+      });
+      const probe = u.searchParams.get('probe') === '1';
+      const bin = probe ? findAgyForCapacity() : null;
+      const hostProbe = probe
+        ? { available: Boolean(bin), hostMaximum: bin ? null : 1, reason: bin ? 'agy_cli_present' : 'agy_cli_not_found' }
+        : null;
+      return json(res, 200, detectEffectiveCapacity({ settings: opSettings, history, hostProbe }));
+    }
+    if (u.pathname === '/api/v1/orchestration/plan-waves' && req.method === 'POST') {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for wave planning', 403);
+      }
+      const payload = (await body(req)) ?? {};
+      return json(
+        res,
+        200,
+        planExecutionWaves({
+          tasks: payload.tasks ?? [],
+          mode: payload.mode ?? 'hybrid',
+          effectiveWorkers: payload.effectiveWorkers ?? 1
         })
       );
     }
