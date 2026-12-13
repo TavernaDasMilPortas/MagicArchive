@@ -27,3 +27,17 @@ test('N5.3: related learning, CAS, creator incorporation, replacement, archive a
   assert.equal(archived.promotionAuthorized,false);
  }finally{db.close()}
 });
+
+test('accepted proposal closes against an exact version without a new mission',()=>{
+ const db=new DatabaseSync(':memory:');try{
+  migrateV35(db);migrateV40(db);
+  const evidence={entityId:'artist',version:2,packageHash:'a'.repeat(64)};
+  const c=openLearningCuration(db,{history:{read:()=>({...evidence,snapshotHash:'b'.repeat(64)})}});
+  const a=c.capture(agent,{...base,missionId:'m1'});
+  const b=c.review(ctx,{proposalId:a.proposalId,expectedRevision:a.revision,expectedRecordHash:a.recordHash,decision:'accept_for_staging',reason:'Review'});
+  const req={proposalId:b.proposalId,expectedRevision:b.revision,expectedRecordHash:b.recordHash,decision:'incorporated',reason:'Already handled',evidence};
+  assert.throws(()=>c.review(agent,req));assert.throws(()=>c.review(ctx,{...req,evidence:{...evidence,packageHash:'c'.repeat(64)}}));
+  const done=c.review(ctx,req);assert.equal(done.state,'incorporated');assert.equal(done.decision.evidence.packageHash,evidence.packageHash);
+  assert.throws(()=>c.review(ctx,req));
+ }finally{db.close()}
+});

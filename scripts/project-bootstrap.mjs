@@ -1,3 +1,4 @@
+import {resolveIdentityPin} from './project-identity.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -42,7 +43,7 @@ export function resolveWorkspaceProjectId(dataDir,workspaceRoot,expectedProjectI
    if(hasTable){
     const rows=db.prepare('SELECT project_id,root_path FROM project_activations WHERE lower(root_path)=lower(?) LIMIT 3').all(root);
     const matches=rows.filter(row=>same(canonicalWorkspaceRoot(row.root_path),root));
-    if(matches.length>1)throw Error('PROJECT_ID_ROOT_AMBIGUOUS');
+    if(matches.length>1)selected=resolveIdentityPin(db,dataDir,root);
     if(matches.length===1){
      selected=matches[0].project_id;if(!/^project-[a-f0-9]{16}$/.test(selected))throw Error('PORTABLE_PROJECT_BINDING_INVALID');
      if(selected!==derived){

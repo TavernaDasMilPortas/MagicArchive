@@ -1,3 +1,4 @@
+import {verifyArchiveIntegrity} from '../../packages/project-kit/portability/archive-integrity.mjs';
 import {migrateV7} from './migration-v7.mjs';
 import {migrateV8} from './migration-v8.mjs';
 import {migrateV9} from './migration-v9.mjs';
@@ -247,5 +248,6 @@ export function applyMigrations(db) {
   verifyV42(db);
   verifyV43(db);
   verifyV44(db);
+  verifyArchiveIntegrity(db);
   return getSchemaVersion(db);
 }

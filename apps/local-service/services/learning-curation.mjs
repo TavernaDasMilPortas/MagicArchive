@@ -394,6 +394,19 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
     return {related:full?related:related.slice(0,30),relatedCount:related.length,relatedTruncated:!full&&related.length>30,relatedHash:digest(related),potentialConflictCount:related.filter(x=>x.relation==='potential_conflict').length,validatedLearning:false,scope:'bounded_persisted_curation_not_semantic_or_causal_proof'};
   }
 
+  function reconciliation(ctx,input){
+    if(!['incorporated','superseded','obsolete','redundant'].includes(input.decision)){
+      if(input.evidence!==undefined)fail('INVALID_INPUT','Unexpected version evidence');
+      return null;
+    }
+    if(input.decision==='obsolete'&&input.evidence===undefined)return {outcome:'obsolete'};
+    const e=input.evidence;
+    assertShape(e,['entityId','version','packageHash']);
+    assertRevision(e.version);
+    const entity=history.read(ctx,e.entityId,e.version);
+    if(entity.entityId!==e.entityId||entity.version!==e.version||entity.packageHash!==hashValue(e.packageHash))fail('REVISION_CONFLICT','Evidence version changed',409);
+    return {outcome:input.decision,entityId:e.entityId,version:e.version,packageHash:e.packageHash,snapshotHash:entity.snapshotHash};
+  }
   function reviewDecision(ctx,item,input,reason) {
     const explicit=['incorporate','replace','archive'].includes(input.decision);
     const related=assess(item,allCurrent(ctx.projectId),true);
@@ -408,17 +421,19 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       replaces={proposalId:selected.proposalId,revision:selected.revision,recordHash:selected.recordHash};
     }
     // No historical item is deleted or deactivated by a curatorial choice.
-    return {kind:input.decision,reason,at:now(),actor:'local-user',...(explicit?{relatedHash:related.relatedHash,replaces,activationAuthorized:false}:{}),...(item.decision?{previous:{revision:item.revision,recordHash:item.recordHash,decision:item.decision}}:{})};
+    const evidence=reconciliation(ctx,input);
+    return {kind:input.decision,...(evidence?{evidence}:{}),reason,at:now(),actor:'local-user',...(explicit?{relatedHash:related.relatedHash,replaces,activationAuthorized:false}:{}),...(item.decision?{previous:{revision:item.revision,recordHash:item.recordHash,decision:item.decision}}:{})};
   }
 
   function review(ctx, input) {
     const p = user(ctx);
-    assertShape(input, ['proposalId', 'expectedRevision', 'expectedRecordHash', 'decision', 'reason','expectedRelatedHash','replaces'],['proposalId','expectedRevision','expectedRecordHash','decision','reason']);
+    assertShape(input, ['proposalId', 'expectedRevision', 'expectedRecordHash', 'decision', 'reason','expectedRelatedHash','replaces','evidence'],['proposalId','expectedRevision','expectedRecordHash','decision','reason']);
     assertRevision(input.expectedRevision);
     hashValue(input.expectedRecordHash);
     const reason = shortText(input.reason, 1000);
-    if (!['accept_for_staging', 'reject', 'defer','incorporate','replace','archive'].includes(input.decision)) fail('INVALID_INPUT', 'Unknown curation decision');
-    const state = {accept_for_staging:'accepted_for_staging',incorporate:'accepted_for_staging',replace:'accepted_for_staging',reject:'rejected',archive:'archived',defer:'deferred'}[input.decision];
+    const closing=['incorporated','superseded','obsolete','redundant'].includes(input.decision);
+    if (!closing&&!['accept_for_staging', 'reject', 'defer','incorporate','replace','archive'].includes(input.decision)) fail('INVALID_INPUT', 'Unknown curation decision');
+    const state = closing?input.decision:{accept_for_staging:'accepted_for_staging',incorporate:'accepted_for_staging',replace:'accepted_for_staging',reject:'rejected',archive:'archived',defer:'deferred'}[input.decision];
 
     return tx(() => {
       const isHex64 = /^[a-f0-9]{64}$/.test(String(input.proposalId ?? ''));
@@ -426,7 +441,7 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       if (row) {
         const b = decode(row);
         if (row.revision !== input.expectedRevision || row.body_hash !== input.expectedRecordHash) fail('REVISION_CONFLICT', 'Curation revision changed', 409);
-        if (!['awaiting_review', 'deferred'].includes(b.state)) fail('POLICY_DENIED', 'Curation already decided', 409);
+        if (!(closing?['accepted_for_staging']:['awaiting_review', 'deferred']).includes(b.state)) fail('POLICY_DENIED', 'Curation already decided', 409);
         if (state === 'accepted_for_staging') current(ctx, b);
         const decision=reviewDecision(ctx,view(row),input,reason);
         return put({ ...b, revision: b.revision + 1, state, decision });
@@ -435,7 +450,7 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
       const exp = getExp(p, input.proposalId);
       if (!exp) fail('NOT_FOUND', 'Curation item not found', 404);
       if (exp.revision !== input.expectedRevision || exp.body_hash !== input.expectedRecordHash) fail('REVISION_CONFLICT', 'Curation revision changed', 409);
-      if (!['awaiting_review', 'deferred'].includes(exp.state)) fail('POLICY_DENIED', 'Curation already decided', 409);
+      if (!(closing?['accepted_for_staging']:['awaiting_review', 'deferred']).includes(exp.state)) fail('POLICY_DENIED', 'Curation already decided', 409);
       const nextRevision = exp.revision + 1;
       const decision = reviewDecision(ctx,formatExpRow(exp),input,reason);
       const updatedAt = now();
@@ -631,5 +646,5 @@ export function openLearningCuration(db, { learning, history, forge, forgeUses, 
     return item;
   }
   function libraryRecords(ctx){const items=allCurrent(project(ctx));return {items:items.slice(0,2000),truncated:items.length>2000};}
-  return { capture, review, linkCandidate, linkTool, list, trace, read: readAny,stagingSource,libraryRecords };
+  return { capture, reconciliation, review, linkCandidate, linkTool, list, trace, read: readAny,stagingSource,libraryRecords };
 }

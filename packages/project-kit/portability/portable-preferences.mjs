@@ -1,9 +1,11 @@
+import {verifyArchiveIntegrity} from './archive-integrity.mjs';
 import {verifyV44} from '../../../apps/local-service/migration-v44.mjs';
 import {validateOperationalSettings} from '../../../apps/local-service/services/operational-settings.mjs';
 import {digest} from '../../domain/commands.mjs';
 
 const hex=/^[a-f0-9]{64}$/;
 export function inspectPortablePreferences(db){
+ verifyArchiveIntegrity(db);
  const schema=Number(db.prepare('PRAGMA user_version').get().user_version);
  if(schema<44)return {schema,available:false,projects:0,revisions:0,digest:null};
  verifyV44(db);
