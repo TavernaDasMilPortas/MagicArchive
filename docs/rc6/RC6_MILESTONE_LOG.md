@@ -237,6 +237,27 @@
 ### 3. Testes Executados e Evidências
 - `node --test tests/rc6-7-adaptive-orchestrator.test.mjs tests/rc6-6-custom-agents.test.mjs tests/rc6-3-reconciliation.test.mjs`: **9/9 testes aprovados**.
 
+---
+
+## Marco RC6.8 — Biblioteca Git
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Estrutura portátil canônica sob `docs/magicarchive/library/` cobrindo integralmente as 10 categorias (`mages`, `custom-agents`, `skills`, `dossiers`, `contracts`, `decrees`, `guardians`, `knowledge`, `mission-experiences`, `memories`) + `manifest.json` determinístico.
+- Matriz de política transparente (`resolveGitSyncPolicy`): opt-in automático para novos projetos, respeito explícito à desativação (`disabled_by_user`), e migração assistida obrigatória (`migration_consent_required`) para projetos existentes sem consentimento prévio (sem publicação silenciosa).
+- Validação profunda por conteúdo (`scanPortableContent`) bloqueando segredos, Bearer tokens, PATs, chaves privadas, cookies de sessão `ma_session=`, credenciais e estados locais privados mesmo quando embutidos em texto de conhecimento ou dossiês.
+- Backup preventivo automático antes de sobrescritas, escrita idempotente, zero `commit`/`push` automático, reconciliação segura pós-pull preservando edições locais e sinalizando conflitos divergentes (`pending_human_decision`) sem perda de conhecimento.
+
+### 2. Implementação Realizada
+- `packages/project-kit/portability/git-library-sync.mjs`: `PORTABLE_LIBRARY_CATEGORIES`, `scanPortableContent`, `resolveGitSyncPolicy`, `exportPortableLibrary` e `reconcilePortableLibrary`.
+- `apps/local-service/services/http-authority.mjs` & `apps/local-service/server.mjs`: rotas `GET /api/v1/library/git-sync/status`, `POST /api/v1/library/git-sync/export` e `POST /api/v1/library/git-sync/reconcile` (exigindo `local_user`).
+- `tests/rc6-8-git-library-sync.test.mjs`: roundtrip Git real entre dois clones e repositório `--bare`, conflito divergente não destrutivo, backup preventivo, matriz de consentimento e testes negativos anti-segredos.
+
+### 3. Testes Executados e Evidências
+- `node --test tests/rc6-8-git-library-sync.test.mjs tests/rc6-7-adaptive-orchestrator.test.mjs tests/rc6-6-custom-agents.test.mjs tests/rc6-3-reconciliation.test.mjs`: **13/13 testes aprovados**.
+
+
 
 
 

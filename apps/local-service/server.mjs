@@ -146,6 +146,11 @@ import {
   planExecutionWaves
 } from '../../packages/adapter-antigravity/adaptive-executor.mjs';
 import { findAgyExecutable as findAgyForCapacity } from '../../packages/adapter-antigravity/cli-transport.mjs';
+import {
+  exportPortableLibrary,
+  reconcilePortableLibrary,
+  resolveGitSyncPolicy
+} from '../../packages/project-kit/portability/git-library-sync.mjs';
 const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const buildIdentity=readBuildIdentity(installRoot,{runtimeFingerprint});
@@ -1088,6 +1093,60 @@ const server = createServer(async (req, res) => {
       const action=u.pathname.split('/').at(-1),result=action==='catalog'?arcaneLibrary.list(ctx,a):action==='detail'?arcaneLibrary.exact(ctx,a):action==='search'?arcaneLibrary.search(ctx,a):action==='document'?arcaneLibrary.document(ctx,a):arcaneLibrary.context(ctx,a);
       if(action==='document'||action==='context')metrics.recordContextBytes(project,action==='document'?'knowledge_read':'system_context',action==='document'?result.document.bytesReturned:result.bytesUsed,result.missionId??null,'library:'+ (result.packHash??result.recordHash));
       return json(res,200,result);
+    }
+    if (u.pathname === '/api/v1/library/git-sync/status' && req.method === 'GET') {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for Git library sync status', 403);
+      }
+      const manifestPath = join(conf.root, 'docs', 'magicarchive', 'library', 'manifest.json');
+      const manifestExists = existsSync(manifestPath);
+      const manifest = manifestExists ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null;
+      const policy = resolveGitSyncPolicy({
+        config: conf,
+        isNewProject: !manifestExists && u.searchParams.get('isNewProject') === '1'
+      });
+      return json(res, 200, { projectId: project, policy, manifestExists, manifest });
+    }
+    if (u.pathname === '/api/v1/library/git-sync/export' && req.method === 'POST') {
+      if (demo || !conf || sharedPeerExists(data, project) || !actor.admin) {
+        throw new CommandError('POLICY_DENIED', 'Local creator authority required to export portable library', 403);
+      }
+      const payload = (await body(req)) ?? {};
+      const policy =
+        payload.policy ??
+        resolveGitSyncPolicy({
+          config: payload.config ?? conf,
+          isNewProject: Boolean(payload.isNewProject)
+        });
+      return json(
+        res,
+        200,
+        exportPortableLibrary({
+          root: conf.root,
+          dataDir: data,
+          projectId: project,
+          portableId: payload.portableId ?? conf.portableId ?? null,
+          libraryData: payload.libraryData ?? {},
+          policy,
+          confirmMigration: payload.confirmMigration === true,
+          computerId: payload.computerId ?? 'local'
+        })
+      );
+    }
+    if (u.pathname === '/api/v1/library/git-sync/reconcile' && req.method === 'POST') {
+      if (demo || !conf || sharedPeerExists(data, project) || !actor.admin) {
+        throw new CommandError('POLICY_DENIED', 'Local creator authority required to reconcile portable library', 403);
+      }
+      const payload = (await body(req)) ?? {};
+      return json(
+        res,
+        200,
+        reconcilePortableLibrary({
+          root: conf.root,
+          localData: payload.localData ?? {},
+          baseHashes: payload.baseHashes ?? {}
+        })
+      );
     }
     if(u.pathname==='/api/v1/learning-workbench'&&req.method==='GET'){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local project required',403);

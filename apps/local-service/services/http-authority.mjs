@@ -59,7 +59,9 @@ const groups=[
       "/api/v1/worktrees/remove",
       "/api/v1/contracts",
       "/api/v1/contracts/evaluate",
-      "/api/v1/agents/reconcile"
+      "/api/v1/agents/reconcile",
+      "/api/v1/library/git-sync/export",
+      "/api/v1/library/git-sync/reconcile"
     ]
   },
   {
@@ -297,6 +299,7 @@ const fixedReads=new Set([
   "/api/v1/human-intents",
   "/api/v1/interactions",
   "/api/v1/interactions/hydrate",
+  "/api/v1/library/git-sync/status",
   "/api/v1/learning",
   "/api/v1/diagnostics/report",
   "/api/v1/settings/operational",
