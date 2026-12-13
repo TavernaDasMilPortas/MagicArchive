@@ -2,13 +2,14 @@ import {digest,fail} from '../../domain/commands.mjs';
 import {scopeAllows} from '../../domain/missions.mjs';
 import {normalizeSafeRelPath} from '../safe-path.mjs';
 import {expandCompoundAssetPaths} from './index.mjs';
-export const COOPERATIVE_MISSION_MAX_RESERVATIONS=1;
+import {capacity} from './capacity.mjs';
 const liveReservationStates=new Set(['reserved','running_declared','waiting','stale_plan_live_lease','reconciliation_required']);
 // Preview is derived from the server's current durable plan and blockers.
 // No host is launched, and historical receipt matches are not task acceptance.
 export function planStrategy(resume,results=[],delegations=[]){
  const m=resume.mission,plan=m.plan;
  if(!plan)return {missionId:m.missionId,strategy:'investigate',tasks:[],executionAuthorized:false,reason:'No current plan'};
+ const limit=resume.capacity?.workers??capacity().workers;
  const liveReservations=delegations.filter(d=>liveReservationStates.has(d.state));
  const blocked=new Set(resume.blockingTaskIds),authorityBlocked=new Set(resume.authorityBlockedTaskIds??[]),accepted=new Set(resume.acceptedTaskIds??[]),tasks=plan.tasks.map(t=>{
   const attempts=results.filter(r=>r.planVersion===plan.version&&r.taskId===t.id);
@@ -17,11 +18,11 @@ export function planStrategy(resume,results=[],delegations=[]){
   const failed=attempts.filter(a=>a.accepted===false).length;
   const exhausted=delegations.some(d=>d.planVersion===plan.version&&d.taskId===t.id&&d.correctionCount>=2&&['failed','review','expired','expired_observed'].includes(d.state));
   const staleLease=delegations.some(d=>d.taskId===t.id&&['stale_plan_live_lease','reconciliation_required'].includes(d.state));
-  const state=resume.baselineChanged?'stale_baseline':staleLease?'reconciliation_required':blocked.has(t.id)?'awaiting_decision':authorityBlocked.has(t.id)?'awaiting_creator_authority':active.length?'already_reserved':accepted.has(t.id)?'creator_accepted':exhausted?'replan_required':t.dependsOn.some(d=>!accepted.has(d))?'awaiting_independent_predecessor_acceptance':latest.every(x=>x.result?.accepted===true)?'technical_matches_pending_review':liveReservations.length>=COOPERATIVE_MISSION_MAX_RESERVATIONS?'awaiting_cooperative_slot':'available_for_preparation';
+  const state=resume.baselineChanged?'stale_baseline':staleLease?'reconciliation_required':blocked.has(t.id)?'awaiting_decision':authorityBlocked.has(t.id)?'awaiting_creator_authority':active.length?'already_reserved':accepted.has(t.id)?'creator_accepted':exhausted?'replan_required':t.dependsOn.some(d=>!accepted.has(d))?'awaiting_independent_predecessor_acceptance':latest.every(x=>x.result?.accepted===true)?'technical_matches_pending_review':liveReservations.length>=limit?'awaiting_cooperative_slot':'available_for_preparation';
   return {taskId:t.id,title:t.title,dependsOn:t.dependsOn,weight:t.weight,state,failedAttempts:failed,activeDelegations:active.map(d=>d.delegationId),criteria:latest.map(x=>({criterionId:x.criterionId,latestResultId:x.result?.resultId??null,technicalMatch:x.result?.accepted??null}))};
  });
  const strategy=resume.baselineChanged?'investigate':tasks.some(t=>t.state==='replan_required')?'replan':blocked.size?'council':tasks.length===1?'direct':'sequential';
- const preview={missionId:m.missionId,planVersion:plan.version,planHash:plan.hash,missionRevision:m.revision,strategy,tasks,authorityBlockedTaskIds:[...authorityBlocked],cooperativeCapacity:{activeOrUnreconciled:liveReservations.length,maxAllowed:COOPERATIVE_MISSION_MAX_RESERVATIONS,source:'unverified_host_sequential_policy'},hostParallelism:'not_verified',executionAuthorized:false,limitations:['No automatic dispatch, write permission, integration or acceptance.','Only current creator task acceptance over verified receipts releases dependent tasks; native reviewer identity and write permission remain separate.','Sequential recommendation is conservative until host capability and policy are verified.']};
+ const preview={missionId:m.missionId,planVersion:plan.version,planHash:plan.hash,missionRevision:m.revision,strategy,tasks,authorityBlockedTaskIds:[...authorityBlocked],cooperativeCapacity:{activeOrUnreconciled:liveReservations.length,maxAllowed:limit,source:resume.capacity?'project_policy':'unverified_host_sequential_policy'},hostParallelism:'not_verified',executionAuthorized:false,limitations:['No automatic dispatch, write permission, integration or acceptance.','Only current creator task acceptance over verified receipts releases dependent tasks; native reviewer identity and write permission remain separate.','Sequential recommendation is conservative until host capability and policy are verified.']};
  return {...preview,strategyHash:digest(preview)};
 }
 export function guardMissionLease(resume,contract,preview){
@@ -34,7 +35,7 @@ export function guardMissionLease(resume,contract,preview){
  const planned=m.plan.tasks.find(t=>t.id===contract.taskId);
  if(planned?.work)fail('POLICY_DENIED','Explicit N4 work contracts must use advance_expedition; legacy reservation cannot override task ownership',403);
  if(task.state!=='available_for_preparation')fail('POLICY_DENIED','Task cannot reserve: '+task.state,403);
- if((resume.leaseReconciliation??[]).filter(d=>liveReservationStates.has(d.state)).length>=COOPERATIVE_MISSION_MAX_RESERVATIONS)fail('POLICY_DENIED','Sequential cooperative capacity reached; release or reconcile current reservation',403);
+ if((resume.leaseReconciliation??[]).filter(d=>liveReservationStates.has(d.state)).length>=preview.cooperativeCapacity.maxAllowed)fail('POLICY_DENIED','Project cooperative capacity reached; release or reconcile current reservation',403);
  if(!Array.isArray(contract.writeScope)||contract.writeScope.length||!Array.isArray(contract.readScope))fail('POLICY_DENIED','Durable mission reservations require explicit readScope and empty writeScope',403);
  const paths=[...(contract.paths??[]),...contract.readScope,...contract.writeScope];
  for(const p of paths){

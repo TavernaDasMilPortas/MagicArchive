@@ -1,0 +1,55 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {applyMigrations} from '../apps/local-service/migrations.mjs';
+import {openOperationalSettings} from '../apps/local-service/services/operational-settings.mjs';
+import {openDelegations} from '../packages/project-kit/delegation/index.mjs';
+import {evaluateBudgetAndModelGovernor} from '../apps/local-service/services/assisted-quota.mjs';
+import {capacity} from '../packages/project-kit/delegation/capacity.mjs';
+test('profile budgets respond to verified history without treating reservations as runs',()=>{
+ const g=evaluateBudgetAndModelGovernor({maxConcurrency:6,useQuotaLimit:false});
+ assert.equal(g.concurrency.maxAllowed,6);
+ assert.equal(g.quota.remainingPercent,null);
+ const history=Array.from({length:7},()=>({status:'completed',verified:true}));
+ const profile={performance:'arcane',nativeParallelWorkers:6};
+ assert.equal(capacity(profile).workers,1);
+ assert.equal(capacity(profile,history).workers,6);
+ assert.equal(capacity(profile,[...history,{status:'failed'}]).workers,1);
+ assert.equal(capacity({...profile,performance:'productivity',autonomy:'supervised'}).workers,1);
+ assert.equal(capacity({...profile,performance:'balanced'}).workers,3);
+ assert.equal(capacity({...profile,performance:'custom',nativeParallelWorkers:8}).workers,8);
+ assert.equal(capacity({...profile,performance:'economic'}).workers,1);
+});
+test('six read-only leases across two missions share an atomic project budget',t=>{
+ const db=new DatabaseSync(':memory:');
+ const root=mkdtempSync(join(tmpdir(),'ma-capacity-'));
+ t.after(()=>{db.close();rmSync(root,{recursive:true,force:true})});
+ applyMigrations(db);
+ const projectId='project-1234567890abcdef';
+ const settings=openOperationalSettings(db,{});
+ assert.equal(settings.budget(projectId).workers,1);
+ const budget=()=>capacity({performance:'productivity'});
+ const d=openDelegations(db,{budget});
+ writeFileSync(join(root,'sample.txt'),'test');
+ const reserve=(i,write=false)=>d.reserveTask(root,{projectId,missionId:'m-'+(i%2),taskId:'t-'+i,planVersion:1,delegationId:'d-'+i,specialistId:'s-'+i,goal:'Read',acceptance:'Report',paths:['sample.txt'],writeScope:write?['sample.txt']:[],readScope:['sample.txt']},{now:1000});
+ const first=reserve(0);
+ const report=(r,at)=>d.recordTaskResult(projectId,r.delegationId,{state:'running_declared',leaseId:r.leaseId,fencingEpoch:r.fencingEpoch,expectedRevision:r.revision,conversationId:'host-a',invokedAt:at},{now:1100});
+ assert.throws(()=>report(first,900),/inside this reservation/);
+ const declared=report(first,1050);
+ assert.equal(declared.invocation.hostExecutionVerified,false);
+ assert.throws(()=>reserve(8,true),/conflict/);
+ for(let i=1;i<6;i++)assert.equal(reserve(i).state,'reserved');
+ assert.throws(()=>report(d.listDelegations(projectId,{now:1100}).find(x=>x.taskId==='t-1'),1050),/already bound/);
+ assert.throws(()=>reserve(6),/Maximum of 6/);
+ assert.equal(d.listDelegations(projectId,{now:1100}).length,6);
+});
+
+test('host concurrency uses verified overlapping intervals only',()=>{
+ const run=(start,end,verified=true)=>({start,end,verified,status:'completed'});
+ assert.equal(capacity({},[run(0,10,false)]).observedPeak,null);
+ assert.equal(capacity({},[run(1,3),run(3,7),run(5,9),run(2,9,false)]).observedPeak,2);
+ assert.equal(capacity({},[run(0,1),run(1,2)]).observedPeak,1);
+});

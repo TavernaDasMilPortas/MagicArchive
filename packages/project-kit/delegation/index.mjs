@@ -1,3 +1,4 @@
+import {available,capacity} from './capacity.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -125,7 +126,7 @@ export function suggestSpecialist(catalog, input = {}) {
   };
 }
 
-export function openDelegations(dbOrPath) {
+export function openDelegations(dbOrPath,{budget=()=>capacity({nativeParallelWorkers:2})}={}) {
   let db;
   let ownsDb = false;
   if (typeof dbOrPath === 'string') {
@@ -230,8 +231,9 @@ export function openDelegations(dbOrPath) {
       const current = selProject.all(projectId).map(r => JSON.parse(r.body));
       const active = current.filter(d => hasLiveLease(d, now));
 
-      if (active.length >= 2) {
-        throw new Error('Maximum of 2 active delegated workers per project/mission reached');
+      const policy=budget(projectId);
+      if (active.length>=policy.workers) {
+        throw new Error('Maximum of '+policy.workers+' active delegated workers or project write capacity reached');
       }
 
       if (writeScope.length > 0) {
@@ -254,6 +256,7 @@ export function openDelegations(dbOrPath) {
         }
       }
 
+      if(!available(policy,active,writeScope.length>0))throw Error('Concurrent write capacity reached');
       const leaseId = 'lease-' + randomUUID();
       const record = {
         delegationId,
@@ -281,6 +284,7 @@ export function openDelegations(dbOrPath) {
         leaseId,
         fencingEpoch: 1, // Immutable ID; each retry gets a different delegation and lease.
         revision: 1,
+        reservedAt: now,
         leaseExpiresAt: now + ttlMs,
         updatedAt: now,
         ...(opts.policyReceipt?{policyReceipt:opts.policyReceipt}:{}),
@@ -373,6 +377,17 @@ export function openDelegations(dbOrPath) {
       }
       if (result.evidenceRefs !== undefined && (!Array.isArray(result.evidenceRefs) || result.evidenceRefs.length > 30 || result.evidenceRefs.some(x => typeof x !== 'string' || x.length > 500))) throw Error('Invalid evidence references');
       if (corrections < (d.correctionCount ?? 0)) throw Error('Correction counter cannot decrease');
+      if(result.conversationId!==undefined||result.invokedAt!==undefined){
+        const ref=result.conversationId,at=result.invokedAt;
+        if(typeof ref!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(ref)||
+           !Number.isSafeInteger(at)||!Number.isSafeInteger(d.reservedAt)||at<d.reservedAt||at>now)
+          throw Error('Invocation must fall inside this reservation');
+        if(d.invocation&&(d.invocation.conversationId!==ref||d.invocation.invokedAt!==at))
+          throw Error('Invocation binding is immutable');
+        if(selProject.all(projectId).some(other=>other.delegation_id!==delegationId&&JSON.parse(other.body).invocation?.conversationId===ref))
+          throw Error('Conversation already bound to a different reservation');
+        d.invocation={conversationId:ref,invokedAt:at,source:'declared',hostExecutionVerified:false};
+      }
       nextRevision(d);
       d.state = nextState;
       d.correctionCount = corrections;
@@ -435,6 +450,7 @@ export function openDelegations(dbOrPath) {
   }
 
   return {
+    budget,
     reserveTask,
     renewLease,
     releaseTask,

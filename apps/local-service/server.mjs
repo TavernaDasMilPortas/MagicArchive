@@ -159,7 +159,7 @@ const token = readFileSync(tokenPath, 'utf8').trim();
 const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { demo });
 const foundationGuidance=openFoundationGuidance(store.db);
 const portableIdentities=openPortableProjectIdentities(store.db);
-const delegations = openDelegations(store.db);
+const delegations = openDelegations(store.db,{budget:p=>operationalSettings.budget(p)});
 const dagCoordination=openDagCoordination(store.db);
 // No native transport or capability is fabricated. The real Core can now
 // issue durable, lease-bound cooperative handoffs without starting an AI.
@@ -302,7 +302,7 @@ const promotionGate=openPromotionGate(store.db,{history:entityHistory,evaluation
 const globalGuild=openGlobalGuild(store.db,{entityHistory,rootFor,evaluations});
 const portalCapabilities=openPortalCapabilities(store.db,{rootFor});
 const policyApprovals=openPolicyApprovals(store.db);
-const missions=openMissions(store.db,{settingsFor:p=>operationalSettings.current(p),unsettledCompensations:(...args)=>dagCoordination.unsettled(...args),expeditionArtifact:(...args)=>managedWorktrees.expeditionArtifact(...args),expeditionFile:(...args)=>managedWorktrees.expeditionFile(...args),expeditionReadFile:(...args)=>managedWorktrees.expeditionReadFile(...args),expeditionUnity:(...args)=>managedWorktrees.expeditionUnity(...args),expeditionGuardian:(...args)=>managedWorktrees.expeditionGuardian(...args),expeditionFinal:(...args)=>managedWorktrees.expeditionFinal(...args),taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>canonicalCatalog(rootFor(pid),pid).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const missions=openMissions(store.db,{preflight:(ctx,m)=>expedition.preflight(ctx,m),settingsFor:p=>({...operationalSettings.current(p),budget:operationalSettings.budget(p)}),unsettledCompensations:(...args)=>dagCoordination.unsettled(...args),expeditionArtifact:(...args)=>managedWorktrees.expeditionArtifact(...args),expeditionFile:(...args)=>managedWorktrees.expeditionFile(...args),expeditionReadFile:(...args)=>managedWorktrees.expeditionReadFile(...args),expeditionUnity:(...args)=>managedWorktrees.expeditionUnity(...args),expeditionGuardian:(...args)=>managedWorktrees.expeditionGuardian(...args),expeditionFinal:(...args)=>managedWorktrees.expeditionFinal(...args),taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>canonicalCatalog(rootFor(pid),pid).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 // Council decisions are advisory; they never replace acceptance gates.
 function councilEvidence(ctx,request,refs=null){
   if(!request.missionId||!request.planHash)return [];

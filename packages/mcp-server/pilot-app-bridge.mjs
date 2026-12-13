@@ -1045,7 +1045,7 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
           result = { isError: true, content: [{ type: 'text', text: formatMcpErrorText(e, m.params?.name) }], structuredContent:{error:{code:typeof e.code==='string'?e.code:'TOOL_ERROR',message:formatMcpErrorText(e,m.params?.name),retryable:e.retryable===true,correlationId:e.correlationId??null}} };
           const args=m.params?.arguments;
           if(typeof args?.missionId==='string'&&typeof args?.expectedProjectId==='string'
-             &&['REVISION_CONFLICT','INVALID_TRANSITION','STALE_BASELINE','INSUFFICIENT_EVIDENCE','IDEMPOTENCY_CONFLICT','LEASE_EXPIRED','CAPACITY_EXCEEDED'].includes(e.code)
+             &&['INVALID_WORK_CONTRACT','REVISION_CONFLICT','INVALID_TRANSITION','STALE_BASELINE','INSUFFICIENT_EVIDENCE','IDEMPOTENCY_CONFLICT','LEASE_EXPIRED','CAPACITY_EXCEEDED'].includes(e.code)
              &&['transition_mission','advance_expedition','checkpoint_expedition','revise_mission_plan','check_mission_criterion','prepare_delegation_handoff','propose_expedition_contribution'].includes(m.params?.name)){
             // Fresh authorized read only. Never replay a possibly committed effect.
             const recovery={repeatEffects:false,read:'get_expedition_desk',brief:true};

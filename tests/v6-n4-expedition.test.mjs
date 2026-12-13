@@ -84,3 +84,14 @@ test('RC5 compact guide uses persisted reservations and excludes full dossiers',
   assert.equal(guide().guide.action.phase,'contribute');
  }finally{f.close();}
 });
+
+test('RC5 preflight rejects incomplete ownership and scopes before any reservation',()=>{
+ const f=fixture();
+ try{
+  assert.equal(f.expedition.preflight(agent,f.mission),true);
+  delete f.mission.plan.tasks[0].work;
+  f.mission.plan.tasks[1].work.readScope=[];
+  assert.throws(()=>f.expedition.preflight(agent,f.mission),e=>e.code==='INVALID_WORK_CONTRACT'&&e.details.invalid.length===2);
+  assert.equal(f.db.prepare('SELECT count(*) n FROM delegations').get().n,0);
+ }finally{f.close();}
+});

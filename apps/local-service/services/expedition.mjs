@@ -1,4 +1,5 @@
-import {assertShape,assertRevision,assertKey,digest,fail} from '../../../packages/domain/commands.mjs';
+import {available,capacity} from '../../../packages/project-kit/delegation/capacity.mjs';
+import {CommandError,assertShape,assertRevision,assertKey,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,shortText,scopeAllows} from '../../../packages/domain/missions.mjs';
 import {normalizeSafeRelPath,resolveSafeProjectPath} from '../../../packages/project-kit/safe-path.mjs';
 import {expandCompoundAssetPaths} from '../../../packages/project-kit/delegation/index.mjs';
@@ -27,13 +28,14 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
  function runs(p,mid){
   const rows=db.prepare("SELECT dispatch_id,task_id,status,acceptance_receipt_json,completion_receipt_json FROM adapter_dispatches WHERE project_id=? AND mission_id=? AND execution_mode='native_cli_observed' ORDER BY updated_at,dispatch_id LIMIT 501").all(p,mid);
   if(rows.length>500)fail('CAPACITY_EXCEEDED','Review execution archive before scheduling',409);
-  return rows.map(r=>{const a=JSON.parse(r.acceptance_receipt_json),receipt=JSON.parse(r.completion_receipt_json??'null');if(a.projectId!==p||a.dispatchId!==r.dispatch_id||digest(a.binding)!==a.bindingHash||receipt&&receipt.bindingHash!==a.bindingHash)fail('INTEGRITY_FAILED','Execution binding altered',422);return {dispatchId:r.dispatch_id,taskId:r.task_id,delegationId:a.binding.delegationId,planHash:a.binding.planHash,state:r.status,hostObserved:r.status==='completed'&&receipt?.hostExecutionVerified===true};});
+  return rows.map(r=>{const a=JSON.parse(r.acceptance_receipt_json),receipt=JSON.parse(r.completion_receipt_json??'null');if(a.projectId!==p||a.dispatchId!==r.dispatch_id||digest(a.binding)!==a.bindingHash||receipt&&receipt.bindingHash!==a.bindingHash)fail('INTEGRITY_FAILED','Execution binding altered',422);return {dispatchId:r.dispatch_id,taskId:r.task_id,delegationId:a.binding.delegationId,planHash:a.binding.planHash,state:r.status,externalRunRef:r.status==='completed'&&receipt?.hostExecutionVerified===true?receipt.externalRunRef??null:null,hostObserved:r.status==='completed'&&receipt?.hostExecutionVerified===true};});
  }
  function managed(p,mid){
   const rows=db.prepare("SELECT a.body,a.body_hash FROM managed_worktree_revisions a WHERE a.project_id=? AND a.revision=(SELECT MAX(b.revision) FROM managed_worktree_revisions b WHERE b.project_id=a.project_id AND b.resource_id=a.resource_id) AND json_extract(a.body,'$.missionId')=? ORDER BY a.resource_id LIMIT 101").all(p,mid);if(rows.length>100)fail('CAPACITY_EXCEEDED','Review worktree archive before scheduling',409);return rows.map(r=>{const b=JSON.parse(r.body);if(digest(b)!==r.body_hash||b.projectId!==p||b.missionId!==mid)fail('INTEGRITY_FAILED','Worktree manifest altered',422);return {resourceId:b.resourceId,taskId:b.taskId??null,delegationId:b.delegationId??null,planHash:b.planHash,state:b.state,commit:b.commit,manifestHash:r.body_hash,revision:b.revision,kind:b.contribution?'contribution':'managed_worktree',sourceMerged:false};});
  }
  function workContract(ctx,m,t){
   if(!t.work)return null;
+  if(!t.work.readScope.length)fail('INVALID_INPUT','A read scope is required',422);
   const w=t.work,p=actor(ctx),archmage=w.specialistId==='guild.archmage';
   let entry;
   if(w.specialistId.startsWith('temp-')){const e=temporaryMages.read(ctx,w.specialistId);if(e.effectiveState!=='active'||e.missionId!==m.missionId)fail('POLICY_DENIED','Temporary mage not available for this mission',403);entry={id:e.temporaryId,paths:e.paths,role:e.role,state:'active'};}
@@ -53,6 +55,20 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   if(w.mode==='contribution'&&computeRiskLevel({operationKind:'delegation.reserve',targetPaths:w.writeScope})==='R4')fail('POLICY_DENIED','R4 changes require separate independent review',403);
   return {specialistId:entry.id,mode:w.mode,readScope:w.readScope,writeScope:w.writeScope,definitionHash:digest(entry.definition??{id:entry.id,paths:entry.paths??[],role:entry.role}),archmage:coordinator||archmage};
  }
+ function preflight(ctx,m){
+  const invalid=[];
+  for(const t of m.plan.tasks){
+   try{
+    const w=workContract(ctx,m,t);
+    if(!w||!w.readScope.length||!t.criteria.length||!Array.isArray(t.dependsOn))invalid.push({taskId:t.id,reason:'INCOMPLETE_CONTRACT'});
+   }catch(e){invalid.push({taskId:t.id,reason:e.code??'INVALID_WORK_CONTRACT'});}
+  }
+  if(invalid.length){
+   const error=new CommandError('INVALID_WORK_CONTRACT','Revise o responsável, as pastas e os critérios de '+invalid.length+' tarefa(s) antes de iniciar.',422);
+   throw Object.assign(error,{details:{invalid}});
+  }
+  return true;
+ }
  function inspect(ctx,mid){
   const p=actor(ctx),r=missions.resume(ctx,mid),m=r.mission,plan=m.plan;
   if(!plan)return {missionId:mid,state:m.state,revision:m.revision,tasks:[],nextAction:'register_plan',executionAuthorized:false};
@@ -64,6 +80,7 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   const missionRecoveryRequired=recoveryResources.some(x=>!x.taskId||!byId.has(x.taskId)||(x.kind==='compensation'?x.planVersion!==plan.version:x.planHash!==plan.hash));
   const accepted=new Set(r.acceptedTaskIds),blocked=new Set(r.blockingTaskIds),authorityBlocked=new Set(r.authorityBlockedTaskIds??[]);
   const live=all.filter(d=>active.has(d.state)&&(!Number.isFinite(d.leaseExpiresAt)||d.leaseExpiresAt>now()));
+  const policy=delegations.budget?.(p)??capacity();
   const tasks=topology.waves.flatMap((wave,i)=>wave.map(id=>{
    const t=byId.get(id),attempts=ds.filter(d=>d.planVersion===plan.version&&d.taskId===id),latest=attempts.at(-1);
    const taskRuns=rs.filter(x=>x.taskId===id&&x.planHash===plan.hash),taskWorktrees=ws.filter(x=>x.taskId===id&&x.planHash===plan.hash);
@@ -77,11 +94,11 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
    const own=live.filter(d=>d.missionId===mid&&d.taskId===id);
    const scopeConflict=work&&live.some(d=>d.taskId!==id||d.missionId!==mid ? conflicts(work.writeScope,[...(d.readScope??[]),...(d.writeScope??[])])||conflicts(work.readScope,d.writeScope??[]):false);
    const review=latest?.state==='review';
-   const state=unknown||own.some(d=>d.planVersion!==plan.version||!Number.isFinite(d.leaseExpiresAt))?'recovery_required':accepted.has(id)?'accepted':plan.carryForward?.some(x=>x.taskId===id)?'carry_review_required':r.baselineChanged?'stale_baseline':blocked.has(id)?'awaiting_decision':authorityBlocked.has(id)?'awaiting_creator_authority':own.length?'reserved':review?'review_pending':attemptsUsed>=3?'replan_required':unmet.length?'awaiting_predecessors':dependencyError?'awaiting_dependency_integration':contractError?'contract_blocked':!work?'needs_work_contract':m.state!=='executing'?'mission_not_executing':scopeConflict?'scope_conflict':live.length>=2?'awaiting_slot':'ready';
-   return {taskId:id,title:t.title,weight:t.weight,dependsOn:t.dependsOn,wave:i,criticalDepth:lengths.get(id),state,unmetPredecessors:unmet,work,contractError,dependencyBase,dependencyError,attemptsUsed,correctionCount:Math.min(2,attemptsUsed),latestDelegationId:latest?.delegationId??null,latestDelegationState:latest?.state??null,latestDelegationRevision:latest?.revision??null,activeDelegationIds:own.map(d=>d.delegationId),runs:taskRuns,worktrees:taskWorktrees};
+   const state=unknown||own.some(d=>d.planVersion!==plan.version||!Number.isFinite(d.leaseExpiresAt))?'recovery_required':accepted.has(id)?'accepted':plan.carryForward?.some(x=>x.taskId===id)?'carry_review_required':r.baselineChanged?'stale_baseline':blocked.has(id)?'awaiting_decision':authorityBlocked.has(id)?'awaiting_creator_authority':own.length?'reserved':review?'review_pending':attemptsUsed>=3?'replan_required':unmet.length?'awaiting_predecessors':dependencyError?'awaiting_dependency_integration':contractError?'contract_blocked':!work?'needs_work_contract':m.state!=='executing'?'mission_not_executing':scopeConflict?'scope_conflict':!available(policy,live,!!work?.writeScope.length)?'awaiting_slot':'ready';
+   return {taskId:id,title:t.title,weight:t.weight,dependsOn:t.dependsOn,wave:i,criticalDepth:lengths.get(id),state,unmetPredecessors:unmet,work,contractError,dependencyBase,dependencyError,attemptsUsed,correctionCount:Math.min(2,attemptsUsed),latestDelegationId:latest?.delegationId??null,latestDelegationState:latest?.state??null,latestDelegationRevision:latest?.revision??null,declaredInvocation:latest?.invocation??null,activeDelegationIds:own.map(d=>d.delegationId),runs:taskRuns,worktrees:taskWorktrees};
   }));
   const ready=tasks.filter(t=>t.state==='ready').sort((a,b)=>b.criticalDepth-a.criticalDepth||b.weight-a.weight||a.taskId.localeCompare(b.taskId));
-  const out={missionId:mid,projectId:p,state:m.state,revision:m.revision,planHash:plan.hash,planVersion:plan.version,baselineHash:digest(r.liveBaseline),waves:topology.waves,tasks,recoveryResources,missionRecoveryRequired,readyTaskIds:ready.map(t=>t.taskId),acceptedWeight:tasks.filter(t=>t.state==='accepted').reduce((sum,t)=>sum+t.weight,0),capacity:{activeReservations:live.length,maxReservations:2,hostParallelism:'not_verified',actualNativeConcurrency:rs.filter(x=>['running','cancel_intent'].includes(x.state)).length},nextAction:ready.length?'reserve_ready_task':tasks.some(t=>t.state==='recovery_required')?'reconcile_effect':tasks.some(t=>['replan_required','carry_review_required'].includes(t.state))?'replan_or_escalate':tasks.some(t=>t.state==='review_pending')?'review_task':tasks.every(t=>t.state==='accepted')?'mission_review':'await_current_gates',executionAuthorized:false,writeAuthorized:false};
+  const out={missionId:mid,projectId:p,state:m.state,revision:m.revision,planHash:plan.hash,planVersion:plan.version,baselineHash:digest(r.liveBaseline),waves:topology.waves,tasks,recoveryResources,missionRecoveryRequired,readyTaskIds:ready.map(t=>t.taskId),acceptedWeight:tasks.filter(t=>t.state==='accepted').reduce((sum,t)=>sum+t.weight,0),capacity:{activeReservations:live.length,maxReservations:policy.workers,policy,hostParallelism:policy.observedPeak>1?'observed_cli_overlap':'not_verified',actualNativeConcurrency:rs.filter(x=>['running','cancel_intent'].includes(x.state)).length},nextAction:ready.length?'reserve_ready_task':tasks.some(t=>t.state==='recovery_required')?'reconcile_effect':tasks.some(t=>['replan_required','carry_review_required'].includes(t.state))?'replan_or_escalate':tasks.some(t=>t.state==='review_pending')?'review_task':tasks.every(t=>t.state==='accepted')?'mission_review':'await_current_gates',executionAuthorized:false,writeAuthorized:false};
   return {...out,snapshotHash:digest(out)};
  }
  function reserve(ctx,mid,input){
@@ -192,5 +209,5 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
   if(old){const q=council.readRequest(ctx,id);if(q.missionId!==mid||q.taskId!==task.taskId||q.planHash!==snap.planHash)fail('IDEMPOTENCY_CONFLICT','Council ID reused',409);return q;}
   return council.openRequest(ctx,{requestId:id,tier:'technical',missionId:mid,taskId:task.taskId,requesterId:'guild.archmage',question:shortText(input.reason,1200),blocking:true});
  }
- return {inspect,reserve,guardManaged,guardContribution,finishManagedAttempt,controlPreview,checkpoint,release,escalation};
+ return {inspect,preflight,reserve,guardManaged,guardContribution,finishManagedAttempt,controlPreview,checkpoint,release,escalation};
 }

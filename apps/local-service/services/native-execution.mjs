@@ -71,7 +71,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    if(!refs.length||reviewSpec.evidenceRefs.some(x=>!refs.includes(x)))fail('INSUFFICIENT_EVIDENCE','Exact verified Council review evidence required',422);
    review={requestId:q.requestId,revision:q.revision,requestHash:q.requestHash,question:q.question,evidenceRefs:refs,requesterPrincipalId:q.requesterPrincipalId,requesterSessionId:q.requesterSessionId,requesterRunId:q.requesterRunId,requesterId:q.requesterId};
   }
-  const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,review,managedContribution:managed?.work.mode==='contribution'?{contractHash:d.managedBinding.contractHash,writeScope:managed.work.writeScope}:null,executionMode:'isolated_readonly_cli',parallelWorkerLimit:managed&&parallelWorkersFor(p)===2?2:1,hostProofRequired:true,modelSelection:{modelId,effort,pinned:true,observedModel:null},writeAuthorized:false,acceptanceAuthorized:false};
+  const binding={projectId:p,delegationId:id,targetRevision:d.revision,missionId:m.missionId,missionRevision:m.revision,planVersion:m.planVersion,planHash:m.plan.hash,taskId:d.taskId,specialistId:d.specialistId,definitionHash:digest(definition),leaseId:d.leaseId,fencingEpoch:d.fencingEpoch,leaseExpiresAt:d.leaseExpiresAt,parentRunId:d.parentRunId??null,rootFingerprint:rootBinding.rootFingerprint,files:observed.files,brief,review,managedContribution:managed?.work.mode==='contribution'?{contractHash:d.managedBinding.contractHash,writeScope:managed.work.writeScope}:null,executionMode:'isolated_readonly_cli',parallelWorkerLimit:managed?parallelWorkersFor(p):1,hostProofRequired:true,modelSelection:{modelId,effort,pinned:true,observedModel:null},writeAuthorized:false,acceptanceAuthorized:false};
   return {binding,definition,contextRoot:managed?.dependencyRoot??null};
  }
  function read(ctx,id){return view(row(actor(ctx),id))}
@@ -105,10 +105,10 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   if(active.some(r=>r.project_id!==p))fail('CAPACITY_EXCEEDED','Executor busy or awaiting reconciliation in another project',409);
   if(active.some(r=>r.status==='recovery_required'||!running.has(r.dispatch_id)))fail('RECOVERY_REQUIRED','Reconcile existing native execution before launching another',409);
   if(active.length){
-   if(fresh.binding.parallelWorkerLimit!==2||active.length>=2||running.size>=2||!guardManaged)fail('CAPABILITY_UNAVAILABLE','Configured isolated worker capacity reached',409);
+   if(fresh.binding.parallelWorkerLimit<2||active.length>=fresh.binding.parallelWorkerLimit||running.size>=fresh.binding.parallelWorkerLimit||!guardManaged)fail('CAPABILITY_UNAVAILABLE','Configured isolated worker capacity reached',409);
    for(const r of active){
     const prior=view(r).binding;
-    if(prior.parallelWorkerLimit!==2||prior.missionId!==fresh.binding.missionId||prior.planHash!==fresh.binding.planHash||prior.delegationId===fresh.binding.delegationId||prior.taskId===fresh.binding.taskId)fail('POLICY_DENIED','Distinct live managed reservations required for parallel workers',403);
+    if(prior.parallelWorkerLimit<=active.length||prior.missionId!==fresh.binding.missionId||prior.planHash!==fresh.binding.planHash||prior.delegationId===fresh.binding.delegationId||prior.taskId===fresh.binding.taskId)fail('POLICY_DENIED','Distinct live managed reservations required for parallel workers',403);
     // Revalidate both reservations and canonical scope/lease fences, not merely process count.
     const old=guardManaged(ctx,prior.missionId,prior.delegationId),next=guardManaged(ctx,fresh.binding.missionId,fresh.binding.delegationId);
     const overlaps=(a,b)=>{a=a.toLowerCase();b=b.toLowerCase();return a===b||a.startsWith(b+'/')||b.startsWith(a+'/')};
@@ -126,7 +126,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
   return view(row(p,id));
  }
  async function execute(p,id,ctx,fresh,executable,root,controller,approvalExpiresAt){
-  let scratch=null,scratchIdentity=null,hostResult=null,hostAttempted=false;
+  let scratch=null,scratchIdentity=null,hostResult=null,hostAttempted=false,invocationStart=null;
   try{
    const {binding,definition}=fresh,reviewSpec=binding.review?{requestId:binding.review.requestId,revision:binding.review.revision,evidenceRefs:binding.review.evidenceRefs}:null,base=ensureSafeDirectory(dataDir,'native-runs');scratch=mkdtempSync(join(base,'run-'));scratchIdentity=lstatSync(scratch);
    const recorded=row(p,id),record=JSON.parse(recorded.acceptance_receipt_json);
@@ -150,7 +150,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
     if(!Number.isFinite(approvalExpiresAt)||now()>=approvalExpiresAt)fail('REVISION_CONFLICT','Native approval expired during discovery',409);
     const updated=db.prepare("UPDATE adapter_dispatches SET status='running',updated_at=? WHERE project_id=? AND dispatch_id=? AND status='dispatch_intent'").run(clock(),p,id);
     if(updated.changes!==1)fail('REVISION_CONFLICT','Dispatch intent no longer active',409);
-    hostAttempted=true;
+    invocationStart=now();hostAttempted=true;
    };
    const prompt=['Read-only MagicArchive task. Use only the copied files; do not edit or execute commands. Return findings and exact file references, not an acceptance decision.',JSON.stringify(binding.brief),...(binding.review?['Council question: '+binding.review.question,'Verified evidence IDs: '+binding.review.evidenceRefs.join(', ')]:[]),'Files: '+binding.files.map(f=>f.path).join(', '),...(binding.managedContribution?['Propose bounded text edits as data only, with path, expectedBaseHash and content. Do not write files. Allowed exact proposed write paths: '+binding.managedContribution.writeScope.join(', '),'Preimage hashes: '+JSON.stringify(binding.files.map(f=>({path:f.path,sha256:f.sha256})))]:[])].join('\n');
    if(invoke!==invokeDocumentedAgy)beginInvocation();
@@ -162,7 +162,7 @@ export function openNativeExecution(db,{missions,policyApprovals,rootFor,catalog
    if(duplicate)fail('INTEGRITY_FAILED','Host conversation reused',422);
    const {missionRevision:priorRevision,...stable}=binding,{missionRevision:liveRevision,...live}=prepare(ctx,binding.delegationId,reviewSpec,binding.modelSelection).binding;
    if(digest(live)!==digest(stable))fail('REVISION_CONFLICT','Live authority changed during invocation',409);
-   settle(p,id,'completed',{...hostResult,response:hostResult.response.replace(/Bearer\s+[\w.-]{16,}/gi,'[redacted]'),authority:'core_observed_cli_process_not_task_acceptance',instanceId:'inst-'+digest(id).slice(0,24)},true);
+   settle(p,id,'completed',{...hostResult,invocationStart,invocationEnd:now(),response:hostResult.response.replace(/Bearer\s+[\w.-]{16,}/gi,'[redacted]'),authority:'core_observed_cli_process_not_task_acceptance',instanceId:'inst-'+digest(id).slice(0,24)},true);
    if(!binding.managedContribution&&onManagedCompleted){try{onManagedCompleted(ctx,binding,id)}catch{/* Output retained; do not claim lease release. */}}
    if(binding.review&&onReviewCompleted){let attachment;try{const q=onReviewCompleted(ctx,{requestId:binding.review.requestId,expectedRevision:binding.review.revision,dispatchId:id});attachment={state:'attached',requestId:q.requestId,revision:q.revision}}catch(e){attachment={state:'unattached',reason:e.code??'review_attachment_unavailable'}}const current=row(p,id),receipt=JSON.parse(current.completion_receipt_json);db.prepare("UPDATE adapter_dispatches SET completion_receipt_json=?,updated_at=? WHERE project_id=? AND dispatch_id=? AND status='completed'").run(JSON.stringify({...receipt,reviewAttachment:attachment}),clock(),p,id);}
   }catch(e){settle(p,id,!hostAttempted?(controller.signal.aborted?'cancelled':'not_executed'):'recovery_required',{reason:e.code??'native_effect_unverified',invocationAttempted:hostAttempted,hostExecutionVerified:false,historicalHostExecutionObserved:hostResult?.hostExecutionVerified===true,externalRunRef:hostResult?.externalRunRef??null,summaryDigest:hostResult?.summaryDigest??null});}

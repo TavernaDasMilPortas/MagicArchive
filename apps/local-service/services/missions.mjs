@@ -6,7 +6,7 @@ import {evaluateAcceptance,gateVersion} from './acceptance.mjs';
 import {planStrategy,selectAdaptiveStrategy} from '../../../packages/project-kit/delegation/strategy.mjs';
 import {buildMissionPlanningProjection} from './mission-planning.mjs';
 import {requireCoreAction,corePolicyDigest,corePolicyVersion} from './policy.mjs';
-export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],settingsFor=null,taskAuthorityFor=null,expeditionArtifact=null,expeditionFile=null,expeditionReadFile=null,expeditionUnity=null,expeditionGuardian=null,expeditionFinal=null,unsettledCompensations=null}={}){
+export function openMissions(db,{preflight=null,baselineFor,inspectFile,onEvent=()=>{},isPaused=()=>false,now=()=>new Date().toISOString(),catalogFor=()=>[],settingsFor=null,taskAuthorityFor=null,expeditionArtifact=null,expeditionFile=null,expeditionReadFile=null,expeditionUnity=null,expeditionGuardian=null,expeditionFinal=null,unsettledCompensations=null}={}){
  const get=db.prepare('SELECT * FROM missions WHERE project_id=? AND mission_id=?');
  const current=db.prepare('SELECT * FROM mission_plans WHERE project_id=? AND mission_id=? AND version=?');
  const event=db.prepare('INSERT INTO events(project,scope_id,event_id,body) VALUES(?,?,?,?)');
@@ -469,6 +469,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
     const extra=live.status==='unknown'?` [liveBaseline.status=unknown, reason=${live.reason??'unknown'}${live.diagnostics?.hint?`: ${live.diagnostics.hint}`:''}]`:'';
     fail('STALE_BASELINE',`Observe matching plan baseline before execution (call revise_mission_plan with reason "refresh baseline" if workspace changed)${extra}`,409);
    }
+   if(target==='executing')preflight?.(ctx,view(r));
    if(['blocked','suspended'].includes(target))body.resumeState=r.state;else if(resume)delete body.resumeState;
    if(target==='archived'){
     const validated=r.state==='validated'&&!body.humanHomologation?false:r.state==='validated';
@@ -656,7 +657,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   const blockingTaskIds=blockers(p,r),acceptedTaskIds=currentTaskAcceptances(p,r,JSON.parse(r.body),m.plan,live,blockingTaskIds);
   const taskAuthorities=taskAuthorityFor&&m.plan?m.plan.tasks.map(t=>({taskId:t.id,...taskAuthorityFor(ctx,{missionId:mid,planVersion:m.plan.version,planHash:m.plan.hash,taskId:t.id})})):[];
   const authorityBlockedTaskIds=taskAuthorities.filter(t=>!t.authorized).map(t=>t.taskId);
-  return {mission:m,questions:questions(ctx,mid),blockingTaskIds,acceptedTaskIds,taskAuthorities,authorityBlockedTaskIds,liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),diagnostics:diagnoseRow(p,r,{live,acceptedTaskIds}),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
+  return {mission:m,capacity:settingsFor?.(p)?.budget??null,questions:questions(ctx,mid),blockingTaskIds,acceptedTaskIds,taskAuthorities,authorityBlockedTaskIds,liveBaseline:live,baselineChanged:!m.plan||live.status!=='observed'||digest(live)!==digest(m.plan.baseline),bindings,runs,leaseReconciliation:leaseView(p,r),diagnostics:diagnoseRow(p,r,{live,acceptedTaskIds}),limitations:['Bindings explicitly declared; not host observation','Acceptance activation pending independent review','Lease history is observational; never regrants ownership.']};
  }
  function checkCriterion(ctx,mid,input,key){
   assertShape(input,['expectedRevision','planVersion','taskId','criterionId']);const p=projectOf(ctx);
@@ -701,7 +702,7 @@ export function openMissions(db,{baselineFor,inspectFile,onEvent=()=>{},isPaused
   let entries=[],catalogAvailable=true;
   try{entries=catalogFor(p);if(!Array.isArray(entries))throw Error('Catalog unavailable')}catch{catalogAvailable=false;}
   const planning=buildMissionPlanningProjection(snapshot,receipts,leases,entries);
-  const settings=settingsFor?.(p);const guidance=settings?selectAdaptiveStrategy({resume:snapshot,results:receipts,delegations:leases,efficiencyProfile:settings.settings.efficiency,quotaManagementEnabled:false}):null;
+  const settings=settingsFor?.(p);const guidance=settings?selectAdaptiveStrategy({resume:snapshot,results:receipts,delegations:leases,capabilities:{parallelSupported:snapshot.capacity?.observedPeak>1,parallelAuthorized:snapshot.capacity?.workers>1},efficiencyProfile:settings.settings.efficiency,quotaManagementEnabled:false}):null;
   return {...base,planning,catalogAvailable,...(settings?{preferences:{revision:settings.revision,recordHash:settings.recordHash,autonomy:settings.settings.autonomy,efficiency:settings.settings.efficiency,guidance},strategyHash:base.strategyHash?digest({base:base.strategyHash,settings:settings.recordHash}):null}:{})};
  }
  function recordStrategy(ctx,mid,input,key){

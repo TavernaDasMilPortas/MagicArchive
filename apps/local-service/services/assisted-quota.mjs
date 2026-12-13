@@ -48,6 +48,7 @@ export function evaluateBudgetAndModelGovernor({
  quotaSnapshot=null,
  activeConcurrency=0,
  maxConcurrency=null,
+ useQuotaLimit=true,
  storageFreeBytes=null,
  minStorageBytes=128*1024*1024,
  requestedModel=null,
@@ -60,11 +61,11 @@ export function evaluateBudgetAndModelGovernor({
  if(!VALID_AUTONOMY.has(autonomyProfile))fail('INVALID_INPUT',`Unknown autonomyProfile: ${autonomyProfile}`);
 
  const defaultCap=efficiencyProfile==='economic'?1:efficiencyProfile==='balanced'?2:3;
- const cap=Math.min(4,Math.max(1,Number.isSafeInteger(maxConcurrency)?maxConcurrency:defaultCap));
+ const cap=Math.min(useQuotaLimit?4:32,Math.max(1,Number.isSafeInteger(maxConcurrency)?maxConcurrency:defaultCap));
  if(!Number.isSafeInteger(activeConcurrency)||activeConcurrency<0)fail('INVALID_INPUT','Invalid observed concurrency');
  const quotaStatus=quotaSnapshot?.status==='expired'?'expired':quotaSnapshot?.status==='reported_current'&&Number.isFinite(quotaSnapshot.remainingPercent)&&quotaSnapshot.remainingPercent>=0&&quotaSnapshot.remainingPercent<=100?'reported_current':'unknown';
  const remainingPercent=quotaStatus==='reported_current'?quotaSnapshot.remainingPercent:null;
- const effectiveConcurrency=quotaStatus==='unknown'||quotaStatus==='expired'||efficiencyProfile==='economic'?1:cap;
+ const effectiveConcurrency=(useQuotaLimit&&(quotaStatus==='unknown'||quotaStatus==='expired'))||efficiencyProfile==='economic'?1:cap;
 
  let paused=false;
  let pauseReason=null;
@@ -99,7 +100,7 @@ export function evaluateBudgetAndModelGovernor({
    remainingPercent,
    tokens:{status:'unknown',value:null,derivedFromBytes:false}
   },
-  concurrency:{active:activeConcurrency,maxAllowed:effectiveConcurrency,normativeCeiling:4},
+  concurrency:{active:activeConcurrency,maxAllowed:effectiveConcurrency,normativeCeiling:useQuotaLimit?4:32},
   storage:{freeBytes:storageFreeBytes,minRequiredBytes:minStorageBytes,sufficient:storageFreeBytes==null?null:storageFreeBytes>=minStorageBytes},
   model:{requestedModel:requestedModel??null,status:modelStatus,supported:modelSupported,userChoiceRequired:!hostModelSwitchSupported},
   extraCreditsAllowed:false,
