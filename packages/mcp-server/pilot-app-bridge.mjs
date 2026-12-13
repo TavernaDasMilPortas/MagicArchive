@@ -1043,6 +1043,24 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
           }
         } catch (e) {
           result = { isError: true, content: [{ type: 'text', text: formatMcpErrorText(e, m.params?.name) }], structuredContent:{error:{code:typeof e.code==='string'?e.code:'TOOL_ERROR',message:formatMcpErrorText(e,m.params?.name),retryable:e.retryable===true,correlationId:e.correlationId??null}} };
+          const args=m.params?.arguments;
+          if(typeof args?.missionId==='string'&&typeof args?.expectedProjectId==='string'
+             &&['REVISION_CONFLICT','INVALID_TRANSITION','STALE_BASELINE','INSUFFICIENT_EVIDENCE','IDEMPOTENCY_CONFLICT','LEASE_EXPIRED','CAPACITY_EXCEEDED'].includes(e.code)
+             &&['transition_mission','advance_expedition','checkpoint_expedition','revise_mission_plan','check_mission_criterion','prepare_delegation_handoff','propose_expedition_contribution'].includes(m.params?.name)){
+            // Fresh authorized read only. Never replay a possibly committed effect.
+            const recovery={repeatEffects:false,read:'get_expedition_desk',brief:true};
+            try{
+              const fresh=await bridgeCallAsync(recovery.read,{expectedProjectId:args.expectedProjectId,missionId:args.missionId,brief:true});
+              const summary=JSON.parse(fresh.content[0].text);
+              if(summary.projectId===args.expectedProjectId&&summary.missionId===args.missionId&&summary.action){
+                recovery.action=summary.action;
+                recovery.revision=summary.revision;
+                recovery.digest=summary.digest;
+              }
+            }catch{/* preserve original error */}
+            result.structuredContent.recovery=recovery;
+            result.content.push({type:'text',text:JSON.stringify({recovery})});
+          }
         }
         break;
       default:

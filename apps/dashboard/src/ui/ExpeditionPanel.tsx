@@ -4,14 +4,15 @@ import {unwrap,type Item} from './model';
 import {Button,Notice,Panel,Status} from './components';
 import {DomainDecision} from './DomainDecision';
 type Criterion={id:string;type:string;description:string;status:string;check?:{kind:string};evidenceIds:string[]};
-type Task={runs?:{dispatchId:string;state:string}[];taskId:string;title:string;state:string;dependsOn:string[];wave:number;attemptsUsed:number;work?:{specialistId:string;mode:string;readScope:string[];writeScope:string[]};criteria:Criterion[];reviewable:boolean;canAccept:boolean;latestDelegationId?:string;latestDelegationState?:string;latestDelegationRevision?:number;dependencyError?:string};
+type Task={weight:number;runs?:{dispatchId:string;state:string}[];taskId:string;title:string;state:string;dependsOn:string[];wave:number;attemptsUsed:number;work?:{specialistId:string;mode:string;readScope:string[];writeScope:string[]};criteria:Criterion[];reviewable:boolean;canAccept:boolean;latestDelegationId?:string;latestDelegationState?:string;latestDelegationRevision?:number;dependencyError?:string};
 type Resource={publishAvailable?:boolean;publishedReviewRef?:string|null;resourceId:string;taskId:string|null;kind:string;state:string;revision:number;commit:string;manifestHash:string;unityModes:string[];testHistory:{mode:string;status:string;reason:string|null;summary?:{total:number;passed:number;failed:number}}[];files:{path:string;action:string}[]};
 type Proposal={proposalId:string;taskId:string;revision:number;available:boolean;files:{path:string;action:string}[]};
-type View={unityReadiness?:{status:string;editorState:string;cliTestAvailable:boolean;editorVersion:string|null;cliVersion:string|null}|null;guardianContracts?:{checkerId:string;suiteHash:string;coverage:string}[];projectId:string;missionId:string;objective:string;state:string;revision:number;planVersion:number|null;planHash:string|null;scope:{included:string[];excluded:string[]};snapshotHash:string|null;acceptedWeight:number;nextAction:string;capacity?:{activeReservations:number;maxReservations:number;actualNativeConcurrency:number};tasks:Task[];resources:Resource[];proposals:Proposal[];integration?:{contributions:{taskId:string;commit:string}[]};canValidate:boolean;canArchive:boolean;recoveryResources?:{kind?:string;compensationId?:string;taskId?:string;actionKind?:string;state:string;revision?:number}[];truncated:boolean};
+type View={guide?:{action:{phase:string;instruction:string;taskId:string|null}};unityReadiness?:{status:string;editorState:string;cliTestAvailable:boolean;editorVersion:string|null;cliVersion:string|null}|null;guardianContracts?:{checkerId:string;suiteHash:string;coverage:string}[];projectId:string;missionId:string;objective:string;state:string;revision:number;planVersion:number|null;planHash:string|null;scope:{included:string[];excluded:string[]};snapshotHash:string|null;acceptedWeight:number;nextAction:string;capacity?:{activeReservations:number;maxReservations:number;actualNativeConcurrency:number};tasks:Task[];resources:Resource[];proposals:Proposal[];integration?:{contributions:{taskId:string;commit:string}[]};canValidate:boolean;canArchive:boolean;recoveryResources?:{kind?:string;compensationId?:string;taskId?:string;actionKind?:string;state:string;revision?:number}[];truncated:boolean};
 type Op=NonNullable<Item['decisionAction']>['operationKind'];
 const key=()=> 'ui-exp-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+const stageNames:Record<string,string>={preparing:'Preparação',planned:'Plano',executing:'Execução',review:'Revisão',implemented:'Entregue',validated:'Homologação',archived:'Arquivo'};
 const stages=['preparing','planned','executing','review','implemented','validated','archived'];
-export function ExpeditionPanel({projectId,missionId,transport,onChanged,onSelect}:{projectId:string;missionId?:string;transport:PortalTransport;onChanged:()=>void;onSelect:(id:string)=>void}){
+export function ExpeditionPanel({mages=[],projectId,missionId,transport,onChanged,onSelect}:{mages?:Item[];projectId:string;missionId?:string;transport:PortalTransport;onChanged:()=>void;onSelect:(id:string)=>void}){
  const [v,setV]=useState<View|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[selected,setSelected]=useState<Item|null>(null),[objective,setObjective]=useState(''),[scope,setScope]=useState('Assets'),[excluded,setExcluded]=useState(''),[plan,setPlan]=useState(''),[tab,setTab]=useState('tasks');
  const [first,setFirst]=useState(''),[second,setSecond]=useState(''),[comparison,setComparison]=useState<{chamberId:string;comparison:{results:{id:string;passed:number;failed:number;unexecuted:number;humanPending:number}[]}}|null>(null);
  const [roslynResource,setRoslynResource]=useState(''),[roslynManifest,setRoslynManifest]=useState(''),[roslynResult,setRoslynResult]=useState<{status?:string;errorCount?:number|null;sourceCount?:number|null;reason?:string|null;gapCount?:number|null}|null>(null);
@@ -22,28 +23,29 @@ export function ExpeditionPanel({projectId,missionId,transport,onChanged,onSelec
   if(lock.current)return;lock.current=true;setBusy(true);setError('');
   const signature=JSON.stringify(payload),request=retry.current?.action===name&&retry.current.signature===signature?retry.current:{action:name,signature,payload:{...payload,...(name==='escalate'?{requestId:key()}:['compare','roslyn'].includes(name)?{}:{idempotencyKey:key()})}};
   retry.current=request;
-  try{const out=unwrap<{status?:string;errorCount?:number|null;sourceCount?:number|null;reason?:string|null;gapCount?:number|null;missionId?:string;chamberId?:string;comparison?:{results:{id:string;passed:number;failed:number;unexecuted:number;humanPending:number}[]}}>(await transport.callTool('portal_expedition_action',{expectedProjectId:projectId,action:request.action,payload:request.payload}));retry.current=null;if(name==='roslyn')setRoslynResult(out);if(name==='compare'&&out.chamberId&&out.comparison)setComparison({chamberId:out.chamberId,comparison:out.comparison});if(name==='create'&&out.missionId){setObjective('');onSelect(out.missionId)}else await refresh();onChanged()}catch(e){setError(String(e)+' · Atualize ou repita a mesma operação.')}finally{lock.current=false;setBusy(false)}
+  try{const out=unwrap<{status?:string;errorCount?:number|null;sourceCount?:number|null;reason?:string|null;gapCount?:number|null;missionId?:string;chamberId?:string;comparison?:{results:{id:string;passed:number;failed:number;unexecuted:number;humanPending:number}[]}}>(await transport.callTool('portal_expedition_action',{expectedProjectId:projectId,action:request.action,payload:request.payload}));retry.current=null;if(name==='roslyn')setRoslynResult(out);if(name==='compare'&&out.chamberId&&out.comparison)setComparison({chamberId:out.chamberId,comparison:out.comparison});if(name==='create'&&out.missionId){setObjective('');onSelect(out.missionId)}else await refresh();onChanged()}catch(e){if(missionId)await refresh();setError(String(e))}finally{lock.current=false;setBusy(false)}
  }
  function decide(operationKind:Op,title:string,targetId:string,targetRevision:number,taskId?:string,criterionId?:string){setSelected({kind:'mission',id:targetId,title,state:'pending',detail:'Confirmação local vinculada à revisão atual',missionId:missionId??null,taskId:taskId??null,priority:1,decisionAction:{operationKind,targetRevision,targetId,taskId,criterionId}})}
  const common=v?{missionId:v.missionId,expectedSnapshotHash:v.snapshotHash}:null;
  return <Panel title="Grande Expedição">
-  <details><summary>Nova missão</summary><label>Objetivo<textarea value={objective} onChange={e=>setObjective(e.target.value)} maxLength={2000}/></label><label>Pastas incluídas (uma por linha)<textarea value={scope} onChange={e=>setScope(e.target.value)}/></label><label>Pastas excluídas<textarea value={excluded} onChange={e=>setExcluded(e.target.value)}/></label><Button disabled={busy||!objective.trim()||!scope.trim()} onClick={()=>void action('create',{objective:objective.trim(),scope:{included:scope.split('\n').map(x=>x.trim()).filter(Boolean),excluded:excluded.split('\n').map(x=>x.trim()).filter(Boolean)}})}>Registrar missão</Button></details>
-  {error&&<Notice kind="error">{error}</Notice>}{missionId&&!v&&!error&&<p>Consultando Expedição…</p>}
+  <details open={!missionId}><summary>Nova missão</summary><label>Objetivo<textarea value={objective} onChange={e=>setObjective(e.target.value)} maxLength={2000}/></label><label>Pastas incluídas (uma por linha)<textarea value={scope} onChange={e=>setScope(e.target.value)}/></label><label>Pastas excluídas<textarea value={excluded} onChange={e=>setExcluded(e.target.value)}/></label><Button disabled={busy||!objective.trim()||!scope.trim()} onClick={()=>void action('create',{objective:objective.trim(),scope:{included:scope.split('\n').map(x=>x.trim()).filter(Boolean),excluded:excluded.split('\n').map(x=>x.trim()).filter(Boolean)}})}>Criar missão</Button></details>
+  {error&&<Notice kind="error">Não foi possível confirmar a alteração. Confira o estado da missão antes de tentar de novo.<details><summary>Detalhes técnicos</summary>{error}</details></Notice>}{missionId&&!v&&!error&&<p>Consultando Expedição…</p>}
   {v&&<><div className="aa-spread"><strong>{v.objective}</strong><Status value={v.state}/><Button disabled={busy} onClick={()=>void refresh()}>Atualizar</Button></div>
-  <p className="aa-muted">Plano v{v.planVersion??'—'} · revisão {v.revision} · {v.nextAction}</p>
-  <div className="aa-actions" aria-label="Etapas da missão">{stages.map(s=><span key={s} aria-current={v.state===s?'step':undefined} style={{fontWeight:v.state===s?700:400,opacity:v.state===s?1:.65}}>{s}</span>)}</div>
-  <label>Progresso de critérios aceitos (peso de tarefa)<progress max={1} value={v.acceptedWeight}/>{Math.round(v.acceptedWeight*100)}%</label>
+  {v.guide&&<Notice><strong>Próximo passo</strong><p>{v.guide.action.instruction}</p>{v.guide.action.taskId&&<p>{v.tasks.find(t=>t.taskId===v.guide?.action.taskId)?.title}</p>}</Notice>}
+  <details><summary>Detalhes técnicos da missão</summary><p>Plano {v.planVersion??'pendente'} · revisão {v.revision} · {v.nextAction}</p></details>
+  <div className="aa-actions" aria-label="Etapas da missão">{stages.map(s=><span key={s} aria-current={v.state===s?'step':undefined} style={{fontWeight:v.state===s?700:400,opacity:v.state===s?1:.65}}>{stageNames[s]}</span>)}</div>
+  <label>Progresso da missão <progress max={1} value={v.acceptedWeight}/>{Math.round(v.acceptedWeight*100)}%</label>
   <p>Reservas: {v.capacity?.activeReservations??0}/{v.capacity?.maxReservations??2} · execuções nativas observadas: {v.capacity?.actualNativeConcurrency??0}</p>
-  {['preparing','planned','review'].includes(v.state)&&<details><summary>Registrar / revisar plano</summary><p>Plano JSON com tasks, id, title, weight, dependsOn, criteria e work. A soma dos pesos deve ser 1. Critérios anteriores não podem ser removidos.</p><textarea aria-label="Plano JSON" rows={8} value={plan} onChange={e=>setPlan(e.target.value)} placeholder='{"tasks":[...]}'/><Button disabled={busy||!plan.trim()} onClick={()=>{try{void action('plan',{missionId:v.missionId,expectedRevision:v.revision,expectedVersion:v.planVersion??0,plan:JSON.parse(plan),reason:'Plano registrado na Expedição'})}catch(e){setError(String(e))}}}>Registrar plano</Button></details>}
+  {['preparing','planned','review'].includes(v.state)&&<><PlanForm key={v.missionId+':'+v.planVersion} view={v} mages={mages} busy={busy} save={tasks=>void action('plan',{missionId:v.missionId,expectedRevision:v.revision,expectedVersion:v.planVersion??0,plan:{tasks},reason:'Plano revisado na Biblioteca'})}/><details><summary>Avançado · importar plano em JSON</summary><p>Plano JSON com tasks, id, title, weight, dependsOn, criteria e work. A soma dos pesos deve ser 1. Critérios anteriores não podem ser removidos.</p><textarea aria-label="Plano JSON" rows={8} value={plan} onChange={e=>setPlan(e.target.value)} placeholder='{"tasks":[...]}'/><Button disabled={busy||!plan.trim()} onClick={()=>{try{void action('plan',{missionId:v.missionId,expectedRevision:v.revision,expectedVersion:v.planVersion??0,plan:JSON.parse(plan),reason:'Plano registrado na Expedição'})}catch(e){setError(String(e))}}}>Registrar plano</Button></details></>}
   <div className="aa-actions">
-  {v.state==='planned'&&<Button disabled={busy} onClick={()=>void action('start',{missionId:v.missionId,expectedRevision:v.revision,reason:'Iniciar Expedição'})}>Iniciar execução</Button>}
+  {v.state==='planned'&&<Button disabled={busy||!!v.guide&&v.guide.action.phase!=='start'} onClick={()=>void action('start',{missionId:v.missionId,expectedRevision:v.revision,reason:'Iniciar Expedição'})}>Iniciar execução</Button>}
   {v.state==='executing'&&common&&<><Button disabled={busy} onClick={()=>void action('pause',{...common,reason:'Pausa solicitada pelo Criador'})}>Pausar</Button><Button disabled={busy} onClick={()=>void action('review',{...common,reason:'Encaminhar para revisão'})}>Revisar missão</Button></>}
   {['blocked','suspended'].includes(v.state)&&<Button onClick={()=>decide('expedition.resume','Retomar missão',v.missionId,v.revision)}>Retomar</Button>}
   {v.canValidate&&<Button primary onClick={()=>decide('expedition.validate','Homologar missão',v.missionId,v.revision)}>Homologar missão</Button>}
   {v.canArchive&&<Button onClick={()=>decide('expedition.archive','Arquivar missão',v.missionId,v.revision)}>Arquivar</Button>}
   </div>
-  <div className="aa-actions" role="tablist">{(['tasks','artifacts','unity','review'] as const).map(t=><Button key={t} primary={tab===t} onClick={()=>setTab(t)}>{{tasks:'Tarefas e DAG',artifacts:'Contribuições',unity:'Unity e Guardiões',review:'Integração e aceite'}[t]}</Button>)}</div>
-  {tab==='tasks'&&v.tasks.map(t=><Panel key={t.taskId} title={t.title}><Status value={t.state}/><p>Onda {t.wave+1} · tentativas {t.attemptsUsed}/3 · {t.work?.specialistId??'Sem contrato'}</p><p className="aa-muted">Dependências: {t.dependsOn.join(', ')||'Nenhuma'} · {t.dependencyError??''}</p><details><summary>Escopo da tarefa</summary><p>Leitura: {t.work?.readScope.join(', ')||'—'}</p><p>Escrita proposta: {t.work?.writeScope.join(', ')||'—'}</p></details>
+  <div className="aa-actions" role="tablist">{(['tasks','artifacts','unity','review'] as const).map(t=><Button key={t} primary={tab===t} onClick={()=>setTab(t)}>{{tasks:'Tarefas',artifacts:'Contribuições',unity:'Unity e Guardiões',review:'Integração e aceite'}[t]}</Button>)}</div>
+  {tab==='tasks'&&v.tasks.map(t=><Panel key={t.taskId} title={t.title}><Status value={t.state}/><p>Onda {t.wave+1} · tentativas {t.attemptsUsed}/3 · {t.work?.specialistId==='guild.archmage'?'Arquimago':mages.find(m=>m.id===t.work?.specialistId)?.title??'Escolha um responsável'}</p><p className="aa-muted">Dependências: {t.dependsOn.map(id=>v.tasks.find(x=>x.taskId===id)?.title??id).join(', ')||'Nenhuma'} · {t.dependencyError??''}</p><details><summary>Escopo da tarefa</summary><p>Leitura: {t.work?.readScope.join(', ')||'—'}</p><p>Escrita proposta: {t.work?.writeScope.join(', ')||'—'}</p></details>
    {t.state==='ready'&&common&&<Button disabled={busy} onClick={()=>void action('reserve',{...common,taskId:t.taskId})}>Reservar tarefa</Button>}
    {t.state==='reserved'&&t.latestDelegationId&&t.latestDelegationRevision&&t.work?.mode!=='direct'&&<Button onClick={()=>decide('native.run','Solicitar execução isolada',t.latestDelegationId!,t.latestDelegationRevision!)}>Consultar mago</Button>}
    {t.state==='reserved'&&t.latestDelegationId&&t.latestDelegationRevision&&<Button onClick={()=>decide('expedition.release','Liberar reserva',t.latestDelegationId!,t.latestDelegationRevision!)}>Liberar reserva</Button>}
@@ -61,4 +63,57 @@ export function ExpeditionPanel({projectId,missionId,transport,onChanged,onSelec
   {selected&&<Panel title={selected.title}><DomainDecision key={selected.id+':'+selected.decisionAction?.operationKind+':'+selected.decisionAction?.taskId+':'+selected.decisionAction?.criterionId} item={selected} projectId={projectId} transport={transport} onChanged={()=>{void refresh();onChanged()}}/><Button onClick={()=>setSelected(null)}>Fechar decisão</Button></Panel>}
   </>}
  </Panel>
+}
+
+type Draft={id:string;title:string;owner:string;mode:string;read:string;write:string;after:string[];criteria:Criterion[];extra:string;weight:number};
+const lines=(text:string)=>Array.from(new Set(text.split('\n').map(x=>x.trim()).filter(Boolean)));
+function PlanForm({view,mages,busy,save}:{view:View;mages:Item[];busy:boolean;save:(tasks:unknown[])=>void}){
+ const make=(task?:Task):Draft=>({
+   id:task?.taskId??key(),title:task?.title??'',owner:task?.work?.specialistId??'guild.archmage',
+   mode:task?.work?.mode??'direct',read:(task?.work?.readScope??view.scope.included).join('\n'),
+   write:task?.work?.writeScope.join('\n')??'',after:task?.dependsOn??[],criteria:task?.criteria??[],
+   extra:'',weight:task?.weight??(view.tasks.length?1/view.tasks.length:1)
+ });
+ const [rows,setRows]=useState<Draft[]>(()=>view.tasks.length?view.tasks.map(make):[make()]);
+ const [warning,warn]=useState('');
+ function change(id:string,values:Partial<Draft>){
+   warn('');setRows(list=>list.map(row=>row.id===id?{...row,...values}:row));
+ }
+ function submit(){
+   const sum=rows.reduce((sum,r)=>sum+r.weight,0);
+   const tasks=[];
+   for(const [index,r] of rows.entries()){
+     const problem=(msg:string)=>warn('Tarefa '+(index+1)+' · '+msg);
+     if(!r.title.trim())return problem('Dê um nome à tarefa.');
+     const criteria=r.criteria.map(({id,description,type,check})=>({id,description,type,...(check?{check}:{})}));
+     for(const description of lines(r.extra))criteria.push({id:key(),description,type:'human'});
+     if(!criteria.length||criteria.length>20||criteria.some(c=>c.description.length>500))return problem('Descreva de 1 a 20 critérios com até 500 caracteres cada.');
+     if(!lines(r.read).length)return problem('Informe ao menos uma pasta de leitura.');
+     if(r.mode==='contribution'&&!lines(r.write).length)return problem('Indique onde o especialista poderá propor mudanças.');
+     if(r.mode!=='contribution'&&criteria.some(c=>c.check?.kind.startsWith('unity_')))return problem('O teste da Unity exige uma contribuição isolada.');
+     tasks.push({id:r.id,title:r.title.trim(),weight:r.weight/sum,dependsOn:r.after,criteria,work:{specialistId:r.owner,mode:r.mode,readScope:lines(r.read),writeScope:r.mode==='contribution'?lines(r.write):[]}});
+   }
+   save(tasks);
+ }
+ return <details open={!view.planHash}><summary>{view.planHash?'Revisar plano':'Montar plano'}</summary>
+   <p>Divida a missão em entregas. Salvar o plano não inicia nenhuma tarefa.</p>
+   {rows.map((r,i)=><fieldset className="aa-plan" key={r.id} disabled={busy}>
+    <legend>Tarefa {i+1}</legend>
+    <label>O que deve ser entregue?<input value={r.title} maxLength={300} onChange={e=>change(r.id,{title:e.target.value})}/></label>
+    <label>Responsável<select value={r.owner} onChange={e=>change(r.id,{owner:e.target.value,mode:e.target.value==='guild.archmage'?'direct':'consultation'})}>
+      <option value="guild.archmage">Arquimago</option>
+      {mages.filter(m=>m.id!=='guild.archmage'&&m.detail!=='coordinator').map(m=><option key={m.id} value={m.id}>{m.title}</option>)}
+      {r.owner!=='guild.archmage'&&!mages.some(m=>m.id===r.owner)&&<option value={r.owner}>Responsável do plano anterior</option>}
+    </select></label>
+    {r.owner!=='guild.archmage'&&<label>Tipo de trabalho<select value={r.mode} onChange={e=>change(r.id,{mode:e.target.value})}><option value="consultation">Analisar sem alterar arquivos</option><option value="contribution">Propor alterações para revisão</option></select></label>}
+    <label>Onde pode consultar? Uma pasta por linha<textarea rows={2} value={r.read} onChange={e=>change(r.id,{read:e.target.value})}/></label>
+    {r.mode==='contribution'&&<label>Onde pode propor alterações?<textarea rows={2} value={r.write} onChange={e=>change(r.id,{write:e.target.value})}/></label>}
+    {i>0&&<details open={!!r.after.length}><summary>Depende de outra tarefa?</summary>{rows.slice(0,i).map((prev,j)=><label key={prev.id}><input type="checkbox" checked={r.after.includes(prev.id)} onChange={e=>change(r.id,{after:e.target.checked?[...r.after,prev.id]:r.after.filter(id=>id!==prev.id)})}/>{prev.title||'Tarefa '+(j+1)}</label>)}</details>}
+    {r.criteria.map(c=><p key={c.id}>{c.type==='human'?'Avaliação pessoal':'Verificação técnica'} · {c.description}</p>)}
+    <label>{r.criteria.length?'Adicionar avaliações pessoais':'Como você vai avaliar a entrega?'} Um critério por linha<textarea rows={2} value={r.extra} onChange={e=>change(r.id,{extra:e.target.value})}/></label>
+    {!view.tasks.some(t=>t.taskId===r.id)&&rows.length>1&&<Button onClick={()=>setRows(rows.filter(x=>x.id!==r.id).map(x=>({...x,after:x.after.filter(id=>id!==r.id)})))}>Remover tarefa</Button>}
+   </fieldset>)}
+   {warning&&<Notice kind="warn">{warning}</Notice>}
+   <div className="aa-actions"><Button disabled={busy||rows.length>=100} onClick={()=>setRows([...rows,make()])}>Adicionar tarefa</Button><Button primary disabled={busy} onClick={submit}>Salvar plano</Button></div>
+ </details>
 }

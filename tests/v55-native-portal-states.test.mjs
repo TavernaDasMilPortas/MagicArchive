@@ -360,6 +360,11 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
           }
         });
       }
+      if(m.params.name==='portal_expedition_action')return send({id:m.id,result:{structuredContent:{missionId:'mission-fixture'}}});
+      if(m.params.name==='portal_get_expedition')return send({id:m.id,result:{structuredContent:{
+        projectId:'${projectId}',missionId:'mission-fixture',state:'preparing',objective:'Revisar o cenário',
+        scope:{included:['Assets'],excluded:[]},revision:1,planVersion:null,tasks:[],resources:[],proposals:[],acceptedWeight:0
+      }}});
       if (m.params.name === 'portal_get_desk') {
         const section={available:true,items:[],truncated:false};
         return send({id:m.id,result:{structuredContent:{contractVersion:1,projectId:'${projectId}',scope:'read_only',availability:'available',generatedAt:new Date().toISOString(),missions:section,guild:section,council:section,learning:section,tools:section,guardians:section,attention:{...section,partial:false,scope:'fixture'},foundation:{available:true,stage:'completed'},unity:{available:true,status:'not_tested'},limitations:[]}}});
@@ -578,6 +583,29 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       })()`);
       assert.ok(ov.sw <= ov.iw + 1, `Horizontal overflow at ${w}x${h}: scrollWidth=${ov.sw} > clientWidth=${ov.iw}`);
     }
+    const plan=await cdp.eval(`(async()=>{
+      const doc=document.getElementById('native').contentDocument;
+      const wait=async fn=>{for(let i=0;i<80;i++){const x=fn();if(x)return x;await new Promise(r=>setTimeout(r,40))}throw Error('Missing planning control '+fn)};
+      function fill(node,text){
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node),'value').set.call(node,text);
+        node.dispatchEvent(new doc.defaultView.Event('input',{bubbles:true}));
+      }
+      const button=label=>Array.from(doc.querySelectorAll('button')).find(b=>b.textContent===label&&!b.disabled);
+      doc.querySelector('[data-page-target="missions"]').click();
+      const form=await wait(()=>Array.from(doc.querySelectorAll('summary')).find(x=>x.textContent==='Nova missão'));
+      fill(form.parentElement.querySelector('textarea'),'Revisar o cenário');
+      (await wait(()=>button('Criar missão'))).click();
+      const task=await wait(()=>doc.querySelector('.aa-plan'));
+      fill(task.querySelector('input'),'Revisar cenário');
+      fill(task.querySelectorAll('textarea')[1],'A leitura da sala está clara');
+      (await wait(()=>button('Salvar plano'))).click();
+      const call=await wait(()=>window.__calls.find(c=>c.name==='portal_expedition_action'&&c.args.action==='plan'));
+      return call.args.payload.plan;
+    })()`);
+    assert.equal(plan.tasks.length,1);
+    assert.deepEqual(plan.tasks[0].work,{specialistId:'guild.archmage',mode:'direct',readScope:['Assets'],writeScope:[]});
+    assert.equal(plan.tasks[0].criteria[0].type,'human');
+    assert.equal(plan.tasks[0].weight,1);
   } finally {
     cdp?.close();
     if (browserProc && browserProc.exitCode === null) {

@@ -156,7 +156,12 @@ export function createCoreToolCaller(config, {
       case 'preview_expedition_integration': return api('/api/v1/expedition/integration'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
       case 'inspect_expedition_roslyn': return api('/api/v1/expedition/roslyn'+projectQuery,a);
       case 'compare_expedition_candidates': return api('/api/v1/expedition/compare'+projectQuery,a);
-      case 'get_expedition_desk': return api('/api/v1/expedition/desk'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
+      case 'get_expedition_desk': {
+        const desk=await api('/api/v1/expedition/desk'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
+        if(!a.brief||!desk.guide)return desk;
+        const g=desk.guide;
+        return a.knownDigest===g.digest?{missionId:g.missionId,projectId:desk.projectId,unchanged:true,digest:g.digest}:{projectId:desk.projectId,...g};
+      }
       case 'get_expedition': return api('/api/v1/expedition'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
       case 'advance_expedition': return api('/api/v1/expedition/advance'+projectQuery,a);
       case 'checkpoint_expedition': {const {idempotencyKey,...input}=a;return api('/api/v1/expedition/checkpoint'+projectQuery,input,idempotencyKey);}

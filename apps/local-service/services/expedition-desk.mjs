@@ -1,3 +1,4 @@
+import {guideMission} from './archmage-guide.mjs';
 import {expeditionGuardianContracts} from '../../../packages/project-kit/checkers/expedition-static.mjs';
 import {digest,fail} from '../../../packages/domain/commands.mjs';
 export function expeditionDesk(ctx,mid,{missions,expedition,contributions,worktrees,portalCapabilities=null,db}){
@@ -27,5 +28,6 @@ export function expeditionDesk(ctx,mid,{missions,expedition,contributions,worktr
  let integration=null;try{integration=contributions.integrationPreview(ctx,mid)}catch{}
  let canValidate=false;try{missions.previewExpeditionDecision(ctx,mid,'expedition.validate');canValidate=true}catch{}
  let unityReadiness=null;try{unityReadiness=portalCapabilities?.readiness(ctx)??null}catch{}
- return {unityReadiness,guardianContracts:expeditionGuardianContracts,projectId:p,missionId:mid,objective:m.objective,state:m.state,revision:m.revision,planVersion:m.planVersion,planHash:m.plan?.hash??null,scope:m.scope,snapshotHash:snap.snapshotHash??null,acceptedWeight:snap.acceptedWeight??0,nextAction:snap.nextAction,capacity:snap.capacity??null,tasks,resources,proposals,integration,canValidate,canArchive:m.state==='validated',recoveryResources:snap.recoveryResources??[],truncated:raw.length>100||proposed.length>50,sourceMerged:false};
+ const desk={unityReadiness,guardianContracts:expeditionGuardianContracts,projectId:p,missionId:mid,objective:m.objective,state:m.state,revision:m.revision,planVersion:m.planVersion,planHash:m.plan?.hash??null,scope:m.scope,snapshotHash:snap.snapshotHash??null,acceptedWeight:snap.acceptedWeight??0,nextAction:snap.nextAction,capacity:snap.capacity??null,tasks,resources,proposals,integration,canValidate,canArchive:m.state==='validated',recoveryResources:snap.recoveryResources??[],truncated:raw.length>100||proposed.length>50,sourceMerged:false};
+ return {...desk,guide:guideMission(desk)};
 }
