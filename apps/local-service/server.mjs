@@ -938,7 +938,7 @@ const server = createServer(async (req, res) => {
     if(u.pathname==='/api/v1/expedition'||u.pathname.startsWith('/api/v1/expedition/')){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Registered local project required',403);
       const ctx={projectId:project,kind:actor.admin?'local_user':'project_agent',principalId:actor.admin?'local-user':'agent:'+project};
-      if(req.method==='GET'&&u.pathname==='/api/v1/expedition/desk')return json(res,200,expeditionDesk(ctx,u.searchParams.get('missionId'),{missions,expedition,contributions:expeditionContributions,worktrees:managedWorktrees,portalCapabilities,db:store.db}));
+      if(req.method==='GET'&&u.pathname==='/api/v1/expedition/desk')return json(res,200,expeditionDesk(ctx,u.searchParams.get('missionId'),{missions,expedition,contributions:expeditionContributions,worktrees:managedWorktrees,portalCapabilities,db:store.db,brief:u.searchParams.get('brief')==='1'}));
       if(req.method==='GET'&&u.pathname==='/api/v1/expedition/integration')return json(res,200,expeditionContributions.integrationPreview(ctx,u.searchParams.get('missionId')));
       if(req.method==='GET'&&u.pathname==='/api/v1/expedition')return json(res,200,expedition.inspect(ctx,u.searchParams.get('missionId')));
       if(req.method==='POST'){

@@ -1,3 +1,4 @@
+import {expeditionDesk} from '../apps/local-service/services/expedition-desk.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -66,4 +67,20 @@ test('N4 explicit work contract rejects foreign writes and duplicate casing',()=
 test('N4 Archmage is a primary-only selectable agent inheriting the selected model and MCP',()=>{
  const md=readFileSync(new URL('../plugins/antigravity/agents/magicarchive-archmage.md',import.meta.url),'utf8');
  assert.match(md,/^mainAgent: true$/m);assert.match(md,/^subagent: false$/m);assert.match(md,/^model: inherit$/m);assert.match(md,/^inheritMcp: true$/m);
+});
+
+test('RC5 compact guide uses persisted reservations and excludes full dossiers',()=>{
+ const f=fixture();
+ try{
+  const guide=()=>expeditionDesk(agent,f.mission.missionId,{...f,missions:{...f.missions,results:()=>[]},brief:true});
+  const first=guide();
+  assert.deepEqual(Object.keys(first).sort(),['guide','missionId','projectId']);
+  assert.equal(first.guide.action.taskId,'a');
+  f.reserve('a');
+  const next=guide();
+  assert.equal(next.guide.action.taskId,'c');
+  assert.notEqual(next.guide.digest,first.guide.digest);
+  f.reserve('c');
+  assert.equal(guide().guide.action.phase,'contribute');
+ }finally{f.close();}
 });

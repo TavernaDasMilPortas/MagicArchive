@@ -157,7 +157,7 @@ export function createCoreToolCaller(config, {
       case 'inspect_expedition_roslyn': return api('/api/v1/expedition/roslyn'+projectQuery,a);
       case 'compare_expedition_candidates': return api('/api/v1/expedition/compare'+projectQuery,a);
       case 'get_expedition_desk': {
-        const desk=await api('/api/v1/expedition/desk'+projectQuery+'&missionId='+encodeURIComponent(a.missionId));
+        const desk=await api('/api/v1/expedition/desk'+projectQuery+'&missionId='+encodeURIComponent(a.missionId)+(a.brief?'&brief=1':''));
         if(!a.brief||!desk.guide)return desk;
         const g=desk.guide;
         return a.knownDigest===g.digest?{missionId:g.missionId,projectId:desk.projectId,unchanged:true,digest:g.digest}:{projectId:desk.projectId,...g};
