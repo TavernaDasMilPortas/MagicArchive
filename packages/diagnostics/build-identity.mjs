@@ -13,7 +13,12 @@ function readJsonSafe(filePath) {
 
 function fallbackFingerprint(target) {
   const h = createHash('sha256');
-  for (const rel of ['package.json', 'plugins/antigravity/plugin.json', 'apps/local-service/server.mjs']) {
+  for (const rel of [
+    'package.json',
+    'plugins/antigravity/plugin.json',
+    'plugins/antigravity/scripts/build-identity.json',
+    'apps/local-service/server.mjs'
+  ]) {
     const full = join(target, rel);
     if (existsSync(full)) {
       h.update(rel + ':');
@@ -31,8 +36,9 @@ export function readBuildIdentity(runtimeDir, { runtimeFingerprint = null } = {}
   const target = realpathSync.native(resolve(runtimeDir));
   const pkg = readJsonSafe(join(target, 'package.json')) ?? {};
   const plugin = readJsonSafe(join(target, 'plugins', 'antigravity', 'plugin.json')) ?? {};
+  const pluginScriptBuild = readJsonSafe(join(target, 'plugins', 'antigravity', 'scripts', 'build-identity.json'));
   const build = pkg.magicarchiveBuild ?? {};
-  const pluginBuild = plugin.magicarchiveBuild ?? {};
+  const pluginBuild = pluginScriptBuild ?? plugin.magicarchiveBuild ?? {};
 
   const version = typeof pkg.version === 'string' ? pkg.version : 'unknown';
   const pluginVersion = typeof plugin.version === 'string' ? plugin.version : null;

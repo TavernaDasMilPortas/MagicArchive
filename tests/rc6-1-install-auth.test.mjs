@@ -37,6 +37,9 @@ async function freePort() {
 }
 
 test('RC6.1: readBuildIdentity reports consistent RC6 build metadata', () => {
+  const pluginManifest = JSON.parse(readFileSync(join(repoRoot, 'plugins', 'antigravity', 'plugin.json'), 'utf8'));
+  assert.equal(Object.hasOwn(pluginManifest, 'magicarchiveBuild'), false, 'plugin.json must stay strictly schema-compliant for agy plugin validate --strict');
+
   const identity = readBuildIdentity(repoRoot);
   assert.equal(identity.edition, 'RC6');
   assert.equal(identity.channel, 'rc6');
