@@ -25,7 +25,7 @@ O comando `node scripts/compare-orchestration.mjs amostras.json` lê uma lista d
 
 ## Verificações pendentes
 
-- Recompilar o portal nativo e verificar TypeScript no checkout final. A geração de release recompila o portal na área de preparação. O HTML versionado antes da desconexão da estação Windows não inclui toda a interface.
+- Portal nativo recompilado e verificado com TypeScript no Linux. Para conferir as etapas da avaliação após instalar as dependências do painel, execute `node apps/dashboard/verify-academy-review.mjs`. Falta a conferência visual no Antigravity.
 - Executar as regressões do checkout final em Windows e Ubuntu, inclusive exportação, importação, reversão e atualização com personalizações. O ambiente Windows bloqueou a criação do vínculo físico do diário de recuperação. A proteção permanece ativa.
 - Validar o pacote e a instalação isolada. Conferir a abertura em primeiro plano, aprovações agrupadas, expiração e revogação. Conferir o reconhecimento dos agentes no Antigravity e os limites reais de paralelismo.
 - Homologar no Fragmentos com autorização do Criador. Incluir trabalho paralelo, integração, conflitos, Conselho, Guardiões, Forge, Academia, especialistas temporários, Unity com múltiplas instâncias, testes EditMode e PlayMode, reinicialização e transferência.
