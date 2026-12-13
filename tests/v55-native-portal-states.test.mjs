@@ -250,7 +250,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
 }, async () => {
   const html = portalRead(PORTAL_URI).contents[0].text;
   const projectId = 'project-0123456789abcdef';
-  const fixtureHost = `<!doctype html><html><body style="margin:0"><iframe id="native" title="Arcane Portal" style="width:100%;height:100vh;border:0"></iframe><script>
+  const fixtureHost = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;overflow:hidden"><iframe id="native" title="Arcane Portal" style="width:100%;height:100vh;border:0"></iframe><script>
   const f = document.getElementById('native');
   const send = m => f.contentWindow.postMessage({ jsonrpc: '2.0', ...m }, '*');
   window.__phase = 'unlinked';
@@ -532,8 +532,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       };
       doc.querySelector('[data-page-target="library"]').click();
       state5.libraryVisible=await waitFor(()=>title('Acervo arcano'));
-      const atlas=Array.from(doc.querySelectorAll('button')).find(b=>b.textContent==='Atlas pixel art'&&visible(b));
-      if(atlas)atlas.click();
+      // The map must be the first view, without requesting a secondary mode.
       state5.atlasVisible=await waitFor(()=>title('Atlas da Biblioteca'));
       state5.librarySelected=doc.querySelector('[data-page-target="library"]').getAttribute('aria-current')==='page';
 
@@ -581,6 +580,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
         const doc = document.getElementById('native').contentDocument;
         return { sw: doc.documentElement.scrollWidth, iw: doc.documentElement.clientWidth };
       })()`);
+      assert.ok(ov.iw<=w, "Viewport must match the requested width");
       assert.ok(ov.sw <= ov.iw + 1, `Horizontal overflow at ${w}x${h}: scrollWidth=${ov.sw} > clientWidth=${ov.iw}`);
     }
     const plan=await cdp.eval(`(async()=>{
