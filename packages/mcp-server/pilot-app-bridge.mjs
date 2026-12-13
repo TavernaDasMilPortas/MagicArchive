@@ -278,7 +278,7 @@ const APP_TOOL_ALLOWED_KEYS = {
   portal_library_action:new Set(['expectedProjectId','action','payload']),
   portal_learning_action:new Set(['expectedProjectId','action','payload']),
   portal_foundation_action:new Set(['expectedProjectId','action','payload']),
-  portal_request_domain_decision:new Set(['expectedProjectId','operationKind','targetId','targetRevision','taskId','criterionId','reason','idempotencyKey','outcome','decision','criteriaUsed','evidenceRefs','reviewRequestId','reviewRevision','modelId','effort','foundationInput','learningInput']),
+  portal_request_domain_decision:new Set(['expectedProjectId','deferWindow','operationKind','targetId','targetRevision','taskId','criterionId','reason','idempotencyKey','outcome','decision','criteriaUsed','evidenceRefs','reviewRequestId','reviewRevision','modelId','effort','foundationInput','learningInput']),
    portal_request_task_authority:new Set(['expectedProjectId','missionId','taskId','reason','idempotencyKey']),
   portal_get_human_intent:new Set(['expectedProjectId','intentId']),
   portal_get_current_task_intent:new Set(['expectedProjectId','missionId','taskId']),
@@ -683,13 +683,13 @@ async function handleAppOnlyPortalTool(name, rawArgs, pinned, opts) {
     case 'portal_get_human_intent':
     case 'portal_open_human_intent': {
       if(args.expectedProjectId!==pinned)throw Error('PORTAL_PROJECT_SELECTOR_INVALID');
-      const {expectedProjectId,...domainArgs}=args;
+      const {expectedProjectId,deferWindow,...domainArgs}=args;
       const result=name==='portal_request_domain_decision'?await callTool('request_domain_decision_intent',domainArgs):name==='portal_request_task_authority'
         ? await callTool('request_task_authority_intent',{missionId:args.missionId,taskId:args.taskId,reason:args.reason,idempotencyKey:args.idempotencyKey})
         : await callTool('get_human_intent',{intentId:args.intentId});
       const intent=JSON.parse(result.content[0].text);
       if(intent.projectId!==pinned||typeof intent.intentId!=='string')throw Error('PORTAL_PROJECT_MISMATCH');
-      const gui=name!=='portal_get_human_intent'&&intent.state==='pending'
+      const gui=!(deferWindow===true&&domainArgs.operationKind==='mage.projection.install')&&name!=='portal_get_human_intent'&&intent.state==='pending'
         ? await launchHumanIntentGui({installRoot:opts.installRoot,dataDir:verified.data??opts.bootstrapDataDir,projectId:pinned,intentId:intent.intentId})
         : {launched:false,reason:'status_only'};
       const payload={...intent,dialog:gui,confirmationSurface:'trusted_local_gui',humanAuthorityVerified:false};

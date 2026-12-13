@@ -768,7 +768,7 @@ const server = createServer(async (req, res) => {
         missionAttention:mid=>{const m=missions.read(ctx,mid);return {questions:missions.questions(ctx,mid,{limit:30}),intents:humanIntents.pendingForMission(ctx,m)}},
         council:()=>council.listRequests(ctx,{limit:30}),
         learning:()=>learningCuration.list(ctx,{limit:30}),
-        catalog:()=>canonicalCatalog(conf.root,project),
+        catalog:()=>agentProjections.inspect(ctx,canonicalCatalog(conf.root,project)),
         temporaryMages:()=>temporaryMages.listForDesk(ctx),
         domainIntents:()=>humanIntents.pendingDomain(ctx),
         learningAttention:()=>learningWorkbench.attention(ctx),

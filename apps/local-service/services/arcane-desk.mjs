@@ -12,7 +12,8 @@ const version=v=>typeof v==='string'||Number.isSafeInteger(v)?String(v):null;
 function mageRow(a){
  const d=a.definition??{},p=a.projection??{};
  return {...row('entity',a.id,a.title??a.name,a.lifecycleState??a.state??a.availability,a.role),
-  decisionAction:d.scope==='local'&&d.artifactKind==='agent_definition'&&d.executableMage===true&&(a.state??'active')==='active'&&a.routingEligible!==false?{operationKind:'mage.projection.install',targetRevision:1}:null,
+  ...(a.sync?{sync:a.sync}:{}),
+  decisionAction:(a.sync?['from_skill','outdated','missing'].includes(a.sync):d.scope==='local'&&d.artifactKind==='agent_definition'&&d.executableMage===true&&(a.state??'active')==='active'&&a.routingEligible!==false)?{operationKind:'mage.projection.install',targetRevision:1}:null,
   facts:facts([['Tipo',d.artifactKind??a.entityKind],['Versão',version(d.version??a.version)],['Ciclo',d.lifecycleKind],['Escopo',d.scope],['Papel',d.role??a.role],['Competências',strings(d.competencies??a.competencies)],['Ownership',strings(d.ownershipPaths??a.paths)],['Permissões declaradas',strings(d.permissions)],['Projeção',p.hostSurface],['Descoberta do host',p.hostDiscoveryStatus??'not_tested'],['Execução','Não comprovada por uma definição ou projeção']])};
 }
 function temporaryRow(a){
@@ -37,7 +38,7 @@ function councilRow(q){
  reviewAction:q.requesterPrincipalId===('agent:'+q.projectId)&&['open','opinions_recorded','blocked_insufficient_evidence'].includes(q.state)&&Number.isSafeInteger(q.revision)?{operationKind:'council.review.attest',targetRevision:q.revision}:null,
  facts:facts([['Nível',q.tier],['Revisão',version(q.revision)],['Plano',version(q.planVersion)],['Prazo',q.deadlineAt],['Pareceres',Array.isArray(q.opinions)?String(q.opinions.length):null],['Divergências',Array.isArray(q.divergences)?String(q.divergences.length):null],['Evidências referenciadas',strings(q.evidenceRefs)],['Pareceres humanos atestados',Array.isArray(q.opinions)?String(q.opinions.filter(o=>o.humanReviewAttested===true).length):null],['Independência','Identidade declarada não comprova revisor independente'],['Decisão',q.resolution?.decision]])};
 }
-const terminal=new Set(['archived','validated','cancelled','rejected','resolved','acknowledged','closed','applied','approved']);
+const terminal=new Set(['incorporated','redundant','obsolete','superseded','expired','declined','dismissed','installed','activated','archived','validated','cancelled','rejected','resolved','acknowledged','closed','applied','approved']);
 export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  const missions=safe(()=>sources.missions(cursor),v=>page(v,m=>row('mission',m.missionId,m.objective,m.state,'Plano v'+(m.planVersion??'—'),m.missionId),25));
  const active=missions.items.find(m=>!terminal.has(m.state));
@@ -61,7 +62,7 @@ export function buildArcaneDesk(ctx,sources,{cursor=null,query=''}={}){
  const foundation=safe(sources.foundation,v=>({stage:text(v.stage,60),proposalHash:text(v.session?.proposal?.proposalHash,64),proposalVersion:v.session?.proposal?.proposalVersion??null,eligible:v.session?.qualityReport?.foundationSummary?.eligibleForApproval===true,materialized:Boolean(v.session?.materialization),approval:Boolean(v.session?.approval)}));
  const unity=safe(sources.unity,v=>({status:text(v.status??v.state,60),detail:'Capacidades registradas; execução no Editor não inferida'}));
  const guardians=safe(sources.guardians,v=>page(v,g=>row('guardian',g.id??g.checkerId,g.title??g.name??g.id,null,g.description),30));
- const attention=new Map();function add(x){if(x?.id)attention.set(x.kind+':'+x.id,x)}
+ const attention=new Map();function add(x){if(x?.id&&!terminal.has(x.state))attention.set(x.kind+':'+x.id,x)}
  if(foundation.available&&foundation.eligible&&!foundation.approval)add(row('foundation',foundation.proposalHash,'Revisar proposta da Fundação','pending','Aprovação local necessária',null,null,1));
  let attentionPartial=false,attentionTruncated=false;
  for(const m of missions.items.filter(x=>!terminal.has(x.state))){

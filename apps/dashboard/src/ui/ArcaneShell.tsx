@@ -1,3 +1,4 @@
+import {GuildSetup} from './GuildSetup';
 import {Study} from './Study';
 import React,{useCallback,useEffect,useId,useRef,useState} from 'react';
 import {mountNativeArcanePortal,type PortalPayload,type PortalUiState,type PortalSurface} from '../portal/portalApp';
@@ -135,6 +136,7 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
      <p className="aa-muted">Dados consultados em {new Date(desk.generatedAt).toLocaleString('pt-BR')}</p>
     </details></>}
     {active&&desk&&loc.page==='inbox'&&<Panel title="Decisões e pendências"><div className="aa-spread"><p className="aa-muted">Ordenação por bloqueio e prioridade. A página atual não representa todo o acervo.</p><label>Filtrar <select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Todas</option>{['intent','question','council','mission','learning','foundation','entity'].map(k=><option key={k} value={k}>{k}</option>)}</select></label></div>{desk.attention.partial&&<Notice kind="warn">Visão parcial: fontes indisponíveis.</Notice>}<ItemList section={{...filtered!,available:true}} onInspect={inspect}/></Panel>}
+    {active&&pin&&transport.current&&desk&&(loc.page==='guild'||loc.page==='foundation'&&desk.foundation.stage==='completed')&&<GuildSetup key={pin} items={desk.guild.items} projectId={pin} transport={transport.current} refresh={refresh}/>}
     {active&&desk&&!detail&&!learningPage&&pageItems[loc.page]&&<Panel title={current.label}>{pageItems[loc.page]?.partial&&<Notice kind="warn">Visão parcial: uma fonte de registros não respondeu.</Notice>}<ItemList section={pageItems[loc.page]} onInspect={inspect}/>{current.surface&&<Button onClick={()=>go({...loc,detail:true})}>Abrir inspeção detalhada</Button>}{loc.page==='tools'&&<p className="aa-muted">Unity: {desk.unity.available?label(desk.unity.status):'Indisponível'}. Execução não autorizada por esta consulta.</p>}</Panel>}
     {active&&desk&&loc.page==='tools'&&<Notice>Unity: {desk.unity.available?label(desk.unity.status):'Indisponível'}. Consultar a Forja não autoriza execução no Editor.</Notice>}
     {active&&pin&&transport.current&&loc.page==='guardians'&&<ExtrasWorkbench key={pin+':guardians'} projectId={pin} transport={transport.current} initial="checkers" refreshToken={stamp}/>}

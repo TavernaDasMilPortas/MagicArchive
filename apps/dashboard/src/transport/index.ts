@@ -330,14 +330,14 @@ export class LocalHttpTransport implements PortalTransport {
       if(['portal_get_current_task_intent','portal_get_human_intent','portal_request_task_authority','portal_request_domain_decision'].includes(name)){
         if(args.expectedProjectId!==this.projectId)throw new Error('PORTAL_PROJECT_MISMATCH');
         const post=name==='portal_request_task_authority'||name==='portal_request_domain_decision';
-        const {expectedProjectId,...domainArgs}=args;
+        const {expectedProjectId,deferWindow,...domainArgs}=args;
         const query=post?'':name==='portal_get_current_task_intent'?'&missionId='+encodeURIComponent(String(args.missionId??''))+'&taskId='+encodeURIComponent(String(args.taskId??'')):'&intentId='+encodeURIComponent(String(args.intentId??''));
         const res=await this.fetch(this.baseUrl+'/api/v1/human-intents'+q+query,{headers,method:post?'POST':'GET',...(post?{body:JSON.stringify(name==='portal_request_domain_decision'?domainArgs:{operationKind:'task.authorize',missionId:args.missionId,taskId:args.taskId,reason:args.reason,idempotencyKey:args.idempotencyKey})}:{}),signal:AbortSignal.timeout(15000),redirect:'error'});
         const v=await res.json();
         if(!res.ok)return {isError:true,structuredContent:{error:{code:v.error?.code??v.code??'HTTP_ERROR',message:v.error?.message??String(v.error??res.status),retryable:v.error?.retryable===true,correlationId:v.requestId??null}},content:[{type:'text',text:v.error?.message??String(v.error??res.status)}]} as T;
         if(post&&v.projectId!==this.projectId)throw Error('PORTAL_PROJECT_MISMATCH');
         let dialog={launched:false,reason:'status_only'};
-        if(post&&v.state==='pending'&&typeof v.intentId==='string'){try{dialog=await launch({section:'intent',intentId:v.intentId})}catch{dialog={launched:false,reason:'local_window_unavailable'}}}
+        if(!(deferWindow===true&&domainArgs.operationKind==='mage.projection.install')&&post&&v.state==='pending'&&typeof v.intentId==='string'){try{dialog=await launch({section:'intent',intentId:v.intentId})}catch{dialog={launched:false,reason:'local_window_unavailable'}}}
         const payload=post?{...v,dialog,confirmationSurface:'trusted_local_gui',humanAuthorityVerified:false}:v;
         return {structuredContent:payload,content:[{type:'text',text:JSON.stringify(payload)}]} as T;
       }
