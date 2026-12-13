@@ -18,8 +18,8 @@ Se a pasta, os agentes ou o histórico não corresponderem à biblioteca esperad
 
 ## Memória compartilhada pelo Git
 
-Na Biblioteca Arcana, abra **Sincronizar biblioteca → Levar missão com o Git**. Escolha uma missão homologada e arquivada do projeto, escreva o aprendizado e confira o objetivo e a nota na prévia. Remova informações privadas antes de confirmar. O arquivo Markdown fica em `docs/magicarchive/memoria/`. Inclua-o no commit e faça push junto com as demais alterações.
+A cada nova missão homologada e arquivada, o MagicArchive salva um resumo com a data e até 240 caracteres do objetivo em `docs/magicarchive/memoria/`. Inclua a pasta no commit normal. Depois do pull, o catálogo reconhece os arquivos na próxima atualização. Evite dados privados nos objetivos e revise o diff antes do push. O filtro para padrões comuns de segredos é limitado.
 
-Depois do pull, consulte o catálogo do projeto. A indexação reconhece o documento na próxima atualização do cache. Correções seguem pelo próprio arquivo e pelo fluxo normal de revisão do Git. Uma nova exportação preserva edições existentes.
+Para desativar, abra **Biblioteca Arcana → Sincronizar biblioteca → Memória automática no Git**, escolha a pasta e desmarque **Salvar missões homologadas no projeto ao arquivar**. Inclua `docs/magicarchive/sincronizacao.json` no commit para levar a preferência aos demais computadores. A mudança vale para novos arquivamentos e preserva o histórico.
 
-Esse fluxo não executa comandos Git nem transfere o banco, permissões ou o estado das missões. Para trocar de máquina levando a biblioteca inteira, use **Salvar cópia** e **Puxar biblioteca** em uma pasta privada fora do Git, com o Core fechado. A restauração cria uma cópia separada e não combina dois históricos.
+Na mesma janela, é possível acrescentar uma nota opcional. O plugin não executa comandos Git. Para levar a base completa com o estado das missões, use a transferência privada descrita acima.

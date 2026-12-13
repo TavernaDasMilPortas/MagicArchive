@@ -1,3 +1,4 @@
+import {shareArchivedMission} from '../../scripts/project-notes.mjs';
 import {companionProof} from '../../scripts/pilot-workspace-autostart.mjs';
 import {openFoundationJobs} from './services/foundation-jobs.mjs';
 import {readDeviceEpoch} from '../../packages/adapter-antigravity/shared-epoch.mjs';
@@ -307,7 +308,10 @@ const missions=openMissions(store.db,{preflight:(ctx,m)=>{
  // A plugin activation or a single managed task requires the full Expedition preflight.
  if(m.plan.tasks.every(t=>!t.work)&&projectActivations.getActivation(ctx.projectId).status==='unregistered')return;
  expedition.preflight(ctx,m);
-},settingsFor:p=>({...operationalSettings.current(p),budget:operationalSettings.budget(p)}),unsettledCompensations:(...args)=>dagCoordination.unsettled(...args),expeditionArtifact:(...args)=>managedWorktrees.expeditionArtifact(...args),expeditionFile:(...args)=>managedWorktrees.expeditionFile(...args),expeditionReadFile:(...args)=>managedWorktrees.expeditionReadFile(...args),expeditionUnity:(...args)=>managedWorktrees.expeditionUnity(...args),expeditionGuardian:(...args)=>managedWorktrees.expeditionGuardian(...args),expeditionFinal:(...args)=>managedWorktrees.expeditionFinal(...args),taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>canonicalCatalog(rootFor(pid),pid).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+},settingsFor:p=>({...operationalSettings.current(p),budget:operationalSettings.budget(p)}),unsettledCompensations:(...args)=>dagCoordination.unsettled(...args),expeditionArtifact:(...args)=>managedWorktrees.expeditionArtifact(...args),expeditionFile:(...args)=>managedWorktrees.expeditionFile(...args),expeditionReadFile:(...args)=>managedWorktrees.expeditionReadFile(...args),expeditionUnity:(...args)=>managedWorktrees.expeditionUnity(...args),expeditionGuardian:(...args)=>managedWorktrees.expeditionGuardian(...args),expeditionFinal:(...args)=>managedWorktrees.expeditionFinal(...args),taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>canonicalCatalog(rootFor(pid),pid).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{
+  try{shareArchivedMission(store.db,rootFor,e)}
+  catch{console.warn('Memória automática pendente. Confira a pasta do projeto e a preferência de sincronização.')}
+  for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 // Council decisions are advisory; they never replace acceptance gates.
 function councilEvidence(ctx,request,refs=null){
   if(!request.missionId||!request.planHash)return [];

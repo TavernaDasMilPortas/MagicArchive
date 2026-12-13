@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { openStore } from '../apps/local-service/store.mjs';
 import { openMissions } from '../apps/local-service/services/missions.mjs';
+import { shareArchivedMission } from '../scripts/project-notes.mjs';
+import { readdirSync, existsSync } from 'node:fs';
 
 const sha256 = s => createHash('sha256').update(s).digest('hex');
 
@@ -17,6 +19,7 @@ function makeMissionHarness(dir) {
   let baseline = { gitHead: 'a'.repeat(40), status: 'observed', commit: 'a'.repeat(40), dirtyDigest: 'b'.repeat(64) };
   const store = openStore(dbPath);
   const missions = openMissions(store.db, {
+    onEvent: e=>shareArchivedMission(store.db,()=>dir,e),
     baselineFor: () => baseline,
     inspectFile: (_pid, p) => ({ path: p, sha256: fileHash })
   });
@@ -161,6 +164,7 @@ test('M0.4: closure gates separate run finished, implemented, validated, archive
     store.close();
     store = openStore(dbPath);
     missions = openMissions(store.db, {
+      onEvent: e=>shareArchivedMission(store.db,()=>dir,e),
       baselineFor: () => ({ gitHead: 'a'.repeat(40), status: 'observed', commit: 'a'.repeat(40), dirtyDigest: 'b'.repeat(64) }),
       inspectFile: (_pid, p) => ({ path: p, sha256: fileHash })
     });
@@ -173,6 +177,7 @@ test('M0.4: closure gates separate run finished, implemented, validated, archive
     assert.equal(archived.state, 'archived');
     assert.equal(archived.archive.closureKind, 'validated_archive');
     assert.equal(archived.archive.validated, true);
+    assert.equal(readdirSync(join(dir,'docs/magicarchive/memoria')).length,1);
 
     // Replay/history preserved and post-archive mutations blocked
     const history = missions.strategyHistory(userCtx, m.missionId);
@@ -215,6 +220,7 @@ test('M0.4: local_user can archive unvalidated implemented/preparing mission wit
     assert.equal(archived.state, 'archived');
     assert.equal(archived.archive.closureKind, 'unvalidated_archive');
     assert.equal(archived.archive.validated, false);
+    assert.equal(existsSync(join(dir,'docs/magicarchive/memoria')),false);
     assert.equal(archived.humanHomologation, undefined);
 
     const diag = missions.diagnose(userCtx, m.missionId);

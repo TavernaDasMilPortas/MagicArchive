@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {readFileSync,realpathSync,readdirSync,existsSync,writeFileSync,lstatSync} from 'node:fs';
 import {join} from 'node:path';
-import {ensureSafeDirectory,resolveSafeProjectPath} from '../packages/project-kit/safe-path.mjs';
+import {ensureSafeDirectory,resolveSafeProjectPath,writeAtomicSafe} from '../packages/project-kit/safe-path.mjs';
 
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const dir='docs/magicarchive/memoria';
@@ -19,14 +19,52 @@ function binding(data,root){
  if(matches.length!==1)throw Error('Escolha um projeto registrado sem identidades duplicadas.');
  return matches[0];
 }
-export function projectNotes({data,root,action,missionId,note='',expectedHash,confirm}){
+const preference='docs/magicarchive/sincronizacao.json';
+function enabledFor(root){
+ const path=resolveSafeProjectPath(root,preference).fullPath;
+ if(!existsSync(path))return true;
+ if(lstatSync(path).size>1024)throw Error('Confira o arquivo de sincronização.');
+ const settings=JSON.parse(readFileSync(path,'utf8'));
+ if(typeof settings?.autoArchive!=='boolean'||Object.keys(settings).length!==1)throw Error('Confira o arquivo de sincronização.');
+ return settings.autoArchive;
+}
+
+// Only called for committed journal events. Never stage, commit or publish files.
+export function shareArchivedMission(db,rootFor,event){
+ if(event.eventType!=='mission.state_changed'||event.payload?.to!=='archived'||event.payload.closureKind!=='validated_archive')return;
+ const root=rootFor(event.projectId);
+ if(!root||!enabledFor(root))return;
+ const row=db.prepare("SELECT body,revision FROM missions WHERE project_id=? AND mission_id=? AND state='archived'").get(event.projectId,event.missionId);
+ if(!row||row.revision!==event.payload.revision)return;
+ const body=JSON.parse(row.body);
+ if(body.archive?.closureKind!=='validated_archive'||body.humanHomologation?.approved!==true)return;
+ const key=hash(JSON.stringify([event.projectId,event.missionId,row.revision])).slice(0,24);
+ const relativePath=dir+'/resumo-'+key+'.md';
+ const objective=line(body.objective);
+ const sensitive=/(?:password|senha|token|secret|api[_-]?key|authorization)\s*[:=]|bearer\s+|-----BEGIN .*PRIVATE KEY|gh[pousr]_|github_pat_|sk-[\w-]{12,}|:\/\/[^/\s]+@/i;
+ const title=sensitive.test(objective)?'Missão homologada (objetivo omitido)':objective.slice(0,240).replace(/[\\`*_{}[\]()<>#!|]/g,'\\$&');
+ const date=new Date(body.archive.archivedAt).toISOString().slice(0,10);
+ const content=['# '+title,'','Missão homologada e arquivada em '+date+'.','','Registro histórico da equipe. A validação e as permissões permanecem locais.',''].join('\n');
+ ensureSafeDirectory(root,dir);
+ const path=resolveSafeProjectPath(root,relativePath).fullPath;
+ try{writeFileSync(path,content,{flag:'wx',flush:true})}
+ catch(error){if(error.code!=='EEXIST')throw error}
+ return relativePath;
+}
+
+export function projectNotes({data,root,action,missionId,note='',expectedHash,confirm,autoArchive}){
  data=realpathSync.native(data);root=realpathSync.native(root);
  const project=binding(data,root);
+ if(action==='project-auto'){
+  if(typeof autoArchive!=='boolean'||confirm!==true)throw Error('Confirme a preferência.');
+  if(enabledFor(root)!==autoArchive)writeAtomicSafe(root,preference,JSON.stringify({autoArchive},null,2)+'\n');
+  return {autoArchive:enabledFor(root)};
+ }
  const db=new DatabaseSync(join(data,'events.sqlite'),{readOnly:true});
  try{
   const rows=db.prepare("SELECT mission_id,revision,body FROM missions WHERE project_id=? AND state='archived' AND json_extract(body,'$.archive.closureKind')='validated_archive' ORDER BY rowid DESC LIMIT 200").all(project);
   const items=rows.map(r=>({id:r.mission_id,title:line(JSON.parse(r.body).objective).slice(0,220)}));
-  if(action==='project-list')return {items};
+  if(action==='project-list')return {items,autoArchive:enabledFor(root)};
   const r=rows.find(x=>x.mission_id===missionId);
   if(!r||typeof note!=='string'||note.length>4000)throw Error('Confira a missão e o tamanho da nota.');
   const body=JSON.parse(r.body);

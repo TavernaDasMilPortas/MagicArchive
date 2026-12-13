@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {runNativeTransfer} from '../scripts/library-transfer-native.mjs';
 import {openKnowledge} from '../packages/project-kit/index-cache.mjs';
+import {shareArchivedMission} from '../scripts/project-notes.mjs';
 test('reviewed project knowledge follows Git without the local database or privileges',t=>{
  const d=mkdtempSync(join(tmpdir(),'ma-share-'));
  let k; t.after(()=>{k?.close();rmSync(d,{force:true,recursive:true,maxRetries:3})});
@@ -27,13 +28,31 @@ test('reviewed project knowledge follows Git without the local database or privi
  db.close();
  const call=(action,extra={})=>runNativeTransfer({action,data,root,missionId:'a',note:'Preservar os quadros',...extra});
  assert.equal(call('project-list').items.length,1);
+ assert.equal(call('project-list').autoArchive,true);
+ const reader=new DatabaseSync(join(data,'events.sqlite'));
+ let autoPath;
+ try{
+  reader.prepare('UPDATE missions SET body=? WHERE mission_id=?').run(JSON.stringify({objective:'senha=SECRET',humanHomologation:{approved:true},archive:{archivedAt:'2026-12-13',closureKind:'validated_archive'}}),'a');
+  const send=()=>shareArchivedMission(reader,()=>root,{eventType:'mission.state_changed',projectId:id,missionId:'a',payload:{to:'archived',closureKind:'validated_archive',revision:5}});
+  call('project-auto',{autoArchive:false,confirm:true});
+  assert.equal(call('project-list').autoArchive,false);
+  assert.equal(send(),undefined);
+  call('project-auto',{autoArchive:true,confirm:true});
+  autoPath=send();
+  const path=join(root,autoPath);
+  assert.doesNotMatch(readFileSync(path,'utf8'),/SECRET/);
+  writeFileSync(path,'team');
+  send();
+  assert.equal(readFileSync(path,'utf8'),'team');
+  reader.prepare("UPDATE missions SET body=json_set(body,'$.objective','Comparar mapas') WHERE mission_id='a'").run();
+ }finally{reader.close()}
  const v=call('project-preview'),req={expectedHash:v.previewHash,confirm:true};
  assert.throws(()=>call('project-write',{...req,note:'changed'}));
  assert.throws(()=>call('project-write',{...req,confirm:false}));
  assert.equal(call('project-write',req).state,'created');
  assert.equal(call('project-write',req).state,'unchanged');
  assert.doesNotMatch(readFileSync(join(root,v.relativePath),'utf8'),/SECRET|project-2222/);
- const commit=()=>{git(root,'add',v.relativePath);git(root,'-c','user.email=test@example.invalid','-c','user.name=Test','commit','-m','memory');if(offline)git(root,'bundle','create',bundle,'HEAD');else git(root,'push','origin','HEAD')};
+ const commit=()=>{git(root,'add',v.relativePath,autoPath);git(root,'-c','user.email=test@example.invalid','-c','user.name=Test','commit','-m','memory');if(offline)git(root,'bundle','create',bundle,'HEAD');else git(root,'push','origin','HEAD')};
  const receive=first=>{
   if(offline){const oid=git(other,'bundle','unbundle',bundle).split(' ')[0];git(other,'merge','--ff-only',oid);}
   else if(first)git(d,'clone',remote,other);else git(other,'pull','--ff-only');
@@ -41,10 +60,11 @@ test('reviewed project knowledge follows Git without the local database or privi
  commit();receive(true);
  k=openKnowledge(join(d,'reader.sqlite'),{ttl:0});
  const first=k.catalog('reader',other).items.find(x=>x.path===v.relativePath);assert.ok(first);
+ assert.ok(k.catalog('reader',other).items.some(x=>x.path===autoPath));
  writeFileSync(join(root,v.relativePath),v.content+'\nCorreção da equipe\n');
  assert.throws(()=>call('project-write',req));
  commit();receive(false);
  const latest=k.catalog('reader',other).items.find(x=>x.path===v.relativePath);
  assert.notEqual(latest.hash,first.hash);
- assert.equal(git(other,'ls-files').trim(),v.relativePath);
+ assert.deepEqual(git(other,'ls-files').trim().split(/\r?\n/),[v.relativePath,autoPath].sort());
 });

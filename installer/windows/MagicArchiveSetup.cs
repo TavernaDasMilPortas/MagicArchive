@@ -1493,6 +1493,7 @@ namespace MagicArchive.Setup
     public sealed class ProjectNotesDialog : Form {
         readonly Dictionary<string,string> opts;
         readonly string data;
+        readonly CheckBox automatic=new CheckBox{Text="Salvar missões homologadas no projeto ao arquivar",AutoSize=true,Checked=true,Enabled=false};
         readonly Button pick=new Button{Text="Escolher pasta do projeto",AutoSize=true};
         readonly ComboBox missions=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
         readonly TextBox note=new TextBox{Multiline=true,MaxLength=4000,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical};
@@ -1502,21 +1503,31 @@ namespace MagicArchive.Setup
         string root;
         bool busy;
         public ProjectNotesDialog(Dictionary<string,string> options,string source){
-            opts=options;data=source;Text="Memória do projeto · Git";Width=740;Height=540;MinimumSize=new Size(540,490);
+            opts=options;data=source;Text="Memória do projeto · Git";Width=760;Height=620;MinimumSize=new Size(590,560);
             StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);
-            var panel=new TableLayoutPanel{RowCount=7,ColumnCount=1,Padding=new Padding(16),Dock=DockStyle.Fill};
-            foreach(int h in new int[]{74,42,42,36,0,45,78})panel.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
-            panel.Controls.Add(new Label{Dock=DockStyle.Fill,Text="Escolha uma missão homologada e arquivada. O título e sua nota vão para o projeto. Depois do pull, a equipe pode ler o registro na Biblioteca. Não inclua segredos."});
-            panel.Controls.Add(pick);panel.Controls.Add(missions);
-            panel.Controls.Add(new Label{AutoSize=true,Text="O que a equipe precisa lembrar?"});
+            var panel=new TableLayoutPanel{RowCount=8,ColumnCount=1,Padding=new Padding(16),Dock=DockStyle.Fill};
+            foreach(int h in new int[]{80,42,42,42,36,0,45,78})panel.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
+            panel.Controls.Add(new Label{Dock=DockStyle.Fill,Text="Por padrão, o objetivo e a data vão para a pasta do projeto. Inclua os arquivos no commit normal. Escolha a pasta para mudar a preferência ou acrescentar uma nota. Evite dados privados no objetivo."});
+            panel.Controls.Add(pick);panel.Controls.Add(automatic);panel.Controls.Add(missions);
+            panel.Controls.Add(new Label{AutoSize=true,Text="Nota opcional para a equipe"});
             panel.Controls.Add(note);panel.Controls.Add(save);panel.Controls.Add(status);Controls.Add(panel);
             pick.Click+=async(s,e)=>{using(var dialog=new FolderBrowserDialog()){if(dialog.ShowDialog(this)!=DialogResult.OK)return;root=dialog.SelectedPath;}await Perform(true);};
             missions.SelectedIndexChanged+=(s,e)=>{save.Enabled=!busy&&missions.SelectedIndex>=0;note.Clear();};
             save.Click+=async(s,e)=>await Perform(false);
+            automatic.Click+=async(s,e)=>{
+                if(busy)return;
+                busy=true;pick.Enabled=automatic.Enabled=save.Enabled=missions.Enabled=note.Enabled=false;
+                try{
+                    var response=await Request("project-auto","confirmed");
+                    automatic.Checked=Convert.ToBoolean(response["autoArchive"]);
+                    status.Text="Preferência salva. Inclua sincronizacao.json no commit para aplicar nos outros PCs.";
+                }catch{automatic.Checked=!automatic.Checked;status.Text="Não foi possível salvar a preferência. Confira a pasta do projeto.";}
+                finally{busy=false;pick.Enabled=automatic.Enabled=missions.Enabled=note.Enabled=true;save.Enabled=missions.SelectedIndex>=0;}
+            };
             FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
         }
         async Task<Dictionary<string,object>> Request(string action,string hash){
-            var input=new Dictionary<string,object>{{"action",action},{"root",root},{"data",data},{"note",note.Text},{"missionId",missions.SelectedIndex<0?"":ids[missions.SelectedIndex]},{"expectedHash",hash},{"confirm",hash!=null}};
+            var input=new Dictionary<string,object>{{"action",action},{"root",root},{"data",data},{"autoArchive",automatic.Checked},{"note",note.Text},{"missionId",missions.SelectedIndex<0?"":ids[missions.SelectedIndex]},{"expectedHash",hash},{"confirm",hash!=null}};
             var r=await Task.Run(()=>Program.RunNativeTransfer(opts,input));
             if(r.ExitCode!=0)throw new Exception(r.Stderr);
             return new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(r.Stdout);
@@ -1526,8 +1537,8 @@ namespace MagicArchive.Setup
             busy=true;pick.Enabled=missions.Enabled=note.Enabled=save.Enabled=false;
             try{
                 if(list){
-                    missions.Items.Clear();ids.Clear();note.Clear();
-                    var r=await Request("project-list",null);
+                    automatic.Enabled=false;missions.Items.Clear();ids.Clear();note.Clear();
+                    var r=await Request("project-list",null);automatic.Checked=Convert.ToBoolean(r["autoArchive"]);automatic.Enabled=true;
                     foreach(Dictionary<string,object> item in (System.Collections.IEnumerable)r["items"]){
                         ids.Add(Convert.ToString(item["id"]));missions.Items.Add(item["title"]);
                     }
@@ -1632,7 +1643,7 @@ namespace MagicArchive.Setup
             layout.RowStyles.Add(new RowStyle(SizeType.Percent,60));
             Controls.Add(layout);
             var quick=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoScroll=true};
-            var git=new Button{Text="Levar missão com o Git",AutoSize=true};
+            var git=new Button{Text="Memória automática no Git",AutoSize=true};
             git.Click+=(s,e)=>{if(!busy)using(var dlg=new ProjectNotesDialog(opts,sourceData))dlg.ShowDialog(this);};
             quick.Controls.AddRange(new Control[]{git,pull,publish,folder,detailsButton,new Label{AutoSize=true,Text="Use a mesma pasta privada nos dois PCs. Feche o Core antes de transferir. A cópia local é preservada."}});
             layout.Controls.Add(quick,0,0);
