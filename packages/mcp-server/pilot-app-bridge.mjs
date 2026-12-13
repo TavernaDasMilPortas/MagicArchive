@@ -1037,6 +1037,21 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
         try {
           if(session&&!session.portalNegotiated&&(PORTAL_TOOL_NAMES.includes(m.params?.name)||APP_ONLY_PORTAL_TOOL_NAMES.includes(m.params?.name)))throw Error('PORTAL_CAPABILITY_UNAVAILABLE');
           result = await bridgeCallAsync(m.params?.name, m.params?.arguments);
+          if(['request_domain_decision_intent','request_task_authority_intent'].includes(m.params?.name)&&!result.isError){
+            // Only a successful, authenticated request can surface a trusted decision.
+            const intent=JSON.parse(result.content[0].text);
+            const dataDir=cleanBootstrapDataDir();
+            if(dataDir&&intent.state==='pending'&&intent.projectId===m.params.arguments.expectedProjectId&&intent.decisionAllowed){
+              let dialog;
+              try{
+                resolveAuthorizedProject(intent.projectId,{dataDir});
+                dialog=await launchHumanIntentGui({installRoot:install,dataDir,projectId:intent.projectId,intentId:intent.intentId});
+              }catch{dialog={launched:false,reason:'local_window_unavailable'};}
+              const info={...intent,dialog,humanAuthorityVerified:false,
+                next:dialog.launched?'Aguarde a decisão na janela local.':'Abra Minha atenção na Biblioteca para revisar o pedido.'};
+              result={content:[{type:'text',text:JSON.stringify(info)}],structuredContent:info};
+            }
+          }
           if(session?.portalNegotiation&&m.params?.name==='get_project_activation'&&result?.structuredContent){
             const summary={...result.structuredContent,portalNegotiation:session.portalNegotiation};
             result={...result,structuredContent:summary,content:[{type:'text',text:JSON.stringify(summary)}]};

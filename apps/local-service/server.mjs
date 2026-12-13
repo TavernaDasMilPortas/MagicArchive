@@ -853,7 +853,15 @@ const server = createServer(async (req, res) => {
       if(req.method==='POST'&&u.pathname.endsWith('/decide'))return json(res,200,humanIntents.decide(ctx,await body(req)));
       if(u.pathname.endsWith('/decide'))return json(res,404,{error:'Not found'});
       if(req.method==='GET'){
-        if(u.searchParams.get('decisionPreview')==='1'){const intent=humanIntents.readForDecision(ctx,u.searchParams.get('intentId'));return json(res,200,{...intent,...((intent.preview.operationKind.startsWith('forge.')||intent.preview.operationKind==='academy.suite.prepare')?{privateReview:learningWorkbench.privateReview(ctx,intent)}:{})});}
+        if(u.searchParams.get('decisionPreview')==='1'){const intent=humanIntents.readForDecision(ctx,u.searchParams.get('intentId'));
+          const related=[];
+          if(intent.decisionAllowed&&['mage.projection.install','expedition.archive'].includes(intent.preview.operationKind)&&operationalSettings.current(ctx.projectId).settings.autonomy!=='supervised'){
+           for(const item of humanIntents.pendingDomain(ctx).items){
+            if(item.intentId!==intent.intentId&&item.decisionAllowed&&item.preview.operationKind===intent.preview.operationKind&&item.preview.targetId!==intent.preview.targetId)
+             related.push(humanIntents.readForDecision(ctx,item.intentId));
+           }
+          }
+          return json(res,200,{...intent,related,...((intent.preview.operationKind.startsWith('forge.')||intent.preview.operationKind==='academy.suite.prepare')?{privateReview:learningWorkbench.privateReview(ctx,intent)}:{})});}
         if(u.searchParams.has('missionId')&&u.searchParams.has('taskId'))return json(res,200,{intent:humanIntents.current(ctx,u.searchParams.get('missionId'),u.searchParams.get('taskId'))});
         const intent=humanIntents.read(ctx,u.searchParams.get('intentId'));
         return json(res,200,{...intent,...((intent.preview.operationKind.startsWith('diagnostics.')||intent.preview.operationKind.startsWith('settings.')||intent.preview.operationKind.startsWith('academy.')||intent.preview.operationKind.startsWith('forge.'))?{effect:learningWorkbench.effect(ctx,intent)}:intent.preview.operationKind.startsWith('foundation.')?{effect:foundationWorkbench.effect(ctx,intent)}:intent.preview.operationKind.startsWith('native.')?{effect:nativeExecution.effect(ctx,intent)}:intent.preview.operationKind.startsWith('mage.projection.')?{effect:agentProjections.effect(ctx,intent)}:['expedition.contribution','expedition.integration'].includes(intent.preview.operationKind)?{effect:expeditionContributions.effect(ctx,intent)}:intent.preview.operationKind.startsWith('expedition.')?{effect:expeditionControl.effect(ctx,intent)}:{})});

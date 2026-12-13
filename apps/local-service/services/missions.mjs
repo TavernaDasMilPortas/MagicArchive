@@ -1,3 +1,4 @@
+import {archivePermission} from './archive-permission.mjs';
 import {randomUUID} from 'node:crypto';
 import {assertShape,assertKey,assertRevision,digest,fail} from '../../../packages/domain/commands.mjs';
 import {normalizeScope,normalizeMissionPlan,normalizeMissionQuestion,identifier,shortText,TRANSITIONS} from '../../../packages/domain/missions.mjs';
@@ -462,7 +463,12 @@ export function openMissions(db,{preflight=null,baselineFor,inspectFile,onEvent=
    const resume=['blocked','suspended'].includes(r.state)&&fallbackResume===target;
    const canUserArchive=target==='archived'&&['preparing','planned','review','implemented','awaiting_creator','blocked','suspended','validated'].includes(r.state);
    if(resume||target==='archived'||target==='implemented')assertNoUnsettledEffects(pid,mid);
-   if(target==='archived'){if(ctx.kind!=='local_user')fail('POLICY_DENIED','Archive requires local user',403);requireCoreAction(ctx,{operationKind:'mission.archive',missionId:mid,planVersion:r.current_plan_version,targetHash:plan(r)?.hash??null});}
+   let permission=null;
+   if(target==='archived'&&ctx.kind!=='local_user'){
+    permission=archivePermission(ctx,settingsFor?.(pid),{state:r.state,humanHomologation:body.humanHomologation});
+    if(!permission)fail('POLICY_DENIED','Archive requires local user',403);
+   }
+   if(target==='archived'&&!permission){requireCoreAction(ctx,{operationKind:'mission.archive',missionId:mid,planVersion:r.current_plan_version,targetHash:plan(r)?.hash??null});}
    if(!resume&&!canUserArchive&&!TRANSITIONS[r.state].includes(target))fail('INVALID_TRANSITION',`Transition from "${r.state}" to "${target}" not permitted (allowed: ${['blocked','suspended'].includes(r.state)?fallbackResume:TRANSITIONS[r.state].filter(s=>s!=='validated').join(', ')||'none'})`,422);
    if(target==='implemented'&&blockers(pid,r).length)fail('INVALID_TRANSITION','Blocking decisions not acknowledged',422);
    if(target==='executing'&&(!plan(r)||live.status!=='observed'||digest(live)!==digest(plan(r).baseline))){
@@ -473,9 +479,9 @@ export function openMissions(db,{preflight=null,baselineFor,inspectFile,onEvent=
    if(['blocked','suspended'].includes(target))body.resumeState=r.state;else if(resume)delete body.resumeState;
    if(target==='archived'){
     const validated=r.state==='validated'&&!body.humanHomologation?false:r.state==='validated';
-    body.archive={archivedFromState:r.state,closureKind:validated?'validated_archive':'unvalidated_archive',validated,archivedAt:now(),archivedBy:'local-user',reason};
+    body.archive={archivedFromState:r.state,closureKind:validated?'validated_archive':'unvalidated_archive',validated,archivedAt:now(),archivedBy:ctx.principalId,...(permission?{permission}:{}),reason};
    }
-   const next=update(r,target,body);journal(ctx,next,'state_changed',{from:r.state,to:target,reason,revision:next.revision,...(target==='archived'?{closureKind:body.archive.closureKind}:{})},events);return view(next);
+   const next=update(r,target,body);journal(ctx,next,'state_changed',{from:r.state,to:target,reason,revision:next.revision,...(target==='archived'?{closureKind:body.archive.closureKind,...(permission?{permission}:{})}:{})},events);return view(next);
   });
  }
  function recordManualEvidence(ctx,mid,input,key){

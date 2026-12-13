@@ -1030,6 +1030,30 @@ namespace MagicArchive.Setup
     public sealed class HumanIntentDialog : Form
     {
         private readonly string pid, intent, data, runtime;
+        private readonly Label heading = new Label { AutoSize=true, MaximumSize=new Size(690,0), Font=new Font("Segoe UI",14,FontStyle.Bold) };
+        private readonly CheckBox advanced = new CheckBox { Text="Ver detalhes técnicos", AutoSize=true };
+        private readonly CheckBox together = new CheckBox { AutoSize=true,Visible=false };
+        private readonly List<Dictionary<string,object>> related=new List<Dictionary<string,object>>();
+        private string summaryText="", technicalText="";
+        private void ShowSummary(){
+            details.Text=advanced.Checked?technicalText:summaryText;
+            details.SelectionStart=0;details.ScrollToCaret();
+        }
+        private static string DescribeEffect(string op){
+            switch(op){
+                case "expedition.archive":return "A missão homologada vai para o histórico. Os arquivos do projeto permanecem como estão.";
+                case "expedition.validate":return "Você confirma que o resultado da missão atende aos critérios. O arquivamento continua separado.";
+                case "expedition.accept":return "A entrega será aceita e poderá liberar tarefas que dependem dela.";
+                case "expedition.human.pass":return "Você declara que avaliou pessoalmente o critério e que ele foi cumprido.";
+                case "expedition.human.fail":return "Você declara que o critério falhou. A entrega precisará de correção.";
+                case "mage.projection.install":return "A definição do mago será instalada no projeto. O Antigravity ainda precisa reconhecer o agente.";
+                case "native.run":return "O especialista receberá uma cópia dos arquivos permitidos para executar a tarefa.";
+                case "task.authorize":return "O Arquimago poderá reservar a tarefa no escopo apresentado. Você ainda avaliará a entrega.";
+                case "settings.preferences":return "As novas preferências valerão para as próximas operações deste projeto.";
+                case "expedition.integration":return "As contribuições serão reunidas em uma área de revisão separada.";
+                default:return "Confira o destino e o conteúdo antes de confirmar. Recusar mantém a operação sem autorização.";
+            }
+        }
         private readonly string challenge = Guid.NewGuid().ToString("N").Substring(0,8).ToUpperInvariant();
         private readonly TextBox details = new TextBox { Multiline=true, ReadOnly=true, ScrollBars=ScrollBars.Vertical, Dock=DockStyle.Fill };
         private readonly TextBox input = new TextBox { Width=160 };
@@ -1049,18 +1073,19 @@ namespace MagicArchive.Setup
         public HumanIntentDialog(string projectId,string intentId,string dataDir,string runtimeDir)
         {
             pid=projectId;intent=intentId;data=dataDir;runtime=runtimeDir;
-            Text="MagicArchive · Autoridade humana"; Width=720; Height=610;
+            Text="MagicArchive · Revisar pedido"; Width=760; Height=620; Font=new Font("Segoe UI",10);
             MinimumSize=new Size(520,440); StartPosition=FormStartPosition.CenterScreen;
             var root=new TableLayoutPanel { Dock=DockStyle.Fill, Padding=new Padding(16), ColumnCount=1, RowCount=5 };
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.Controls.Add(new Label{Text="Revise os dados do Core. Esta decisão não executa nem homologa tarefas.", AutoSize=true, MaximumSize=new Size(640,0)},0,0);
-            details.Font=new Font("Consolas",10); root.Controls.Add(details,0,1);
+            root.Controls.Add(heading,0,0);
+            details.Font=new Font("Segoe UI",11); root.Controls.Add(details,0,1);
+            advanced.CheckedChanged+=(s,e)=>ShowSummary();
             var actions=new FlowLayoutPanel{Dock=DockStyle.Fill, AutoSize=true, WrapContents=true};
             actions.Controls.Add(new Label{Text="Digite "+challenge+" para autorizar:",AutoSize=true});
-            actions.Controls.Add(input); actions.Controls.Add(approve); actions.Controls.Add(decline); actions.Controls.Add(reload); actions.Controls.Add(close);
+            actions.Controls.Add(input); actions.Controls.Add(advanced); actions.Controls.Add(together); actions.Controls.Add(approve); actions.Controls.Add(decline); actions.Controls.Add(reload); actions.Controls.Add(close);
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.Controls.Add(privateData,0,2);root.Controls.Add(actions,0,3); root.Controls.Add(status,0,4); Controls.Add(root);
             input.TextChanged+=(s,e)=>UpdateButtons(); privateData.TextChanged+=(s,e)=>UpdateButtons();
@@ -1068,7 +1093,7 @@ namespace MagicArchive.Setup
             decline.Click+=async(s,e)=>{if(pending&&!busy)await Decide("decline");};
             reload.Click+=async(s,e)=>await LoadPreview();
             close.Click+=(s,e)=>{if(!busy)Close();};
-            Shown+=async(s,e)=>await LoadPreview();
+            Shown+=async(s,e)=>{TopMost=true;BringToFront();Activate();TopMost=false;await LoadPreview();};
             FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
         }
         private void UpdateButtons()
@@ -1076,11 +1101,11 @@ namespace MagicArchive.Setup
             approve.Enabled=!busy&&pending&&input.Text.Trim()==challenge&&(!privateAuthoring||!string.IsNullOrWhiteSpace(privateData.Text));
             decline.Enabled=!busy&&pending; reload.Enabled=!busy; close.Enabled=!busy;
         }
-        private Dictionary<string,object> Call(string decision,string expected,int rev,string nonce=null,string privateText=null)
+        private Dictionary<string,object> Call(string decision,string expected,int rev,string nonce=null,string privateText=null,string otherId=null)
         {
             string module=new Uri(Path.Combine(runtime,"scripts","human-intent-local.mjs")).AbsoluteUri;
             string code="import {localHumanIntent} from "+new JavaScriptSerializer().Serialize(module)+"; const [dataDir,projectId,intentId,decision,previewHash,revision]=process.argv.slice(1); const {readFileSync}=await import(\'node:fs\'); const envelope=JSON.parse(readFileSync(0,\'utf8\')); const decisionNonce=envelope.nonce; const privateInput=envelope.privateText?JSON.parse(envelope.privateText):null; try { console.log(JSON.stringify(await localHumanIntent({dataDir,projectId,intentId,decision:decision||null,previewHash,expectedRevision:Number(revision),decisionNonce,privateInput}))); } catch { console.error('LOCAL_INTENT_FAILED'); process.exitCode=1; }";
-            var args=new List<string>{"--input-type=module","-e",Program.QuoteWin32Arg(code),"--",Program.QuoteWin32Arg(data),Program.QuoteWin32Arg(pid),Program.QuoteWin32Arg(intent),Program.QuoteWin32Arg(decision??""),Program.QuoteWin32Arg(expected??""),rev.ToString(System.Globalization.CultureInfo.InvariantCulture)};
+            var args=new List<string>{"--input-type=module","-e",Program.QuoteWin32Arg(code),"--",Program.QuoteWin32Arg(data),Program.QuoteWin32Arg(pid),Program.QuoteWin32Arg(otherId??intent),Program.QuoteWin32Arg(decision??""),Program.QuoteWin32Arg(expected??""),rev.ToString(System.Globalization.CultureInfo.InvariantCulture)};
             var result=Program.RunNodeCommand(args,new JavaScriptSerializer().Serialize(new { nonce=nonce??"",privateText=privateText??"" }));
             if(result.ExitCode!=0)throw new InvalidOperationException("Core indisponível, autorização recusada ou versão alterada. Atualize o estado; não repita às cegas.");
             return new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(result.Stdout);
@@ -1111,13 +1136,61 @@ namespace MagicArchive.Setup
             if(value.ContainsKey("receipt")&&value["receipt"]!=null)text.AppendLine("Recibo: "+new JavaScriptSerializer().Serialize(value["receipt"]));
             if(value.ContainsKey("effect")&&value["effect"]!=null)text.AppendLine("Efeito de projeção: "+new JavaScriptSerializer().Serialize(value["effect"]));
             if(value.ContainsKey("privateReview")&&value["privateReview"]!=null)text.AppendLine("REVISÃO PRIVADA LOCAL (fonte/licença/casos): "+new JavaScriptSerializer().Serialize(value["privateReview"]));
-            details.Text=text.ToString();
-            status.Text=pending?"A decisão se aplica exclusivamente à operação e versão exibidas.":"Intenção encerrada ou expirada. Consulte o recibo.";
+            heading.Text=operationLabel;
+            var summary=new StringBuilder();
+            summary.AppendLine(DescribeEffect(operation)).AppendLine();
+            summary.AppendLine("Projeto  "+pid);
+            foreach(string field in new string[]{"missionId","taskId","targetId","targetRevision","planVersion"}){
+                if(!p.ContainsKey(field)||p[field]==null)continue;
+                string label=field=="missionId"?"Missão":field=="taskId"?"Tarefa":field=="targetId"?"Destino":field=="planVersion"?"Versão do plano":"Revisão";
+                summary.AppendLine(label+"  "+Convert.ToString(p[field]));
+            }
+            if(p.ContainsKey("computedRisk")){
+                string risk=Convert.ToString(p["computedRisk"]);
+                summary.AppendLine("Risco  "+(risk=="R4"?"Crítico":risk=="R3"?"Alto":risk=="R2"?"Moderado":risk=="R1"?"Baixo":"Ver detalhes"));
+            }
+            if(value.ContainsKey("expiresAt")&&pending){
+                DateTime end=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddMilliseconds(Convert.ToDouble(value["expiresAt"])).ToLocalTime();
+                summary.AppendLine("Disponível até "+end.ToString("HH:mm:ss"));
+            }
+            if(p.ContainsKey("reason"))summary.AppendLine().AppendLine("Motivo informado pelo solicitante").AppendLine(Convert.ToString(p["reason"]));
+
+            foreach(string section in new string[]{"control","learning","projection","foundation","learningInput"}){
+                var obj=p.ContainsKey(section)?p[section] as Dictionary<string,object>:null;
+                if(obj==null)continue;
+                foreach(var pair in new Dictionary<string,string>{{"criterionId","Critério"},{"taskId","Tarefa"},{"missionId","Missão"},{"outcome","Resultado"},{"specialistId","Mago"},{"enabled","Ativar"},{"title","Título"},{"name","Nome"}})
+                    if(obj.ContainsKey(pair.Key)&&obj[pair.Key]!=null)summary.AppendLine(pair.Value+"  "+Convert.ToString(obj[pair.Key]));
+                if(operation=="settings.preferences"&&obj.ContainsKey("after")){
+                    var next=obj["after"] as Dictionary<string,object>;
+                    if(next==null)throw new InvalidOperationException("Revise as preferências.");
+                    string profile=Convert.ToString(next["autonomy"]);
+                    summary.AppendLine("Autonomia  "+(profile=="custom"?"Personalizado":profile=="autonomous"?"Autônomo":profile=="supervised"?"Supervisionado":profile=="balanced"?"Equilibrado":"Expedição"));
+                    summary.AppendLine(next.ContainsKey("archiveUntil")?"Permitir ao Arquimago arquivar missões já homologadas deste projeto até "+new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddMilliseconds(Convert.ToDouble(next["archiveUntil"])).ToLocalTime().ToString("g"):"Arquivamento exige confirmação individual ou em grupo.");
+                }
+            }
+            related.Clear();together.Checked=false;
+            if(pending&&value.ContainsKey("related")&&(operation=="expedition.archive"||operation=="mage.projection.install")){
+                foreach(var item in (System.Collections.IEnumerable)value["related"]){
+                    var entry=(Dictionary<string,object>)item;
+                    var preview=(Dictionary<string,object>)entry["preview"];
+                    if(Convert.ToString(entry["projectId"])!=pid||Convert.ToString(preview["operationKind"])!=operation)throw new InvalidOperationException("Grupo divergente.");
+                    if(related.Count==0)summary.AppendLine().AppendLine("Outros pedidos disponíveis para a mesma ação");
+                    summary.AppendLine("• "+Convert.ToString(preview["targetId"])+"  ·  revisão "+Convert.ToString(preview["targetRevision"]));
+                    text.AppendLine(new JavaScriptSerializer().Serialize(preview));
+                    related.Add(entry);
+                }
+            }
+            together.Visible=related.Count>0;
+            together.Text="Ao confirmar, incluir os outros "+related.Count+" pedidos listados";
+            technicalText=text.ToString();summaryText=summary.ToString();
+            advanced.Checked=privateAuthoring||value.ContainsKey("privateReview");
+            ShowSummary();
+            status.Text=pending?"A decisão se aplica exclusivamente à operação e versão exibidas.":"Pedido encerrado ou expirado. Consulte os detalhes para conferir o resultado.";
             input.Clear(); UpdateButtons();
         }
         private async Task LoadPreview()
         {
-            if(busy)return; busy=true;pending=false;UpdateButtons();status.Text="Consultando intenção real...";
+            if(busy)return; busy=true;pending=false;UpdateButtons();heading.Text="Revisar pedido";status.Text="Conferindo a versão atual…";
             try{Render(await Task.Run(()=>Call(null,null,0)));}
             catch(Exception ex){status.Text=ex.Message;}
             finally{busy=false;UpdateButtons();}
@@ -1128,8 +1201,21 @@ namespace MagicArchive.Setup
             string expected=previewHash;int rev=revision;string nonce=decisionNonce;
             try{
                 string privateText=choice=="approve"&&privateAuthoring?privateData.Text:null;
+                var group=choice=="approve"&&together.Checked?related.ToArray():new Dictionary<string,object>[0];
                 var result=await Task.Run(()=>Call(choice,expected,rev,nonce,privateText)); privateData.Clear();
                 Render(result);
+                if(group.Length>0){
+                    int recorded=0;
+                    foreach(var entry in group){
+                        try{
+                            var id=Convert.ToString(entry["intentId"]);
+                            var response=await Task.Run(()=>Call("approve",Convert.ToString(entry["previewHash"]),Convert.ToInt32(entry["revision"]),Convert.ToString(entry["decisionNonce"]),null,id));
+                            if(Convert.ToString(response["state"])=="approved")recorded++;
+                        }catch{break;}
+                    }
+                    status.Text="Confirmações adicionais registradas: "+recorded+" de "+group.Length+". Confira o resultado de cada operação na Biblioteca.";
+                    return;
+                }
                 if(Convert.ToString(result["state"])=="approved"||Convert.ToString(result["state"])=="declined"){busy=false;DialogResult=DialogResult.OK;}
             }catch(Exception ex){status.Text=ex.Message+" Use Atualizar estado para recuperar o recibo.";}
             finally{busy=false;UpdateButtons();}
