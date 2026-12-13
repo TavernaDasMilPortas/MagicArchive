@@ -46,6 +46,7 @@ test('RC6.5: single-file Inline Chat HTML satisfies CSP, handler-before-connect 
 
   const src = readFileSync(join(repoRoot, 'apps', 'dashboard', 'src', 'rc6', 'inline-card-app.ts'), 'utf8');
   assert.match(src, /@modelcontextprotocol\/ext-apps/);
+  assert.ok(src.includes('isError === true'), 'inline-card-app.ts must reject MCP isError responses explicitly');
   const connectIdx = src.indexOf('await app.connect()');
   assert.ok(connectIdx > 0);
   for (const handler of ['app.ontoolinput', 'app.ontoolresult', 'app.onhostcontextchanged']) {
@@ -166,13 +167,13 @@ test('RC6.5: NIC-01 eager persistence, idempotency, R3 local confirmation gate, 
   const iid = presented1.structuredContent.interaction.interactionId;
   assert.equal(presentedReplay.structuredContent.interaction.interactionId, iid);
 
-  // 2. Submitting 'approved' via visibility:["app"] tool never self-authorizes R3
+  // 2. Submitting 'approved' via visibility:["app"] tool with EMPTY note ('') succeeds and never self-authorizes R3
   const uiSub = await handleRc6InlineSubmitDecision(
     {
       expectedProjectId: projectId,
       interactionId: iid,
       decision: 'approved',
-      note: 'Aprovado no cartão inline',
+      note: '',
       expectedRevision: presented1.structuredContent.interaction.proposalRevision,
       expectedProposalHash: presented1.structuredContent.interaction.proposalHash
     },
@@ -197,12 +198,12 @@ test('RC6.5: NIC-01 eager persistence, idempotency, R3 local confirmation gate, 
     err => err.status === 403
   );
 
-  // 4. Local creator authenticates via short-lived session cookie & authorizes R3
+  // 4. Local creator authenticates via confirm-interaction launch ticket, views /confirm-interaction & authorizes R3
   const creatorToken = readFileSync(join(data, 'token'), 'utf8').trim();
   const ticketRes = await fetch(`${baseUrl}/api/auth/launch-ticket`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${creatorToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ projectId })
+    body: JSON.stringify({ projectId, surface: 'confirm-interaction', interactionId: iid })
   });
   assert.equal(ticketRes.status, 201);
   const { exchangePath } = await ticketRes.json();
@@ -210,7 +211,17 @@ test('RC6.5: NIC-01 eager persistence, idempotency, R3 local confirmation gate, 
 
   const exchangeRes = await fetch(`${baseUrl}${exchangePath}`, { redirect: 'manual' });
   assert.equal(exchangeRes.status, 303);
+  const location = exchangeRes.headers.get('location') || '';
+  assert.ok(location.startsWith(`/confirm-interaction?project=${encodeURIComponent(projectId)}&interactionId=${encodeURIComponent(iid)}`));
   const cookie = exchangeRes.headers.get('set-cookie').split(';')[0];
+
+  const confirmPageRes = await fetch(`${baseUrl}${location}`, { headers: { Cookie: cookie } });
+  assert.equal(confirmPageRes.status, 200);
+  const confirmHtml = await confirmPageRes.text();
+  assert.ok(confirmHtml.includes(`data-interaction="${iid}"`));
+
+  const confirmJsRes = await fetch(`${baseUrl}/confirm-interaction.js`, { headers: { Cookie: cookie } });
+  assert.equal(confirmJsRes.status, 200);
 
   const authRes = await fetch(`${baseUrl}/api/v1/interactions/${encodeURIComponent(iid)}/authorize?project=${encodeURIComponent(projectId)}`, {
     method: 'POST',

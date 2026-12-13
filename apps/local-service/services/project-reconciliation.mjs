@@ -157,6 +157,7 @@ export function openProjectReconciliation({
     const dossiersDir = root ? join(root, 'docs', 'magicarchive', 'dossiers') : null;
     const gitSyncConfigPath = root ? join(root, '.magicarchive', 'library-sync.json') : null;
     const gitSyncAltPath = root ? join(root, 'docs', 'magicarchive', 'library-manifest.json') : null;
+    const gitSyncLibManifestPath = root ? join(root, 'docs', 'magicarchive', 'library', 'manifest.json') : null;
     const portable = root && portableIdentities
       ? portableIdentities.inspect(projectId, root)
       : { state: 'uninitialized', identity: null, binding: null };
@@ -173,7 +174,8 @@ export function openProjectReconciliation({
 
     const gitSyncConfigured = Boolean(
       (gitSyncConfigPath && existsSync(gitSyncConfigPath)) ||
-      (gitSyncAltPath && existsSync(gitSyncAltPath))
+      (gitSyncAltPath && existsSync(gitSyncAltPath)) ||
+      (gitSyncLibManifestPath && existsSync(gitSyncLibManifestPath))
     );
     const library = {
       guildCatalogPresent: Boolean(guildCatalogPath && existsSync(guildCatalogPath)),

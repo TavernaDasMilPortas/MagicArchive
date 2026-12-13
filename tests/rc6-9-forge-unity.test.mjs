@@ -168,6 +168,15 @@ test('RC6.9: Forge operational status & live Core HTTP routes for Unity and Forg
   const fBody = await fRes.json();
   assert.equal(fBody.available, true);
 
+  // Native diagnostics must report forge source available=true (no SQL column error)
+  const diagRes = await fetch(`${baseUrl}/api/v1/diagnostics/report?project=${encodeURIComponent(projectId)}`, {
+    headers: { Authorization: `Bearer ${projectToken}` }
+  });
+  assert.equal(diagRes.status, 200);
+  const diagBody = await diagRes.json();
+  const forgeSource = diagBody.sources.find(s => s.id === 'forge');
+  assert.ok(forgeSource && forgeSource.available === true, `Expected forge diagnostic source available=true, got ${JSON.stringify(forgeSource)}`);
+
   // project_agent blocked from authorizing Unity operations (403)
   const agentAuth = await fetch(`${baseUrl}/api/v1/unity/authorize-operation?project=${encodeURIComponent(projectId)}`, {
     method: 'POST',

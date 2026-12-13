@@ -10,6 +10,8 @@ commandExecutionPolicy: off
 tools:
   - read_file
   - send_message
+  - invoke_subagent
+  - manage_subagents
 skills:
   - skills/magicarchive-mission
   - skills/magicarchive-foundation

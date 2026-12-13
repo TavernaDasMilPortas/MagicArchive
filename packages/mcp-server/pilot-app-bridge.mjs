@@ -57,6 +57,7 @@ import {
   handleRc6InlineGetStatus
 } from './rc6-apps.mjs';
 import { validateNativeHandshake, negotiatePortalCapability } from '../adapter-antigravity/native-handshake.mjs';
+import { openAuthenticatedUi } from '../../scripts/open-authenticated-ui.mjs';
 
 const install = fileURLToPath(new URL('../..', import.meta.url));
 const rootPkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -1132,6 +1133,41 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
               const info={...intent,dialog,humanAuthorityVerified:false,
                 next:dialog.launched?'Aguarde a decisão na janela local.':'Abra Minha atenção na Biblioteca para revisar o pedido.'};
               result={content:[{type:'text',text:JSON.stringify(info)}],structuredContent:info};
+            }
+          }
+          if (
+            (m.params?.name === 'rc6_inline_submit_decision' ||
+              (m.params?.name === 'rc6_aux_pane_action' && m.params?.arguments?.action === 'submit_interaction')) &&
+            !result?.isError &&
+            result?.structuredContent?.requiresLocalConfirmation === true &&
+            result?.structuredContent?.interaction?.interactionId &&
+            result?.structuredContent?.interaction?.projectId
+          ) {
+            const sc = result.structuredContent;
+            const dataDir = cleanBootstrapDataDir();
+            if (dataDir && !process.env.NODE_TEST_CONTEXT) {
+              let localWin = { launched: false, reason: 'local_window_unavailable' };
+              try {
+                const pilot = resolveAuthorizedProject(sc.interaction.projectId, { dataDir });
+                const opened = await openAuthenticatedUi({
+                  dataDir,
+                  port: pilot.port,
+                  projectId: sc.interaction.projectId,
+                  surface: 'confirm-interaction',
+                  interactionId: sc.interaction.interactionId
+                });
+                localWin = {
+                  launched: Boolean(opened?.browserOpened),
+                  surface: 'confirm-interaction',
+                  interactionId: sc.interaction.interactionId
+                };
+              } catch {
+                // Keep persisted awaiting_local_authorization state even if browser open is blocked.
+              }
+              result = {
+                ...result,
+                structuredContent: { ...sc, localConfirmationWindow: localWin }
+              };
             }
           }
           if(session?.portalNegotiation&&m.params?.name==='get_project_activation'&&result?.structuredContent){

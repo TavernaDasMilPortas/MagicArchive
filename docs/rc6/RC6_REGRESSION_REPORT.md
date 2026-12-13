@@ -14,11 +14,11 @@ Branch: `feat/rc6-operational-consolidation`
   - `version`: `"0.9.1"`
   - `storage`: esquema SQLite `v45`
 - **Publicação automática v1.0.0:** explicitamente bloqueada (`publication.state: "blocked"`, aguardando homologação humana RC6.12).
-- **Pacotes gerados via `node scripts/release/build-release.mjs --out dist-release/rc6` (`538` arquivos no stage, após correção de validação estrita do `plugin.json`):**
+- **Pacotes gerados via `node scripts/release/build-release.mjs --out dist-release/rc6` (`538` arquivos no stage, incluindo correções de homologação viva RC6):**
   - `dist-release/rc6/magicarchive-0.9.1-win-portable.zip`  
-    SHA-256: `8052fafdf377c62bc88d36e0dc3db4a8d4eaa33fd5080a5114f99dfa161c3050`
+    SHA-256: `9bbd31dd2b5b3dd11990ed6135a53abfae4fe92e33cad75ef203abf4083d7016`
   - `dist-release/rc6/MagicArchive-Setup.exe` (compilado + smoke headless aprovado + `agy plugin validate --strict` aprovado com 0 avisos)  
-    SHA-256: `c3aa25fd5771ec661abc7e076a3714437ad31757cd828d9c58fbdf87639676f8`
+    SHA-256: `ecf9f06bb7881452cdf182896d7e720594227d15b4831bae3a46f1f68d27ecc5`
 
 ---
 

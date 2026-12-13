@@ -590,7 +590,7 @@ export async function handleRc6InlineSubmitDecision(
   const q = `?project=${encodeURIComponent(projectId)}`;
   const sub = await callCoreApi(`/api/v1/interactions/${encodeURIComponent(iid)}/submit${q}`, {
     decision: args.decision,
-    ...(typeof args.note === 'string' ? { note: args.note } : {}),
+    ...(typeof args.note === 'string' && args.note.trim() ? { note: args.note.trim() } : {}),
     ...(args.expectedRevision !== undefined ? { expectedRevision: Number(args.expectedRevision) } : {}),
     ...(args.expectedProposalHash ? { expectedProposalHash: String(args.expectedProposalHash) } : {}),
     source: 'mcp_app_ui'

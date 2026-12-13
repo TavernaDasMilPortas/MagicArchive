@@ -209,6 +209,26 @@ function applyToolPayload(raw: unknown) {
   }
 }
 
+function extractToolResult(res: unknown, fallbackError: string): Record<string, unknown> {
+  const r = res as {
+    isError?: boolean;
+    content?: Array<{ type?: string; text?: string }>;
+    structuredContent?: Record<string, unknown>;
+  } | null;
+  if (!r || r.isError === true) {
+    const errObj = r?.structuredContent?.error as { message?: string } | undefined;
+    const msg =
+      errObj?.message ||
+      r?.content?.find(c => typeof c?.text === 'string' && c.text.trim())?.text ||
+      fallbackError;
+    throw new Error(msg);
+  }
+  if (!r.structuredContent || typeof r.structuredContent !== 'object') {
+    throw new Error(fallbackError);
+  }
+  return r.structuredContent;
+}
+
 async function rehydrate() {
   if (!state.interaction?.interactionId || !state.interaction?.projectId) return;
   try {
@@ -219,8 +239,8 @@ async function rehydrate() {
         interactionId: state.interaction.interactionId
       }
     });
-    const sc = (res as { structuredContent?: unknown })?.structuredContent;
-    if (sc) applyToolPayload(sc);
+    const sc = extractToolResult(res, 'Resposta inválida ao consultar estado no Core.');
+    applyToolPayload(sc);
   } catch (err) {
     state.feedback = {
       text: `Não foi possível reidratar o estado: ${err instanceof Error ? err.message : String(err)}`,
@@ -256,26 +276,32 @@ async function submitDecision(mode: 'approve' | 'reject' | 'adjust') {
   render();
 
   try {
+    const args: Record<string, unknown> = {
+      expectedProjectId: item.projectId,
+      interactionId: item.interactionId,
+      decision,
+      expectedRevision: item.proposalRevision,
+      expectedProposalHash: item.proposalHash
+    };
+    if (finalNote) {
+      args.note = finalNote;
+    }
     const res = await app.callServerTool({
       name: 'rc6_inline_submit_decision',
-      arguments: {
-        expectedProjectId: item.projectId,
-        interactionId: item.interactionId,
-        decision,
-        note: finalNote,
-        expectedRevision: item.proposalRevision,
-        expectedProposalHash: item.proposalHash
-      }
+      arguments: args
     });
-    const sc = (res as { structuredContent?: unknown })?.structuredContent;
-    if (sc) {
-      applyToolPayload(sc);
+    const sc = extractToolResult(res, 'Falha ao persistir decisão no Core.');
+    const returned = (sc as { interaction?: InlineInteractionRecord }).interaction;
+    if (!returned || returned.state === 'pending') {
+      throw new Error('O Core manteve a interação pendente após o envio.');
     }
+    applyToolPayload(sc);
 
-    // Advisory notification ONLY (never source of authorization truth; non-fatal if host ignores).
-    const notificationText =
-      state.advisoryNotification ||
-      `Decisão registrada para interação ${item.interactionId} (${decision}).`;
+    // Advisory notification ONLY AFTER persisted Core state changed (never on failure).
+    const notificationText = state.requiresLocalConfirmation
+      ? `Preferência registrada na interface para ${item.interactionId}; aguardando confirmação local autenticada para efetivar.`
+      : state.advisoryNotification ||
+        `Decisão registrada no Core para interação ${item.interactionId} (${decision}).`;
     try {
       await app.sendMessage({
         role: 'user',

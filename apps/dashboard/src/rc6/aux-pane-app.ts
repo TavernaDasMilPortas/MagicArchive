@@ -185,6 +185,26 @@ function setFeedback(text: string, tone: 'idle' | 'ok' | 'warn' | 'danger' = 'id
   }
 }
 
+function extractAuxToolResult(res: unknown, fallbackError: string): Record<string, unknown> {
+  const r = res as {
+    isError?: boolean;
+    content?: Array<{ type?: string; text?: string }>;
+    structuredContent?: Record<string, unknown>;
+  } | null;
+  if (!r || r.isError === true) {
+    const errObj = r?.structuredContent?.error as { message?: string } | undefined;
+    const msg =
+      errObj?.message ||
+      r?.content?.find(c => typeof c?.text === 'string' && c.text.trim())?.text ||
+      fallbackError;
+    throw new Error(msg);
+  }
+  if (!r.structuredContent || typeof r.structuredContent !== 'object') {
+    throw new Error(fallbackError);
+  }
+  return r.structuredContent;
+}
+
 async function hydrate(projectId?: string | null) {
   busy = true;
   render();
@@ -196,16 +216,14 @@ async function hydrate(projectId?: string | null) {
         tab: activeTab
       }
     });
-    const sc = (res as { structuredContent?: AuxPaneState })?.structuredContent;
-    if (sc) {
-      state = {
-        ...sc,
-        loading: false,
-        feedback: state.feedback ?? { text: 'Estado sincronizado.', tone: 'ok' }
-      };
-      if (sc.activeTab && TABS.some(t => t.id === sc.activeTab)) {
-        activeTab = sc.activeTab;
-      }
+    const sc = extractAuxToolResult(res, 'Não foi possível carregar o estado do Core.') as unknown as AuxPaneState;
+    state = {
+      ...sc,
+      loading: false,
+      feedback: state.feedback ?? { text: 'Estado sincronizado.', tone: 'ok' }
+    };
+    if (sc.activeTab && TABS.some(t => t.id === sc.activeTab)) {
+      activeTab = sc.activeTab;
     }
   } catch (err) {
     state.loading = false;
@@ -229,7 +247,12 @@ async function runAction(action: string, payload: Record<string, unknown> = {}) 
         payload
       }
     });
-    const sc = (res as { structuredContent?: { ok?: boolean; message?: string; tone?: 'ok' | 'warn' | 'danger'; state?: AuxPaneState } })?.structuredContent;
+    const sc = extractAuxToolResult(res, 'Ação recusada pelo Core.') as {
+      ok?: boolean;
+      message?: string;
+      tone?: 'ok' | 'warn' | 'danger';
+      state?: AuxPaneState;
+    };
     if (sc?.state) {
       state = { ...sc.state, loading: false };
     }

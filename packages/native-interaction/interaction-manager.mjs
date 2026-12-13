@@ -116,7 +116,8 @@ export function openNativeInteractionSystem(
 
   function submitUiDecision(ctx, interactionId, input = {}) {
     const projectId = assertProjectActor(ctx);
-    return runTx(() => {
+    const source = input.source ?? 'mcp_app_ui';
+    const result = runTx(() => {
       const current = store.get(projectId, interactionId);
       if (!current) fail('NOT_FOUND', 'Native interaction not found', 404);
       let evalRes;
@@ -125,10 +126,10 @@ export function openNativeInteractionSystem(
           interaction: current,
           actor: { ...ctx, projectId },
           decision: input.decision,
-          note: typeof input.note === 'string' ? shortText(input.note, 500) : '',
+          note: typeof input.note === 'string' && input.note.trim() ? shortText(input.note, 500) : '',
           expectedRevision: input.expectedRevision,
           expectedProposalHash: input.expectedProposalHash,
-          source: input.source ?? 'mcp_app_ui'
+          source
         });
       } catch (err) {
         if (err.code === 'DUPLICATE_DECISION_BLOCKED') {
@@ -180,6 +181,13 @@ export function openNativeInteractionSystem(
         })
       };
     });
+    if (source === 'mcp_app_ui') {
+      capabilityRegistry.markProven('callServerTool');
+      if (result.interaction?.surface === 'inline' || result.interaction?.surface === 'aux_pane') {
+        capabilityRegistry.markProven(result.interaction.surface);
+      }
+    }
+    return result;
   }
 
   function authorizeInteraction(ctx, interactionId, input = {}) {

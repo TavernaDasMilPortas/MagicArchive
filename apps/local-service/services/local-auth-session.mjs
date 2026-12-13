@@ -3,7 +3,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 const HEX64_RE = /^[a-f0-9]{64}$/;
 const ACCOUNT_ID_RE = /^[a-zA-Z0-9._:@-]{1,64}$/;
 const PROJECT_ID_RE = /^project-[a-f0-9]{16}$/;
-const VALID_SURFACES = new Set(['legacy-dashboard', 'portal', 'diagnostics']);
+const VALID_SURFACES = new Set(['legacy-dashboard', 'portal', 'diagnostics', 'confirm-interaction']);
+const INTERACTION_ID_RE = /^int-[a-f0-9]{16}$/;
 
 function constantTimeHexMatch(a, b) {
   if (!HEX64_RE.test(a) || !HEX64_RE.test(b)) return false;
@@ -52,12 +53,17 @@ export function openLocalAuthSessions({
   function issueLaunchTicket({
     projectId = null,
     accountId = 'local-default',
-    surface = 'legacy-dashboard'
+    surface = 'legacy-dashboard',
+    interactionId = null
   } = {}) {
     pruneExpired();
     if (projectId !== null && !PROJECT_ID_RE.test(String(projectId))) {
       throw Error('INVALID_PROJECT_ID');
     }
+    const cleanInteractionId =
+      interactionId !== null && interactionId !== undefined
+        ? (INTERACTION_ID_RE.test(String(interactionId)) ? String(interactionId) : (() => { throw Error('INVALID_INTERACTION_ID'); })())
+        : null;
     const cleanAccount = typeof accountId === 'string' && ACCOUNT_ID_RE.test(accountId) ? accountId : 'local-default';
     const cleanSurface = VALID_SURFACES.has(surface) ? surface : 'legacy-dashboard';
 
@@ -74,10 +80,18 @@ export function openLocalAuthSessions({
       projectId: projectId ?? null,
       accountId: cleanAccount,
       surface: cleanSurface,
+      interactionId: cleanInteractionId,
       createdAt,
       expiresAt
     });
-    return { ticketId, expiresAt, projectId: projectId ?? null, accountId: cleanAccount, surface: cleanSurface };
+    return {
+      ticketId,
+      expiresAt,
+      projectId: projectId ?? null,
+      accountId: cleanAccount,
+      surface: cleanSurface,
+      interactionId: cleanInteractionId
+    };
   }
 
   function exchangeLaunchTicket(ticketId) {
@@ -112,6 +126,7 @@ export function openLocalAuthSessions({
       accountId: ticket.accountId,
       activeProjectId: ticket.projectId,
       surface: ticket.surface,
+      pendingInteractionId: ticket.interactionId ?? null,
       createdAt: t,
       lastSeenAt: t,
       expiresAt: t + sessionTtlMs,

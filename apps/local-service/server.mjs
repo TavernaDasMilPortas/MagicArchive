@@ -625,13 +625,67 @@ const server = createServer(async (req, res) => {
         res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify({ error: 'Launch ticket invalid, expired, or already used' }));
       }
-      const location = session.activeProjectId ? `/?project=${encodeURIComponent(session.activeProjectId)}` : '/';
+      const location =
+        session.surface === 'confirm-interaction' && session.activeProjectId && session.pendingInteractionId
+          ? `/confirm-interaction?project=${encodeURIComponent(session.activeProjectId)}&interactionId=${encodeURIComponent(session.pendingInteractionId)}`
+          : session.activeProjectId
+            ? `/?project=${encodeURIComponent(session.activeProjectId)}`
+            : '/';
       res.writeHead(303, {
         'Set-Cookie': `ma_session=${session.sessionId}; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800`,
         'Cache-Control': 'no-store',
         'Location': location
       });
       return res.end();
+    }
+    if (req.method === 'GET' && u.pathname === '/confirm-interaction.js') {
+      const script = [
+        'const root = document.getElementById("confirm-root");',
+        'const cfg = root ? { projectId: root.dataset.project || "", interactionId: root.dataset.interaction || "", rev: Number(root.dataset.revision || "1"), hash: root.dataset.hash || "" } : null;',
+        'const statusEl = document.getElementById("confirm-status");',
+        'const setStatus = (txt, ok) => { if (statusEl) { statusEl.textContent = txt; statusEl.style.color = ok ? "#4ade80" : "#fca5a5"; } };',
+        'async function sendAuth(decision) {',
+        '  if (!cfg || !cfg.projectId || !cfg.interactionId) return;',
+        '  document.querySelectorAll("button[data-decision]").forEach(b => b.disabled = true);',
+        '  try {',
+        '    const r = await fetch(`/api/v1/interactions/${encodeURIComponent(cfg.interactionId)}/authorize?project=${encodeURIComponent(cfg.projectId)}`, {',
+        '      method: "POST",',
+        '      credentials: "same-origin",',
+        '      headers: { "Content-Type": "application/json" },',
+        '      body: JSON.stringify({ decision, expectedRevision: cfg.rev, expectedProposalHash: cfg.hash })',
+        '    });',
+        '    const j = await r.json().catch(() => ({}));',
+        '    if (!r.ok) { setStatus("Falha: " + (j.error?.message || j.error || r.status), false); return; }',
+        '    setStatus(decision === "approved" ? "Autorização local confirmada com sucesso. Você já pode fechar esta aba e retornar ao Antigravity." : "Solicitação recusada localmente.", true);',
+        '  } catch (e) {',
+        '    setStatus("Erro de rede: " + (e && e.message ? e.message : String(e)), false);',
+        '  }',
+        '}',
+        'document.querySelectorAll("button[data-decision]").forEach(btn => {',
+        '  btn.addEventListener("click", () => { void sendAuth(btn.getAttribute("data-decision")); });',
+        '});'
+      ].join('\n');
+      res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(script);
+    }
+    if (req.method === 'GET' && u.pathname === '/confirm-interaction') {
+      const authUser = auth(req);
+      if (!authUser?.admin) {
+        res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end('Autenticação local necessária. Abra usando o link autenticado gerado pelo MagicArchive.');
+      }
+      const qProject = u.searchParams.get('project') || authUser.activeProjectId || '';
+      const qInteraction = u.searchParams.get('interactionId') || '';
+      if (!/^project-[a-f0-9]{16}$/.test(qProject) || !/^int-[a-f0-9]{16}$/.test(qInteraction)) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end('Parâmetros de projeto ou interação inválidos.');
+      }
+      const item = nativeInteractions.getInteraction({ projectId: qProject, kind: 'local_user', principalId: 'local-user' }, qInteraction);
+      const escHtml = s => String(s ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+      const alreadyDone = ['approved', 'rejected', 'consumed', 'cancelled', 'expired'].includes(item.state);
+      const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>MagicArchive · Confirmação Local</title></head><body style="font-family:system-ui,-apple-system,sans-serif;background:#12101c;color:#f4ece0;margin:0;padding:32px;display:flex;justify-content:center;"><main id="confirm-root" data-project="${escHtml(qProject)}" data-interaction="${escHtml(item.interactionId)}" data-revision="${escHtml(item.proposalRevision)}" data-hash="${escHtml(item.proposalHash)}" style="max-width:560px;width:100%;background:#1a1728;border:1px solid #393052;border-radius:12px;padding:24px;"><h1 style="margin:0 0 8px;color:#dcb56b;font-size:20px;">Confirmação Local Autenticada</h1><p style="margin:0 0 16px;color:#b8aecb;font-size:13px;">Projeto: ${escHtml(qProject)} · Tipo: ${escHtml(item.kind)} · Risco: ${escHtml(item.riskTier)} · Estado: ${escHtml(item.state)}</p><h2 style="margin:0 0 8px;font-size:16px;">${escHtml(item.title)}</h2><p style="margin:0 0 20px;line-height:1.5;">${escHtml(item.message)}</p><div style="display:flex;gap:12px;"><button type="button" data-decision="approved" ${alreadyDone ? 'disabled' : ''} style="background:#dcb56b;color:#17121e;border:none;border-radius:8px;padding:10px 18px;font-weight:700;cursor:pointer;">Confirmar Autorização Local</button><button type="button" data-decision="rejected" ${alreadyDone ? 'disabled' : ''} style="background:#3a1d28;color:#fca5a5;border:1px solid #7f1d1d;border-radius:8px;padding:10px 18px;font-weight:700;cursor:pointer;">Recusar</button></div><p id="confirm-status" style="margin:18px 0 0;font-size:13px;color:#b8aecb;">${alreadyDone ? 'Esta interação já foi finalizada no Core.' : 'Revise e clique para confirmar ou recusar diretamente com sua sessão local autenticada.'}</p></main><script src="/confirm-interaction.js"></script></body></html>`;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(html);
     }
     if(req.method==='GET'&&u.pathname==='/api/health/fast'){
       const actorFast=auth(req);
@@ -704,7 +758,7 @@ const server = createServer(async (req, res) => {
       if (!actor.admin || actor.authSource !== 'bearer') {
         return json(res, 403, { error: 'Local administrator Bearer authority required to issue launch ticket' });
       }
-      const a = assertShape(await body(req), ['projectId', 'accountId', 'surface'], []);
+      const a = assertShape(await body(req), ['projectId', 'accountId', 'surface', 'interactionId'], []);
       const requestedProject = a.projectId ?? null;
       if (requestedProject !== null && !configs().some(c => c.projectId === requestedProject)) {
         return json(res, 404, { error: 'Project not registered locally' });
@@ -712,7 +766,8 @@ const server = createServer(async (req, res) => {
       const issued = localAuthSessions.issueLaunchTicket({
         projectId: requestedProject,
         accountId: a.accountId ?? 'local-default',
-        surface: a.surface ?? 'legacy-dashboard'
+        surface: a.surface ?? 'legacy-dashboard',
+        interactionId: a.interactionId ?? null
       });
       res.writeHead(201, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({

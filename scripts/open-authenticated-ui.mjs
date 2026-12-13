@@ -61,6 +61,7 @@ export async function openAuthenticatedUi({
   projectId = null,
   accountId = 'local-default',
   surface = 'legacy-dashboard',
+  interactionId = null,
   openBrowser = true,
   fetchImpl = fetch,
   urlOpener = defaultOpenUrl
@@ -81,7 +82,8 @@ export async function openAuthenticatedUi({
     body: JSON.stringify({
       ...(projectId ? { projectId } : {}),
       accountId,
-      surface
+      surface,
+      ...(interactionId ? { interactionId } : {})
     }),
     signal: AbortSignal.timeout(8000),
     redirect: 'error'
