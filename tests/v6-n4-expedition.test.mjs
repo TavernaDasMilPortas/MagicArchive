@@ -95,3 +95,16 @@ test('RC5 preflight rejects incomplete ownership and scopes before any reservati
   assert.equal(f.db.prepare('SELECT count(*) n FROM delegations').get().n,0);
  }finally{f.close();}
 });
+
+test('RC5 suggests only mutually compatible tasks from the ready frontier',()=>{
+ const f=fixture();
+ try{
+   const inspect=()=>f.expedition.inspect(agent,f.mission.missionId);
+   assert.deepEqual(inspect().suggestedTaskIds,['a','c']);
+   f.mission.plan.tasks[1].dependsOn=[];
+   assert.equal(inspect().readyTaskIds.length,3);
+   assert.ok(!inspect().suggestedTaskIds.includes('b'));
+   f.reserve('a');
+   assert.equal(inspect().tasks.find(t=>t.taskId==='b').state,'scope_conflict');
+ }finally{f.close();}
+});

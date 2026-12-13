@@ -98,7 +98,18 @@ export function openExpedition(db,{missions,delegations,policyApprovals,rootFor,
    return {taskId:id,title:t.title,weight:t.weight,dependsOn:t.dependsOn,wave:i,criticalDepth:lengths.get(id),state,unmetPredecessors:unmet,work,contractError,dependencyBase,dependencyError,attemptsUsed,correctionCount:Math.min(2,attemptsUsed),latestDelegationId:latest?.delegationId??null,latestDelegationState:latest?.state??null,latestDelegationRevision:latest?.revision??null,declaredInvocation:latest?.invocation??null,activeDelegationIds:own.map(d=>d.delegationId),runs:taskRuns,worktrees:taskWorktrees};
   }));
   const ready=tasks.filter(t=>t.state==='ready').sort((a,b)=>b.criticalDepth-a.criticalDepth||b.weight-a.weight||a.taskId.localeCompare(b.taskId));
-  const out={missionId:mid,projectId:p,state:m.state,revision:m.revision,planHash:plan.hash,planVersion:plan.version,baselineHash:digest(r.liveBaseline),waves:topology.waves,tasks,recoveryResources,missionRecoveryRequired,readyTaskIds:ready.map(t=>t.taskId),acceptedWeight:tasks.filter(t=>t.state==='accepted').reduce((sum,t)=>sum+t.weight,0),capacity:{activeReservations:live.length,maxReservations:policy.workers,policy,hostParallelism:policy.observedPeak>1?'observed_cli_overlap':'not_verified',actualNativeConcurrency:rs.filter(x=>['running','cancel_intent'].includes(x.state)).length},nextAction:ready.length?'reserve_ready_task':tasks.some(t=>t.state==='recovery_required')?'reconcile_effect':tasks.some(t=>['replan_required','carry_review_required'].includes(t.state))?'replan_or_escalate':tasks.some(t=>t.state==='review_pending')?'review_task':tasks.every(t=>t.state==='accepted')?'mission_review':'await_current_gates',executionAuthorized:false,writeAuthorized:false};
+  // A ready task can be eligible alone but conflict with another ready task.
+  // This is a suggestion only. Every actual reservation rechecks the current graph.
+  const group=[],scheduled=[...live];
+  for(const item of ready){
+   const w=item.work;
+   if(!available(policy,scheduled,!!w.writeScope.length))continue;
+   if(scheduled.some(d=>d.specialistId===w.specialistId||
+     conflicts(w.writeScope,[...(d.readScope??[]),...(d.writeScope??[])])||
+     conflicts(w.readScope,d.writeScope??[])))continue;
+   scheduled.push(w);group.push(item.taskId);
+  }
+  const out={suggestedTaskIds:group,missionId:mid,projectId:p,state:m.state,revision:m.revision,planHash:plan.hash,planVersion:plan.version,baselineHash:digest(r.liveBaseline),waves:topology.waves,tasks,recoveryResources,missionRecoveryRequired,readyTaskIds:ready.map(t=>t.taskId),acceptedWeight:tasks.filter(t=>t.state==='accepted').reduce((sum,t)=>sum+t.weight,0),capacity:{activeReservations:live.length,maxReservations:policy.workers,policy,hostParallelism:policy.observedPeak>1?'observed_cli_overlap':'not_verified',actualNativeConcurrency:rs.filter(x=>['running','cancel_intent'].includes(x.state)).length},nextAction:ready.length?'reserve_ready_task':tasks.some(t=>t.state==='recovery_required')?'reconcile_effect':tasks.some(t=>['replan_required','carry_review_required'].includes(t.state))?'replan_or_escalate':tasks.some(t=>t.state==='review_pending')?'review_task':tasks.every(t=>t.state==='accepted')?'mission_review':'await_current_gates',executionAuthorized:false,writeAuthorized:false};
   return {...out,snapshotHash:digest(out)};
  }
  function reserve(ctx,mid,input){

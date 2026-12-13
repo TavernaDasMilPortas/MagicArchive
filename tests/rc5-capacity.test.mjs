@@ -53,3 +53,22 @@ test('host concurrency uses verified overlapping intervals only',()=>{
  assert.equal(capacity({},[run(1,3),run(3,7),run(5,9),run(2,9,false)]).observedPeak,2);
  assert.equal(capacity({},[run(0,1),run(1,2)]).observedPeak,1);
 });
+
+test('a confirmed performance profile survives reopening the project and remains isolated',t=>{
+ const dir=mkdtempSync(join(tmpdir(),'ma-profile-'));
+ const path=join(dir,'settings.db');
+ let db=new DatabaseSync(path);
+ t.after(()=>{db.close();rmSync(dir,{force:true,recursive:true})});
+ applyMigrations(db);
+ const projectId='project-1234567890abcdef',ctx={projectId,kind:'local_user',principalId:'local-user'};
+ const options={metrics:{getOptIn:()=>false},observatory:{enabled:()=>false}};
+ const settings=openOperationalSettings(db,options),original=settings.read(ctx);
+ const action={targetId:projectId,targetRevision:1,operationKind:'settings.preferences',reason:'Test profile',learningInput:{expectedRecordHash:original.recordHash,settings:{...original.settings,performance:'productivity'}}};
+ assert.throws(()=>settings.apply({...ctx,kind:'project_agent',principalId:'agent:'+projectId},action));
+ settings.apply(ctx,action);
+ db.close();db=new DatabaseSync(path);
+ const reopened=openOperationalSettings(db,options);
+ assert.equal(reopened.read(ctx).effective.nativeParallelWorkers,6);
+ assert.equal(reopened.workers('project-2234567890abcdef'),1);
+ assert.throws(()=>reopened.apply(ctx,action),{code:'REVISION_CONFLICT'});
+});

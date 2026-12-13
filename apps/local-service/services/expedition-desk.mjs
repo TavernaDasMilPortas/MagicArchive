@@ -28,7 +28,7 @@ export function expeditionDesk(ctx,mid,{missions,expedition,contributions,worktr
  let integration=null;if(tasks.some(t=>t.work?.mode==='contribution'&&['review_pending','accepted'].includes(t.state)))try{integration=contributions.integrationPreview(ctx,mid)}catch{}
  let canValidate=false;if(['review','implemented'].includes(m.state))try{missions.previewExpeditionDecision(ctx,mid,'expedition.validate');canValidate=true}catch{}
  let unityReadiness=null;if(!brief)try{unityReadiness=portalCapabilities?.readiness(ctx)??null}catch{}
- const desk={unityReadiness,guardianContracts:expeditionGuardianContracts,projectId:p,missionId:mid,objective:m.objective,state:m.state,revision:m.revision,planVersion:m.planVersion,planHash:m.plan?.hash??null,scope:m.scope,snapshotHash:snap.snapshotHash??null,acceptedWeight:snap.acceptedWeight??0,nextAction:snap.nextAction,capacity:snap.capacity??null,tasks,resources,proposals,integration,canValidate,canArchive:m.state==='validated',recoveryResources:snap.recoveryResources??[],truncated:raw.length>100||proposed.length>50,sourceMerged:false};
+ const desk={suggestedTaskIds:snap.suggestedTaskIds??[],unityReadiness,guardianContracts:expeditionGuardianContracts,projectId:p,missionId:mid,objective:m.objective,state:m.state,revision:m.revision,planVersion:m.planVersion,planHash:m.plan?.hash??null,scope:m.scope,snapshotHash:snap.snapshotHash??null,acceptedWeight:snap.acceptedWeight??0,nextAction:snap.nextAction,capacity:snap.capacity??null,tasks,resources,proposals,integration,canValidate,canArchive:m.state==='validated',recoveryResources:snap.recoveryResources??[],truncated:raw.length>100||proposed.length>50,sourceMerged:false};
  const guide=guideMission(desk);
  return brief?{projectId:p,missionId:mid,guide}:{...desk,guide};
 }

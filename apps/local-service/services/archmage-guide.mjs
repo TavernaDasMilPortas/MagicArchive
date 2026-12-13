@@ -39,7 +39,8 @@ export function guideMission(desk){
      if(human)return step('human_review','Avalie o critério e escolha se a entrega atende ao pedido.',null,t,{humanRequired:true,criterionId:human.id,choices:['expedition.human.pass','expedition.human.fail']});
      if(t.canAccept)return decision('expedition.accept','Confira as evidências e decida se aceita esta entrega.',t);
    }
-   if(ready.length)return step('reserve','Reserve a próxima tarefa antes de chamar o responsável.','advance_expedition',ready[0],{expectedSnapshotHash:snapshotHash});
+   const suggested=desk.suggestedTaskIds?ready.find(t=>desk.suggestedTaskIds.includes(t.taskId)):ready[0];
+   if(suggested)return step('reserve','Reserve a próxima tarefa antes de chamar o responsável.','advance_expedition',suggested,{expectedSnapshotHash:snapshotHash});
    const pending=tasks.find(t=>t.state==='reserved'&&t.latestDelegationState==='reserved'&&!t.runs.length)??tasks.find(t=>t.state==='reserved');
    if(pending){
      if(!pending.latestDelegationId)return step('recover','Confira a reserva antes de chamar o responsável.','list_delegations',pending);
@@ -58,7 +59,7 @@ export function guideMission(desk){
    return step('inspect','Confira os impedimentos e as dependências antes de continuar.','resume_mission');
  }
  const action=next();
- const guide={missionId,revision,planVersion:planVersion??null,planHash:planHash??null,snapshotHash:snapshotHash??null,state,action,accepted,ready:ready.map(t=>t.taskId),
+ const guide={missionId,revision,planVersion:planVersion??null,planHash:planHash??null,snapshotHash:snapshotHash??null,state,action,accepted,ready:desk.suggestedTaskIds??ready.map(t=>t.taskId),
    recovery:{read:'get_expedition_desk',reuseReceipts:true,repeatEffects:false},executionAuthorized:false};
  return {...guide,digest:digest(guide)};
 }
