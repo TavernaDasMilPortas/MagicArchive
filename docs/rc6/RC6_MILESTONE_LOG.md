@@ -257,6 +257,27 @@
 ### 3. Testes Executados e Evidências
 - `node --test tests/rc6-8-git-library-sync.test.mjs tests/rc6-7-adaptive-orchestrator.test.mjs tests/rc6-6-custom-agents.test.mjs tests/rc6-3-reconciliation.test.mjs`: **13/13 testes aprovados**.
 
+---
+
+## Marco RC6.9 — Forja e Unity
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Detecção real da versão do Unity Editor (`ProjectSettings/ProjectVersion.txt`), detecção e vinculação segura de múltiplas instâncias (`bindUnityEditorInstance`), bloqueio fail-closed para alvo de projeto errado (`UNITY_WRONG_PROJECT_BLOCKED`) e exigência de confirmação local em `compile`/`editmode`/`playmode`.
+- Detecção somente-leitura de divergências na documentação (`detectUnityDocDivergences`) sem sobrescrever documentos do usuário.
+- Operação degradada clara e não bloqueante quando o Editor está fechado (`degraded_editor_closed`) ou quando o workspace não é Unity (`non_unity_workspace`).
+- Disponibilidade explícita da Forja operacional (`inspectForgeOperationalStatus`) distinguindo staging/ensaios ativos do sandbox opcional.
+
+### 2. Implementação Realizada
+- `packages/portal-unity/rc6-unity-coordinator.mjs`: `detectUnityDocDivergences`, `bindUnityEditorInstance`, `inspectUnityEnvironment` e `authorizeUnityOperation`.
+- `packages/tool-forge/rc6-forge-status.mjs`: `inspectForgeOperationalStatus`.
+- `apps/local-service/services/http-authority.mjs` & `apps/local-service/server.mjs`: rotas `GET /api/v1/unity/status`, `POST /api/v1/unity/authorize-operation` (`local_user`) e `GET /api/v1/forge/status`.
+
+### 3. Testes Executados e Evidências
+- `node --test tests/rc6-9-forge-unity.test.mjs tests/rc6-8-git-library-sync.test.mjs tests/rc6-4-aux-pane-ui.test.mjs`: **10/10 testes aprovados**.
+
+
 
 
 

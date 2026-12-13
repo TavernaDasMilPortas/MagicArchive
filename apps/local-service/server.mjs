@@ -151,6 +151,11 @@ import {
   reconcilePortableLibrary,
   resolveGitSyncPolicy
 } from '../../packages/project-kit/portability/git-library-sync.mjs';
+import {
+  authorizeUnityOperation,
+  inspectUnityEnvironment
+} from '../../packages/portal-unity/rc6-unity-coordinator.mjs';
+import { inspectForgeOperationalStatus } from '../../packages/tool-forge/rc6-forge-status.mjs';
 const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const buildIdentity=readBuildIdentity(installRoot,{runtimeFingerprint});
@@ -1146,6 +1151,45 @@ const server = createServer(async (req, res) => {
           localData: payload.localData ?? {},
           baseHashes: payload.baseHashes ?? {}
         })
+      );
+    }
+    if (u.pathname === '/api/v1/unity/status' && req.method === 'GET') {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for Unity inspection', 403);
+      }
+      return json(res, 200, inspectUnityEnvironment({ root: conf.root }));
+    }
+    if (u.pathname === '/api/v1/unity/authorize-operation' && req.method === 'POST') {
+      if (demo || !conf || sharedPeerExists(data, project) || !actor.admin) {
+        throw new CommandError('POLICY_DENIED', 'Local creator authority required to authorize Unity operations', 403);
+      }
+      const payload = (await body(req)) ?? {};
+      return json(
+        res,
+        200,
+        authorizeUnityOperation({
+          root: conf.root,
+          operation: payload.operation,
+          targetProjectPath: payload.targetProjectPath ?? conf.root,
+          runningInstances: Array.isArray(payload.runningInstances) ? payload.runningInstances : [],
+          confirm: payload.confirm === true
+        })
+      );
+    }
+    if (u.pathname === '/api/v1/forge/status' && req.method === 'GET') {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for Forge inspection', 403);
+      }
+      const ctx = {
+        projectId: project,
+        kind: actor.admin ? 'local_user' : 'project_agent',
+        principalId: actor.admin ? 'local-user' : 'agent:' + project
+      };
+      const listed = toolForge.list(ctx);
+      return json(
+        res,
+        200,
+        inspectForgeOperationalStatus({ root: conf.root, stagedTools: listed?.items ?? [] })
       );
     }
     if(u.pathname==='/api/v1/learning-workbench'&&req.method==='GET'){
