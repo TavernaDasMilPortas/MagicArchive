@@ -129,4 +129,26 @@
 ### 3. Testes Executados e Evidências
 - `node --test tests/rc6-2-native-interaction.test.mjs tests/rc6-1-install-auth.test.mjs tests/v6-close-02-schema.test.mjs tests/v6-n1-human-intents.test.mjs`: **15/15 testes aprovados** (inclui testes negativos de autoaprovação pelo agente, submissão `visibility: ["app"]` sem aprovação automática em R3, acesso cross-project bloqueado, replay bloqueado, expiração, divergência de revisão/hash, cadeia de auditoria íntegra e higienização de notificações).
 
+---
+
+## Marco RC6.3 — Reconciliação Pós-Atualização
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Preparação automática e idempotente de projetos existentes preservando integralmente Fundação, identidades, histórico, dossiês e especialistas ativos.
+- Detecção automática das 9 dimensões operacionais: Fundação, Biblioteca/Identidade Portátil, Magos/Custom Agents, Capacidades do Host, Git, Unity, Configurações Ausentes, Permissões/Consentimentos Necessários e Bloqueios Operacionais.
+- Fluxo unificado de consentimentos (`unifiedConsentPlan`) separando preparação padrão não-sensível das decisões sensíveis (`requiresLocalUser: true`).
+- Indicador consolidado de prontidão (`readiness`: `status`, `score`, `summary`, `readinessHash`).
+- Redução do atrito inicial via tool única `prepare_project`.
+
+### 2. Implementação Realizada
+- `apps/local-service/services/project-reconciliation.mjs`: `openProjectReconciliation` (`inspectProjectReadiness` + `reconcileProject`).
+- `apps/local-service/services/http-authority.mjs` & `apps/local-service/server.mjs`: rotas `GET /api/v1/reconciliation/status` e `POST /api/v1/reconciliation/run`.
+- `packages/mcp-server/definitions.mjs`, `packages/mcp-server/core-client.mjs` & `packages/mcp-server/pilot-app-bridge.mjs`: declaração de `prepare_project` e simplificação das instruções iniciais.
+
+### 3. Testes Executados e Evidências
+- `node --test tests/rc6-3-reconciliation.test.mjs tests/rc6-2-native-interaction.test.mjs tests/rc6-1-install-auth.test.mjs tests/v6-n1-operation-inventory.test.mjs`: **11/11 testes aprovados** (cenário equivalente ao Fragmentos com Fundação preservada e 6 artífices intactos, detecção das 9 dimensões incluindo Unity `6000.0.23f1` e Git, bloqueio `403` para mutação sensível via agente, idempotência na preparação de consentimentos e inicialização de identidade portátil, e operação não bloqueante em projeto sem Unity).
+
+
 

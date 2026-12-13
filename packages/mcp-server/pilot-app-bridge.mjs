@@ -938,7 +938,7 @@ function initializeInstructions() {
   const receipt = process.env.MAGICARCHIVE_PERSISTENT_RECEIPT;
   const bootstrapData = cleanBootstrapDataDir();
   if (bootstrapData && !receipt) {
-    return 'MagicArchive Antigravity MCP gateway (V5.5 clean-install & activated mode). Start with get_project_activation(workspaceRoot) for the current workspace. If status is not consented_active, call request_project_consent(workspaceRoot) and ask the local user to confirm interactively in the local UI or MagicArchive-Setup.exe --consent (never self-approve or read tokens). Once consented_active, pass expectedProjectId on every call and never mix project IDs across workspaces.';
+    return 'MagicArchive Antigravity MCP gateway (RC6). Start with get_project_activation(workspaceRoot) or prepare_project(expectedProjectId) for the active project. If not yet activated, call request_project_consent(workspaceRoot) and await human confirmation without self-approving or exposing tokens. Once consented_active, call prepare_project({ expectedProjectId, prepareConsentInteraction: true }) to reconcile readiness in one call and proceed naturally with the mission.';
   }
   if (!receipt) return instructions;
   const projectId = publicPinnedProject(receipt);

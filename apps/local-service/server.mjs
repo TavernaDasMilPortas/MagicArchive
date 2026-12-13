@@ -135,6 +135,7 @@ import { computeRuntimeFingerprint } from '../../scripts/setup-runtime.mjs';
 import { readBuildIdentity } from '../../packages/diagnostics/build-identity.mjs';
 import { openLocalAuthSessions, parseSessionCookie } from './services/local-auth-session.mjs';
 import { openNativeInteractionSystem } from '../../packages/native-interaction/index.mjs';
+import { openProjectReconciliation } from './services/project-reconciliation.mjs';
 const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const buildIdentity=readBuildIdentity(installRoot,{runtimeFingerprint});
@@ -311,6 +312,7 @@ const operationalSettings=openOperationalSettings(store.db,{metrics,observatory,
 const foundationJobs=openFoundationJobs(store.db,{dbFile:join(data,demo?'demo.sqlite':'events.sqlite'),rootFor,isPaused:()=>closingForUpdate||maintenanceState(data).frozen});
 const riskRegistry=openRiskRegistry(store.db);
 const projectActivations=openProjectActivations(store.db,{dataDir:data});
+const projectReconciliation=openProjectReconciliation({rootFor,configFor:pid=>configs().find(c=>c.projectId===pid),catalogFor:(root,pid)=>canonicalCatalog(root,pid),foundationStatusFor:pid=>getFoundationStatus(store.db,pid,{recover:false}),portableIdentities,operationalSettings,nativeInteractions,knowledgeIndex});
 if(!demo&&!bootMaintenance.frozen)foundationJobs.recoverInterrupted();
 if(!demo)setInterval(()=>{foundationJobs.workOnce().catch(()=>{/* durable row recovered on next boot */});},250).unref();
 const missionInspection=workspaceInspection(rootFor,{protectedRoots:[data,installRoot]});
@@ -942,6 +944,29 @@ const server = createServer(async (req, res) => {
         }
       }
       return json(res, 404, { error: 'Interaction route not found' });
+    }
+    if (u.pathname === '/api/v1/reconciliation/status' && req.method === 'GET') {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for project reconciliation', 403);
+      }
+      const ctx = {
+        projectId: project,
+        kind: actor.admin ? 'local_user' : 'project_agent',
+        principalId: actor.admin ? 'local-user' : 'agent:' + project
+      };
+      return json(res, 200, projectReconciliation.inspectProjectReadiness(ctx));
+    }
+    if (u.pathname === '/api/v1/reconciliation/run' && req.method === 'POST') {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for project reconciliation', 403);
+      }
+      const ctx = {
+        projectId: project,
+        kind: actor.admin ? 'local_user' : 'project_agent',
+        principalId: actor.admin ? 'local-user' : 'agent:' + project
+      };
+      const payload = await body(req);
+      return json(res, 200, projectReconciliation.reconcileProject(ctx, payload ?? {}));
     }
     if((req.method==='GET'&&u.pathname==='/api/v1/diagnostics/report')||(req.method==='POST'&&u.pathname==='/api/v1/diagnostics/probe')){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local registered project required',403);

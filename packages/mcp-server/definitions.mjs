@@ -954,5 +954,13 @@ export const defs = {
     missionId: idStr,
     limit: { type: 'integer', minimum: 1, maximum: 100 },
     offset: intGe0
-  }, []), 'List incremental Foundation evolution proposals and their localized deltas']
+  }, []), 'List incremental Foundation evolution proposals and their localized deltas'],
+  prepare_project: [object({
+    readOnly: bool,
+    prepareConsentInteraction: bool,
+    initializePortableIdentity: bool,
+    adoptPortableIdentity: bool,
+    refreshKnowledge: bool,
+    confirm: bool
+  }, []), 'Automatically inspect and reconcile an activated project after update without rebuilding Foundation or duplicating specialists']
 };
