@@ -17,6 +17,7 @@ export function guideMission(desk){
    if(state==='archived')return step('closed','Missão arquivada. Consulte o histórico para rever as decisões.');
    if(desk.recoveryResources.length||tasks.some(t=>t.state==='recovery_required'))
      return step('recover','Confira o resultado da última operação antes de tentar de novo. As entregas existentes foram preservadas.','resume_mission');
+   if(state==='validated'&&desk.delegatedArchive)return step('archive','Arquive a missão homologada com a permissão vigente do projeto.','transition_mission',null,{targetState:'archived',expectedRevision:revision,humanRequired:false});
    if(state==='validated')return decision('expedition.archive','A missão foi homologada. Revise os aprendizados e confirme o arquivamento.');
    if(['blocked','suspended'].includes(state))return decision('expedition.resume','Confira o motivo da pausa antes de retomar a missão.');
    if(!planHash)return step('plan','Defina responsáveis, entregas e como conferir cada resultado.','revise_mission_plan');

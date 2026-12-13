@@ -465,7 +465,7 @@ export function openMissions(db,{preflight=null,baselineFor,inspectFile,onEvent=
    if(resume||target==='archived'||target==='implemented')assertNoUnsettledEffects(pid,mid);
    let permission=null;
    if(target==='archived'&&ctx.kind!=='local_user'){
-    permission=archivePermission(ctx,settingsFor?.(pid),{state:r.state,humanHomologation:body.humanHomologation});
+    permission=archivePermission(ctx,settingsFor?.(pid),view(r));
     if(!permission)fail('POLICY_DENIED','Archive requires local user',403);
    }
    if(target==='archived'&&!permission){requireCoreAction(ctx,{operationKind:'mission.archive',missionId:mid,planVersion:r.current_plan_version,targetHash:plan(r)?.hash??null});}
@@ -761,5 +761,5 @@ export function openMissions(db,{preflight=null,baselineFor,inspectFile,onEvent=
   });
  }
  function results(ctx,mid){const p=projectOf(ctx),r=mission(p,mid);return db.prepare('SELECT plan_version AS planVersion,task_id AS taskId,criterion_id AS criterionId,result_id AS resultId,body FROM mission_criterion_results WHERE project_id=? AND mission_id=? ORDER BY rowid DESC LIMIT 200').all(p,r.mission_id).map(x=>({...JSON.parse(x.body),planVersion:x.planVersion,taskId:x.taskId,criterionId:x.criterionId,resultId:x.resultId}));}
- return {previewExpeditionDecision,create,revise,bind,transition,read,list,resume,diagnose,previewPlanning,checkCriterion,recordManualEvidence,acceptTask,validate:validateMission,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
+ return {canArchiveByDelegation:(ctx,m)=>m.state==='validated'&&!!archivePermission(ctx,settingsFor?.(projectOf(ctx)),m),previewExpeditionDecision,create,revise,bind,transition,read,list,resume,diagnose,previewPlanning,checkCriterion,recordManualEvidence,acceptTask,validate:validateMission,results,recordStrategy,strategyHistory,prepareHandoff,recordHandoff,openQuestion,answerQuestion,acknowledgeQuestion,questions,hasActive:()=>!!db.prepare("SELECT 1 FROM missions WHERE state IN ('executing','review','blocked','awaiting_creator') LIMIT 1").get()};
 }
