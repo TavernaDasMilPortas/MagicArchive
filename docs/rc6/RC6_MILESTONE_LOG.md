@@ -196,6 +196,28 @@
 - `node scripts/build-rc6-mcp-apps.mjs` & `npm.cmd --prefix apps/dashboard run typecheck`: bundles compilados e `tsc --noEmit` aprovado com código 0.
 - `node --test tests/rc6-5-inline-chat-nic01.test.mjs tests/rc6-4-aux-pane-ui.test.mjs tests/rc6-2-native-interaction.test.mjs`: **10/10 testes aprovados**.
 
+---
+
+## Marco RC6.6 — Custom Agents
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Separação explícita entre os 5 estados reais de especialistas (`cataloged`, `isSkillOnly`, `materialized`, `hostDiscovered`, `executableVerified`), sem confundir entrada catalogada com agente executável no host.
+- Preservação do Arquimago (`guild.archmage`) como agente principal e dos 6 artífices ativos no cenário equivalente ao Fragmentos sem reconstruir a Fundação.
+- Reconciliação idempotente para `.agents/agents/<id>.md` e `.agents/agents/<id>.manifest.json` + registro portátil `docs/magicarchive/agents/registry.json` sem expor segredos ou duplicar arquivos.
+- Isolamento rigoroso impedindo projeção de `skill_only` e impedindo reativação/duplicação de especialistas obsoletos (`retired`, `superseded`, `disabled`, `archived`).
+- Sonda real `probeHostAgentDiscovery` via CLI `agy agents` com correspondência exata de IDs (`listingContains`), retornando indisponibilidade honesta quando ausente.
+
+### 2. Implementação Realizada
+- `packages/adapter-antigravity/agent-reconciler.mjs`: `probeHostAgentDiscovery`, `inspectCustomAgents`, `reconcileActiveCustomAgents` reutilizando `agent-materializer.mjs`, `cli-transport.mjs`, `mages.mjs` e `safe-path.mjs`.
+- `apps/local-service/services/http-authority.mjs` & `apps/local-service/server.mjs`: rotas `GET /api/v1/agents/status` e `POST /api/v1/agents/reconcile` (exigindo autoridade `local_user`).
+- `tests/rc6-6-custom-agents.test.mjs`: suíte cobrindo 6 artífices + `skill_only` + `retired` + duplicado, sonda CLI exata e proteção HTTP `403` contra `project_agent`.
+
+### 3. Testes Executados e Evidências
+- `node --test tests/rc6-6-custom-agents.test.mjs tests/rc6-5-inline-chat-nic01.test.mjs tests/rc6-4-aux-pane-ui.test.mjs tests/rc6-3-reconciliation.test.mjs`: **10/10 testes aprovados**.
+
+
 
 
 

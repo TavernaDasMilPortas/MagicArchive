@@ -58,7 +58,8 @@ const groups=[
       "/api/v1/worktrees/unity-tests",
       "/api/v1/worktrees/remove",
       "/api/v1/contracts",
-      "/api/v1/contracts/evaluate"
+      "/api/v1/contracts/evaluate",
+      "/api/v1/agents/reconcile"
     ]
   },
   {
@@ -322,6 +323,7 @@ const fixedReads=new Set([
   "/api/v1/promotion-gates/read",
   "/api/v1/questions",
   "/api/v1/reconciliation/status",
+  "/api/v1/agents/status",
   "/api/v1/research",
   "/api/v1/shared-authority",
   "/api/v1/temporary-mages",

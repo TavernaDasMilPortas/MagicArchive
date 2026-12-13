@@ -136,6 +136,11 @@ import { readBuildIdentity } from '../../packages/diagnostics/build-identity.mjs
 import { openLocalAuthSessions, parseSessionCookie } from './services/local-auth-session.mjs';
 import { openNativeInteractionSystem } from '../../packages/native-interaction/index.mjs';
 import { openProjectReconciliation } from './services/project-reconciliation.mjs';
+import {
+  inspectCustomAgents,
+  probeHostAgentDiscovery,
+  reconcileActiveCustomAgents
+} from '../../packages/adapter-antigravity/agent-reconciler.mjs';
 const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const buildIdentity=readBuildIdentity(installRoot,{runtimeFingerprint});
@@ -967,6 +972,50 @@ const server = createServer(async (req, res) => {
       };
       const payload = await body(req);
       return json(res, 200, projectReconciliation.reconcileProject(ctx, payload ?? {}));
+    }
+    if (u.pathname === '/api/v1/agents/status' && req.method === 'GET') {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for agent inspection', 403);
+      }
+      const catalog = canonicalCatalog(conf.root, project);
+      const projectIds = (catalog.agents ?? [])
+        .filter(a => a && typeof a.id === 'string' && a.origin !== 'general' && a.layer !== 'general')
+        .map(a => a.id);
+      const hostDiscovery =
+        u.searchParams.get('probe') === '1'
+          ? await probeHostAgentDiscovery({ root: conf.root, agentIds: projectIds })
+          : null;
+      return json(
+        res,
+        200,
+        inspectCustomAgents({
+          root: conf.root,
+          dataDir: data,
+          projectId: project,
+          catalog,
+          hostDiscovery
+        })
+      );
+    }
+    if (u.pathname === '/api/v1/agents/reconcile' && req.method === 'POST') {
+      if (demo || !conf || sharedPeerExists(data, project) || !actor.admin) {
+        throw new CommandError('POLICY_DENIED', 'Local creator authority required to reconcile Custom Agents', 403);
+      }
+      const payload = (await body(req)) ?? {};
+      const catalog = canonicalCatalog(conf.root, project);
+      return json(
+        res,
+        200,
+        reconcileActiveCustomAgents({
+          root: conf.root,
+          dataDir: data,
+          projectId: project,
+          catalog,
+          confirm: payload.confirm === true,
+          projectToHostAgentsDir: payload.projectToHostAgentsDir !== false,
+          preserveCustomizations: payload.preserveCustomizations !== false
+        })
+      );
     }
     if((req.method==='GET'&&u.pathname==='/api/v1/diagnostics/report')||(req.method==='POST'&&u.pathname==='/api/v1/diagnostics/probe')){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local registered project required',403);
