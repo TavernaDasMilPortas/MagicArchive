@@ -1,14 +1,19 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { INLINE_DECISION_KINDS } from '../native-interaction/surface-router.mjs';
 import { MCP_APP_MIME_TYPE } from '../native-interaction/ui-bundle-builder.mjs';
 
 const repoRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const DEFAULT_AUX_HTML_PATH = join(repoRoot, 'packages', 'mcp-server', 'rc6-aux-pane.html');
+const DEFAULT_INLINE_HTML_PATH = join(repoRoot, 'packages', 'mcp-server', 'rc6-inline-card.html');
 
 export const RC6_AUX_PANE_URI = 'ui://magicarchive/rc6-aux-pane.html';
+export const RC6_INLINE_CARD_URI = 'ui://magicarchive/rc6-inline-card.html';
 export const RC6_AUX_TOOL_NAMES = ['open_magicarchive_panel'];
 export const RC6_APP_ONLY_TOOL_NAMES = ['rc6_aux_pane_hydrate', 'rc6_aux_pane_action'];
+export const RC6_INLINE_TOOL_NAMES = ['present_inline_decision'];
+export const RC6_INLINE_APP_ONLY_TOOL_NAMES = ['rc6_inline_submit_decision', 'rc6_inline_get_status'];
 
 const VALID_TABS = new Set([
   'desk',
@@ -389,5 +394,235 @@ export async function handleRc6AuxPaneAction(
       tone,
       state: hydrated.structuredContent
     }
+  };
+}
+
+export function rc6InlineCardTools(projectId = null) {
+  const projectProp = {
+    type: 'string',
+    ...(projectId ? { enum: [projectId] } : {}),
+    description: 'Identificador do projeto autorizado.'
+  };
+  return [
+    {
+      name: 'present_inline_decision',
+      title: 'MagicArchive · Cartão de Decisão Inline',
+      description:
+        'NIC-01: Persiste a solicitação no Core e apresenta um cartão interativo no Inline Chat. Deve ser SEMPRE a última chamada de ferramenta do turno; encerre o turno após chamá-la.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          expectedProjectId: projectProp,
+          interactionId: { type: 'string', description: 'ID existente para reidratar uma interação já persistida.' },
+          idempotencyKey: { type: 'string', description: 'Chave idempotente para criação da solicitação.' },
+          kind: {
+            type: 'string',
+            enum: [...INLINE_DECISION_KINDS],
+            description: 'Categoria da decisão humana pontual.'
+          },
+          riskTier: { type: 'string', enum: ['R0', 'R1', 'R2', 'R3', 'R4'] },
+          missionId: { type: 'string' },
+          proposalRevision: { type: 'integer', minimum: 1 },
+          title: { type: 'string' },
+          message: { type: 'string' },
+          payload: { type: 'object' },
+          mandatory: { type: 'boolean' },
+          ttlMs: { type: 'integer', minimum: 1000 }
+        },
+        additionalProperties: false
+      },
+      _meta: {
+        ui: {
+          resourceUri: RC6_INLINE_CARD_URI
+        },
+        nic01: {
+          mustBeLastToolCall: true,
+          persistBeforePresent: true,
+          endTurnAfterPresent: true
+        }
+      }
+    }
+  ];
+}
+
+export function rc6InlineAppOnlyTools(projectId = null) {
+  const appMeta = { ui: { visibility: ['app'] } };
+  const projectProp = {
+    type: 'string',
+    ...(projectId ? { enum: [projectId] } : {}),
+    description: 'Identificador opcional do projeto autorizado.'
+  };
+  return [
+    {
+      name: 'rc6_inline_submit_decision',
+      title: 'Submeter decisão do cartão Inline RC6',
+      description: 'App-only tool para persistir aprovação, recusa ou solicitação de ajustes no Core.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          expectedProjectId: projectProp,
+          interactionId: { type: 'string' },
+          decision: { type: 'string', enum: ['approved', 'rejected'] },
+          note: { type: 'string' },
+          expectedRevision: { type: 'integer', minimum: 1 },
+          expectedProposalHash: { type: 'string' }
+        },
+        required: ['interactionId', 'decision'],
+        additionalProperties: false
+      },
+      _meta: appMeta
+    },
+    {
+      name: 'rc6_inline_get_status',
+      title: 'Reidratar decisão do cartão Inline RC6',
+      description: 'App-only tool para ler o estado atualizado persistido da interação no Core.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          expectedProjectId: projectProp,
+          interactionId: { type: 'string' }
+        },
+        required: ['interactionId'],
+        additionalProperties: false
+      },
+      _meta: appMeta
+    }
+  ];
+}
+
+export function rc6InlineCardResource() {
+  return {
+    uri: RC6_INLINE_CARD_URI,
+    name: 'MagicArchive · Cartão Inline Chat (RC6)',
+    description: 'Aplicação single-file MCP Apps para decisões interativas no Inline Chat (NIC-01)',
+    mimeType: MCP_APP_MIME_TYPE,
+    _meta: { ui: { prefersBorder: true } }
+  };
+}
+
+export function readRc6InlineCardResource({ htmlPath = DEFAULT_INLINE_HTML_PATH } = {}) {
+  if (!existsSync(htmlPath)) {
+    throw Error(`RC6_INLINE_CARD_HTML_MISSING: run node scripts/build-rc6-mcp-apps.mjs (${htmlPath})`);
+  }
+  const html = readFileSync(htmlPath, 'utf8');
+  return {
+    contents: [
+      {
+        uri: RC6_INLINE_CARD_URI,
+        mimeType: MCP_APP_MIME_TYPE,
+        text: html,
+        _meta: { ui: { prefersBorder: true } }
+      }
+    ]
+  };
+}
+
+export async function handlePresentInlineDecision(
+  args = {},
+  { projectId = null, callCoreApi = null } = {}
+) {
+  if (!projectId || !callCoreApi) {
+    throw Error('PROJECT_AUTHORIZATION_REQUIRED_FOR_INLINE_CARD');
+  }
+  const q = `?project=${encodeURIComponent(projectId)}`;
+
+  let interaction = null;
+  let created = false;
+  if (args?.interactionId && !args?.kind) {
+    const existing = await callCoreApi(
+      `/api/v1/interactions/${encodeURIComponent(String(args.interactionId))}${q}`
+    );
+    interaction = existing?.interaction ?? existing;
+  } else {
+    if (!args?.kind || !INLINE_DECISION_KINDS.has(args.kind)) {
+      throw Error(`INVALID_INLINE_DECISION_KIND: ${String(args?.kind ?? '')}`);
+    }
+    const body = {
+      idempotencyKey:
+        typeof args.idempotencyKey === 'string' && args.idempotencyKey.trim()
+          ? args.idempotencyKey.trim()
+          : `inline-${args.kind}-${Date.now()}`,
+      kind: args.kind,
+      riskTier: args.riskTier ?? 'R2',
+      ...(args.missionId ? { missionId: args.missionId } : {}),
+      proposalRevision: Number(args.proposalRevision ?? 1),
+      title: typeof args.title === 'string' && args.title.trim() ? args.title.trim() : `Decisão: ${args.kind}`,
+      message: typeof args.message === 'string' ? args.message : '',
+      payload: args.payload && typeof args.payload === 'object' ? args.payload : {},
+      mandatory: args.mandatory !== false,
+      ...(args.ttlMs ? { ttlMs: Number(args.ttlMs) } : {})
+    };
+    const res = await callCoreApi(`/api/v1/interactions${q}`, body);
+    interaction = res.interaction;
+    created = Boolean(res.created);
+  }
+
+  return {
+    content: [
+      {
+        type: 'text',
+        text: `NIC-01: Solicitação '${interaction.title}' persistida (${interaction.interactionId}, estado: ${interaction.state}). Encerre o turno agora sem chamar outras ferramentas para manter o cartão visível ao usuário.`
+      }
+    ],
+    structuredContent: {
+      interaction,
+      created,
+      requiresLocalConfirmation: interaction.state === 'awaiting_local_authorization',
+      nic01: {
+        mustBeLastToolCall: true,
+        persistedBeforePresent: true,
+        endTurnNow: true,
+        sendMessageAdvisoryOnly: true
+      }
+    }
+  };
+}
+
+export async function handleRc6InlineSubmitDecision(
+  args = {},
+  { projectId = null, callCoreApi = null } = {}
+) {
+  if (!projectId || !callCoreApi) {
+    throw Error('PROJECT_AUTHORIZATION_REQUIRED_FOR_INLINE_SUBMIT');
+  }
+  const iid = String(args?.interactionId ?? '').trim();
+  if (!iid) throw Error('INTERACTION_ID_REQUIRED');
+  const q = `?project=${encodeURIComponent(projectId)}`;
+  const sub = await callCoreApi(`/api/v1/interactions/${encodeURIComponent(iid)}/submit${q}`, {
+    decision: args.decision,
+    ...(typeof args.note === 'string' ? { note: args.note } : {}),
+    ...(args.expectedRevision !== undefined ? { expectedRevision: Number(args.expectedRevision) } : {}),
+    ...(args.expectedProposalHash ? { expectedProposalHash: String(args.expectedProposalHash) } : {}),
+    source: 'mcp_app_ui'
+  });
+
+  return {
+    content: [
+      {
+        type: 'text',
+        text: sub.requiresLocalConfirmation
+          ? `Decisão registrada na interface (${iid}); aguardando confirmação local autenticada para efetivar.`
+          : `Decisão '${args.decision}' persistida no Core (${iid}).`
+      }
+    ],
+    structuredContent: sub
+  };
+}
+
+export async function handleRc6InlineGetStatus(
+  args = {},
+  { projectId = null, callCoreApi = null } = {}
+) {
+  if (!projectId || !callCoreApi) {
+    throw Error('PROJECT_AUTHORIZATION_REQUIRED_FOR_INLINE_STATUS');
+  }
+  const iid = String(args?.interactionId ?? '').trim();
+  if (!iid) throw Error('INTERACTION_ID_REQUIRED');
+  const q = `?project=${encodeURIComponent(projectId)}`;
+  const data = await callCoreApi(`/api/v1/interactions/${encodeURIComponent(iid)}${q}`);
+  const interaction = data?.interaction ?? data;
+  return {
+    content: [{ type: 'text', text: `Estado atual de ${iid}: ${interaction.state}` }],
+    structuredContent: { interaction }
   };
 }

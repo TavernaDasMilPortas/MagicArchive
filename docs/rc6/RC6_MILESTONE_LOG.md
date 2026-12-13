@@ -172,6 +172,31 @@
 - `npm.cmd --prefix apps/dashboard run typecheck`: `tsc --noEmit` concluído com código 0.
 - `node --test tests/rc6-4-aux-pane-ui.test.mjs tests/rc6-3-reconciliation.test.mjs tests/rc6-2-native-interaction.test.mjs tests/rc5-connectivity.test.mjs`: **12/12 testes aprovados**.
 
+---
+
+## Marco RC6.5 — Inline Chat (NIC-01)
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento, typecheck e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Cartão interativo single-file MCP Apps (`@modelcontextprotocol/ext-apps@2.0.4`, CSP estrito `default-src 'none'`) para todos os 10 cenários pontuais (`project_consent`, `mission_approval`, `critical_operation`, `human_homologation`, `adjustment_request`, `knowledge_approval`, `mage_ascension`, `contract_change`, `git_sync`, `conflict_resolution`).
+- Enforcement estrutural do contrato **NIC-01**:
+  - `present_inline_decision` persiste a solicitação no Core (`POST /api/v1/interactions`) ANTES de retornar o cartão (`nic01.persistedBeforePresent === true`, `nic01.mustBeLastToolCall === true`, `nic01.endTurnNow === true`).
+  - Superfície exclusivamente inline (`_meta.ui.resourceUri: 'ui://magicarchive/rc6-inline-card.html'`, sem `aux_pane`).
+  - Prevenção de cliques duplicados e idempotência por `idempotencyKey`.
+  - Suporte completo a `Aprovar`, `Recusar` e `Solicitar Ajustes` com observação e reidratação a partir do Core (`rc6_inline_get_status`).
+  - `app.sendMessage` tratado exclusivamente como notificação auxiliar não fatal; separação rigorosa entre `visibility: ['app']` (`rc6_inline_submit_decision`) e confirmação local autenticada obrigatória em R2/R3/R4 (`awaiting_local_authorization` até `/authorize` por `local_user`).
+
+### 2. Implementação Realizada
+- `apps/dashboard/src/rc6/inline-card-app.ts`: UI Inline Chat com registro dos handlers antes de `app.connect()`, catálogo dos 10 cenários, bloqueio pós-decisão e aviso de confirmação local R2/R3/R4.
+- `scripts/build-rc6-mcp-apps.mjs`: helper unificado `buildRc6Bundle`, `buildRc6InlineCardHtml()` e `buildAllRc6Apps()` gerando `packages/mcp-server/rc6-inline-card.html` (`519.738` bytes).
+- `packages/mcp-server/rc6-apps.mjs` & `packages/mcp-server/pilot-app-bridge.mjs`: exposição de `present_inline_decision`, `rc6_inline_submit_decision`, `rc6_inline_get_status` e recurso `ui://magicarchive/rc6-inline-card.html`.
+
+### 3. Testes Executados e Evidências
+- `node scripts/build-rc6-mcp-apps.mjs` & `npm.cmd --prefix apps/dashboard run typecheck`: bundles compilados e `tsc --noEmit` aprovado com código 0.
+- `node --test tests/rc6-5-inline-chat-nic01.test.mjs tests/rc6-4-aux-pane-ui.test.mjs tests/rc6-2-native-interaction.test.mjs`: **10/10 testes aprovados**.
+
+
 
 
 

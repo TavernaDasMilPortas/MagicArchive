@@ -16,18 +16,16 @@ async function loadEsbuild() {
   return req('esbuild');
 }
 
-export async function buildRc6AuxPaneHtml({
-  outputPath = join(repoRoot, 'packages', 'mcp-server', 'rc6-aux-pane.html')
-} = {}) {
+async function buildRc6Bundle({ entryFile, title, outputPath }) {
   const esbuildModule = await loadEsbuild();
-  const entryPoint = join(dashboardDir, 'src', 'rc6', 'aux-pane-app.ts');
+  const entryPoint = join(dashboardDir, 'src', 'rc6', entryFile);
   const cssPath = join(dashboardDir, 'src', 'rc6', 'design-system.css');
 
   const scriptCode = await bundleClientScript({ entryPoint, esbuildModule });
   const css = readFileSync(cssPath, 'utf8');
 
   const built = buildSingleFileHtml({
-    title: 'MagicArchive · Mesa do Arquimago (RC6)',
+    title,
     css,
     bodyHtml: '<div id="ma-root"></div>',
     scriptCode
@@ -41,7 +39,33 @@ export async function buildRc6AuxPaneHtml({
   };
 }
 
+export async function buildRc6AuxPaneHtml({
+  outputPath = join(repoRoot, 'packages', 'mcp-server', 'rc6-aux-pane.html')
+} = {}) {
+  return buildRc6Bundle({
+    entryFile: 'aux-pane-app.ts',
+    title: 'MagicArchive · Mesa do Arquimago (RC6)',
+    outputPath
+  });
+}
+
+export async function buildRc6InlineCardHtml({
+  outputPath = join(repoRoot, 'packages', 'mcp-server', 'rc6-inline-card.html')
+} = {}) {
+  return buildRc6Bundle({
+    entryFile: 'inline-card-app.ts',
+    title: 'MagicArchive · Decisão Interativa (RC6)',
+    outputPath
+  });
+}
+
+export async function buildAllRc6Apps() {
+  const auxPane = await buildRc6AuxPaneHtml();
+  const inlineCard = await buildRc6InlineCardHtml();
+  return { auxPane, inlineCard };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
-  const res = await buildRc6AuxPaneHtml();
+  const res = await buildAllRc6Apps();
   console.log(JSON.stringify({ ok: true, ...res }, null, 2));
 }
