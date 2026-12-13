@@ -1,9 +1,11 @@
+import {projectNotes} from './project-notes.mjs';
 import {runLibraryTransfer} from './library-transfer.mjs';
 import {argumentsFor} from './library-transfer-request.mjs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export function runNativeTransfer(input){
+ if(['project-list','project-preview','project-write'].includes(input?.action))return projectNotes(input);
  const {argv,...options}=argumentsFor(input);
  const result=runLibraryTransfer(argv,options);
  if(input.action==='export')return {action:'export',target:result.target,bundleManifest:result.bundleManifest,inventory:{databases:result.libraryManifest.databases.length,files:result.libraryManifest.files.length,bytes:result.libraryManifest.bytes,limitations:result.libraryManifest.limitations},sourcePreserved:true};
