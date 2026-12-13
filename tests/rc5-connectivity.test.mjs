@@ -75,3 +75,24 @@ test('missing optional sources preserve the actual foundation stage',async()=>{
   assert.equal(result.structuredContent.stage,'completed');
   assert.deepEqual(result.structuredContent.missingSources,['catalog','specialists']);
 });
+
+test('one host handshake after interruption, without replaying a failed operation',async()=>{
+  const {McpAppTransport}=await import('../apps/dashboard/src/transport/index.ts');
+  const sent=[];
+  let receive;
+  const parent={postMessage(message){
+    if(message.id===undefined)return;
+    sent.push(message.params?.name??message.method);
+    const reply=message.params?.name==='mutate'?{error:{message:'lost'}}:{result:{}};
+    queueMicrotask(()=>receive({source:parent,data:{id:message.id,jsonrpc:'2.0',...reply}}));
+  }};
+  const targetWindow={parent,addEventListener(_,fn){receive=fn},removeEventListener(){}};
+  const transport=new McpAppTransport({targetWindow});
+  try{
+    await transport.initialize();
+    await assert.rejects(transport.callTool('mutate'),/lost/);
+    await Promise.all([transport.callTool('readA'),transport.callTool('readB')]);
+    assert.deepEqual(sent,['ui/initialize','mutate','ui/initialize','readA','readB']);
+    assert.equal(transport.state,'ready');
+  }finally{transport.dispose();}
+});
