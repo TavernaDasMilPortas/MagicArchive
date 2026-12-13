@@ -90,7 +90,15 @@ namespace MagicArchive.Setup
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (opts.ContainsKey("advanced-workbench")) Application.Run(new AdvancedLocalForm(opts));
-            else if (opts.ContainsKey("library-transfer")) Application.Run(new LibraryTransferForm(opts));
+            else if (opts.ContainsKey("library-transfer")){
+                using(var transfer=new LibraryTransferForm(opts)){
+                    if(transfer.ShowDialog()==DialogResult.OK&&transfer.ImportedPath!=null){
+                        opts.Remove("library-transfer");
+                        opts["data"]=transfer.ImportedPath;
+                        Application.Run(new SetupMainForm(opts));
+                    }
+                }
+            }
             else Application.Run(new SetupMainForm(opts));
             return 0;
         }

@@ -144,8 +144,8 @@ export function ArcaneShell({baseUrl,token,projectId,transport:provided,onLegacy
     {active&&pin&&transport.current&&loc.page==='extras'&&<ExtrasWorkbench key={pin} projectId={pin} transport={transport.current} refreshToken={stamp}/>}
     {active&&pin&&transport.current&&loc.page==='chronicle'&&<ChronicleWorkbench key={pin} projectId={pin} transport={transport.current}/>}
 
+    {pin&&transport.current&&loc.page==='library'&&<MaintenanceWorkbench key={pin+':transfer'} projectId={pin} transport={transport.current} section="transfer"/>}
     {active&&pin&&transport.current&&loc.page==='library'&&<LibraryWorkbench key={pin} projectId={pin} transport={transport.current} refreshToken={stamp} initialQuery={loc.libraryQuery??''}/>}
-    {pin&&transport.current&&loc.page==='library'&&<details><summary>Transferir ou recuperar a biblioteca</summary><MaintenanceWorkbench key={pin+':transfer'} projectId={pin} transport={transport.current} section="transfer"/></details>}
     {active&&pin&&transport.current&&learningPage&&<LearningWorkbench missions={desk?.missions.items} key={pin+':'+loc.page} projectId={pin} transport={transport.current} section={loc.page==='tools'?'forge':'academy'} initialTab={loc.page==='evolution'?'curation':undefined} onChanged={()=>setStamp(n=>n+1)}/>}
     {active&&pin&&transport.current&&loc.page==='foundation'&&<FoundationWorkbench key={pin} projectId={pin} transport={transport.current}/>}
     {active&&pin&&transport.current&&loc.page==='missions'&&!detail&&<ExpeditionPanel mages={desk?.guild.items} key={pin+':'+(loc.missionId??'new')} projectId={pin} missionId={loc.missionId} transport={transport.current} onChanged={()=>setStamp(n=>n+1)} onSelect={id=>go({page:'missions',missionId:id})}/>}
