@@ -83,6 +83,7 @@ export async function bundleClientScript({ entryPoint, esbuildModule = null } = 
     bundle: true,
     format: 'iife',
     target: 'es2022',
+    charset: 'utf8',
     minify: true,
     write: false
   });

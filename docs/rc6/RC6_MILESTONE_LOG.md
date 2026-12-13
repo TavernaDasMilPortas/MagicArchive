@@ -150,5 +150,28 @@
 ### 3. Testes Executados e Evidências
 - `node --test tests/rc6-3-reconciliation.test.mjs tests/rc6-2-native-interaction.test.mjs tests/rc6-1-install-auth.test.mjs tests/v6-n1-operation-inventory.test.mjs`: **11/11 testes aprovados** (cenário equivalente ao Fragmentos com Fundação preservada e 6 artífices intactos, detecção das 9 dimensões incluindo Unity `6000.0.23f1` e Git, bloqueio `403` para mutação sensível via agente, idempotência na preparação de consentimentos e inicialização de identidade portátil, e operação não bloqueante em projeto sem Unity).
 
+---
+
+## Marco RC6.4 — Redesign Profissional de UX/UI (`aux_pane`)
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento, typecheck e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Design system consistente da Guilda Arcana (`docs/rc6/RC6_DESIGN_SYSTEM.md` e `apps/dashboard/src/rc6/design-system.css`) com adaptação automática às variáveis do host.
+- Aplicação única persistente em `aux_pane` (`open_magicarchive_panel`, parâmetros opcionais) construída com `@modelcontextprotocol/ext-apps@2.0.4` + `esbuild` single-file HTML (`529.431` bytes, CSP estrito `default-src 'none'`).
+- Todas as 9 áreas integradas em navegação por abas acessível (`role="tablist"`, `role="tab"`, `role="tabpanel"`, `aria-live="polite"`, `:focus-visible`): Mesa do Arquimago, Biblioteca Arcana, Academia, Conselho, Forja, Observatório, Configurações (com avançadas recolhidas em `<details>`), Diagnóstico (com ação corretiva inline) e Recuperação.
+- Zero visualizadores de JSON cru no fluxo principal; zero dependência cotidiana do dashboard legado (mantido apenas como contingência autenticada).
+
+### 2. Implementação Realizada
+- `apps/dashboard/package.json` & `apps/dashboard/package-lock.json`: adicionados `@modelcontextprotocol/ext-apps@2.0.4`, `zod@^4.2.0` e `esbuild@^0.25.0`.
+- `docs/rc6/RC6_DESIGN_SYSTEM.md`, `apps/dashboard/src/rc6/design-system.css`, `apps/dashboard/src/rc6/aux-pane-app.ts`.
+- `scripts/build-rc6-mcp-apps.mjs`, `packages/mcp-server/rc6-aux-pane.html`, `packages/mcp-server/rc6-apps.mjs` e integração em `packages/mcp-server/pilot-app-bridge.mjs` e `packages/mcp-server/core-client.mjs`.
+
+### 3. Testes Executados e Evidências
+- `node scripts/build-rc6-mcp-apps.mjs`: gerado `packages/mcp-server/rc6-aux-pane.html` (`529431` bytes, `text/html;profile=mcp-app`).
+- `npm.cmd --prefix apps/dashboard run typecheck`: `tsc --noEmit` concluído com código 0.
+- `node --test tests/rc6-4-aux-pane-ui.test.mjs tests/rc6-3-reconciliation.test.mjs tests/rc6-2-native-interaction.test.mjs tests/rc5-connectivity.test.mjs`: **12/12 testes aprovados**.
+
+
 
 

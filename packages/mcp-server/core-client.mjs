@@ -339,5 +339,5 @@ export function createCoreToolCaller(config, {
     }
   }
 
-  return { call, diagnosticOnly, assertDiagnosticLifetime, base, diagnosticNames };
+  return { call, api, diagnosticOnly, assertDiagnosticLifetime, base, diagnosticNames };
 }

@@ -35,6 +35,17 @@ import {
   PORTAL_TOOL_NAMES,
   APP_ONLY_PORTAL_TOOL_NAMES
 } from './native-portal.mjs';
+import {
+  RC6_AUX_PANE_URI,
+  RC6_AUX_TOOL_NAMES,
+  RC6_APP_ONLY_TOOL_NAMES,
+  rc6AuxPaneTools,
+  rc6AppOnlyTools,
+  rc6AuxPaneResource,
+  readRc6AuxPaneResource,
+  handleRc6AuxPaneHydrate,
+  handleRc6AuxPaneAction
+} from './rc6-apps.mjs';
 import { validateNativeHandshake, negotiatePortalCapability } from '../adapter-antigravity/native-handshake.mjs';
 
 const install = fileURLToPath(new URL('../..', import.meta.url));
@@ -139,7 +150,9 @@ export function bridgeTools(persistentReceipt = process.env.MAGICARCHIVE_PERSIST
           description,
           inputSchema: { ...schema, properties: { ...schema.properties, expectedProjectId: selector }, required: [...schema.required, 'expectedProjectId'] }
         })),
-      ...bootstrapPortalTools()
+      ...bootstrapPortalTools(),
+      ...rc6AuxPaneTools(),
+      ...rc6AppOnlyTools()
     ];
   }
 
@@ -155,7 +168,7 @@ export function bridgeTools(persistentReceipt = process.env.MAGICARCHIVE_PERSIST
       description,
       inputSchema: { ...schema, properties: { ...schema.properties, [key]: selector }, required: [...schema.required, key] }
     })),
-    ...(pinned ? [...portalTools(pinned), ...appOnlyPortalTools(pinned)] : [])
+    ...(pinned ? [...portalTools(pinned), ...appOnlyPortalTools(pinned), ...rc6AuxPaneTools(pinned), ...rc6AppOnlyTools(pinned)] : [])
   ];
 }
 
@@ -849,6 +862,38 @@ export async function bridgeCallAsync(name, args, {
     }
   }
 
+  if (RC6_AUX_TOOL_NAMES.includes(name) || RC6_APP_ONLY_TOOL_NAMES.includes(name)) {
+    let targetProjectId = typeof args?.expectedProjectId === 'string' && args.expectedProjectId.trim() ? args.expectedProjectId.trim() : null;
+    const projects = bootstrapDataDir && !persistentReceipt ? listAuthorizedProjects(bootstrapDataDir).items : [];
+    if (!targetProjectId && persistentReceipt) {
+      targetProjectId = publicPinnedProject(persistentReceipt, opts);
+    } else if (!targetProjectId && projects.length === 1) {
+      targetProjectId = projects[0].projectId;
+    }
+
+    let callCoreApi = null;
+    let projectLabel = null;
+    if (targetProjectId) {
+      let pilot = null;
+      if (bootstrapDataDir && !persistentReceipt) {
+        pilot = resolveAuthorizedProject(targetProjectId, { dataDir: bootstrapDataDir });
+        await ensureActivatedCoreReady({ installRoot, dataDir: bootstrapDataDir, port: pilot.port, config: pilot.config });
+      } else if (persistentReceipt) {
+        pilot = resolvePersistentAppBinding(persistentReceipt, targetProjectId, { installRoot, dataParent, verify });
+      }
+      if (pilot) {
+        const caller = getCachedCaller(pilot);
+        callCoreApi = (path, body) => caller.api(path, body);
+        projectLabel = projects.find(p => p.projectId === targetProjectId)?.label ?? targetProjectId;
+      }
+    }
+
+    if (name === 'rc6_aux_pane_action') {
+      return handleRc6AuxPaneAction(args, { projectId: targetProjectId, projectLabel, projects, callCoreApi });
+    }
+    return handleRc6AuxPaneHydrate(args, { projectId: targetProjectId, projectLabel, projects, callCoreApi });
+  }
+
   if (PORTAL_TOOL_NAMES.includes(name)) {
     if (bootstrapDataDir && !persistentReceipt) {
       const requestedProjectId = typeof args?.expectedProjectId === 'string' && args.expectedProjectId.trim()
@@ -1017,7 +1062,7 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
         result = {};
         break;
       case 'tools/list':
-        result = { tools: bridgeTools().filter(t=>!session||session.portalNegotiated||(!PORTAL_TOOL_NAMES.includes(t.name)&&!APP_ONLY_PORTAL_TOOL_NAMES.includes(t.name))).map(t=>{
+        result = { tools: bridgeTools().filter(t=>!session||session.portalNegotiated||(!PORTAL_TOOL_NAMES.includes(t.name)&&!APP_ONLY_PORTAL_TOOL_NAMES.includes(t.name)&&!RC6_AUX_TOOL_NAMES.includes(t.name)&&!RC6_APP_ONLY_TOOL_NAMES.includes(t.name))).map(t=>{
           // Inline is the standard UI; use Antigravity entrypoints only when
           // explicitly offered. Retain complete tool schema and resource URI.
           if(!session||!t._meta?.['com.google.antigravity/ui'])return t;
@@ -1027,15 +1072,15 @@ export async function dispatchBridgeJsonRpc(m, session = null) {
         }) };
         break;
       case 'resources/list':
-        result = { resources: resourcesAvailableNow() && (!session||session.portalNegotiated) ? [portalResource()] : [] };
+        result = { resources: resourcesAvailableNow() && (!session||session.portalNegotiated) ? [portalResource(), rc6AuxPaneResource()] : [] };
         break;
       case 'resources/read':
         if (!resourcesAvailableNow()||(session&&!session.portalNegotiated)) throw Error('PORTAL_CAPABILITY_UNAVAILABLE');
-        result = portalRead(m.params?.uri);
+        result = m.params?.uri === RC6_AUX_PANE_URI ? readRc6AuxPaneResource() : portalRead(m.params?.uri);
         break;
       case 'tools/call':
         try {
-          if(session&&!session.portalNegotiated&&(PORTAL_TOOL_NAMES.includes(m.params?.name)||APP_ONLY_PORTAL_TOOL_NAMES.includes(m.params?.name)))throw Error('PORTAL_CAPABILITY_UNAVAILABLE');
+          if(session&&!session.portalNegotiated&&(PORTAL_TOOL_NAMES.includes(m.params?.name)||APP_ONLY_PORTAL_TOOL_NAMES.includes(m.params?.name)||RC6_AUX_TOOL_NAMES.includes(m.params?.name)||RC6_APP_ONLY_TOOL_NAMES.includes(m.params?.name)))throw Error('PORTAL_CAPABILITY_UNAVAILABLE');
           result = await bridgeCallAsync(m.params?.name, m.params?.arguments);
           if(['request_domain_decision_intent','request_task_authority_intent'].includes(m.params?.name)&&!result.isError){
             // Only a successful, authenticated request can surface a trusted decision.
