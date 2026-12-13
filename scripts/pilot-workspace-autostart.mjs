@@ -27,15 +27,15 @@ export function setWorkspaceAutostart(receiptPath,{confirm=false,enabled=true,..
  else if(existsSync(path))unlinkSync(path);
  return {enabled,projectId:p.projectId,hostDiscovery:'not_tested'};
 }
-export async function verifyLocalPilotCore(c,lock,{fetcher=fetch}={}){
+export async function verifyLocalPilotCore(c,lock,{fetcher=fetch,onFailure=()=>{}}={}){
  if(!lock||!['live','live_identity_unverified'].includes(lock.status)||lock.port!==c.port||typeof lock.bootId!=='string')return false;
  const nonce=randomBytes(32).toString('hex');
  try{
    const r=await fetcher('http://127.0.0.1:'+c.port+'/api/companion/local-proof?project='+encodeURIComponent(c.projectId)+'&nonce='+nonce,{redirect:'error',signal:AbortSignal.timeout(1200)});
-   if(!r.ok)return false;
+   if(!r.ok){onFailure([401,403].includes(r.status)?'CORE_AUTH_FAILED':r.status>=500?'CORE_TEMPORARY':'CORE_IDENTITY_UNVERIFIED');return false;}
    const j=await r.json(),expected=companionProof(c.token,{nonce,projectId:c.projectId,sourceCommit:c.sourceCommit,port:c.port,bootId:lock.bootId});
    return typeof j.proof==='string'&&/^[a-f0-9]{64}$/.test(j.proof)&&timingSafeEqual(Buffer.from(j.proof,'hex'),Buffer.from(expected,'hex'));
- }catch{return false;}
+ }catch(e){onFailure(e.name==='TimeoutError'?'CORE_TIMEOUT':e.cause?.code==='ECONNREFUSED'?'CORE_UNREACHABLE':'CORE_IDENTITY_UNVERIFIED');return false;}
 }
 // Only an explicitly authorized, verified disposable pilot can launch its
 // own local process. No global workspace guessing and no foreign process kill.

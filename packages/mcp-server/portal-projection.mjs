@@ -215,7 +215,7 @@ export async function portalSnapshotAsync(args, pinned, callAsync, surface = 'op
   };
 
   const [catalogRes, statusRes, specialistsRes, findingsRes] = await Promise.all([
-    callAsync('get_catalog', selector),
+    callAsync('get_catalog', selector).catch(()=>null),
     callAsync('get_foundation_status', selector),
     callAsync('get_foundation_section', { ...selector, section: 'specialists', limit: 64 }).catch(() => null),
     surface === 'open_arcane_foundation'
@@ -223,10 +223,14 @@ export async function portalSnapshotAsync(args, pinned, callAsync, surface = 'op
       : Promise.resolve(null)
   ]);
 
-  const catalog = parse(catalogRes);
+  const missing=[];
+  function optional(res,name){
+    try {return parse(res);}catch{missing.push(name);return null;}
+  }
+  const catalog = optional(catalogRes,'catalog')??{};
   const status = parse(statusRes);
-  const specialistsPage = specialistsRes && !specialistsRes.isError ? parse(specialistsRes) : null;
-  const findingsPage = findingsRes && !findingsRes.isError ? parse(findingsRes) : null;
+  const specialistsPage = optional(specialistsRes,'specialists');
+  const findingsPage = surface==='open_arcane_foundation'?optional(findingsRes,'findings'):null;
   const { data, agents } = buildPortalData(pinned, surface, binding, { catalog, status, specialistsPage, findingsPage });
 
   if (surface === 'open_arcane_library') {
@@ -297,6 +301,10 @@ export async function portalSnapshotAsync(args, pinned, callAsync, surface = 'op
     data.tools = await readAsync('list_engineering_tools', {}, v => mapList(v, m => ({ id: text(m.toolId), version: number(m.version), state: text(m.state), packageHash: text(m.packageHash, 64), executionAuthorized: false })));
   }
 
+  for(const [key,source] of Object.entries(data)){
+    if(source?.reason==='source_unavailable')missing.push(key);
+  }
+  if(missing.length)data.missingSources=missing;
   return {
     content: [{ type: 'text', text: 'Biblioteca Arcana: ' + pinned + '; Fundação ' + data.stage + '; ' + agents.length + ' definições no catálogo e ' + data.proposalCount + ' especialistas propostos. Somente leitura; identidade do workspace não verificada.' }],
     structuredContent: data

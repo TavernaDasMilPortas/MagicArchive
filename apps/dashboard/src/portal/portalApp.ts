@@ -13,6 +13,7 @@ export type PortalSurface =
   | 'open_arcane_forge';
 
 export type PortalUiState =
+  | 'connection_interrupted'
   | 'no_project'
   | 'unregistered'
   | 'awaiting_local_consent'
@@ -28,7 +29,8 @@ export interface ActivationSummaryPayload {
   consentGrantedAt?: string | null;
   configPresent?: boolean;
   setupUiAvailable?: boolean;
-  coreOnline?: boolean;
+  coreOnline?: boolean|null;
+  issue?: string;
   coreError?: string | null;
   localDashboardUrl?: string | null;
   resumeHint?: string | null;
@@ -41,6 +43,7 @@ export interface ActivationSummaryPayload {
 }
 
 export interface PortalPayload {
+  missingSources?:string[];
   scope?: string;
   projectId?: string | null;
   surface?: PortalSurface;
@@ -107,6 +110,7 @@ const STAGES_PT: Record<string, string> = {
 };
 
 const UI_STATE_LABELS: Record<PortalUiState, string> = {
+  connection_interrupted: 'Aguardando conexão',
   no_project: 'Sem projeto vinculado',
   unregistered: 'Projeto não ativado',
   awaiting_local_consent: 'Aguardando consentimento local',
@@ -122,6 +126,7 @@ export function derivePortalUiState(payload: PortalPayload | null, pinnedProject
   if (act === 'unregistered' || act === 'expired' || act === 'revoked') return 'unregistered';
   if (act === 'awaiting_local_consent') return 'awaiting_local_consent';
   if (!payload?.projectId && !pinnedProject) return 'no_project';
+  if(payload?.activation?.issue || payload?.activation?.coreOnline===false)return 'connection_interrupted';
   const stage = payload?.stage ?? 'not_started';
   if (stage === 'completed') return 'library_ready';
   const hasWorld = Boolean(payload?.world?.exists && payload?.world?.tiles?.length);
@@ -953,6 +958,13 @@ export function mountNativeArcanePortal(
     if(external)selectedMissionId=d.selectedMission?.id??null;
     root.dataset.presentation=d.presentation==='inline'?'inline':'full';
     options.onContext?.(d,nextUiState,external);
+    if(nextUiState==='connection_interrupted'){
+      stopConsentPolling();
+      statusConnection.textContent='Atualização interrompida';
+      stageText.textContent='Aguardando dados';
+      roomItems.replaceChildren();
+      return;
+    }
 
     if (nextUiState === 'no_project' || nextUiState === 'unregistered' || nextUiState === 'awaiting_local_consent') {
       renderOnboardingView(d);
@@ -1276,7 +1288,10 @@ export function mountNativeArcanePortal(
       });
       if (!destroyed&&epoch === viewEpoch) {const payload=toolValue(res) as PortalPayload;renderResult(payload);}
     } catch (err) {
-      if (!destroyed&&epoch === viewEpoch) statusError.textContent = err instanceof Error ? err.message : 'Falha ao atualizar sala.';
+      if (!destroyed&&epoch === viewEpoch) {
+        statusError.textContent='Não foi possível atualizar esta sala. Tente novamente.';
+        if(pinnedProject) options.onContext?.({projectId:pinnedProject,surface:targetSurface,activation:{...lastPayload?.activation,status:'consented_active',issue:'unreachable'}},'connection_interrupted',false);
+      }
     }
   }
 

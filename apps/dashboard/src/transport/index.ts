@@ -151,7 +151,12 @@ export class McpAppTransport implements PortalTransport {
     if (next) next();
   }
 
-  async initialize(): Promise<{ hostInfo?: unknown; variables?: HostThemeVariables }> {
+  private connecting?:Promise<{hostInfo?:unknown;variables?:HostThemeVariables}>;
+  initialize(){
+    return this.connecting??=this.handshake().finally(()=>{this.connecting=undefined});
+  }
+
+  private async handshake(): Promise<{ hostInfo?: unknown; variables?: HostThemeVariables }> {
     this.setState('connecting', 'Conectando ao host MCP Apps...');
     try {
       const result = await this.sendRequest<{ hostInfo?: unknown; styles?: { variables?: HostThemeVariables };hostContext?:{styles?:{variables?:HostThemeVariables}} }>('ui/initialize', {
@@ -171,9 +176,10 @@ export class McpAppTransport implements PortalTransport {
   async callTool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T> {
     await this.acquireSlot();
     if(this.disposed){this.releaseSlot();throw Error('Transport encerrado');}
-    const prevState = this._state;
-    if (prevState === 'ready') this.setState('busy', name);
     try {
+      if(this._state==='degraded'||this.connecting)await this.initialize();
+      if(this.disposed)throw Error('Transport encerrado');
+      if(this.state==='ready')this.setState('busy',name);
       const res = await this.sendRequest<T>('tools/call', { name, arguments: args },name==='portal_extras_action'&&args.action==='checkerRun'?Math.max(this.timeoutMs,200000):name==='portal_diagnostic_action'&&args.action!=='report'?Math.max(this.timeoutMs,65000):this.timeoutMs);
       if (this._state === 'busy') this.setState('ready');
       return res;

@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import {createHash} from 'node:crypto';
-import {readLiveServiceLock,inspectOrphanLock,archiveOrphanLock} from '../../scripts/service-lock.mjs';
+import {getServiceLockPath,archiveOrphanLock} from '../../scripts/service-lock.mjs';
 import {verifyLocalPilotCore} from '../../scripts/pilot-workspace-autostart.mjs';
 import {selectPilotPort} from '../../scripts/pilot-port.mjs';
 import { join, resolve } from 'node:path';
@@ -24,7 +24,7 @@ import {
   requestProjectConsentForWorkspace,
   resolveAuthorizedProject
 } from '../../scripts/project-bootstrap.mjs';
-import { computeRuntimeFingerprint } from '../../scripts/setup-runtime.mjs';
+import {Worker} from 'node:worker_threads';
 import {
   portalTools,
   appOnlyPortalTools,
@@ -367,75 +367,115 @@ function validateAppOnlyToolArgs(name, args) {
   return obj;
 }
 
-const coreBootInFlight = new Map();
-
-// Project-secret challenge precedes sending a bearer. Never load the admin token
-// in the MCP bridge. A valid activation is already checked by resolveAuthorizedProject.
-async function ensureActivatedCoreReady({ installRoot, dataDir, port = 47831,config }) {
-  const cfg=readPilotJson(config);
-  const c={...cfg,port,sourceCommit:cfg.sourceCommit??'activated'};
-  if(cfg.port!==undefined&&cfg.port!==port)return {ok:false,error:'CORE_PORT_MISMATCH'};
-  const root=realpathSync.native(installRoot);
-  const fingerprint=computeRuntimeFingerprint(root);
-  async function verified(){
-    const lock=readLiveServiceLock(dataDir);
-    if(!await verifyLocalPilotCore(c,lock))return false;
-    try{
-      const h=await fetch('http://127.0.0.1:'+port+'/api/health/fast',{headers:{Authorization:'Bearer '+c.token},redirect:'error',signal:AbortSignal.timeout(1500)}).then(res=>res.ok?res.json():null);
-      return Boolean(h?.identityVerified===true&&h.bootId===lock.bootId&&h.runtimeFingerprint===fingerprint&&realpathSync.native(h.installRoot)===root);
-    }catch{return false;}
-  }
-  if(await verified())return {ok:true,alreadyRunning:true};
-  if(process.env.MAGICARCHIVE_NO_AUTOSTART_CORE==='1')return {ok:false,error:'CORE_OFFLINE: autostart disabled'};
-  // Concurrent callers share the same startup; only the owner may archive a
-  // proven dead lock. Never remove a live or uncertain lock.
-  const existingBoot=coreBootInFlight.get(resolve(dataDir)+':'+port);
-  if(existingBoot){await existingBoot;return await verified()?{ok:true}:{ok:false,error:'CORE_IDENTITY_UNVERIFIED'};}
-  const orphan=inspectOrphanLock(dataDir);
-  if(orphan.present&&!orphan.canArchive)return {ok:false,error:'CORE_IDENTITY_UNVERIFIED: existing instance not replaced'};
-  if(orphan.canArchive){
-    try{archiveOrphanLock(dataDir,{expectedHash:orphan.hash,confirm:true});}catch{return {ok:false,error:'CORE_LOCK_CHANGED'};}
-  }
-  const key=resolve(dataDir)+':'+port;
-  let pending=coreBootInFlight.get(key);
-  if(!pending){
-    pending=(async()=>{
-      try{
-        await selectPilotPort(port,{allowAlternative:false});
-        const child=spawn(process.execPath,[join(root,'apps/local-service/server.mjs')],{cwd:root,env:{...process.env,MAGICARCHIVE_DATA:dataDir,MAGICARCHIVE_PORT:String(port),MAGICARCHIVE_CONFIG:config},detached:true,stdio:'ignore',windowsHide:true,shell:false});
-        let failed=false;child.once('error',()=>{failed=true});child.unref();
-        for(let i=0;i<60&&!failed;i++){if(await verified())return {ok:true};await new Promise(r=>setTimeout(r,250));}
-        return {ok:false,error:'CORE_STARTUP_NOT_VERIFIED'};
-      }catch(e){return {ok:false,error:e instanceof Error?e.message:'CORE_STARTUP_FAILED'}}
-      finally{coreBootInFlight.delete(key)}
-    })();
-    coreBootInFlight.set(key,pending);
-  }
-  await pending;
-  return await verified()?{ok:true}:{ok:false,error:'CORE_IDENTITY_UNVERIFIED'};
+const checks = new Map(), starts = new Map();
+function singleFlight(map,key,run){
+  if(!map.has(key)) map.set(key,Promise.resolve().then(run).finally(()=>map.delete(key)));
+  return map.get(key);
+}
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function lockVersion(dir){
+  try { return digest(readFileSync(getServiceLockPath(dir),'utf8')); }
+  catch(e){return e.code==='ENOENT'?'absent':'unreadable';}
+}
+function probe(root,dataDir){
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker(new URL('./core-probe.mjs',import.meta.url),{workerData:{root,dataDir},execArgv:[]});
+    worker.once('message',resolve);
+    worker.once('error',reject);
+    worker.once('exit',()=>reject(Error('CORE_PROBE_FAILED')));
+  });
+}
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const fail=error=>({ok:false,error});
+const transient=new Set(['CORE_TIMEOUT','CORE_UNREACHABLE','CORE_TEMPORARY']);
+async function authenticate(c,root,lock,fingerprint,unchanged){
+  let error='CORE_IDENTITY_UNVERIFIED';
+  if(!await verifyLocalPilotCore(c,lock,{onFailure:reason=>{error=reason}}))return fail(error);
+  if(!unchanged())return fail('CORE_IDENTITY_CHANGED');
+  try{
+    const res=await fetch('http://127.0.0.1:'+c.port+'/api/health/fast',{
+      headers:{Authorization:'Bearer '+c.token},redirect:'error',signal:AbortSignal.timeout(2500)
+    });
+    if(!res.ok)return fail([401,403].includes(res.status)?'CORE_AUTH_FAILED':'CORE_TEMPORARY');
+    const h=await res.json();
+    return h?.identityVerified===true && h.bootId===lock.bootId &&
+      h.runtimeFingerprint===fingerprint && realpathSync.native(h.installRoot)===root && unchanged()
+      ? {ok:true} : fail('CORE_IDENTITY_UNVERIFIED');
+  }catch(e){return fail(e.name==='TimeoutError'?'CORE_TIMEOUT':'CORE_IDENTITY_UNVERIFIED');}
 }
 
-function buildCoreOfflinePortalPayload({ surface = 'open_arcane_library', summary, port = 47831, coreError = null, installRoot = install, dataDir = null } = {}) {
+export async function ensureActivatedCoreReady({installRoot,dataDir,port=47831,config}){
+  const root=realpathSync.native(installRoot), dir=realpathSync.native(dataDir);
+  const cfg=readPilotJson(config), version=lockVersion(dir);
+  if(cfg.port!==undefined&&cfg.port!==port)return fail('CORE_PORT_MISMATCH');
+  const c={...cfg,port,sourceCommit:cfg.sourceCommit??'activated'};
+  const disabled=process.env.MAGICARCHIVE_NO_AUTOSTART_CORE==='1';
+  const key=digest([dir,root,port,config,cfg,version,disabled]);
+  const sameConfig=()=>digest(readPilotJson(config))===digest(cfg);
+  return singleFlight(checks,key,async()=>{
+    async function check(){
+      const before=lockVersion(dir);
+      const {lock,fingerprint,orphan}=await probe(root,dir);
+      const unchanged=()=>sameConfig()&&before===lockVersion(dir);
+      if(!unchanged())return fail('CORE_IDENTITY_CHANGED');
+      if(!lock||orphan?.canArchive)return {...fail('CORE_OFFLINE'),orphan};
+      return authenticate(c,root,lock,fingerprint,unchanged);
+    }
+    let result=await check();
+    if(transient.has(result.error)){await delay(180);result=await check();}
+    if(result.error!=='CORE_OFFLINE'||disabled)return result;
+    // Serialize ownership of the port. Each project still proves its own identity.
+    const started=await singleFlight(starts,JSON.stringify([dir,port]),async()=>{
+      if(!sameConfig()||lockVersion(dir)!==version)return false;
+      if(result.orphan)archiveOrphanLock(dir,{expectedHash:result.orphan.hash,confirm:true});
+      await selectPilotPort(port,{allowAlternative:false});
+      const child=spawn(process.execPath,[join(root,'apps/local-service/server.mjs')],{
+        cwd:root,env:{...process.env,MAGICARCHIVE_DATA:dir,MAGICARCHIVE_PORT:String(port),MAGICARCHIVE_CONFIG:config},
+        detached:true,stdio:'ignore',windowsHide:true,shell:false
+      });
+      let failed=false;child.once('error',()=>{failed=true});child.unref();
+      for(let i=0;i<60&&!failed;i++){
+        if(lockVersion(dir)!=='absent')return true;
+        await delay(250);
+      }
+      return false;
+    });
+    if(!started)return fail('CORE_STARTUP_NOT_VERIFIED');
+    for(let i=0;i<4;i++){
+      result=await check();
+      if(!transient.has(result.error))break;
+      await delay(250);
+    }
+    return result;
+  }).catch(()=>fail('CORE_PROBE_FAILED'));
+}
+
+function buildCoreOfflinePortalPayload({ surface = 'open_arcane_library', summary, port = 47831, coreError = null, projection = false, installRoot = install, dataDir = null } = {}) {
   const setupUiAvailable = Boolean(findInstalledSetupExe(installRoot, dataDir));
   const localUrl = `http://127.0.0.1:${port}/`;
   return {
     content: [{
       type: 'text',
-      text: `Biblioteca Arcana: projeto ${summary.projectId} autorizado (${summary.status}), porém Core local offline na porta ${port}.`
+      text: projection ? 'Não foi possível carregar esta sala.' : 'Não foi possível confirmar a conexão local.'
     }],
     structuredContent: {
       scope: 'read_only',
       projectId: summary.projectId,
       surface,
-      stage: 'not_started',
+      stage: 'unknown',
       activation: {
         ...summary,
         status: 'consented_active',
-        coreOnline: false,
+        coreOnline: projection ? true : coreError==='CORE_OFFLINE' ? false : null,
+        issue: projection ? 'projection' : ({
+          CORE_OFFLINE:'offline', CORE_TIMEOUT:'timeout', CORE_AUTH_FAILED:'auth',
+          CORE_UNREACHABLE:'unreachable', CORE_TEMPORARY:'unreachable',
+          CORE_STARTUP_NOT_VERIFIED:'unreachable', CORE_PROBE_FAILED:'probe'
+        }[coreError]??'identity'),
         coreError,
         setupUiAvailable
       },
-      world: { available: false, exists: false },
+      world: { available: false },
       foundation: {},
       investigation: {},
       agents: [],
@@ -483,7 +523,7 @@ async function loadActivatedPortalSnapshot({ surface, summary, verified, snapArg
       surface,
       summary,
       port: verified.port,
-      coreError: err instanceof Error ? err.message : 'PORTAL_SNAPSHOT_FAILED',
+      projection: true, coreError: 'PORTAL_SNAPSHOT_FAILED',
       installRoot: opts.installRoot,
       dataDir
     });

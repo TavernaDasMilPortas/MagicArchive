@@ -38,6 +38,8 @@ export function computeRuntimeFingerprint(runtimeDir) {
     'plugins/antigravity/scripts/observe.mjs',
     'scripts/companion-install.mjs',
     'packages/mcp-server/pilot-app-bridge.mjs',
+    'packages/mcp-server/core-probe.mjs',
+    'scripts/pilot-workspace-autostart.mjs',
     'apps/local-service/services/foundation-job-authority.mjs',
     'scripts/human-intent-local.mjs',
     'apps/local-service/services/policy.mjs',
@@ -233,6 +235,7 @@ export async function installOfficialAgyCli({
 }
 
 export function registerGlobalAntigravityMcp({
+  preferPlugin = false,
   homeDir,
   runtimeDir,
   dataDir
@@ -274,6 +277,27 @@ export function registerGlobalAntigravityMcp({
       MAGICARCHIVE_PLUGIN_DATA: targetData
     }
   };
+
+  if (preferPlugin) {
+    const result = {verified:true, serverKey:'magicarchive_persistent', mode:'plugin'};
+    if (!Object.hasOwn(servers,'magicarchive')) return result;
+    // Retire only our exact, receipted entry. Never overwrite a customized server.
+    const receipt = join(targetData,'global-mcp-install.json');
+    const digest = hash(JSON.stringify(servers.magicarchive));
+    if (digest !== hash(JSON.stringify(desiredEntry)) || !existsSync(receipt)
+        || JSON.parse(readFileSync(receipt,'utf8')).entryHash !== digest) {
+      return {...result,verified:false,conflict:'global_entry_preserved'};
+    }
+    const backupPath = configPath + '.before-plugin-' + hash(existingRaw).slice(0,16);
+    if (!existsSync(backupPath)) writeFileSync(backupPath,existingRaw,{flag:'wx',mode:0o600});
+    if (readFileSync(backupPath,'utf8')!==existingRaw || readFileSync(configPath,'utf8')!==existingRaw)
+      throw Error('GLOBAL_MCP_CONFIG_CHANGED');
+    delete servers.magicarchive;
+    const next=JSON.stringify({...existingObj,mcpServers:servers},null,2)+'\n';
+    writeAtomicUtf8(configPath,next);
+    if(readFileSync(configPath,'utf8')!==next) throw Error('GLOBAL_MCP_VERIFICATION_FAILED');
+    return {...result,backupPath};
+  }
 
   if (Object.hasOwn(servers, 'magicarchive')) {
     const current = servers.magicarchive;
@@ -961,10 +985,12 @@ export async function runPostInstall({
       }
     }
     steps.mcp = registerGlobalAntigravityMcp({
+      preferPlugin: steps.plugin?.verified === true && steps.plugin.pluginEnabled === true,
       homeDir,
       runtimeDir: runtime.target,
       dataDir
     });
+    if(steps.mcp.conflict) partialReasons.push(steps.mcp.conflict);
   }
 
   if (noStartCore) {
