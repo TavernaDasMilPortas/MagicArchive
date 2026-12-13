@@ -277,6 +277,27 @@
 ### 3. Testes Executados e Evidências
 - `node --test tests/rc6-9-forge-unity.test.mjs tests/rc6-8-git-library-sync.test.mjs tests/rc6-4-aux-pane-ui.test.mjs`: **10/10 testes aprovados**.
 
+---
+
+## Marco RC6.10 — Integração do Fluxo de Missão
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Fluxo único natural ponta a ponta sem exigir múltiplos prompts prévios de diagnóstico (`POST /api/v1/rc6/missions/natural-start`): recupera prontidão automática, seleciona especialistas por escopo preservando `guild.archmage`, planeja ondas DAG adaptativas, verifica Unity/Git e cria missão durável + cartão Inline Chat NIC-01 (`mission_approval`).
+- Reflexo automático na Mesa do Arquimago (`open_magicarchive_panel` / `rc6_aux_pane_hydrate`).
+- Apresentação de homologação (`presentHomologation` com `human_homologation` NIC-01), retomada da **mesma missão** após ajustes ou reinício (`resumeOrAdjustMission` com `sameMissionPreserved: true`) sem obrigar repetição de contexto.
+- Arquivamento protegido por autoridade `local_user` (`archiveAndSyncMission`) com consumo único da homologação, captura de conhecimentos/experiências e exportação para a Biblioteca Git portátil.
+
+### 2. Implementação Realizada
+- `apps/local-service/services/rc6-mission-flow.mjs`: `openRc6MissionFlow` (`startNaturalMission`, `presentHomologation`, `resumeOrAdjustMission`, `archiveAndSyncMission`).
+- `apps/local-service/services/http-authority.mjs` & `apps/local-service/server.mjs`: rotas `/api/v1/rc6/missions/{natural-start,homologation,resume,archive}` (`archive` restrita a `local_user`).
+- `tests/rc6-10-mission-flow-e2e.test.mjs`: teste ponta a ponta real no Core cobrindo início natural, hidratação da Mesa do Arquimago, solicitação de ajustes na mesma missão, homologação autorizada, bloqueio `403` para agente no arquivamento, exportação Git e bloqueio de replay `409`.
+
+### 3. Testes Executados e Evidências
+- `node --test tests/rc6-10-mission-flow-e2e.test.mjs tests/rc6-9-forge-unity.test.mjs tests/rc6-8-git-library-sync.test.mjs tests/rc6-7-adaptive-orchestrator.test.mjs tests/rc6-5-inline-chat-nic01.test.mjs`: **16/16 testes aprovados**.
+
+
 
 
 

@@ -156,6 +156,7 @@ import {
   inspectUnityEnvironment
 } from '../../packages/portal-unity/rc6-unity-coordinator.mjs';
 import { inspectForgeOperationalStatus } from '../../packages/tool-forge/rc6-forge-status.mjs';
+import { openRc6MissionFlow } from './services/rc6-mission-flow.mjs';
 const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const buildIdentity=readBuildIdentity(installRoot,{runtimeFingerprint});
@@ -348,6 +349,7 @@ const missions=openMissions(store.db,{preflight:(ctx,m)=>{
  if(m.plan.tasks.every(t=>!t.work)&&projectActivations.getActivation(ctx.projectId).status==='unregistered')return;
  expedition.preflight(ctx,m);
 },settingsFor:p=>({...operationalSettings.current(p),budget:operationalSettings.budget(p)}),unsettledCompensations:(...args)=>dagCoordination.unsettled(...args),expeditionArtifact:(...args)=>managedWorktrees.expeditionArtifact(...args),expeditionFile:(...args)=>managedWorktrees.expeditionFile(...args),expeditionReadFile:(...args)=>managedWorktrees.expeditionReadFile(...args),expeditionUnity:(...args)=>managedWorktrees.expeditionUnity(...args),expeditionGuardian:(...args)=>managedWorktrees.expeditionGuardian(...args),expeditionFinal:(...args)=>managedWorktrees.expeditionFinal(...args),taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>canonicalCatalog(rootFor(pid),pid).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
+const rc6MissionFlow=openRc6MissionFlow({missions,nativeInteractions,projectReconciliation,operationalSettings,rootFor,catalogFor:(root,pid)=>canonicalCatalog(root,pid),configFor:pid=>configs().find(c=>c.projectId===pid),dataDir:data});
 // Council decisions are advisory; they never replace acceptance gates.
 function councilEvidence(ctx,request,refs=null){
   if(!request.missionId||!request.planHash)return [];
@@ -1191,6 +1193,35 @@ const server = createServer(async (req, res) => {
         200,
         inspectForgeOperationalStatus({ root: conf.root, stagedTools: listed?.items ?? [] })
       );
+    }
+    if (
+      [
+        '/api/v1/rc6/missions/natural-start',
+        '/api/v1/rc6/missions/homologation',
+        '/api/v1/rc6/missions/resume',
+        '/api/v1/rc6/missions/archive'
+      ].includes(u.pathname) &&
+      req.method === 'POST'
+    ) {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for unified RC6 mission flow', 403);
+      }
+      const ctx = {
+        projectId: project,
+        kind: actor.admin ? 'local_user' : 'project_agent',
+        principalId: actor.admin ? 'local-user' : 'agent:' + project
+      };
+      const payload = (await body(req)) ?? {};
+      if (u.pathname === '/api/v1/rc6/missions/natural-start') {
+        return json(res, 200, rc6MissionFlow.startNaturalMission(ctx, payload));
+      }
+      if (u.pathname === '/api/v1/rc6/missions/homologation') {
+        return json(res, 200, rc6MissionFlow.presentHomologation(ctx, payload));
+      }
+      if (u.pathname === '/api/v1/rc6/missions/resume') {
+        return json(res, 200, rc6MissionFlow.resumeOrAdjustMission(ctx, payload));
+      }
+      return json(res, 200, rc6MissionFlow.archiveAndSyncMission(ctx, payload));
     }
     if(u.pathname==='/api/v1/learning-workbench'&&req.method==='GET'){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local project required',403);

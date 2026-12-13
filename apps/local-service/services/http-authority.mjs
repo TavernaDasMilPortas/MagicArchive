@@ -62,7 +62,8 @@ const groups=[
       "/api/v1/agents/reconcile",
       "/api/v1/library/git-sync/export",
       "/api/v1/library/git-sync/reconcile",
-      "/api/v1/unity/authorize-operation"
+      "/api/v1/unity/authorize-operation",
+      "/api/v1/rc6/missions/archive"
     ]
   },
   {
@@ -90,6 +91,9 @@ const groups=[
       "/api/v1/questions",
       "/api/v1/human-intents",
       "/api/v1/missions",
+      "/api/v1/rc6/missions/natural-start",
+      "/api/v1/rc6/missions/homologation",
+      "/api/v1/rc6/missions/resume",
       "/api/v1/orchestration/plan-waves",
       "/api/v1/operations",
       "/api/academy/prepare",
