@@ -39,7 +39,16 @@ export function writeLibraryImportJournal(dataDir,snapshotDir){
  const raw=JSON.stringify({schemaVersion:1,dataDir:data,snapshotDir:snapshot,original,createdAt:new Date().toISOString()});
  const marker=join(data,IMPORT_RECOVERY_MARKER);
  const temp=join(data,'.ma-import-journal-'+randomUUID());
- try{writeFileSync(temp,raw,{flag:'wx',mode:0o600,flush:true});linkSync(temp,marker);}
+ try{writeFileSync(temp,raw,{flag:'wx',mode:0o600,flush:true});
+  try{linkSync(temp,marker);}
+  catch(err){
+   // Some Windows filesystems deny hard links. Never replace an existing journal.
+   // A partial write must block import and remain visible for recovery.
+   if(process.platform!=='win32'||!['EPERM','ENOTSUP','EACCES'].includes(err.code))throw err;
+   writeFileSync(marker,raw,{flag:'wx',mode:0o600,flush:true});
+   if(readFileSync(marker,'utf8')!==raw)throw Error('Import journal verification failed');
+  }
+ }
  finally{if(existsSync(temp))rmSync(temp);}
  return hash(raw);
 }
