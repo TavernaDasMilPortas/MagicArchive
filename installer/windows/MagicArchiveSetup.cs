@@ -1493,7 +1493,7 @@ namespace MagicArchive.Setup
     public sealed class ProjectNotesDialog : Form {
         readonly Dictionary<string,string> opts;
         readonly string data;
-        readonly CheckBox automatic=new CheckBox{Text="Salvar missões homologadas no projeto ao arquivar",AutoSize=true,Checked=true,Enabled=false};
+        readonly CheckBox automatic=new CheckBox{Text="Salvar resumos, aprendizados e histórico da guilda no projeto",AutoSize=true,Checked=true,Enabled=false};
         readonly Button pick=new Button{Text="Escolher pasta do projeto",AutoSize=true};
         readonly ComboBox missions=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Dock=DockStyle.Fill};
         readonly TextBox note=new TextBox{Multiline=true,MaxLength=4000,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical};
@@ -1507,7 +1507,7 @@ namespace MagicArchive.Setup
             StartPosition=FormStartPosition.CenterParent;Font=new Font("Segoe UI",10);
             var panel=new TableLayoutPanel{RowCount=8,ColumnCount=1,Padding=new Padding(16),Dock=DockStyle.Fill};
             foreach(int h in new int[]{80,42,42,42,36,0,45,78})panel.RowStyles.Add(h==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,h));
-            panel.Controls.Add(new Label{Dock=DockStyle.Fill,Text="Por padrão, o objetivo e a data vão para a pasta do projeto. Inclua os arquivos no commit normal. Escolha a pasta para mudar a preferência ou acrescentar uma nota. Evite dados privados no objetivo."});
+            panel.Controls.Add(new Label{Dock=DockStyle.Fill,Text="A memória acompanha o projeto por padrão. Escolha a pasta para mudar a preferência ou acrescentar uma nota. Revise os arquivos antes do commit e evite incluir dados privados."});
             panel.Controls.Add(pick);panel.Controls.Add(automatic);panel.Controls.Add(missions);
             panel.Controls.Add(new Label{AutoSize=true,Text="Nota opcional para a equipe"});
             panel.Controls.Add(note);panel.Controls.Add(save);panel.Controls.Add(status);Controls.Add(panel);

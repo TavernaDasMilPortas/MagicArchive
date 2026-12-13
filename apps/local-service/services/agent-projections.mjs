@@ -34,9 +34,11 @@ export function openAgentProjections({rootFor,catalogFor,dataDir}){
   const agents=catalog.agents.map((a,i)=>{
    if(i>=60||a.definition?.scope!=='local')return a;
    try{
-    const {preview,binding}=prepare(ctx,a.id,{entries:catalog.agents,r,history});
-    const current=preview.files.every(f=>f.action==='unchanged');
+    const {preview,binding}=prepare(ctx,a.id,{entries:catalog.agents,r,history,inspectOnly:true});
+    const current=preview.files.every(f=>f.action==='unchanged'||(f.action==='update'&&readFileSync(resolveSafeProjectPath(r,f.path).fullPath,'utf8').replaceAll('\r\n','\n')===f.content.replaceAll('\r\n','\n')));
     const managed=history.some(h=>h.definitionId===a.id&&h.state==='materialized'&&h.rootFingerprint===digest(r));
+    if(current&&!managed)return {...a,sync:'received'};
+    if(!preview.ready||preview.files.some(f=>f.customizationConflict))return {...a,sync:'customized'};
     return {...a,sync:current&&managed?'installed':binding.fromSkill?'from_skill':managed?'outdated':'missing'};
    }catch(err){return {...a,sync:err.code==='CUSTOMIZATION_CONFLICT'?'customized':err.code==='RECOVERY_REQUIRED'?'recover':a.routingEligible===false?'blocked':'reference'};}
   });
@@ -52,7 +54,7 @@ export function openAgentProjections({rootFor,catalogFor,dataDir}){
   if(previous&&['materialization_intent','recovery_required','rollback_intent'].includes(previous.state))fail('RECOVERY_REQUIRED','Recover previous projection before writing',409);
   const lastKnownHashes=previous?.state==='materialized'&&previous.rootFingerprint===digest(r)?Object.fromEntries(previous.files.map(f=>[f.path,f.nextHash])):{};
   const preview=previewAgentMaterialization({root:r,definition:d,toolScope:['read_file'],hostContract:{syntaxVersion:'antigravity-documented-v1'},projectToHostAgentsDir:true,documentedCandidate:true,lastKnownHashes});
-  if(!preview.ready||preview.files.some(f=>f.customizationConflict))fail('CUSTOMIZATION_CONFLICT','Projection conflicts with existing customization; preserve human changes',409);
+  if(!cache?.inspectOnly&&(!preview.ready||preview.files.some(f=>f.customizationConflict)))fail('CUSTOMIZATION_CONFLICT','Projection conflicts with existing customization; preserve human changes',409);
   const binding={...(!original?{fromSkill:true}:{}),definitionId:id,definitionHash:digest(d),rootFingerprint:digest(r),previewHash:preview.previewHash,files:preview.files.map(({content,...f})=>f),hostDiscoveryStatus:'not_tested',executionAuthorized:false};
   return {binding,preview};
  }

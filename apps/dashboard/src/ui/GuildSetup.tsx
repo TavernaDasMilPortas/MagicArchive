@@ -4,6 +4,7 @@ import {unwrap,type Item} from './model';
 import {Button,Panel} from './components';
 
 const labels:Record<string,string>={
+ received:'Arquivos reconhecidos no projeto. A execução depende do Antigravity local.',
  installed:'Instalado · reconhecimento pelo Antigravity pendente de verificação',
  from_skill:'Criar agente de consulta usando a habilidade existente',
  outdated:'Atualizar arquivos do mago',missing:'Preparar instalação',

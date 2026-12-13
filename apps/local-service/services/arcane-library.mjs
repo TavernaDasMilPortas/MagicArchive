@@ -1,3 +1,4 @@
+import {readReferences} from './project-memory.mjs';
 import {assertShape,digest,fail} from '../../../packages/domain/commands.mjs';
 import {identifier,hashValue} from '../../../packages/domain/missions.mjs';
 import {normalizeSafeRelPath} from '../../../packages/project-kit/safe-path.mjs';
@@ -42,6 +43,19 @@ export function openArcaneLibrary({rootFor,catalogFor,history,curation,forge,ars
   add('curation',()=>curation.libraryRecords(ctx),x=>row('experiences','curation',x.proposalId,x.revision,x.title??x.proposal?.title??x.proposalId,x.state,x.summary??x.proposal?.summary,{kind:'curation_record',hash:x.recordHash,missionId:s(x.missionId??x.source?.missionId)},{targetKind:s(x.targetKind??x.proposal?.destination),knowledgeState:s(x.knowledgeState),evidenceAssessment:s(x.evidenceAssessment?.binding??x.epistemicStatus),candidate:x.candidate?{id:s(x.candidate.entityId??x.candidate.toolId),version:str(x.candidate.version),hash:s(x.candidate.snapshotHash??x.candidate.packageHash)}:null}));
   add('forge',()=>forge.libraryRecords(ctx),x=>row('tools','forge',x.toolId,x.version,x.manifest.title,x.state,x.manifest.purpose,{kind:'versioned_tool_package',hash:x.packageHash,license:s(x.manifest.license),createdAt:s(x.createdAt)},{risk:s(x.manifest.risk),runtime:s(x.manifest.runtime),permissions:x.manifest.permissions,arsenal:arsenal.status(ctx,x).state,files:(x.files??[]).slice(0,40).map(f=>({path:f.path,hash:f.sha256})),executionAuthorized:false}));
   add('guardians',()=>guardiansFor(p),x=>row('guardians','guardians',x.id??x.checkerId,x.version,x.title??x.name??x.id,'registered',x.description??x.knownLimitations,{kind:'checker_registry',hash:null},{applicability:s(x.applicabilityStatus),evidenceKind:s(x.evidenceKind)}));
+  if(root){
+   try{
+    const shared=readReferences(root);
+    const known=new Set(records.map(x=>x.provenance?.hash).filter(Boolean));
+    for(const x of shared.items){
+     if(!x.conflict&&x.sourceHash&&known.has(x.sourceHash))continue;
+     const category=x.kind==='mage'?'mages':x.kind==='version'?'archive':'experiences';
+     records.push(row(category,'project_memory',x.hash,x.revision,x.title,x.conflict?'conflict':x.state,x.summary,
+      {kind:'git_reference',path:x.path,hash:x.hash},{entityId:x.id,competencies:x.competencies,paths:x.paths,parents:x.parents,executionAuthorized:false}));
+    }
+    if(shared.items.length||shared.invalid)sources.push({source:'project_memory',available:true,count:shared.items.length,truncated:shared.truncated||shared.invalid>0});
+   }catch{sources.push({source:'project_memory',available:false,count:0,truncated:true})}
+  }
   const seen=new Set();for(const x of records){if(seen.has(x.key))fail('INTEGRITY_FAILED','Duplicate library identity',422);seen.add(x.key);}
   records.sort((a,b)=>a.category.localeCompare(b.category)||a.title.localeCompare(b.title)||a.key.localeCompare(b.key));
   return {projectId:p,root,records,sources,catalogHash:digest({projectId:p,records:records.map(x=>[x.key,x.recordHash]),sources})};
@@ -123,6 +137,7 @@ export function openArcaneLibrary({rootFor,catalogFor,history,curation,forge,ars
   if(input.expectedSearchHash&&hashValue(input.expectedSearchHash)!==searchHash)fail('REVISION_CONFLICT','Context source changed',409);
   const entries=[],excluded=[];let bytesUsed=Buffer.byteLength('[]'),truncated=false;
   for(const x of r.results){
+   if(x.source==='project_memory'&&(mission||x.state==='conflict')){excluded.push({key:x.key,reason:'reference_requires_review'});continue;}
    if(entries.length>=maxEntries){truncated=true;break;}
    if(mission&&x.source==='knowledge'&&x.provenance.path==='docs/magicarchive/boundary-contracts.json'){excluded.push({key:x.key,reason:'aggregate_contract_requires_scoped_records'});continue;}
    if(mission&&['knowledge','boundary_contracts'].includes(x.source)&&(!x.metadata.associatedPathsComplete||!(x.metadata.paths??[]).length||(x.metadata.paths??[]).some(path=>!scopeAllows(mission.scope,path)))){excluded.push({key:x.key,reason:'associated_scope_unverified'});continue;}

@@ -20,6 +20,18 @@ Se a pasta, os agentes ou o histórico não corresponderem à biblioteca esperad
 
 A cada nova missão homologada e arquivada, o MagicArchive salva um resumo com a data e até 240 caracteres do objetivo em `docs/magicarchive/memoria/`. Inclua a pasta no commit normal. Depois do pull, o catálogo reconhece os arquivos na próxima atualização. Evite dados privados nos objetivos e revise o diff antes do push. O filtro para padrões comuns de segredos é limitado.
 
-Para desativar, abra **Biblioteca Arcana → Sincronizar biblioteca → Memória automática no Git**, escolha a pasta e desmarque **Salvar missões homologadas no projeto ao arquivar**. Inclua `docs/magicarchive/sincronizacao.json` no commit para levar a preferência aos demais computadores. A mudança vale para novos arquivamentos e preserva o histórico.
+Para desativar, abra **Biblioteca Arcana → Sincronizar biblioteca → Memória automática no Git**, escolha a pasta e desmarque **Salvar resumos, aprendizados e histórico da guilda no projeto**. Inclua `docs/magicarchive/sincronizacao.json` no commit para levar a preferência aos demais computadores. A mudança vale para novos arquivamentos e preserva o histórico.
 
 Na mesma janela, é possível acrescentar uma nota opcional. O plugin não executa comandos Git. Para levar a base completa com o estado das missões, use a transferência privada descrita acima.
+
+### Troca de computador
+
+No PC de origem, abra o Core com o projeto autorizado. A sincronização grava em `docs/acervo-magicarchive/` referências de aprendizados (inclusive pendentes), versões da Academia e magos promovidos. Novas mudanças nesses registros geram arquivos por conteúdo. Revise os resumos antes de enviar. A filtragem de segredos comuns não é infalível.
+
+Inclua os arquivos novos de `.agents/`, `docs/magicarchive/` e `docs/acervo-magicarchive/` junto com o projeto. O aviso conta arquivos novos ainda não rastreados em pastas conhecidas, exceto itens ignorados. Não verifica o envio ao remoto.
+
+Depois do clone ou pull, autorize o projeto localmente e abra a Biblioteca. A Guilda lê o catálogo existente quando há especialistas disponíveis. Arquivos idênticos de agentes são reconhecidos sem importar recibos de instalação. Uma definição promovida que só existe como registro histórico não autoriza execução. O reconhecimento no Antigravity depende do host.
+
+A Biblioteca mostra até 25 referências na prévia e até 3.000 na leitura do acervo compartilhado. O exportador consulta até 2.000 aprendizados atuais e 1.000 versões. Registros com o mesmo tipo, identidade e revisão, mas conteúdo diferente, são preservados e sinalizados. Compare os arquivos antes de remover a variante descartada pelo Git. Arquivos inválidos são ignorados. O estado recebido é histórico, inclusive para aprovações. Uma proposta pendente não é retomada como operação editável em outra base. Para continuar o trabalho com a base inteira, use a transferência privada.
+
+Desmarcar a opção de memória interrompe novas exportações. Arquivos já existentes continuam no Git e artefatos instalados diretamente nas pastas do projeto ainda fazem parte do projeto.

@@ -20,7 +20,7 @@ function binding(data,root){
  return matches[0];
 }
 const preference='docs/magicarchive/sincronizacao.json';
-function enabledFor(root){
+export function enabledFor(root){
  const path=resolveSafeProjectPath(root,preference).fullPath;
  if(!existsSync(path))return true;
  if(lstatSync(path).size>1024)throw Error('Confira o arquivo de sincronização.');

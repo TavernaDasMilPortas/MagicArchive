@@ -13,5 +13,12 @@ test('legacy skill can be reviewed as a read-only agent; the original stays a re
  writeFileSync(path,'original');const first=service.prepare(ctx,a.id).binding;
  assert.equal(first.fromSkill,true);assert.equal(service.inspect(ctx,{agents:entries}).agents[0].sync,'from_skill');
  writeFileSync(path,'edited');assert.notEqual(service.prepare(ctx,a.id).binding.definitionHash,first.definitionHash);
+ const files=service.prepare(ctx,a.id).preview.files;
+ mkdirSync(join(root,'.agents/agents'),{recursive:true});
+ for(const f of files)writeFileSync(join(root,f.path),f.content.replace(/\r?\n/g,'\r\n'));
+ assert.equal(service.inspect(ctx,{agents:entries}).agents[0].sync,'received');
+ writeFileSync(join(root,files[0].path),'modified');
+ assert.equal(service.inspect(ctx,{agents:entries}).agents[0].sync,'customized');
+ assert.throws(()=>service.prepare(ctx,a.id));
  assert.equal(a.definition.artifactKind,'skill_only');entries.push({...a,id:'ARTIST'});assert.throws(()=>service.prepare(ctx,a.id));
 });

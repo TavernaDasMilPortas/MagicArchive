@@ -1,4 +1,5 @@
-import {shareArchivedMission} from '../../scripts/project-notes.mjs';
+import {localReferences,publishReferences,readReferences,pendingFiles} from './services/project-memory.mjs';
+import {enabledFor,shareArchivedMission} from '../../scripts/project-notes.mjs';
 import {companionProof} from '../../scripts/pilot-workspace-autostart.mjs';
 import {openFoundationJobs} from './services/foundation-jobs.mjs';
 import {readDeviceEpoch} from '../../packages/adapter-antigravity/shared-epoch.mjs';
@@ -310,7 +311,7 @@ const missions=openMissions(store.db,{preflight:(ctx,m)=>{
  expedition.preflight(ctx,m);
 },settingsFor:p=>({...operationalSettings.current(p),budget:operationalSettings.budget(p)}),unsettledCompensations:(...args)=>dagCoordination.unsettled(...args),expeditionArtifact:(...args)=>managedWorktrees.expeditionArtifact(...args),expeditionFile:(...args)=>managedWorktrees.expeditionFile(...args),expeditionReadFile:(...args)=>managedWorktrees.expeditionReadFile(...args),expeditionUnity:(...args)=>managedWorktrees.expeditionUnity(...args),expeditionGuardian:(...args)=>managedWorktrees.expeditionGuardian(...args),expeditionFinal:(...args)=>managedWorktrees.expeditionFinal(...args),taskAuthorityFor:(ctx,input)=>policyApprovals.taskAuthority(ctx,input),catalogFor:pid=>canonicalCatalog(rootFor(pid),pid).agents,baselineFor:(pid,opts)=>captureMissionBaseline(rootFor(pid),opts),inspectFile:(pid,path)=>{const ctx={projectId:pid};return missionInspection.run(missionInspection.validate({paths:[path]}),{...ctx,binding:missionInspection.bind(ctx)}).files[0]},isPaused:()=>closingForUpdate||maintenanceState(data).frozen,onEvent:e=>{
   try{shareArchivedMission(store.db,rootFor,e)}
-  catch{console.warn('Memória automática pendente. Confira a pasta do projeto e a preferência de sincronização.')}
+  catch{memoryErrors.add(e.projectId);console.warn('Memória automática pendente. Confira a pasta do projeto e a preferência de sincronização.')}
   for(const stream of streams)if(stream.project===e.projectId)stream.res.write('id: '+e.cursor+'\ndata: '+JSON.stringify(e)+'\n\n')}});
 // Council decisions are advisory; they never replace acceptance gates.
 function councilEvidence(ctx,request,refs=null){
@@ -380,6 +381,47 @@ const foundationWorkbench=openFoundationWorkbench(store.db,{rootFor,guidance:fou
 const forgeMissionUse=openForgeMissionUse(store.db,{forge:toolForge,trials:forgeTrials,missions,configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const arsenal=openArsenal(store.db,{forge:toolForge,uses:forgeMissionUse,otherSandboxBusy:()=>forgeTrials.hasUnsettled(),configFor:pid=>configs().find(c=>c.projectId===pid)?.forgeSandbox});
 const learningCuration=openLearningCuration(store.db,{learning,history:entityHistory,forge:toolForge,forgeUses:forgeMissionUse,promotionGate});
+const memoryErrors=new Set();
+function referencesFor(projectId){
+ return localReferences({projectId,kind:'project_agent',principalId:'agent:'+projectId},
+  {history:entityHistory,curation:learningCuration,temporary:temporaryMages});
+}
+function syncMemory(projectId){
+ if(demo||store.db.isTransaction||!projectId)return;
+ try{
+  const root=rootFor(projectId);
+  if(!root||sharedPeerExists(data,projectId)||projectActivations.getActivation(projectId).status!=='consented_active')return;
+  projectActivations.verifyActivationGrant(projectId,root);
+  const result=publishReferences(root,()=>referencesFor(projectId),{data,projectId});
+  if(result.truncated)memoryErrors.add(projectId);else memoryErrors.delete(projectId);
+ }catch{memoryErrors.add(projectId)}
+}
+// Publish after successful local changes, never on a catalogue read.
+for(const [service,actions] of [
+ [learningCuration,['capture','review','linkCandidate','linkTool']],
+ [entityHistory,['register','captureBaseline']],
+ [temporaryMages,['activateAscension','rollbackAscension']]
+]){
+ for(const action of actions){
+  const perform=service[action];
+  service[action]=function(ctx,...args){
+   const result=perform.call(this,ctx,...args);
+   if(result?.then)return result.then(v=>{syncMemory(ctx.projectId);return v});
+   if(store.db.isTransaction)queueMicrotask(()=>syncMemory(ctx.projectId));
+   else syncMemory(ctx.projectId);
+   return result;
+  };
+ }
+}
+function memoryOverview(project,root){
+ const shared=readReferences(root),cat=loadCatalog(root,{projectId:project});
+ const recognized=cat.agents.filter(a=>a.scope==='project'&&a.routingEligible!==false&&a.definition?.artifactKind==='agent_definition').length;
+ return {enabled:enabledFor(root),pending:pendingFiles(root),recognized,total:shared.items.length,invalid:shared.invalid,conflicts:shared.conflicts,
+  partial:shared.truncated||memoryErrors.has(project),items:shared.items.slice(0,25).map(x=>({
+   kind:x.kind,title:x.title,state:x.state,revision:x.revision,conflict:x.conflict,summary:x.summary.slice(0,350),path:x.path,
+   competencies:x.competencies.slice(0,6),parents:x.parents.slice(0,3)
+  }))};
+}
 const continuousImprovement=openContinuousImprovement(store.db,{learning,rootFor});
 const graduationProjection=openGraduationProjection({history:entityHistory,promotionGate});
 const academyActivation=openAcademyActivation({data,rootFor,history:entityHistory,inspection:missionInspection,candidatesFor:p=>store.replay(p).candidates});
@@ -767,6 +809,7 @@ const server = createServer(async (req, res) => {
       const query=u.searchParams.get('q')??'',cursor=u.searchParams.get('cursor');
       if(query.length>160||(cursor!==null&&!/^[a-zA-Z0-9._:-]{1,128}$/.test(cursor)))throw new CommandError('INVALID_INPUT','Invalid desk query or cursor',400);
       return json(res,200,buildArcaneDesk(ctx,{
+        memory:()=>memoryOverview(project,conf.root),
         missions:cursor=>missions.list(ctx,{cursor,limit:25}),
         resume:mid=>{const v=missions.resume(ctx,mid);return {...v,humanIntents:humanIntents.currentSummaries(ctx,v)}},
         missionAttention:mid=>{const m=missions.read(ctx,mid);return {questions:missions.questions(ctx,mid,{limit:30}),intents:humanIntents.pendingForMission(ctx,m)}},
@@ -1889,6 +1932,7 @@ const server = createServer(async (req, res) => {
         if (!conf) {
           provisionActivatedProjectConfig({ dataDir: data, projectId: pid, rootPath: targetRoot, port });
         }
+        syncMemory(pid);
         return json(res, 200, confirmed);
       } catch (err) {
         const statusCode =
@@ -2716,6 +2760,7 @@ server.listen(port, '127.0.0.1', () => {
       if(sharedPeerExists(data,c.projectId))continue;
       try {
         recoverPendingFoundationJournals(store.db, data, c.projectId, c.root);
+        syncMemory(c.projectId);
       } catch {
         // recovery conflicts recorded on session
       }
