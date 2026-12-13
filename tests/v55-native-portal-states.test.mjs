@@ -522,7 +522,7 @@ test('Chromium E2E: Native portal transitions cleanly across no_project -> unreg
       doc.querySelector('[data-page-target="foundation"]').click();
       const visible=el=>Boolean(el&&el.getClientRects().length&&win.getComputedStyle(el).visibility!=='hidden');
       const title=text=>Array.from(doc.querySelectorAll('.aa-content h1,.aa-content h2')).find(h=>h.textContent===text&&visible(h));
-      const foundationVisible=await waitFor(()=>title('Fundação — jornada operacional'));
+      const foundationVisible=await waitFor(()=>title('Preparar a biblioteca do projeto'));
       const state5 = {
         uiState:root.getAttribute('data-ui-state'),
         foundationVisible,
