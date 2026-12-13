@@ -297,6 +297,29 @@
 ### 3. Testes Executados e Evidências
 - `node --test tests/rc6-10-mission-flow-e2e.test.mjs tests/rc6-9-forge-unity.test.mjs tests/rc6-8-git-library-sync.test.mjs tests/rc6-7-adaptive-orchestrator.test.mjs tests/rc6-5-inline-chat-nic01.test.mjs`: **16/16 testes aprovados**.
 
+---
+
+## Marco RC6.11 — Qualidade, Regressões e Entrega
+
+- **Estado de conclusão:** `CONCLUÍDO` (verificação automatizada, testes negativos de segurança, empacotamento oficial RC6, documentação final e roteiro RC6.12 concluídos em `2026-12-13`, sem publicar `v1.0.0`).
+
+### 1. Requisitos Atendidos
+- Testes negativos de segurança (`tests/rc6-11-security-regressions.test.mjs`): cross-project `403`, bypass `local_user` em todas as rotas protegidas RC6 (`403`), replay de ticket `401`, CSRF `403`, drift de revisão/hash `409`, aprovação duplicada/reuso `409` e expiração real pós-TTL `409`.
+- Atualização do empacotador oficial (`scripts/release/build-release.mjs` + `scripts/build-rc6-mcp-apps.mjs`) incluindo os artefatos `rc6-aux-pane.html`, `rc6-inline-card.html`, `rc6-apps.mjs`, `native-interaction`, `agent-reconciler`, `adaptive-executor`, `git-library-sync` e `rc6-unity-coordinator`.
+- Publicação do Relatório de Segurança ([RC6_SECURITY_REPORT.md](./RC6_SECURITY_REPORT.md)), Relatório de Regressões e Limitações ([RC6_REGRESSION_REPORT.md](./RC6_REGRESSION_REPORT.md)), Guia de Atualização RC5 → RC6 ([RC6_UPGRADE_GUIDE.md](./RC6_UPGRADE_GUIDE.md)) e Roteiro Objetivo de Homologação Humana RC6.12 ([RC6_HUMAN_HOMOLOGATION.md](./RC6_HUMAN_HOMOLOGATION.md)).
+
+### 2. Testes Executados e Artefatos Gerados
+- Builds verificados: PowerShell syntax check (`exit 0`), `tsc --noEmit` (`exit 0`), `vite build` (`105` módulos), `rc6-aux-pane.html` (`529.431` bytes), `rc6-inline-card.html` (`519.738` bytes), `native-portal.html` (`1.136.600` bytes).
+- `node --test tests/rc6-*.test.mjs tests/v6-n1-*.test.mjs tests/v6-n2-*.test.mjs tests/v6-close-02-schema.test.mjs tests/migrations-backup-release.test.mjs tests/rc2-hardening.test.mjs tests/companion-install.test.mjs tests/rc5-connectivity.test.mjs tests/v6-n7-a14-traceability.test.mjs`: **70/70 testes aprovados**.
+- `node scripts/benchmark-v6-gate.mjs`: **`gates.passed: true`** (`9/9` checks).
+- Pacotes oficiais em `dist-release/` (`535` arquivos no stage, `publication.state: "blocked"`):
+  - `magicarchive-0.9.1-win-portable.zip` (SHA-256: `049ed1ed19b77b15b45e4c4552c3d4591e3486262a90efccf356cdad3577ba5b`)
+  - `MagicArchive-Setup.exe` (SHA-256: `238745b926689a8268d579c59e6ce957972408c2d6971d45b5f308f1af0ae1bc`)
+
+### 3. Pendências Exclusivamente Humanas (RC6.12)
+- Execução dos 13 passos em [RC6_HUMAN_HOMOLOGATION.md](./RC6_HUMAN_HOMOLOGATION.md) no ambiente Antigravity real do Criador com o projeto *Fragmentos*.
+
+
 
 
 

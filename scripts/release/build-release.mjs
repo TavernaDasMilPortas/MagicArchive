@@ -37,9 +37,18 @@ export const REQUIRED_RELEASE_FILES = [
   'apps/dashboard/dist/index.html',
   'packages/mcp-server/index.mjs',
   'packages/mcp-server/native-portal.html',
+  'packages/mcp-server/rc6-aux-pane.html',
+  'packages/mcp-server/rc6-inline-card.html',
+  'packages/mcp-server/rc6-apps.mjs',
+  'packages/native-interaction/index.mjs',
+  'packages/adapter-antigravity/agent-reconciler.mjs',
+  'packages/adapter-antigravity/adaptive-executor.mjs',
+  'packages/project-kit/portability/git-library-sync.mjs',
+  'packages/portal-unity/rc6-unity-coordinator.mjs',
   'plugins/antigravity/scripts/persistent-mcp.mjs',
   'plugins/antigravity/scripts/companion-binding.mjs',
   'scripts/verify-companion-package.mjs',
+  'scripts/open-authenticated-ui.mjs',
   'scripts/advanced-local.mjs',
   'scripts/portal-local-window.mjs',
   'scripts/library-transfer-native.mjs',
@@ -161,6 +170,26 @@ export function buildRelease({
   if(resolve(rootDir)===repoRoot&&existsSync(join(rootDir,'apps/dashboard/src/portal/portalApp.ts'))){
     buildNativePortal({outputPath:join(stageDir,'packages/mcp-server/native-portal.html')});
   }
+  if (
+    resolve(rootDir) === repoRoot &&
+    existsSync(join(rootDir, 'apps/dashboard/node_modules/esbuild')) &&
+    existsSync(join(rootDir, 'apps/dashboard/src/rc6/aux-pane-app.ts'))
+  ) {
+    const builtRc6 = spawnSync(
+      process.execPath,
+      [
+        join(rootDir, 'scripts/build-rc6-mcp-apps.mjs'),
+        '--aux-out',
+        join(stageDir, 'packages/mcp-server/rc6-aux-pane.html'),
+        '--inline-out',
+        join(stageDir, 'packages/mcp-server/rc6-inline-card.html')
+      ],
+      { cwd: rootDir, encoding: 'utf8', timeout: 60000, windowsHide: true }
+    );
+    if (builtRc6.status !== 0) {
+      throw new Error('RC6 MCP Apps build failed: ' + (builtRc6.stderr || builtRc6.stdout));
+    }
+  }
   for (const reqRel of REQUIRED_RELEASE_FILES) {
     if (!existsSync(join(stageDir, reqRel))) {
       throw new Error(`Staged release missing required file: ${reqRel}`);
@@ -168,7 +197,7 @@ export function buildRelease({
   }
 
   const notes = [
-    `# MagicArchive V6-RC4 — candidato ${version}`,
+    `# MagicArchive V6-RC6 — candidato ${version}`,
     '',
     `- Data do empacotamento: ${new Date().toISOString()}`,
     `- Node requerido: >=22.13 (testado em Node ${process.versions.node})`,

@@ -59,13 +59,21 @@ export async function buildRc6InlineCardHtml({
   });
 }
 
-export async function buildAllRc6Apps() {
-  const auxPane = await buildRc6AuxPaneHtml();
-  const inlineCard = await buildRc6InlineCardHtml();
+export async function buildAllRc6Apps({ auxOut, inlineOut } = {}) {
+  const auxPane = await buildRc6AuxPaneHtml(auxOut ? { outputPath: auxOut } : {});
+  const inlineCard = await buildRc6InlineCardHtml(inlineOut ? { outputPath: inlineOut } : {});
   return { auxPane, inlineCard };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
-  const res = await buildAllRc6Apps();
+  const args = process.argv.slice(2);
+  const flag = name => {
+    const i = args.indexOf(name);
+    return i >= 0 && args[i + 1] ? resolve(args[i + 1]) : undefined;
+  };
+  const res = await buildAllRc6Apps({
+    auxOut: flag('--aux-out'),
+    inlineOut: flag('--inline-out')
+  });
   console.log(JSON.stringify({ ok: true, ...res }, null, 2));
 }
