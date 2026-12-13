@@ -134,6 +134,7 @@ import {openPortalLocalWindow} from '../../scripts/portal-local-window.mjs';
 import { computeRuntimeFingerprint } from '../../scripts/setup-runtime.mjs';
 import { readBuildIdentity } from '../../packages/diagnostics/build-identity.mjs';
 import { openLocalAuthSessions, parseSessionCookie } from './services/local-auth-session.mjs';
+import { openNativeInteractionSystem } from '../../packages/native-interaction/index.mjs';
 const currentVersion=installedVersion(installRoot);
 const runtimeFingerprint=computeRuntimeFingerprint(installRoot);
 const buildIdentity=readBuildIdentity(installRoot,{runtimeFingerprint});
@@ -160,6 +161,7 @@ if (!existsSync(tokenPath)) writeFileSync(tokenPath, randomBytes(32).toString('h
 const token = readFileSync(tokenPath, 'utf8').trim();
 
 const store = openStore(join(data, demo ? 'demo.sqlite' : 'events.sqlite'), { demo });
+const nativeInteractions = openNativeInteractionSystem(store.db);
 const foundationGuidance=openFoundationGuidance(store.db);
 const portableIdentities=openPortableProjectIdentities(store.db);
 const delegations = openDelegations(store.db,{budget:p=>operationalSettings.budget(p)});
@@ -890,6 +892,56 @@ const server = createServer(async (req, res) => {
         guardians:()=>listCheckers(),
         knowledge:q=>knowledgeIndex.search(project,conf.root,q,20)
       },{cursor,query:query.trim()}));
+    }
+    if (u.pathname === '/api/v1/interactions' || u.pathname.startsWith('/api/v1/interactions/')) {
+      if (demo || !conf || sharedPeerExists(data, project)) {
+        throw new CommandError('POLICY_DENIED', 'Local registered project required for native interactions', 403);
+      }
+      const ctx = {
+        projectId: project,
+        kind: actor.admin ? 'local_user' : 'project_agent',
+        principalId: actor.admin ? 'local-user' : 'agent:' + project
+      };
+      if (req.method === 'GET' && u.pathname === '/api/v1/interactions') {
+        const missionId = u.searchParams.get('missionId') || null;
+        return json(res, 200, { projectId: project, items: nativeInteractions.listInteractions(ctx, { missionId }) });
+      }
+      if (req.method === 'GET' && u.pathname === '/api/v1/interactions/hydrate') {
+        const missionId = u.searchParams.get('missionId') || null;
+        return json(res, 200, nativeInteractions.hydrateSession(ctx, { missionId }));
+      }
+      if (req.method === 'POST' && u.pathname === '/api/v1/interactions') {
+        const created = nativeInteractions.createInteraction(ctx, await body(req));
+        return json(res, created.created ? 201 : 200, created);
+      }
+      const auditMatch = u.pathname.match(/^\/api\/v1\/interactions\/([^/]+)\/audit$/);
+      if (req.method === 'GET' && auditMatch) {
+        return json(res, 200, nativeInteractions.getAuditTrail(ctx, decodeURIComponent(auditMatch[1])));
+      }
+      const getMatch = u.pathname.match(/^\/api\/v1\/interactions\/([^/]+)$/);
+      if (req.method === 'GET' && getMatch) {
+        return json(res, 200, nativeInteractions.getInteraction(ctx, decodeURIComponent(getMatch[1])));
+      }
+      const actionMatch = u.pathname.match(/^\/api\/v1\/interactions\/([^/]+)\/(submit|authorize|consume|cancel)$/);
+      if (req.method === 'POST' && actionMatch) {
+        const iid = decodeURIComponent(actionMatch[1]);
+        const action = actionMatch[2];
+        const payload = await body(req);
+        if (action === 'submit') {
+          return json(res, 200, nativeInteractions.submitUiDecision(ctx, iid, payload));
+        }
+        if (action === 'authorize') {
+          if (!actor.admin) return json(res, 403, { error: 'Local user authority required' });
+          return json(res, 200, nativeInteractions.authorizeInteraction(ctx, iid, payload));
+        }
+        if (action === 'consume') {
+          return json(res, 200, nativeInteractions.consumeInteraction(ctx, iid, payload));
+        }
+        if (action === 'cancel') {
+          return json(res, 200, nativeInteractions.cancelInteraction(ctx, iid, payload));
+        }
+      }
+      return json(res, 404, { error: 'Interaction route not found' });
     }
     if((req.method==='GET'&&u.pathname==='/api/v1/diagnostics/report')||(req.method==='POST'&&u.pathname==='/api/v1/diagnostics/probe')){
       if(demo||!conf||sharedPeerExists(data,project))throw new CommandError('POLICY_DENIED','Local registered project required',403);

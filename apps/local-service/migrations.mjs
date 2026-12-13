@@ -36,7 +36,8 @@ import {migrateV41,verifyV41} from './migration-v41.mjs';
 import {migrateV42,verifyV42} from './migration-v42.mjs';
 import {migrateV43,verifyV43} from './migration-v43.mjs';
 import {migrateV44,verifyV44} from './migration-v44.mjs';
-export const LATEST_SCHEMA_VERSION = 44;
+import {migrateV45,verifyV45} from './migration-v45.mjs';
+export const LATEST_SCHEMA_VERSION = 45;
 
 const MIGRATIONS = [
   {
@@ -197,7 +198,8 @@ const MIGRATIONS = [
   { version: 41, name: 'v41_v6_coordination_and_authority_tables', up: migrateV41 },
   { version: 42, name: 'v42_native_human_intents', up: migrateV42 },
   { version: 43, name: 'v43_learning_arsenal_journals', up: migrateV43 },
-  { version: 44, name: 'v44_project_operational_settings', up: migrateV44 }
+  { version: 44, name: 'v44_project_operational_settings', up: migrateV44 },
+  { version: 45, name: 'v45_native_interactions', up: migrateV45 }
 ];
 
 export function getSchemaVersion(db) {
@@ -223,6 +225,7 @@ export function applyMigrations(db) {
   if(current>=42)verifyV42(db);
   if(current>=43)verifyV43(db);
   if(current>=44)verifyV44(db);
+  if(current>=45)verifyV45(db);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
   for (const m of MIGRATIONS) {
     if (m.version <= current) continue;
@@ -247,5 +250,6 @@ export function applyMigrations(db) {
   verifyV42(db);
   verifyV43(db);
   verifyV44(db);
+  verifyV45(db);
   return getSchemaVersion(db);
 }

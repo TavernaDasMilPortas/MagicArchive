@@ -78,6 +78,7 @@ const groups=[
     "paths": [
       "/api/events",
       "/api/v1/council",
+      "/api/v1/interactions",
       "/api/v1/temporary-mages",
       "/api/v1/temporary-mages/experience",
       "/api/v1/temporary-mages/archive",
@@ -291,6 +292,8 @@ const fixedReads=new Set([
   "/api/v1/global-guild/summary",
   "/api/v1/global-guild/version",
   "/api/v1/human-intents",
+  "/api/v1/interactions",
+  "/api/v1/interactions/hydrate",
   "/api/v1/learning",
   "/api/v1/diagnostics/report",
   "/api/v1/settings/operational",
@@ -342,6 +345,7 @@ const dynamicReads=[
  /^\/api\/v1\/questions\/[a-zA-Z0-9._:-]{1,128}$/,
  /^\/api\/v1\/operations\/[a-zA-Z0-9._:-]{1,128}$/,
  /^\/api\/v1\/human-intents\/[a-zA-Z0-9._:-]{1,128}$/,
+ /^\/api\/v1\/interactions\/[a-zA-Z0-9._:-]{1,128}(?:\/audit)?$/,
  /^\/api\/v1\/research\/[a-zA-Z0-9._:-]{1,128}$/,
  /^\/api\/v1\/codex\/history\/[a-zA-Z0-9._:-]{1,128}$/
 ];
@@ -367,7 +371,10 @@ const dynamic=[
  [new RegExp('^/api/v1/missions/'+id+'/(manual-evidence|task-acceptance|validate|handoff)$'),'local_user','reviewed_decision'],
  [new RegExp('^/api/v1/missions/'+id+'/(plans|strategy|bindings|branches|transitions|criteria|compensations)$'),'project_scoped','contextual_mission_command'],
  [new RegExp('^/api/v1/operations/'+id+'/reconcile$'),'local_user','reviewed_decision'],
- [new RegExp('^/api/v1/operations/'+id+'/cancel$'),'project_scoped','cooperative_continuation']
+ [new RegExp('^/api/v1/operations/'+id+'/cancel$'),'project_scoped','cooperative_continuation'],
+ [new RegExp('^/api/v1/interactions/'+id+'/authorize$'),'local_user','reviewed_decision'],
+ [new RegExp('^/api/v1/interactions/'+id+'/submit$'),'project_scoped','declaration_or_proposal'],
+ [new RegExp('^/api/v1/interactions/'+id+'/(consume|cancel)$'),'project_scoped','cooperative_continuation']
 ];
 export function mutationRule(method,path){
  const fixed=exact.get(method+' '+path);if(fixed)return fixed;

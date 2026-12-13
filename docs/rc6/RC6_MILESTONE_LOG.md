@@ -98,3 +98,35 @@
 ### 4. Pendências
 - **Humanas (RC6.12):** validar o instalador compilado e atualização real RC5 → RC6 no cenário Fragmentos na homologação final.
 
+---
+
+## Marco RC6.2 — Native Interaction System
+
+- **Estado de conclusão:** `CONCLUÍDO` (desenvolvimento e verificação automatizada concluídos em `2026-12-13`).
+
+### 1. Requisitos Atendidos
+- Infraestrutura compartilhada com os 11 componentes obrigatórios em `packages/native-interaction/`:
+  1. `Interaction Manager` (`interaction-manager.mjs`)
+  2. `Surface Router` (`surface-router.mjs`)
+  3. `Host Capability Registry` (`host-capability-registry.mjs`)
+  4. `UI Bundle Builder` (`ui-bundle-builder.mjs`)
+  5. `Interaction Store` (`interaction-store.mjs`)
+  6. `Authorization Gateway` (`authorization-gateway.mjs`)
+  7. `Continuation Manager` (`continuation-manager.mjs`)
+  8. `Session Recovery` (`session-recovery.mjs`)
+  9. `Notification Bridge` (`notification-bridge.mjs`)
+  10. `Audit Registry` (`audit-registry.mjs`)
+  11. `Fallback Manager` (`fallback-manager.mjs`)
+- Persistência imediata (eager) no Core SQLite (`v45_native_interactions`) com identidade, projeto, missão, revisão/hash da proposta, validade/expiração, cancelamento, consumo único e idempotência.
+- Separação explícita entre renderização (`visibility: ["app"]`) e autorização (`local_user`), preservando todos os hard gates de segurança.
+- Roteamento baseado nos contratos comprovados na RC6.0: `aux_pane` principal, Inline Chat pontual (NIC-01), `global` ignorado como opcional/experimental, `elicitation` desabilitado.
+
+### 2. Implementação Realizada
+- `apps/local-service/migration-v45.mjs` e `apps/local-service/migrations.mjs` (`LATEST_SCHEMA_VERSION = 45`): tabelas `native_interactions` e `native_interaction_audit` com verificação estrita de esquema (`verifyV45`).
+- `packages/native-interaction/*`: 11 módulos + `index.mjs`.
+- `apps/local-service/services/http-authority.mjs` & `apps/local-service/server.mjs`: rotas `/api/v1/interactions`, `/api/v1/interactions/hydrate`, `/api/v1/interactions/:id`, `/api/v1/interactions/:id/audit`, `/submit`, `/authorize` (restrito a `local_user`), `/consume`, `/cancel`.
+
+### 3. Testes Executados e Evidências
+- `node --test tests/rc6-2-native-interaction.test.mjs tests/rc6-1-install-auth.test.mjs tests/v6-close-02-schema.test.mjs tests/v6-n1-human-intents.test.mjs`: **15/15 testes aprovados** (inclui testes negativos de autoaprovação pelo agente, submissão `visibility: ["app"]` sem aprovação automática em R3, acesso cross-project bloqueado, replay bloqueado, expiração, divergência de revisão/hash, cadeia de auditoria íntegra e higienização de notificações).
+
+
