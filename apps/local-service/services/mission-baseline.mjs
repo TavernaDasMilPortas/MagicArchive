@@ -35,14 +35,19 @@ export function captureMissionBaseline(root,opts={}){
   const canonical=realpathSync.native(root),rootStat=lstatSync(canonical,{bigint:true});
   const run=args=>{const r=spawnSync('git',['-c','core.fsmonitor=false','-C',canonical,...args],{timeout:3500,maxBuffer:16*1024*1024,windowsHide:true,shell:false,env:{...process.env,GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'}});if(r.status!==0||r.error)throw Error('Git unavailable');return r.stdout};
   stage='git_root';
-  const gitRoot=realpathSync.native(run(['rev-parse','--show-toplevel']).toString().trim());
+  // Keep the root, prefix and revision from the same Git process. Reject
+  // ambiguous output (including a directory with an embedded newline).
+  const rows=run(['rev-parse','--show-toplevel','--show-prefix','--verify','HEAD']).toString().replace(/\r?\n$/,'').split(/\r?\n/);
+  if(rows.length!==3)return unknown('ambiguous_git_root');
+  const [top,prefix,commit]=rows;
+  const gitRoot=realpathSync.native(top);
   if(relative(canonical,gitRoot)!==''){
    const gitStat=lstatSync(gitRoot,{bigint:true});
    if(rootStat.ino===0n||rootStat.dev!==gitStat.dev||rootStat.ino!==gitStat.ino||!gitStat.isDirectory())return unknown('root_mismatch');
   }
-  if(run(['rev-parse','--show-prefix']).toString().trim()!=='')return unknown('not_git_root');
+  if(prefix!=='')return unknown('not_git_root');
   stage='head';
-  const commit=run(['rev-parse','--verify','HEAD']).toString().trim();if(!/^[a-f0-9]{40,64}$/.test(commit))return unknown('invalid_head');
+  if(!/^[a-f0-9]{40,64}$/.test(commit))return unknown('invalid_head');
   stage='git_diff';
   const diff=run(['diff','--no-ext-diff','--no-textconv','--binary','HEAD','--']);
   stage='git_status';

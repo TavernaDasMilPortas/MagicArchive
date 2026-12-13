@@ -25,7 +25,7 @@ export function guideMission(desk){
    const stale=tasks.find(t=>['stale_baseline','carry_review_required','replan_required'].includes(t.state));
    if(stale)return step('replan','Compare o plano com o projeto atual e preserve as entregas ainda válidas.','resume_mission',stale);
    const blocked=tasks.find(t=>t.state==='awaiting_decision');
-   if(blocked)return step('council','Verifique se a pergunta que impede esta tarefa já recebeu resposta.','list_mission_answers',blocked);
+   if(blocked&&!ready.length&&!tasks.some(t=>['reserved','review_pending'].includes(t.state)))return step('council','Verifique se a pergunta que impede esta tarefa já recebeu resposta.','list_mission_answers',blocked);
    if(state==='planned')return step('start','Plano preparado. Inicie a missão para distribuir as tarefas.','transition_mission',null,{targetState:'executing'});
    if(desk.canValidate)return decision('expedition.validate','As entregas foram aceitas. Confira o resultado da missão para homologar.');
    const proposal=desk.proposals.find(p=>p.available&&tasks.some(t=>t.taskId===p.taskId&&t.state!=='accepted'));
@@ -40,7 +40,7 @@ export function guideMission(desk){
      if(t.canAccept)return decision('expedition.accept','Confira as evidências e decida se aceita esta entrega.',t);
    }
    if(ready.length)return step('reserve','Reserve a próxima tarefa antes de chamar o responsável.','advance_expedition',ready[0],{expectedSnapshotHash:snapshotHash});
-   const pending=tasks.find(t=>t.state==='reserved');
+   const pending=tasks.find(t=>t.state==='reserved'&&t.latestDelegationState==='reserved'&&!t.runs.length)??tasks.find(t=>t.state==='reserved');
    if(pending){
      if(!pending.latestDelegationId)return step('recover','Confira a reserva antes de chamar o responsável.','list_delegations',pending);
      const link={delegationId:pending.latestDelegationId,required:['leaseId','fencingEpoch','expectedRevision']};
